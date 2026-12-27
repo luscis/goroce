@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="960" viewBox="0 0 1200 960" role="img" aria-labelledby="title desc"><title id="title">组件架构</title><desc id="desc">Web 与 CLI 访问控制面。策略编排经执行器下发到主机和交换机，采样数据经规则引擎触发告警。</desc><defs>
+<marker id="a007365" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="M0 0 L6 3 L0 6 Z" fill="#007365"/></marker>
+<marker id="a195db1" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="M0 0 L6 3 L0 6 Z" fill="#195db1"/></marker>
+<marker id="a6546a6" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="M0 0 L6 3 L0 6 Z" fill="#6546a6"/></marker>
+</defs><g font-family="Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="1200" height="960" rx="0" fill="#f5f8fc" stroke="none"/>
+<text x="42" y="52" font-size="28" font-weight="700" fill="#122942" text-anchor="start">GoRoCE   /   组件架构</text>
+<text x="1155" y="51" font-size="17" font-weight="700" fill="#195db1" text-anchor="end">RoCE AUTOMATION</text>
+<rect x="40" y="84" width="1120" height="63" rx="9" fill="#122942" stroke="#122942"/>
+<text x="600.0" y="122.5" font-size="23" font-weight="650" fill="white" text-anchor="middle">Web 控制台   /   CLI       ·       全局拓扑、配置审批、巡检报告与实时告警</text>
+<path d="M600 149 V189" stroke="#195db1" stroke-width="2.6" marker-end="url(#a195db1)" marker-start="url(#a195db1)"/>
+<text x="622" y="177" font-size="17" font-weight="600" fill="#195db1" text-anchor="start">HTTPS  /  SSE</text>
+<rect x="40" y="191" width="1120" height="354" rx="13" fill="#e5effe" stroke="#bad2ee"/>
+<text x="65" y="226" font-size="23" font-weight="700" fill="#195db1" text-anchor="start">控制面   ·   goroce serve</text>
+<text x="1135" y="226" font-size="19" font-weight="600" fill="#195db1" text-anchor="end">API 网关   /   认证、权限与审计</text>
+<rect x="64" y="244" width="348" height="84" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="238.0" y="278" font-size="21" font-weight="700" fill="#195db1" text-anchor="middle">资产与拓扑引擎</text>
+<text x="238.0" y="306" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">设备发现 · 连接关系 · 双向路径</text>
+<rect x="426" y="244" width="348" height="84" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="600.0" y="278" font-size="21" font-weight="700" fill="#195db1" text-anchor="middle">策略编译器</text>
+<text x="600.0" y="306" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">无损参数 · 差异计划 · 回滚步骤</text>
+<rect x="788" y="244" width="348" height="84" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="962.0" y="278" font-size="21" font-weight="700" fill="#195db1" text-anchor="middle">巡检与告警引擎</text>
+<text x="962.0" y="306" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">漂移检查 · 秒级判定 · 路径定位</text>
+<rect x="64" y="342" width="348" height="84" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="238.0" y="376" font-size="21" font-weight="700" fill="#195db1" text-anchor="middle">任务调度器</text>
+<text x="238.0" y="404" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">分区派发 · 租约 · 灰度与复验</text>
+<rect x="426" y="342" width="348" height="84" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="600.0" y="376" font-size="21" font-weight="700" fill="#195db1" text-anchor="middle">设备驱动与执行接口</text>
+<text x="600.0" y="404" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">能力识别 · 模板选择 · 回执校验</text>
+<rect x="788" y="342" width="348" height="84" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="962.0" y="376" font-size="21" font-weight="700" fill="#195db1" text-anchor="middle">实时采集入口</text>
+<text x="962.0" y="404" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">样本去重 · 时间对齐 · 增量计算</text>
+<rect x="64" y="444" width="1072" height="75" rx="9" fill="#122942" stroke="#122942"/>
+<text x="600.0" y="488.5" font-size="20" font-weight="650" fill="white" text-anchor="middle">SQLite3   资产与任务       /       内存   拓扑与指标       /       本地文件   快照与证据</text>
+<path d="M239 547 V605" stroke="#195db1" stroke-width="2.6" marker-end="url(#a195db1)" marker-start="none"/>
+<text x="260" y="583" font-size="19" font-weight="600" fill="#195db1" text-anchor="start">计划与任务</text>
+<path d="M960 605 V548" stroke="#007365" stroke-width="2.6" marker-end="url(#a007365)" marker-start="none"/>
+<text x="940" y="583" font-size="19" font-weight="600" fill="#007365" text-anchor="end">指标与执行回执</text>
+<rect x="40" y="607" width="1120" height="69" rx="9" fill="#195db1" stroke="#195db1"/>
+<text x="600.0" y="648.5" font-size="22" font-weight="650" fill="white" text-anchor="middle">内置执行池  /  goroce worker       ·       SSH 连接管理、限流、设备读写与采样转发</text>
+<path d="M108 678 V751" stroke="#195db1" stroke-width="2.6" marker-end="url(#a195db1)" marker-start="none"/>
+<path d="M522 751 V678" stroke="#007365" stroke-width="2.6" marker-end="url(#a007365)" marker-start="none"/>
+<text x="131" y="722" font-size="18" font-weight="600" fill="#195db1" text-anchor="start">SSH 管理</text>
+<text x="502" y="722" font-size="18" font-weight="600" fill="#007365" text-anchor="end">mTLS 上报</text>
+<rect x="40" y="753" width="548" height="166" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="314" y="795" font-size="22" font-weight="700" fill="#007365" text-anchor="middle">服务器侧</text>
+<text x="314" y="842" font-size="23" font-weight="700" fill="#122942" text-anchor="middle">goroce probe  +  受限配置入口</text>
+<text x="314" y="884" font-size="19" font-weight="500" fill="#122942" text-anchor="middle">Linux 网络栈  /  HCA  /  RDMA</text>
+<path d="M680 678 V751" stroke="#195db1" stroke-width="2.6" marker-end="url(#a195db1)" marker-start="none"/>
+<path d="M1094 751 V678" stroke="#007365" stroke-width="2.6" marker-end="url(#a007365)" marker-start="none"/>
+<text x="703" y="722" font-size="18" font-weight="600" fill="#195db1" text-anchor="start">SSH 读写</text>
+<text x="1074" y="722" font-size="18" font-weight="600" fill="#007365" text-anchor="end">SSH 回传 · gNMI 备选</text>
+<rect x="612" y="753" width="548" height="166" rx="13" fill="white" stroke="#cbd9e5"/>
+<text x="886" y="795" font-size="22" font-weight="700" fill="#6546a6" text-anchor="middle">网络设备侧</text>
+<text x="886" y="842" font-size="23" font-weight="700" fill="#122942" text-anchor="middle">交换机 CLI  +  端口与队列计数器</text>
+<text x="886" y="884" font-size="19" font-weight="500" fill="#122942" text-anchor="middle">Leaf  /  Spine  ·  PFC、ECN、QoS</text>
+</g></svg>

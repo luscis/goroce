@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="960" viewBox="0 0 1200 960" role="img" aria-labelledby="title desc"><title id="title">1:1 分层部署拓扑</title><desc id="desc">控制层、执行层、带外管理网、双 Fabric 的 Spine 与 Leaf、双 HCA 和服务器节点。蓝色虚线为管理连接。</desc><defs>
+<marker id="a007365" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="M0 0 L6 3 L0 6 Z" fill="#007365"/></marker>
+<marker id="a195db1" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="M0 0 L6 3 L0 6 Z" fill="#195db1"/></marker>
+<marker id="a6546a6" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="M0 0 L6 3 L0 6 Z" fill="#6546a6"/></marker>
+</defs><g font-family="Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="1200" height="960" rx="0" fill="#f5f8fc" stroke="none"/>
+<text x="42" y="52" font-size="28" font-weight="700" fill="#122942" text-anchor="start">GoRoCE   /   1:1 分层部署拓扑</text>
+
+<text x="1160" y="50" font-size="19" font-weight="600" fill="#122942" text-anchor="end">2,048 个 HCA 接入口   /   每平面 1,024 口   /   96 台交换机</text>
+<text x="36" y="126" font-size="21" font-weight="700" fill="#122942" text-anchor="start">控制层</text>
+<text x="36" y="152" font-size="16" font-weight="500" fill="#54667d" text-anchor="start">1 台控制节点</text>
+<text x="36" y="236" font-size="21" font-weight="700" fill="#122942" text-anchor="start">执行层</text>
+<text x="36" y="262" font-size="16" font-weight="500" fill="#54667d" text-anchor="start">8 个管理区</text>
+<text x="36" y="326" font-size="21" font-weight="700" fill="#122942" text-anchor="start">管理网络</text>
+<text x="36" y="352" font-size="16" font-weight="500" fill="#54667d" text-anchor="start">带外管理</text>
+<text x="36" y="464" font-size="21" font-weight="700" fill="#122942" text-anchor="start">Spine 层</text>
+<text x="36" y="490" font-size="16" font-weight="500" fill="#54667d" text-anchor="start">每台 64 × 100G</text>
+<text x="36" y="611" font-size="21" font-weight="700" fill="#122942" text-anchor="start">Leaf 层</text>
+<text x="36" y="637" font-size="16" font-weight="500" fill="#54667d" text-anchor="start">每台 64 × 100G</text>
+<text x="36" y="764" font-size="21" font-weight="700" fill="#122942" text-anchor="start">HCA 层</text>
+<text x="36" y="790" font-size="16" font-weight="500" fill="#54667d" text-anchor="start">每节点 ≥ 2 张</text>
+<text x="36" y="851" font-size="21" font-weight="700" fill="#122942" text-anchor="start">服务器层</text>
+<text x="36" y="877" font-size="16" font-weight="500" fill="#54667d" text-anchor="start">双口时 1,024 台</text>
+<path d="M30 76 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M30 180 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M30 286 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M30 374 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M30 540 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M30 660 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M30 805 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M30 897 H176" stroke="#d4dfeb" stroke-width="1" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<rect x="205" y="94" width="932" height="66" rx="9" fill="#122942" stroke="#122942"/>
+<text x="671.0" y="134.0" font-size="22" font-weight="650" fill="white" text-anchor="middle">goroce serve     ·     Web 控制台、调度与告警、SQLite3</text>
+<path d="M671 160 V207" stroke="#195db1" stroke-width="3" fill="none" stroke-dasharray="8 6" stroke-linejoin="round"/>
+<text x="689" y="190" font-size="16" font-weight="600" fill="#195db1" text-anchor="start">mTLS</text>
+<rect x="205" y="207" width="932" height="60" rx="9" fill="#195db1" stroke="#195db1"/>
+<text x="671.0" y="244.0" font-size="20" font-weight="650" fill="white" text-anchor="middle">goroce worker  ×  8      ·      每区管理 128 台服务器与 12 台交换机</text>
+<path d="M671 267 V303" stroke="#195db1" stroke-width="3" fill="none" stroke-dasharray="8 6" stroke-linejoin="round"/>
+<rect x="205" y="303" width="932" height="52" rx="9" fill="#195db1" stroke="#195db1"/>
+<text x="671.0" y="336.0" font-size="19" font-weight="650" fill="white" text-anchor="middle">管理交换网络     /     SSH 设备管理与采集     ·     probe 指标上报</text>
+<rect x="205" y="383" width="450" height="268" rx="13" fill="#e1f4ef" stroke="none"/>
+<text x="430" y="415" font-size="20" font-weight="700" fill="#007365" text-anchor="middle">Fabric A    /    16 Spine + 32 Leaf</text>
+<path d="M317 493 L317 577" stroke="#007365" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M317 493 L543 577" stroke="#007365" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M543 493 L317 577" stroke="#007365" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M543 493 L543 577" stroke="#007365" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<rect x="231" y="433" width="172" height="60" rx="9" fill="#007365" stroke="#007365"/>
+<text text-anchor="middle" x="317.0" y="459.0" font-size="18" font-weight="650" fill="white">Spine A1</text>
+<text text-anchor="middle" x="317.0" y="481.0" font-size="15" fill="white">64 下联</text>
+<rect x="231" y="577" width="172" height="60" rx="9" fill="#007365" stroke="#007365"/>
+<text text-anchor="middle" x="317.0" y="603.0" font-size="18" font-weight="650" fill="white">Leaf A1</text>
+<text text-anchor="middle" x="317.0" y="625.0" font-size="15" fill="white">32 下联 · 32 上联</text>
+<rect x="457" y="433" width="172" height="60" rx="9" fill="#007365" stroke="#007365"/>
+<text text-anchor="middle" x="543.0" y="459.0" font-size="18" font-weight="650" fill="white">Spine A2</text>
+<text text-anchor="middle" x="543.0" y="481.0" font-size="15" fill="white">64 下联</text>
+<rect x="457" y="577" width="172" height="60" rx="9" fill="#007365" stroke="#007365"/>
+<text text-anchor="middle" x="543.0" y="603.0" font-size="18" font-weight="650" fill="white">Leaf A2</text>
+<text text-anchor="middle" x="543.0" y="625.0" font-size="15" fill="white">32 下联 · 32 上联</text>
+<rect x="687" y="383" width="450" height="268" rx="13" fill="#efeafa" stroke="none"/>
+<text x="912" y="415" font-size="20" font-weight="700" fill="#6546a6" text-anchor="middle">Fabric B    /    16 Spine + 32 Leaf</text>
+<path d="M799 493 L799 577" stroke="#6546a6" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M799 493 L1025 577" stroke="#6546a6" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M1025 493 L799 577" stroke="#6546a6" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M1025 493 L1025 577" stroke="#6546a6" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<rect x="713" y="433" width="172" height="60" rx="9" fill="#6546a6" stroke="#6546a6"/>
+<text text-anchor="middle" x="799.0" y="459.0" font-size="18" font-weight="650" fill="white">Spine B1</text>
+<text text-anchor="middle" x="799.0" y="481.0" font-size="15" fill="white">64 下联</text>
+<rect x="713" y="577" width="172" height="60" rx="9" fill="#6546a6" stroke="#6546a6"/>
+<text text-anchor="middle" x="799.0" y="603.0" font-size="18" font-weight="650" fill="white">Leaf B1</text>
+<text text-anchor="middle" x="799.0" y="625.0" font-size="15" fill="white">32 下联 · 32 上联</text>
+<rect x="939" y="433" width="172" height="60" rx="9" fill="#6546a6" stroke="#6546a6"/>
+<text text-anchor="middle" x="1025.0" y="459.0" font-size="18" font-weight="650" fill="white">Spine B2</text>
+<text text-anchor="middle" x="1025.0" y="481.0" font-size="15" fill="white">64 下联</text>
+<rect x="939" y="577" width="172" height="60" rx="9" fill="#6546a6" stroke="#6546a6"/>
+<text text-anchor="middle" x="1025.0" y="603.0" font-size="18" font-weight="650" fill="white">Leaf B2</text>
+<text text-anchor="middle" x="1025.0" y="625.0" font-size="15" fill="white">32 下联 · 32 上联</text>
+<rect x="205" y="714" width="450" height="171" rx="13" fill="white" stroke="#b8cbde"/>
+<rect x="231" y="734" width="172" height="54" rx="9" fill="#007365" stroke="#007365"/>
+<text text-anchor="middle" x="317.0" y="757.0" font-size="18" font-weight="650" fill="white">HCA A</text>
+<text text-anchor="middle" x="317.0" y="779.0" font-size="15" fill="white">1 × 100G</text>
+<rect x="457" y="734" width="172" height="54" rx="9" fill="#6546a6" stroke="#6546a6"/>
+<text text-anchor="middle" x="543.0" y="757.0" font-size="18" font-weight="650" fill="white">HCA B</text>
+<text text-anchor="middle" x="543.0" y="779.0" font-size="15" fill="white">1 × 100G</text>
+<text x="430" y="833" font-size="23" font-weight="700" fill="#122942" text-anchor="middle">服务器节点 01</text>
+<text x="430" y="865" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">管理口   ·   goroce probe   ·   RDMA</text>
+<rect x="687" y="714" width="450" height="171" rx="13" fill="white" stroke="#b8cbde"/>
+<rect x="713" y="734" width="172" height="54" rx="9" fill="#007365" stroke="#007365"/>
+<text text-anchor="middle" x="799.0" y="757.0" font-size="18" font-weight="650" fill="white">HCA A</text>
+<text text-anchor="middle" x="799.0" y="779.0" font-size="15" fill="white">1 × 100G</text>
+<rect x="939" y="734" width="172" height="54" rx="9" fill="#6546a6" stroke="#6546a6"/>
+<text text-anchor="middle" x="1025.0" y="757.0" font-size="18" font-weight="650" fill="white">HCA B</text>
+<text text-anchor="middle" x="1025.0" y="779.0" font-size="15" fill="white">1 × 100G</text>
+<text x="912" y="833" font-size="23" font-weight="700" fill="#122942" text-anchor="middle">服务器节点 02</text>
+<text x="912" y="865" font-size="17" font-weight="500" fill="#122942" text-anchor="middle">管理口   ·   goroce probe   ·   RDMA</text>
+<path d="M192 329 H205 M192 329 V845 H205 M192 463 H231 M192 607 H231" stroke="#195db1" stroke-width="2.5" fill="none" stroke-dasharray="8 6" stroke-linejoin="round"/>
+<path d="M1150 329 H1137 M1150 329 V845 H1137 M1150 463 H1111 M1150 607 H1111" stroke="#195db1" stroke-width="2.5" fill="none" stroke-dasharray="8 6" stroke-linejoin="round"/>
+<path d="M317 637 V734" stroke="#007365" stroke-width="4" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M1025 637 V734" stroke="#6546a6" stroke-width="4" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M543 637 V659 L799 709 V734" stroke="#007365" stroke-width="4" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M799 637 V659 L543 709 V734" stroke="#f5f8fc" stroke-width="12" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M799 637 V659 L543 709 V734" stroke="#6546a6" stroke-width="4" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<path d="M205 924 h44" stroke="#195db1" stroke-width="3" fill="none" stroke-dasharray="8 6" stroke-linejoin="round"/>
+<text x="261" y="931" font-size="17" font-weight="600" fill="#195db1" text-anchor="start">管理链路（部分省略）</text>
+<path d="M560 924 h44" stroke="#007365" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<text x="616" y="931" font-size="17" font-weight="600" fill="#007365" text-anchor="start">Fabric A 数据链路</text>
+<path d="M869 924 h44" stroke="#6546a6" stroke-width="3" fill="none" stroke-dasharray="none" stroke-linejoin="round"/>
+<text x="925" y="931" font-size="17" font-weight="600" fill="#6546a6" text-anchor="start">Fabric B 数据链路</text>
+<rect x="327" y="518" width="206" height="34" rx="8" fill="white"/><text x="430" y="541" text-anchor="middle" font-size="17" font-weight="600" fill="#007365">每对设备 2 × 100G</text>
+<rect x="809" y="518" width="206" height="34" rx="8" fill="white"/><text x="912" y="541" text-anchor="middle" font-size="17" font-weight="600" fill="#6546a6">每对设备 2 × 100G</text>
+</g></svg>
