@@ -1,0 +1,26 @@
+name: pilot-01
+switches:
+  - {name: spine-a, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a1, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a2, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-b, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b1, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b2, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+uplinks:
+  - {leaf: leaf-a1, leafport: 33, spine: spine-a, spineport: 1}
+  - {leaf: leaf-a2, leafport: 33, spine: spine-a, spineport: 2}
+  - {leaf: leaf-b1, leafport: 33, spine: spine-b, spineport: 1}
+  - {leaf: leaf-b2, leafport: 33, spine: spine-b, spineport: 2}
+hosts:
+  - name: sender-01
+    connections:
+      - {card: cx4-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a1, leafport: 1}
+      - {card: cx4-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b1, leafport: 1}
+  - name: sender-02
+    connections:
+      - {card: cx5-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a1, leafport: 2}
+      - {card: cx5-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b1, leafport: 2}
+  - name: receiver-01
+    connections:
+      - {card: cx5-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a2, leafport: 1}
+      - {card: cx5-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b2, leafport: 1}

@@ -1,0 +1,1376 @@
+const iconPaths = {
+  search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
+  cpu: "M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",
+  memory: "M2 6h20v11H2zM6 10v3m4-3v3m4-3v3m4-3v3M6 17v2m4-2v2m4-2v2m4-2v2",
+  disk: "M3 14l3-10h12l3 10v6H3zM3 14h18M7 17h.1m3 0h.1",
+  hca: "M2 4h3v16M5 6h16v11H5M9 17v3h8v-3M9 10h4v3H9zM17 10v3",
+  ports: "M2 5h20v14H2zM6 9h4v5H6zM14 9h4v5h-4z",
+  link: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
+  alert: "M12 3 2 21h20L12 3zM12 9v5m0 3v.2",
+  bell: "M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0",
+  chart: "M3 3v18h18M7 16v-5m6 5V5m6 11V8",
+  list: "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4",
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 7v.2M11 11h1v6m-2 0h4",
+  history: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2",
+  overview: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  tune: "M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4h4v4h-4zM14 10h4v4h-4zM6 16h4v4H6z",
+  key: "M14 14a6 6 0 1 0-4-4L2 18v4h4v-3h3v-3h3zM17 7h.01",
+  add: "M12 4v16M4 12h16",
+  minus: "M4 12h16",
+  scan: "M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M3 12h18",
+  batch: "M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M6 9h12M6 15h12",
+  view: "M3 5h18v12h-5v3H8v-3H3zM7 5v5m5-5v5m5-5v5",
+  diag: "M2 12h5l3-8 4 16 3-8h5",
+  edit: "M4 16 16 4l4 4L8 20H4zM13 7l4 4",
+  delete: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  more: "M5 11a1 1 0 1 0 .01 0M12 11a1 1 0 1 0 .01 0M19 11a1 1 0 1 0 .01 0",
+  star: "M12 2l3 6.4 7 .9-5 5 1.2 7-6.2-3.4-6.2 3.4L7 14.3l-5-5 7-.9z",
+  json: "M9 3H7Q5 3 5 6v3q0 3-3 3 3 0 3 3v3q0 3 2 3h2M15 3h2q2 0 2 3v3q0 3 3 3-3 0-3 3v3q0 3-2 3h-2",
+  reload: "M21 4v6h-6M21 10a9 9 0 1 0-2 8",
+  copy: "M9 9h12v12H9zM15 6V3H3v12h3",
+  close: "M5 5l14 14M5 19 19 5",
+  back: "M15 5l-7 7 7 7",
+  next: "M9 5l7 7-7 7",
+  fit: "M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6M8 9h8v6H8z",
+  full: "M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6",
+  exit: "M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6",
+  topology: "M9 2h6v5H9z M2 17h6v5H2z M16 17h6v5h-6z M12 7v5 M5 17v-5h14v5",
+  lldp: "M18.5 10.5a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM16.2 16.2l5.3 5.3M6 9h3v3H6zM12 9h3v3h-3zM9 10.5h3",
+  reverse: "M3 7h18l-4-4M21 17H3l4 4",
+  preview: "M3 11Q12-2 21 11 12 24 3 11zM15 11a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  approve: "M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM8 12l3 3 5-6",
+  apply: "M6 3v18l15-9z",
+  rollback: "M9 4 3 10l6 6M3 10h11q7 0 7 7v3",
+  reconcile: "M3 4h18v10H3zM7 19h10M12 14v5M8 9l2 2 5-5",
+  ok: "M4 12l5 5L20 6",
+  save: "M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h8v8",
+};
+function glyph(key) {
+  return `<svg class="actionIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPaths[key]}"/></svg>`;
+}
+const fabricTitle = () => (discovered ? tr("接线发现", "LLDP") : plan.Name);
+if (discovered)
+  document.querySelector("#settings span").firstChild.nodeValue = fabricTitle();
+if (english) {
+  document.documentElement.lang = "en";
+  document
+    .querySelectorAll("#navigation a span")
+    .forEach(
+      (el, i) =>
+        (el.textContent = [
+          "Dashboard",
+          "Switches",
+          "Servers",
+          "Topology",
+          "Live performance",
+        ][i]),
+    );
+  document.querySelector("#settings small").textContent = discovered
+    ? "LLDP discovery"
+    : "Local plan";
+  document.querySelector(".top small").textContent =
+    fabricTitle() + " · " + (discovered ? "Discovered" : "Planned");
+  document.querySelector("#reload").textContent = "Refresh";
+  document
+    .querySelector(".top [role=group]")
+    .setAttribute("aria-label", "Page actions");
+  document.querySelector("#close").textContent = "Close";
+  document.querySelector("#copy").textContent = "Copy JSON";
+}
+for (const [id, key] of Object.entries({
+  json: "json",
+  reload: "reload",
+  toggle: "back",
+})) {
+  const el = document.getElementById(id);
+  if (id === "toggle") el.textContent = "";
+  el.insertAdjacentHTML("afterbegin", glyph(key));
+}
+const switchPort = (device, port) => byName.get(device).PortPrefix + port;
+const netdev = (c) => c.Netdev || c.Card + "/P" + c.Port;
+const bondLabel = (c) =>
+  c.Bond
+    ? [
+        c.Bond,
+        { "802.3ad": "LACP", "active-backup": tr("主备", "Active-backup") }[
+          c.BondMode
+        ] || c.BondMode,
+        {
+          active: tr("活动", "Active"),
+          backup: tr("备用", "Standby"),
+          inactive: tr("未聚合", "Not aggregated"),
+          down: tr("断开", "Down"),
+        }[c.MemberState] || c.MemberState,
+      ].join(" · ")
+    : "";
+const $ = (selector) => document.querySelector(selector);
+let path, active;
+const esc = (value) =>
+  String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const panelNote = (text) =>
+  text ? `<small class="panelNote">${esc(text)}</small>` : "";
+const link = (name, target = "/topology") =>
+  `<a href="${target}?device=${encodeURIComponent(name)}">${esc(name)}</a>`;
+const badge = (plane) => `<span class="${plane}">${plane}</span>`;
+const railNames = (rs) =>
+  [...rs]
+    .sort()
+    .map((r) => "R" + esc(r))
+    .join(" / ");
+const domain = (s) =>
+  (s.Rail ? "R" + esc(s.Rail) : railNames(served.get(s.Name))) +
+  " · " +
+  badge(s.Plane);
+let switches,
+  hosts,
+  uplinks,
+  byName,
+  access,
+  cards,
+  ports,
+  leaves,
+  rails,
+  planes,
+  served,
+  railPlane,
+  connections;
+function indexFabric() {
+  ({ Switches: switches, Hosts: hosts, Uplinks: uplinks } = plan);
+  byName = new Map(switches.map((s) => [s.Name, s]));
+  access = hosts.flatMap((h) =>
+    h.Connections.map((c) => ({
+      ...c,
+      Name: h.Name,
+      Plane: byName.get(c.Leaf).Plane,
+    })),
+  );
+  cards = hosts.reduce(
+    (n, h) => n + new Set(h.Connections.map((c) => c.Card)).size,
+    0,
+  );
+  ports = switches.reduce((n, s) => n + s.Ports, 0);
+  leaves = switches.filter((s) => s.Role === "leaf").length;
+  rails = [...new Set(access.map((s) => s.Rail))].sort();
+  planes = [...new Set(switches.map((s) => s.Plane))].sort();
+  served = new Map(switches.map((s) => [s.Name, new Set()]));
+  railPlane = new Map();
+  for (const c of access) {
+    served.get(c.Leaf).add(c.Rail);
+    if (!railPlane.has(c.Rail)) railPlane.set(c.Rail, new Set());
+    railPlane.get(c.Rail).add(c.Plane);
+  }
+  for (const u of uplinks)
+    for (const r of served.get(u.Leaf)) served.get(u.Spine).add(r);
+  connections = new Map(switches.map((s) => [s.Name, []]));
+  for (const u of uplinks) {
+    connections.get(u.Leaf).push([u.LeafPort, u.Spine, u.SpinePort]);
+    connections.get(u.Spine).push([u.SpinePort, u.Leaf, u.LeafPort]);
+  }
+  for (const c of access)
+    connections.get(c.Leaf).push([c.LeafPort, c.Name, netdev(c), c]);
+}
+const symbols = [
+  "M3 17a10 10 0 1 1 18 0v2H3z M12 15l5-6 M6 13h1 M12 7v1",
+  "M2 6h20v12H2z M5 10h2 M10 10h2 M15 10h4 M5 14h14",
+  "M3 4h18v6H3z M3 14h18v6H3z M6 7h2 M6 17h2",
+  iconPaths.topology,
+  iconPaths.diag,
+];
+const icon = (key) =>
+  `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${Number.isInteger(key) ? symbols[key] : iconPaths[key]}"/></svg>`;
+document.querySelectorAll("#navigation a").forEach((el, i) => {
+  el.title = el.textContent;
+  el.insertAdjacentHTML("afterbegin", icon(i));
+  if (i && el.pathname !== "/performance")
+    el.insertAdjacentHTML("beforeend", "<em></em>");
+});
+$("#reload").onclick = () => location.reload();
+const navToggle = $("#toggle");
+function setNavCompact(compact) {
+  document.body.classList.toggle("compact", compact);
+  navToggle.setAttribute("aria-expanded", String(!compact));
+  navToggle.title = compact
+    ? tr("展开导航", "Expand navigation")
+    : tr("收起导航", "Collapse navigation");
+  navToggle.setAttribute("aria-label", navToggle.title);
+}
+setNavCompact(localStorage.getItem("goroce.nav") === "compact");
+navToggle.onclick = () => {
+  const compact = !document.body.classList.contains("compact");
+  setNavCompact(compact);
+  localStorage.setItem("goroce.nav", compact ? "compact" : "");
+};
+function renderHeading() {
+  const counts = [
+    0,
+    switches.length,
+    hosts.length,
+    access.length + uplinks.length,
+  ];
+  document.querySelectorAll("#navigation a").forEach((el, i) => {
+    const current = el.pathname === path;
+    el.classList.toggle("active", current);
+    if (current) {
+      active = el;
+      el.setAttribute("aria-current", "page");
+    } else el.removeAttribute("aria-current");
+    if (counts[i] !== undefined && i)
+      el.querySelector("em").textContent = counts[i];
+  });
+  $(".top small").textContent =
+    fabricTitle() +
+    " · " +
+    (discovered ? tr("实网推导", "Discovered") : tr("规划视图", "Planned"));
+
+  $("h1").textContent = active.title;
+  document.title = $("h1").textContent + " · " + fabricTitle() + " · GoRoCE";
+  $("h1").insertAdjacentHTML(
+    "afterbegin",
+    active.querySelector("svg").outerHTML,
+  );
+  $("#pageDesc").textContent = {
+    "/": tr(
+      "查看 Fabric 资源规模、设备接入状态和各平面的端口使用情况。",
+      "Fabric capacity, connected devices and port usage by plane.",
+    ),
+    "/servers": tr(
+      "管理服务器接入，发现 HCA、网络接口和直连交换机，查看端口性能。",
+      "Manage servers, HCAs and network connections.",
+    ),
+    "/switches": tr(
+      "管理交换机接入，核对端口状态、接线发现结果和队列计数。",
+      "Manage switches, LLDP neighbors and counters.",
+    ),
+    "/performance": tr(
+      "查看全网端口吞吐、拥塞和丢包，按事件追踪异常。",
+      "Track port throughput, congestion, drops and events across the fabric.",
+    ),
+    "/topology": tr(
+      "按轨道和平面查看物理接线，选择设备可高亮链路并核对两端接口。",
+      "Explore cabling by rail and plane. Select a device to inspect its links.",
+    ),
+  }[path];
+  if (path === "/performance") {
+    $("#stats").hidden = true;
+    return;
+  }
+  const summary = {
+    "/": [
+      [
+        1,
+        tr("交换机", "Switches"),
+        switches.length,
+        leaves + " Leaf · " + (switches.length - leaves) + " Spine",
+        "/switches",
+      ],
+      [
+        2,
+        tr("服务器", "Servers"),
+        hosts.length,
+        rails.length +
+          tr(" 条轨道 · ", " rails \u00b7 ") +
+          planes.length +
+          tr(" 个平面", " planes"),
+        "/servers",
+      ],
+      [
+        "hca",
+        tr("独立 HCA", "HCAs"),
+        cards,
+        access.length + tr(" 个接入端口", " access ports"),
+        "/servers",
+      ],
+      [
+        "link",
+        tr("物理链路", "Physical links"),
+        access.length + uplinks.length,
+        uplinks.length + tr(" 条上联", " uplinks"),
+        "/topology",
+      ],
+    ],
+    "/switches": [
+      [3, "Spine", switches.length - leaves],
+      [1, "Leaf", leaves],
+      ["ports", tr("交换机总端口", "Switch ports"), ports],
+      [
+        "view",
+        discovered
+          ? tr("已发现端口", "Discovered ports")
+          : tr("已规划端口", "Planned ports"),
+        access.length + 2 * uplinks.length,
+      ],
+    ],
+    "/servers": [
+      [2, tr("服务器", "Servers"), hosts.length],
+      ["hca", tr("独立 HCA", "HCAs"), cards],
+      ...planes.map((p) => [
+        "view",
+        tr("平面 " + p + " 接入口", "Plane " + p + " access ports"),
+        access.filter((c) => c.Plane === p).length,
+      ]),
+    ],
+    "/topology": [
+      [
+        3,
+        tr("轨道 / 平面总数", "Rails / planes"),
+        rails.length + " / " + planes.length,
+      ],
+      ["hca", tr("HCA 接入链路", "HCA access links"), access.length],
+      ["link", tr("Leaf 上联", "Leaf uplinks"), uplinks.length],
+      ["overview", tr("设备总数", "Devices"), hosts.length + switches.length],
+    ],
+  };
+  $("#stats").innerHTML = summary[path]
+    .map(
+      ([symbol, label, n, desc, url]) =>
+        `<article><small>${icon(symbol)}${label}</small><b>${n}</b>${url ? `<a href="${url}">${desc} ↗</a>` : ""}</article>`,
+    )
+    .join("");
+}
+const pageSize = 16;
+const rowHTML = (cells) =>
+  `<tr>${cells.map((value) => `<td>${value}</td>`).join("")}</tr>`;
+const table = (titles, rows) =>
+  `<gr-pages><div class="tableScroll"><table><thead><tr>${titles.map((t) => `<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${rows.map(rowHTML).join("")}</tbody></table></div></gr-pages>`;
+
+// Static pages keep their DOM nodes so selections and expanded cells survive page changes.
+customElements.define(
+  "gr-pages",
+  class extends HTMLElement {
+    connectedCallback() {
+      if (this.controls) return;
+      this.body = this.querySelector("tbody") || this.firstElementChild;
+      this.rows = Array.from(this.body.children);
+      this.filtered = this.rows;
+      this.controls = document.createElement("div");
+      this.controls.className = "pager";
+      this.controls.setAttribute("role", "group");
+      this.controls.setAttribute("aria-label", tr("列表分页", "Pagination"));
+      this.controls.onclick = (e) => {
+        const btn = e.target.closest("button[data-page]");
+        if (!btn || btn.disabled) return;
+        this.show(+btn.dataset.page);
+        if (this.getBoundingClientRect().top < 0)
+          this.scrollIntoView({ block: "start" });
+        this.controls
+          .querySelector('[aria-current="page"]')
+          ?.focus({ preventScroll: true });
+      };
+      this.append(this.controls);
+      this.show(0);
+    }
+    filter(query, index) {
+      const text = query.trim().toLowerCase();
+      const terms = text.split(/\s+/).filter(Boolean);
+      // Prefer the named device over devices mentioning it as a peer.
+      const exact = [],
+        direct = [],
+        related = [];
+      this.rows.forEach((row, i) => {
+        const { name, fields } = index[i];
+        if (!terms.every((t) => fields.includes(t))) return;
+        if (name === text) exact.push(row);
+        else if (name.includes(text)) direct.push(row);
+        else related.push(row);
+      });
+      this.filtered = [...exact, ...direct, ...related];
+      this.ranked = true;
+      this.show(0);
+    }
+    show(index) {
+      const total = (this.liveRows || this.filtered).length;
+      const pages = Math.ceil(total / pageSize);
+      const page = Math.max(0, Math.min(index, pages - 1));
+      this.page = page;
+      const start = page * pageSize;
+      if (this.liveRows) {
+        const html = this.liveRows
+          .slice(start, start + pageSize)
+          .map(rowHTML)
+          .join("");
+        if (this.lastHTML !== html) {
+          this.body.innerHTML = html;
+          this.lastHTML = html;
+        }
+      } else {
+        const visible = new Set(this.filtered.slice(start, start + pageSize));
+        for (const row of this.rows) row.hidden = !visible.has(row);
+        if (this.ranked) this.body.prepend(...visible);
+      }
+      if (this.lastPage === page && this.total === total) return;
+      this.lastPage = page;
+      this.total = total;
+      this.controls.hidden = pages <= 1;
+      if (pages > 1) {
+        const btn = (n, label, title) =>
+          `<button type="button" data-page="${n}" aria-label="${title}" ${n < 0 || n >= pages ? "disabled" : ""} ${n === page ? 'aria-current="page"' : ""}>${label}</button>`;
+        let links = "";
+        for (let n = 0; n < pages; n++) {
+          if (n === 0 || n === pages - 1 || Math.abs(n - page) <= 1)
+            links += btn(
+              n,
+              n + 1,
+              tr("第 " + (n + 1) + " 页", "Page " + (n + 1)),
+            );
+          else if (n === 1 || n === page + 2) links += "<span>…</span>";
+        }
+        this.controls.innerHTML = `<small aria-live="polite">${start + 1}–${Math.min(start + pageSize, total)} / ${tr("共 " + total + " 条", total + " total")}</small>
+      <div class="pageLinks">${btn(page - 1, glyph("back"), tr("上一页", "Previous"))}${links}${btn(page + 1, glyph("next"), tr("下一页", "Next"))}</div>`;
+      } else this.controls.replaceChildren();
+      this.dispatchEvent(new Event("pagechange"));
+    }
+  },
+);
+
+// Keep pagination controls and the horizontal scroll position mounted across SSE frames.
+function liveTable(container, titles, rows, reset = false) {
+  if (!container.querySelector("gr-pages"))
+    container.innerHTML = table(titles, []);
+  const pages = container.querySelector("gr-pages");
+  pages.liveRows = rows;
+  pages.show(reset ? 0 : pages.page);
+}
+function renderDashboard(signal) {
+  path = location.pathname;
+  indexFabric();
+  renderHeading();
+  const content = $("#content");
+  if (path === "/performance") {
+    if (!$("#live"))
+      content.innerHTML = `<div class="panel"><h2>${icon("chart")}${tr("未启用性能采集", "Performance collection is off")}${panelNote(tr("此实例没有实时采样数据。", "No live telemetry is configured for this instance."))}</h2><p>${tr("请切换到启用性能采集的控制面。仿真实例可使用 -lab-dir 指定采集目录。", "Open a controller with telemetry enabled. For a simulator, configure the collector with -lab-dir.")}</p></div>`;
+    return;
+  }
+  const focusName = new URLSearchParams(location.search).get("device") || "";
+  if (discovered && plan.Issues?.length) {
+    const descriptions = {
+      " 未扫描": " has not been scanned",
+      " 缺少可确认的 LLDP 接线": " has no verified LLDP link",
+      " 缺少物理卡标识": " has no physical card ID",
+      " 跨平面，需核对聚合域及轨道":
+        " spans planes. Check the aggregation domain and rail.",
+      " 尚未确认交换机互联": " has no verified switch link",
+    };
+    function describe(issue) {
+      if (!english)
+        return issue.replace(
+          / 缺少可确认的 LLDP 接线$/,
+          " 缺少可确认的接线发现记录",
+        );
+      const suffix = Object.keys(descriptions).find((k) => issue.endsWith(k));
+      return suffix
+        ? issue.slice(0, -suffix.length) + descriptions[suffix]
+        : issue;
+    }
+    $("#content").insertAdjacentHTML(
+      "beforebegin",
+      `<details class="panel discoveryIssues"><summary>${icon("alert")}${tr("待确认", "Needs review")} · ${plan.Issues.length}${panelNote(tr("核对尚未扫描的设备和缺少邻居证据的接线。", "Review unscanned devices and unverified links."))}</summary><gr-pages><div>${plan.Issues.map((x) => "<p>" + esc(describe(x)) + "</p>").join("")}</div></gr-pages></details>`,
+    );
+  }
+
+  if (path === "/") {
+    content.classList.add("resources");
+    content.innerHTML =
+      `<div class="row"><h2>${icon("topology")}${tr("网络资源", "Network resources")}${panelNote(tr("按平面对照接线数量和交换机端口利用率。", "Compare cabling and switch port usage across planes."))}</h2><a href="/topology">${tr("查看轨道与平面拓扑", "View topology")} ↗</a></div>` +
+      `<div class="panel"><h2>${icon("ports")}${tr("端口分配", "Port allocation")}${panelNote(tr("一条上联占用 Leaf 和 Spine 各一个端口。", "Each uplink uses one Leaf port and one Spine port."))}</h2>` +
+      table(
+        [
+          tr("平面", "Plane"),
+          tr("交换机", "Switches"),
+          tr("接入", "Access"),
+          tr("上联", "Uplinks"),
+          tr("已用交换机端口 / 总数", "Switch ports used / total"),
+        ],
+        planes.map((p) => {
+          const sw = switches.filter((s) => s.Plane === p),
+            n = access.filter((c) => c.Plane === p).length,
+            u = uplinks.filter((v) => byName.get(v.Leaf).Plane === p).length;
+          const total = sw.reduce((v, s) => v + s.Ports, 0);
+          const used = n + 2 * u;
+          const percent = total ? Math.round((used / total) * 100) : 0;
+          return [
+            badge(p),
+            sw.length,
+            n,
+            u,
+            `<div class="allocation"><span><b>${used}</b> / ${total}</span><small>${total ? percent + "%" : "—"}</small></div><div aria-hidden="true" class="capacityBar"><i style="width:${Math.min(percent, 100)}%;background:var(--plane-${p === "A" ? "a" : "b"})"></i></div>`,
+          ];
+        }),
+      ) +
+      "</div>";
+    content.insertAdjacentHTML(
+      "beforeend",
+      `<div class="panel"><div class="row"><h2>${icon("chart")}${tr("交换机端口占用", "Switch port usage")}${panelNote(tr("每列代表一台交换机，点击查看接线。", "Select a switch bar to inspect its cabling."))}</h2><a href="/switches">${tr("交换机清单", "Switch inventory")} ↗</a></div>` +
+        planes
+          .map((p) => {
+            const sw = switches.filter((s) => s.Plane === p);
+            return `<div class="usage">${badge(p)}<div class="meters">${sw
+              .map((s) => {
+                const n = connections.get(s.Name).length;
+                return `<a href="/topology?device=${encodeURIComponent(s.Name)}" title="${esc(s.Name)} · ${n}/${s.Ports}"><i style="height:${Math.max(2, (n / s.Ports) * 100)}%;background:var(--plane-${p === "A" ? "a" : "b"})"></i></a>`;
+              })
+              .join(
+                "",
+              )}</div><small>${sw.length} ${tr("台", "switches")}</small></div>`;
+          })
+          .join("") +
+        "</div>",
+    );
+  } else if (path === "/topology") {
+    const names = [...switches, ...hosts].map((o) => o.Name);
+    content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option>${names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
+ <div class="buttons" role="group" aria-label="${tr("拓扑视图", "Topology view")}"><button id="orientation">横向</button><button id="grouping" hidden>展开设备</button><button id="minus" aria-label="${tr("缩小", "Zoom out")}">${glyph("minus")}</button><output id="zoom"></output><button id="plus" aria-label="${tr("放大", "Zoom in")}">${glyph("add")}</button><button id="fit">${glyph("fit")}${tr("适应窗口", "Fit")}</button><button id="full">${glyph("full")}${tr("全屏", "Full screen")}</button></div></div>
+ <div id="viewport"><div id="detail"></div></div><div id="wires"></div></div>`;
+    const select = $("#device"),
+      canvas = $("#canvas"),
+      viewport = $("#viewport"),
+      detail = $("#detail");
+    // Live samples and LLDP results can grow after the page has loaded.
+    // Keep the diagram above them and the long port table below them.
+    if (discovered) {
+      $("#stats").after(canvas);
+      content.append($("#wires"));
+    }
+    let scale = 1,
+      auto = true,
+      vertical = true,
+      expanded = names.includes(focusName),
+      fitAll = false;
+    function resize(next) {
+      auto = next === undefined;
+      const readable = Math.min(1, viewport.clientHeight / detail.offsetHeight);
+      const fillWidth = Math.min(1, viewport.clientWidth / detail.offsetWidth);
+      const fit = Math.min(readable, fillWidth);
+      const wide = detail.offsetWidth > 1200;
+      scale = auto
+        ? fitAll
+          ? fit
+          : vertical
+            ? fillWidth
+            : wide
+              ? readable
+              : fit
+        : Math.max(Math.min(fit, 0.1), Math.min(3, next));
+      detail.style.zoom = scale;
+      $("#zoom").textContent = Math.round(scale * 100) + "%";
+      const selected = detail.querySelector("a[data-focus] rect");
+      if (selected) {
+        const box = selected.getBoundingClientRect();
+        const frame = viewport.getBoundingClientRect();
+        viewport.scrollBy(
+          box.left + box.width / 2 - frame.left - viewport.clientWidth / 2,
+          box.top + box.height / 2 - frame.top - viewport.clientHeight / 2,
+        );
+      }
+    }
+    $("#orientation").onclick = () => {
+      vertical = !vertical;
+      render();
+    };
+    $("#grouping").onclick = () => {
+      expanded = !expanded;
+      choose("");
+    };
+    $("#minus").onclick = () => resize(scale / 1.2);
+    $("#plus").onclick = () => resize(scale * 1.2);
+    $("#fit").onclick = () => {
+      fitAll = true;
+      resize();
+    };
+    const observer = new ResizeObserver(() => {
+      if (auto && !signal.aborted) resize();
+    });
+    observer.observe(viewport);
+    signal.addEventListener("abort", () => observer.disconnect(), {
+      once: true,
+    });
+    function fullscreen() {
+      $("#full").innerHTML =
+        document.fullscreenElement || canvas.classList.contains("expanded")
+          ? glyph("exit") + tr("退出全屏", "Exit full screen")
+          : glyph("full") + tr("全屏", "Full screen");
+      resize();
+    }
+    document.addEventListener("fullscreenchange", fullscreen, { signal });
+    $("#full").onclick = async () => {
+      if (document.fullscreenElement) return document.exitFullscreen();
+      if (!canvas.classList.contains("expanded") && canvas.requestFullscreen) {
+        try {
+          await canvas.requestFullscreen();
+          return;
+        } catch {}
+      }
+      canvas.classList.toggle("expanded");
+      fullscreen();
+    };
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Escape") {
+          canvas.classList.remove("expanded");
+          fullscreen();
+        }
+      },
+      { signal },
+    );
+    function render() {
+      const n = select.value;
+      const rows = [];
+      const visible = (s) =>
+        (!$("#rail").value ||
+          (s.Rail
+            ? s.Rail === $("#rail").value
+            : served.get(s.Name).has($("#rail").value))) &&
+        (!$("#plane").value || $("#plane").value === s.Plane);
+      for (const u of uplinks.filter((u) => visible(byName.get(u.Leaf))))
+        if (!n || [u.Leaf, u.Spine].includes(n))
+          rows.push([
+            domain(byName.get(u.Leaf)),
+            tr("上联", "Uplinks"),
+            link(u.Leaf),
+            switchPort(u.Leaf, u.LeafPort),
+            link(u.Spine),
+            switchPort(u.Spine, u.SpinePort),
+          ]);
+      for (const c of access.filter((c) => visible(c)))
+        if (!n || [c.Name, c.Leaf].includes(n))
+          rows.push([
+            domain(c),
+            esc(bondLabel(c) || tr("接入", "Access")),
+            link(c.Leaf),
+            switchPort(c.Leaf, c.LeafPort),
+            link(c.Name),
+            esc(netdev(c)),
+          ]);
+      const list = planes.filter((p) =>
+        switches.some((s) => s.Plane === p && visible(s)),
+      );
+      let html = "";
+      for (let i = 0; i < list.length; i += 2)
+        html += cableMap(
+          n,
+          $("#rail").value,
+          list.slice(i, i + 2),
+          expanded,
+          vertical,
+        );
+      detail.innerHTML =
+        html ||
+        tr(
+          "<p>等待接线发现。请先录入并扫描服务器和交换机，再核对邻居。</p>",
+          "<p>Waiting for LLDP discovery. Enroll and scan the servers and switches, then check their neighbors.</p>",
+        );
+      const maps = [...detail.querySelectorAll("svg[data-width]")];
+      const maxWidth = Math.max(
+        1200,
+        ...maps.map((s) => Number(s.dataset.width)),
+      );
+      detail.style.width = maxWidth + "px";
+      for (const svg of maps) svg.style.width = svg.dataset.width + "px";
+      $("#orientation").textContent = vertical
+        ? tr("横向", "Horizontal")
+        : tr("纵向", "Vertical");
+      const grouping = $("#grouping");
+      grouping.hidden = !maps.some((s) => s.dataset.large === "true");
+      grouping.textContent = expanded
+        ? tr("分组总览", "Overview")
+        : tr("展开设备", "Expand devices");
+      $("#wires").innerHTML =
+        (n ? portView(n, visible) : "") +
+        `<div class="panel"><div class="row"><h2>${icon("link")}${discovered ? tr("物理链路", "Physical links") : tr("规划链路", "Planned links")} · ` +
+        rows.length +
+        `${panelNote(tr("每条接线只计一次，显示当前筛选范围内的两端接口。", "One row per cable in the current filter, with both endpoints."))}</h2><input type="search" aria-label="${tr("查找端口", "Find port")}" placeholder="${tr("设备 / HCA / 端口", "Device / HCA / port")}"></div>` +
+        table(
+          english
+            ? ["Rail / plane", "Type", "Leaf", "Leaf port", "Peer", "Peer port"]
+            : [
+                "轨道 / 平面",
+                "类型",
+                "Leaf",
+                "Leaf 接口",
+                "对端设备",
+                "对端接口",
+              ],
+          [],
+        ) +
+        "</div>";
+      // Only mount the current page, even with tens of thousands of cables.
+      const panel = $("#wires .panel:last-child");
+      const pages = panel.querySelector("gr-pages");
+      const search = panel.querySelector("input");
+      let index;
+      search.oninput = () => {
+        const q = search.value.trim().toLowerCase();
+        if (q && !index)
+          index = rows.map((row) =>
+            row
+              .join(" ")
+              .replace(/<[^>]+>/g, "")
+              .toLowerCase(),
+          );
+        pages.liveRows = q ? rows.filter((_, i) => index[i].includes(q)) : rows;
+        pages.show(0);
+      };
+      search.oninput();
+      viewport.scrollTo(0, 0);
+      fitAll = false;
+      resize();
+    }
+    function choose(n) {
+      if (n) expanded = true;
+      const sw = byName.get(n);
+      if (sw && !served.get(sw.Name).has($("#rail").value))
+        $("#rail").value = "";
+      if (sw && $("#plane").value) $("#plane").value = sw.Plane;
+      select.value = n;
+      history.replaceState(
+        null,
+        "",
+        n ? "/topology?device=" + encodeURIComponent(n) : "/topology",
+      );
+      render();
+    }
+    select.onchange = () => choose(select.value);
+    $("#rail").onchange = () => {
+      if ($("#rail").value) {
+        const ps = railPlane.get($("#rail").value);
+        $("#plane").value = ps.size === 1 ? [...ps][0] : "";
+      } else $("#plane").value = "";
+      expanded = false;
+      choose("");
+    };
+    $("#plane").onchange = () => {
+      if (!railPlane.get($("#rail").value)?.has($("#plane").value))
+        $("#rail").value = "";
+      expanded = false;
+      choose("");
+    };
+    $("#reset").onclick = () => {
+      $("#rail").value = "";
+      $("#plane").value = "";
+      expanded = false;
+      choose("");
+    };
+    canvas.addEventListener("click", (e) => {
+      const a = e.target.closest('a[href^="/topology?device="]');
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      choose(
+        new URL(a.getAttribute("href"), location.href).searchParams.get(
+          "device",
+        ),
+      );
+    });
+    if (names.includes(focusName)) select.value = focusName;
+    render();
+  } else {
+    const sw = path === "/switches";
+    const nameCell = (name) =>
+      discovered
+        ? link(name)
+        : `<a href="${path}?plan=${encodeURIComponent(name)}">${esc(name)}</a>`;
+    const rows = sw
+      ? switches.map((s) => [
+          nameCell(s.Name),
+          domain(s),
+          s.Role === "leaf" ? "Leaf" : "Spine",
+          ...(discovered
+            ? [connections.get(s.Name).length + " / " + s.Ports]
+            : capacity.cells(
+                {
+                  total: s.Ports,
+                  used: connections.get(s.Name).length,
+                  free: s.Ports - connections.get(s.Name).length,
+                },
+                false,
+              )),
+          connections
+            .get(s.Name)
+            .sort((a, b) => a[0] - b[0])
+            .map(([port, remote, r]) =>
+              esc(
+                switchPort(s.Name, port) +
+                  " → " +
+                  remote +
+                  " : " +
+                  (byName.has(remote) ? switchPort(remote, r) : r),
+              ),
+            )
+            .join("<br>") || tr("未接线", "Not connected"),
+        ])
+      : hosts.map((h) => [
+          nameCell(h.Name),
+          ...(discovered
+            ? [new Set(h.Connections.map((c) => c.Card)).size]
+            : capacity.cells(
+                capacity.plannedHost(h, h.Spec || plan.ServerDefaults),
+                true,
+                capacity.plannedHardware(h.Spec || plan.ServerDefaults),
+              )),
+          ...planes.map((p) =>
+            h.Connections.filter((c) => byName.get(c.Leaf).Plane === p)
+              .map((c) =>
+                esc(
+                  "R" +
+                    c.Rail +
+                    " · " +
+                    netdev(c) +
+                    " → " +
+                    c.Leaf +
+                    " : " +
+                    switchPort(c.Leaf, c.LeafPort),
+                ),
+              )
+              .join("<br>"),
+          ),
+        ]);
+    content.innerHTML =
+      `<details class="panel planned"><summary>${icon(discovered ? "lldp" : "list")}${discovered ? tr("发现接线", "Discovered links") : tr("规划清单", "Planned inventory")}　${rows.length}${tr(" 台", " devices")}${panelNote(discovered ? tr("根据最近的接线发现快照汇总物理接线。", "Physical connections inferred from the latest LLDP snapshots.") : tr("展示规划清单中的设备和预期接线。", "Devices and expected connections in the plan."))}</summary><div class="row"><h2>${icon("topology")}${tr("设备与接线", "Devices and links")}${panelNote(tr("输入设备名或对端名称查找连接。", "Search by device or peer name."))}</h2><small id="plannedCount" aria-live="polite"></small></div>` +
+      table(
+        sw
+          ? [
+              tr("交换机", "Switches"),
+              tr("轨道 / 平面", "Rail / plane"),
+              tr("角色", "Role"),
+              ...(discovered
+                ? [tr("占用 / 总端口", "Used / total ports")]
+                : capacity.titles(false)),
+              tr("本端口 → 对端", "Port → peer"),
+            ]
+          : [
+              tr("服务器", "Servers"),
+              ...(discovered ? [tr("HCA 数", "HCAs")] : capacity.titles(true)),
+              ...planes.map((p) => tr("平面 ", "Plane ") + p + " · HCA → Leaf"),
+            ],
+        rows,
+      ) +
+      "</details>";
+    content.querySelectorAll("tbody td:last-child").forEach((td) => {
+      const count = td.querySelectorAll("br").length + 1;
+      if (count > 3)
+        td.innerHTML = `<details><summary>${icon("link")}${count}${tr(" 条接线", " links")}</summary>${td.innerHTML}</details>`;
+    });
+  }
+}
+
+function portView(name, visible) {
+  const sw = byName.get(name);
+  const endpoints = sw
+    ? connections
+        .get(name)
+        .filter(([, target, , c]) => visible(c || byName.get(target)))
+        .sort((a, b) => a[0] - b[0])
+        .map(([p, target, remote, c]) => ({
+          local: switchPort(name, p),
+          target,
+          remote: byName.has(target) ? switchPort(target, remote) : remote,
+          plane: sw.Plane,
+          device: c || (sw.Role === "leaf" ? sw : byName.get(target)),
+        }))
+    : access
+        .filter((c) => c.Name === name && visible(c))
+        .map((c) => ({
+          local: netdev(c),
+          target: c.Leaf,
+          remote: switchPort(c.Leaf, c.LeafPort),
+          plane: c.Plane,
+          device: c,
+        }));
+  return `<div class="panel"><div class="row"><h2>${icon(sw ? 1 : "hca")}${esc(name)}　·　${sw ? sw.Role.toUpperCase() : tr("服务器 HCA", "Server HCAs")}${panelNote(tr("从本端接口追踪到对端设备和接口。", "Trace a local port to its peer device and port."))}</h2><small>${endpoints.length}${tr(" 条物理链路", " physical links")}</small></div>
+ <gr-pages><div class="portgrid ${endpoints.length > 12 ? "dense" : ""}">${endpoints.map((e) => `<div class="wire" style="--accent:${e.plane === "A" ? "#49daba" : "#b699ff"}">${domain(e.device)}<strong>${esc(e.local)}</strong><i></i>${link(e.target)}<small>${esc(e.remote)}</small></div>`).join("")}</div></gr-pages></div>`;
+}
+function ranges(name, list) {
+  const parts = [];
+  for (const n of list.sort((a, b) => a - b)) {
+    const last = parts.at(-1);
+    if (last && last[1] + 1 === n) last[1] = n;
+    else parts.push([n, n]);
+  }
+  return (
+    parts
+      .map(([a, b]) => switchPort(name, a) + (a === b ? "" : "–" + b))
+      .join(", ") || "—"
+  );
+}
+function cableMap(focus, rail, visible, expanded, vertical) {
+  // A single server can expose all its rails in one view, even on a large fabric.
+  const selectedHost = plan.Hosts.find((h) => h.Name === focus);
+  const focusHost =
+    selectedHost &&
+    new Set(selectedHost.Connections.map((c) => c.Rail)).size > 2;
+  const localLeaves = new Set(selectedHost?.Connections.map((c) => c.Leaf));
+  const switches = plan.Switches.filter(
+    (s) =>
+      visible.includes(s.Plane) &&
+      (!rail || served.get(s.Name).has(rail)) &&
+      (!focusHost || s.Role === "spine" || localLeaves.has(s.Name)),
+  );
+  const leaves = new Set(
+    switches.filter((s) => s.Role === "leaf").map((s) => s.Name),
+  );
+  const uplinks = plan.Uplinks.filter((u) => leaves.has(u.Leaf));
+  const hosts = (focusHost ? [selectedHost] : plan.Hosts)
+    .map((h) => ({
+      ...h,
+      Connections: h.Connections.filter(
+        (c) => leaves.has(c.Leaf) && (!rail || c.Rail === rail),
+      ),
+    }))
+    .filter((h) => h.Connections.length);
+  const access = hosts.flatMap((h) =>
+    h.Connections.map((c) => ({
+      ...c,
+      Name: h.Name,
+      Plane: byName.get(c.Leaf).Plane,
+    })),
+  );
+  const planes = visible;
+  const left = visible[0];
+
+  const shade = Object.fromEntries(
+    planes.map((p, i) => [
+      p,
+      p === "B" ? "#bb9aff" : p === "A" ? "#3fd8b0" : ["#69bcff", "#f6b94c"][i],
+    ]),
+  );
+  const grouped = new Map(),
+    location = new Map();
+  for (const h of hosts) {
+    const key = JSON.stringify(h.Connections.map((c) => c.Leaf).sort());
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(h);
+  }
+  const groups = [...grouped.values()];
+  const layer = (role, p) =>
+    switches.filter((s) => s.Plane === p && s.Role === role);
+  // Use the long axis for devices and the cross axis for network layers.
+  const columns = 8;
+  const count = Math.max(
+    groups.length,
+    ...planes.flatMap((p) =>
+      ["spine", "leaf"].map((role) => layer(role, p).length),
+    ),
+  );
+  const overview = count > columns && (!expanded || focusHost);
+  const singlePlane = planes.length === 1;
+  const width = vertical || overview ? 1200 : Math.max(1200, 120 + count * 155);
+  const height = vertical
+    ? Math.max(
+        540,
+        88 + (overview ? (focusHost ? 4 : columns) * 76 : count * 88),
+      )
+    : singlePlane
+      ? 284
+      : 488;
+  const start = vertical ? 76 : 112;
+  const span = (vertical ? height : width) - start - 8;
+  const hostLayer = vertical ? (singlePlane ? 1000 : 600) : 244;
+  // Project the wiring axis independently of the text so labels stay upright.
+  const point = (along, across) =>
+    vertical ? [across, along] : [along, across];
+  const groupRows = (items, limit = columns) => {
+    const step = overview ? Math.ceil(items.length / limit) : 1;
+    const result = [];
+    for (let i = 0; i < items.length; i += step)
+      result.push(items.slice(i, i + step));
+    return result;
+  };
+  const center = (i, n) => start + ((i + 0.5) * span) / n;
+  function label(x, y, text, color = "#e7edf5", size = 13) {
+    return `<text x="${x}" y="${y}" text-anchor="middle" style="font-size:${size}px;fill:${color}">${esc(text)}</text>`;
+  }
+  const shorten = (v, n) => (v.length > n ? v.slice(0, n - 1) + "…" : v);
+  function caption(items) {
+    const first = items[0].Name,
+      last = items.at(-1).Name;
+    if (items.length === 1) return shorten(first, 16);
+    const a = first.match(/^(.*?)(\d+)$/),
+      b = last.match(/^(.*?)(\d+)$/);
+    if (
+      a &&
+      b &&
+      a[1] === b[1] &&
+      items.every(
+        (v, i) =>
+          v.Name === a[1] + String(+a[2] + i).padStart(a[2].length, "0"),
+      )
+    )
+      return shorten(first + "–" + b[2], 17);
+    return shorten(first, 12) + tr(" 等", " et al.");
+  }
+  const attached = new Set(
+    access.filter((c) => c.Name === focus).map((c) => c.Leaf),
+  );
+  const highlighted = (u) =>
+    u.Spine === focus || u.Leaf === focus || attached.has(u.Leaf);
+  const adjacent = new Set([focus]);
+  for (const u of uplinks)
+    if (highlighted(u)) {
+      adjacent.add(u.Leaf);
+      adjacent.add(u.Spine);
+    }
+  for (const c of access) if (c.Leaf === focus) adjacent.add(c.Name);
+  let backdrop = "",
+    boxes = "",
+    normal = "",
+    bright = "";
+  function box(items, x, y, w, h, color, lines, title) {
+    const chosen = items.find((i) => i.Name === focus) || items[0];
+    const active = chosen.Name === focus;
+    const muted = focus && !items.some((i) => adjacent.has(i.Name));
+    if (vertical) {
+      w = y === hostLayer ? 202 : 174;
+      h = lines.length > 2 ? 70 : 60;
+    }
+    const pos = { x, y, h: vertical ? w : h, name: caption(items) };
+    for (const item of items) location.set(item.Name, pos);
+    [x, y] = point(x, y);
+    boxes +=
+      `<a href="/topology?device=${encodeURIComponent(chosen.Name)}"${active ? ' data-focus="true"' : ""} opacity="${muted ? 0.52 : 1}"><title>${esc(title)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="7" fill="${active ? "#244663" : "#171e26"}" stroke="${color}" stroke-width="${active ? 2 : 1}"/>` +
+      lines
+        .map((t, i) =>
+          label(
+            x,
+            y + 4 + (i - (lines.length - 1) / 2) * 17,
+            t,
+            i === 0 ? "#f3f6fb" : color,
+            i === 0 ? (vertical ? 16 : 14) : vertical ? 14 : 12,
+          ),
+        )
+        .join("") +
+      "</a>";
+  }
+  for (const p of planes) {
+    const upper = p === left,
+      color = shade[p];
+    const ids = rails.filter(
+      (r) => railPlane.get(r).has(p) && (!rail || rail === r),
+    );
+    const sy = vertical ? (upper ? 104 : 1096) : upper ? 32 : 456;
+    const ly = vertical
+      ? singlePlane
+        ? 540
+        : upper
+          ? 340
+          : 860
+      : upper
+        ? 137
+        : 351;
+    const railLabel = ids.map((r) => "R" + r).join(" ");
+    if (vertical) {
+      backdrop += label(
+        (sy + ly) / 2,
+        28,
+        "Plane " + p + " · " + shorten(railLabel, 28),
+        color,
+        18,
+      );
+    } else {
+      backdrop +=
+        label(56, (sy + ly) / 2 - 7, "Plane " + p, color, 16) +
+        label(56, (sy + ly) / 2 + 14, shorten(railLabel, 13), color, 12);
+    }
+    for (const role of ["spine", "leaf"]) {
+      const list = layer(role, p),
+        sp = role === "spine",
+        y = sp ? sy : ly;
+      const text = (sp ? "Spine" : "Leaf") + " · " + list.length;
+      backdrop += vertical
+        ? label(y, 60, text, "#afbbc9", 15)
+        : label(56, y + 4, text, "#afbbc9");
+      // Group by actual rail membership, independent of switch naming and order.
+      const perRail =
+        ids.length > 1 &&
+        ids.length <= columns &&
+        list.every((d) => served.get(d.Name).size === 1);
+      const row =
+        overview && !sp && perRail
+          ? ids
+              .map((id) => list.filter((d) => served.get(d.Name).has(id)))
+              .filter((batch) => batch.length)
+          : groupRows(list, sp && ids.length > 1 ? 4 : columns);
+      row.forEach((items, i) => {
+        const name = items[0].Name;
+        const lanes = [...served.get(name)].filter((r) => ids.includes(r));
+        const railID =
+          !sp && rails.length > 2 && lanes.length === 1 ? "R" + lanes[0] : "";
+        const lines = [
+          railID && items.length > 1
+            ? railID + " · " + items.length + " Leaf"
+            : shorten((railID ? railID + " · " : "") + caption(items), 17),
+        ];
+        if (items.length > 1 && railID) lines.push(caption(items));
+        else if (items.length > 1)
+          lines.push(
+            items.length +
+              tr(" 台 · ", " × ") +
+              items.reduce(
+                (sum, d) => sum + connections.get(d.Name).length,
+                0,
+              ) +
+              tr(" 口", " ports"),
+          );
+        else if (!sp) {
+          const up = ranges(
+            name,
+            uplinks.filter((u) => u.Leaf === name).map((u) => u.LeafPort),
+          );
+          const ports = ranges(
+            name,
+            access.filter((c) => c.Leaf === name).map((c) => c.LeafPort),
+          );
+          lines.push(
+            shorten(tr("上联 ", "Up ") + up, 18),
+            shorten("HCA " + ports, 18),
+          );
+        }
+        box(
+          items,
+          center(i, row.length),
+          y,
+          Math.min(144, span / row.length - 10),
+          sp ? 46 : 60,
+          color,
+          lines,
+          items.map((i) => i.Name).join(" · "),
+        );
+      });
+    }
+  }
+  const hostRows = groupRows(groups);
+  backdrop += vertical
+    ? label(
+        hostLayer,
+        28,
+        tr("服务器 · ", "Servers · ") + hosts.length + tr(" 台", ""),
+        "#f1f5fa",
+        18,
+      ) +
+      label(
+        hostLayer,
+        60,
+        focusHost
+          ? focus + " · " + access.length + tr(" 个接口", " ports")
+          : tr("HCA 接入", "HCA access"),
+        "#afbbc9",
+        15,
+      )
+    : label(56, 240, tr("服务器", "Servers"), "#f1f5fa", 15) +
+      label(56, 260, hosts.length + tr(" 台", ""), "#abc0d3");
+  const hcaPositions = new Map();
+  if (focusHost) {
+    // Align each HCA with its Leaf. The shared chassis stays between A and B.
+    const cx = start + span / 2;
+    if (vertical) {
+      boxes += `<a href="/topology?device=${encodeURIComponent(focus)}" data-focus="true"><rect x="${hostLayer - 126}" y="${start + 4}" width="252" height="${span - 8}" rx="10" stroke="#7094b4" fill="#162333"/></a>`;
+      if (!singlePlane)
+        boxes += `<path d="M${hostLayer} ${start + 16}v${span - 32}" stroke="#314760"/>`;
+    } else
+      boxes += `<a href="/topology?device=${encodeURIComponent(focus)}" data-focus="true"><rect x="${start + 4}" y="205" width="${span - 8}" height="78" rx="9" stroke="#7094b4" fill="#162333"/>${label(cx, 249, focus + " · " + access.length + tr(" 个接口", " ports"), "#f2f7ff", 15)}</a>`;
+    for (const p of planes) {
+      const ports = access
+        .filter((c) => c.Plane === p)
+        .sort((a, b) => location.get(a.Leaf).x - location.get(b.Leaf).x);
+      const y = p === left ? 220 : 268;
+      ports.forEach((c, i) => {
+        const x = center(i, ports.length);
+        hcaPositions.set(c, {
+          x,
+          y: hostLayer,
+          h: vertical ? 252 : 78,
+          name: focus,
+        });
+        if (vertical) {
+          const col = hostLayer + (singlePlane ? 0 : p === left ? -63 : 63);
+          boxes +=
+            label(
+              col,
+              x - 5,
+              shorten("R" + c.Rail + " · " + c.Card, 16),
+              shade[p],
+              15,
+            ) + label(col, x + 16, shorten(netdev(c), 15), "#dfedf6", 14);
+          return;
+        }
+        boxes += label(
+          x,
+          y + 4,
+          shorten(
+            "R" + c.Rail + " · " + c.Card + " · " + netdev(c),
+            Math.floor(span / ports.length / 8),
+          ),
+          shade[p],
+          13,
+        );
+      });
+    }
+  } else
+    hostRows.forEach((batch, i) => {
+      const items = batch.flat();
+      const chosen = items.find((h) => h.Name === focus);
+      const ports = items.reduce((n, h) => n + h.Connections.length, 0);
+      const title = chosen?.Name || caption(items);
+      const single = chosen || (items.length === 1 ? items[0] : null);
+      const details = single
+        ? single.Connections.map(netdev)
+        : [items.length + tr(" 台 · ", " × ") + ports + tr(" 口", " ports")];
+      const desc =
+        details.length > 2
+          ? [details.length + tr(" 个接口", " ports")]
+          : details;
+      box(
+        items,
+        center(i, hostRows.length),
+        hostLayer,
+        Math.min(150, span / hostRows.length - 8),
+        56,
+        "#a3b9d1",
+        [shorten(title, 16), ...desc.map((d) => shorten(d, 18))],
+        title + " · " + details.join(" · "),
+      );
+    });
+
+  // Count real links between row groups. In detail mode retain every port pair.
+  const bundles = new Map();
+  function wire(from, to, plane, kind, tip, hot, offset) {
+    const a = location.get(from),
+      b = location.get(to);
+    if (overview) {
+      const key = [a.x, a.y, b.x, b.y].join("/");
+      const bundle = bundles.get(key);
+      if (bundle) {
+        bundle.count++;
+        return;
+      }
+      bundles.set(key, { a, b, plane, kind, count: 1 });
+    } else draw(a, b, plane, kind, tip, hot, offset);
+  }
+  function draw(a, b, plane, kind, tip, hot, offset) {
+    const dir = Math.sign(b.y - a.y),
+      y = a.y + (dir * a.h) / 2,
+      to = b.y - (dir * b.h) / 2;
+    if (vertical) offset *= 0.58;
+    const x = a.x + offset,
+      end = b.x + offset,
+      mid = (y + to) / 2;
+    const dense = kind === "uplink" && !overview && count > columns;
+    const opacity = hot
+      ? 1
+      : focus
+        ? dense
+          ? 0.009
+          : 0.06
+        : kind === "access"
+          ? 0.68
+          : overview
+            ? 0.44
+            : dense
+              ? 0.035
+              : 0.48;
+    const stroke = hot
+      ? dense
+        ? 1.15
+        : 2.4
+      : overview
+        ? kind === "access" && rails.length <= 2
+          ? 4
+          : 1.4
+        : 1;
+    const path = `<path class="cable ${kind}" d="M${point(x, y)} C${point(x, mid)} ${point(end, mid)} ${point(end, to)}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
+    if (hot) bright += path;
+    else normal += path;
+  }
+  for (const u of uplinks) {
+    wire(
+      u.Spine,
+      u.Leaf,
+      byName.get(u.Leaf).Plane,
+      "uplink",
+      u.Spine +
+        " " +
+        switchPort(u.Spine, u.SpinePort) +
+        " ↔ " +
+        u.Leaf +
+        " " +
+        switchPort(u.Leaf, u.LeafPort),
+      highlighted(u),
+      (((u.LeafPort - 1) % 32) - 15.5) * 2,
+    );
+  }
+  for (const c of access) {
+    if (focusHost) {
+      draw(
+        location.get(c.Leaf),
+        hcaPositions.get(c),
+        c.Plane,
+        "access",
+        c.Leaf +
+          " " +
+          switchPort(c.Leaf, c.LeafPort) +
+          " ↔ " +
+          c.Name +
+          " " +
+          netdev(c) +
+          " · R" +
+          c.Rail,
+        true,
+        0,
+      );
+      continue;
+    }
+    wire(
+      c.Leaf,
+      c.Name,
+      c.Plane,
+      "access",
+      c.Leaf +
+        " " +
+        switchPort(c.Leaf, c.LeafPort) +
+        " ↔ " +
+        c.Name +
+        " " +
+        netdev(c) +
+        " " +
+        bondLabel(c) +
+        " · R" +
+        c.Rail,
+      c.Name === focus || c.Leaf === focus,
+      (((c.LeafPort - 1) % 32) - 15.5) * 2.5,
+    );
+  }
+  for (const { a, b, plane, kind, count } of bundles.values()) {
+    draw(
+      a,
+      b,
+      plane,
+      kind,
+      a.name +
+        " ↔ " +
+        b.name +
+        " · " +
+        count +
+        tr(" 条物理链路", " physical links"),
+      !!focusHost,
+      0,
+    );
+  }
+  const hint = focusHost
+    ? tr(
+        "当前服务器 · 按轨道核对网卡与接入端口",
+        "Selected server · Check NICs and access ports by rail",
+      )
+    : overview
+      ? tr(
+          "分组总览 · 悬停查看链路数量 · 点击分组定位首台设备",
+          "Grouped view · Hover for link counts or select a group to locate the first device",
+        )
+      : tr(
+          "每条线对应一个物理连接 · 悬停查看两端端口 · 点击设备高亮接线",
+          "Each line represents a cable. Hover for ports or select a device to highlight its links.",
+        );
+  return `<div class="row"><small>${hint}</small><small>${uplinks.length}${tr(" 条上联", " uplinks")}　${access.length}${tr(" 条 HCA 接入", " HCA links")}</small></div>
+  <svg viewBox="0 0 ${width} ${height}" data-width="${width}" data-large="${count > columns}" data-layout="${vertical ? "vertical" : "horizontal"}" aria-label="${tr("轨道与平面物理接线", "Cabling by rail and plane")}">${backdrop}${normal}${bright}${boxes}</svg>`;
+}

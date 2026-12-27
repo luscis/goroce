@@ -1,0 +1,531 @@
+const account = (() => {
+  const dialog = $("#preferences"),
+    menu = $("#settingsMenu"),
+    trigger = $("#settings");
+  const title = tr("Token 与权限", "Tokens & permissions");
+  const auditTitle = tr("审计", "Audit");
+  const about = tr("关于 GoRoCE", "About GoRoCE");
+  const svg = (path) =>
+    `<svg class="actionIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+  const info = svg("M12 8h.01M12 12v5M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0");
+  const globe = svg(
+    "M2 12h20M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 2q-9 10 0 20 9-10 0-20",
+  );
+  trigger.title = tr("设置", "Settings");
+  trigger.setAttribute("aria-label", trigger.title);
+  menu.innerHTML = `<button id="openLogin"></button><button id="language">${globe}${tr("语言", "Language")}<strong>${tr("English", "Simplified Chinese")}</strong></button>
+ <button id="openAccess">${glyph("key")}${title}</button><button id="openAudit">${glyph("history")}${auditTitle}</button><button id="about">${info}${about}</button>`;
+  $("#language").onclick = () => {
+    if (
+      [...document.querySelectorAll(".network,.qos")].some(
+        (f) => f.dataset.dirty === "1",
+      ) &&
+      !confirm(
+        tr(
+          "切换语言将丢弃未保存的修改，继续吗？",
+          "Discard unsaved changes and switch languages?",
+        ),
+      )
+    )
+      return;
+    localStorage.setItem("goroce.language", english ? "zh" : "en");
+    location.reload();
+  };
+  function open(symbol, title, html) {
+    menu.hidePopover();
+    dialog.innerHTML = `<div class="row prefTop"><h2 id="prefTitle">${icon(symbol)}${title}</h2><button id="dismiss" aria-label="${tr("关闭", "Close")}">${glyph("close")}</button></div><div id="prefBody">${html}</div>`;
+    $("#dismiss").onclick = () => dialog.close();
+    dialog.showModal();
+  }
+  let epoch = 0;
+  dialog.onclose = () => {
+    epoch++;
+    dialog.replaceChildren();
+  };
+  $("#about").onclick = () => {
+    const entries = [
+      [tr("当前实例", "Instance"), location.host],
+      [tr("网络", "Fabric"), fabricTitle()],
+      [
+        tr("数据来源", "Source"),
+        discovered
+          ? tr("接线发现", "LLDP discovery")
+          : tr("本地规划清单", "Local inventory"),
+      ],
+      [
+        tr("设备规模", "Inventory"),
+        tr(
+          `${hosts.length} 台服务器 · ${switches.length} 台交换机`,
+          `${hosts.length} servers · ${switches.length} switches`,
+        ),
+      ],
+      [
+        tr("轨道与平面", "Rails and planes"),
+        tr(
+          `${rails.length} 条轨道 · ${planes.length} 个平面`,
+          `${rails.length} rails · ${planes.length} planes`,
+        ),
+      ],
+      [tr("构建环境", "Build"), buildInfo],
+      [tr("许可证", "License"), "Apache License 2.0"],
+    ];
+    open(
+      "info",
+      about,
+      `<div class="aboutTitle"><img src="/logo.svg" alt="">GoRoCE</div><p>${tr("RoCE 网络规划、设备发现与运行监控", "RoCE network planning, discovery and monitoring")}</p><dl>${entries.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`,
+    );
+  };
+  const scopes = {
+    devices: tr(
+      "设备录入、编辑、删除及签发邀请",
+      "Manage inventory and invitations",
+    ),
+    scan: tr("扫描设备", "Scan devices"),
+    network: tr("保存网卡、VLAN 和地址", "Save NIC, VLAN and IP settings"),
+    qos: tr(
+      "保存无损参数与预览仿真变更",
+      "Save lossless settings and preview lab changes",
+    ),
+    audit: tr("查看审计记录", "View audit records"),
+  };
+  const endpoint = "/api/v1/tokens";
+  const when = (t) =>
+    t ? new Date(t * 1000).toLocaleString(english ? "en" : "zh-CN") : "—";
+  async function api(method = "GET", suffix = "", body) {
+    const generation = epoch;
+    const r = await request(endpoint + suffix, {
+      method,
+      cache: "no-store",
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const payload = r.ok && r.status !== 204 ? await r.json() : null;
+    if (epoch !== generation || !dialog.open) throw Error();
+    if (!r.ok)
+      throw Error(
+        r.status === 401
+          ? tr("管理员令牌无效", "Invalid administrator token")
+          : r.status === 403
+            ? tr(
+                "仅本机管理员可管理令牌",
+                "Local administrator access required",
+              )
+            : r.status === 409
+              ? tr(
+                  "令牌已失效，请刷新列表",
+                  "Token inactive. Refresh the list.",
+                )
+              : tr(
+                  "操作失败，请检查输入和服务状态",
+                  "Request failed. Check your input and server status.",
+                ),
+      );
+    return payload;
+  }
+  async function run(action) {
+    const body = $("#prefBody");
+    if (!body || body.inert) return;
+    const generation = epoch;
+    body.inert = true;
+    try {
+      await action();
+    } catch (e) {
+      if (generation === epoch && dialog.open) {
+        const note = body.querySelector("[role=alert]");
+        if (note) note.textContent = e.message;
+      }
+    } finally {
+      body.inert = false;
+    }
+  }
+  function edit(key) {
+    const body = $("#prefBody");
+    body.innerHTML = `<form id="keyEditor">${
+      key
+        ? `<h3>${icon("key")}${esc(key.Name)} · #${key.ID}</h3>`
+        : `<label>${tr("名称", "Name")}<input name="Name" maxlength="64" required autocomplete="off"></label>
+  <label>${tr("有效天数（1–365）", "Valid for (1–365 days)")}<input name="Days" type="number" min="1" max="365" value="30" required></label>`
+    }
+  <fieldset><legend>${icon("approve")}${tr("授权范围", "Permissions")}</legend>${Object.entries(
+    scopes,
+  )
+    .map(
+      ([s, label]) =>
+        `<label><input name="permission" type="checkbox" value="${s}" ${key?.Permissions.includes(s) ? "checked" : ""}>${label}</label>`,
+    )
+    .join("")}</fieldset>
+  <small>${tr("仅授予勾选的权限。设备录入后自动扫描还需扫描权限。", "Only selected permissions are granted. Automatic scans also require scan access.")}</small>
+  <div role="alert"></div><div class="actions"><button class="add" type="submit">${key ? tr("保存权限", "Save permissions") : tr("生成令牌", "Generate token")}</button><button id="cancelKey" type="button">${tr("取消", "Cancel")}</button></div></form>`;
+    $("#cancelKey").onclick = () => run(list);
+    $("#keyEditor").onsubmit = (e) => {
+      e.preventDefault();
+      const data = new FormData(e.target),
+        Permissions = data.getAll("permission");
+      run(async () => {
+        if (!Permissions.length)
+          throw Error(tr("至少选择一项权限", "Select at least one permission"));
+        if (key) {
+          await api("PATCH", "/" + key.ID, { Permissions });
+          await list();
+          return;
+        }
+        const result = await api("POST", "", {
+          Name: data.get("Name").trim(),
+          Days: Number(data.get("Days")),
+          Permissions,
+        });
+        body.innerHTML = `<h3>${icon("key")}${esc(result.Name)}</h3><p>${tr("令牌只显示这一次，请立即复制并妥善保存。", "This token is shown once. Copy and store it securely.")}</p><input readonly id="issuedToken" aria-label="Token" autocomplete="off"><div role="alert"></div><div class="actions"><button class="add" id="copyKey">${tr("复制令牌", "Copy token")}</button><button id="doneKey">${tr("完成", "Done")}</button></div>`;
+        $("#issuedToken").value = result.Token;
+        $("#copyKey").onclick = async (e) => {
+          const btn = e.currentTarget,
+            field = $("#issuedToken");
+          try {
+            await navigator.clipboard.writeText(field.value);
+            btn.textContent = tr("已复制", "Copied");
+          } catch {
+            field.select();
+            btn.textContent = tr("请手动复制", "Copy manually");
+          }
+        };
+        $("#doneKey").onclick = () => {
+          $("#issuedToken").value = "";
+          run(list);
+        };
+      });
+    };
+  }
+  async function list() {
+    const keys = await api(),
+      now = Date.now() / 1000;
+    $("#prefBody").innerHTML =
+      `<div class="row"><button class="add" id="newKey">${glyph("add")}${tr("新建令牌", "New token")}</button><button id="refreshKeys">${glyph("reload")}${tr("刷新", "Refresh")}</button></div>
+  <p>${tr("本机只读浏览无需令牌。设备管理令牌不能执行或审批仿真变更。", "Local viewing is public. Device tokens cannot apply or approve lab changes.")}</p><div role="alert"></div>
+  <div class="keyList">${
+    keys
+      .map((k) => {
+        const active = !k.Revoked && k.Expires > now;
+        const status = k.Revoked
+          ? tr("已撤销", "Revoked")
+          : active
+            ? tr("有效", "Active")
+            : tr("已过期", "Expired");
+        return `<div class="keyItem"><div class="row"><b>${esc(k.Name)} · #${k.ID}</b><small class="${active ? "validKey" : ""}">${status}</small></div>
+   <div>${k.Permissions.map((p) => scopes[p]).join(" · ")}</div>
+   <small>${tr("到期", "Expires")} ${when(k.Expires)}　${tr("最近使用", "Last used")} ${when(k.LastUsed)}</small>
+   ${active ? `<div class="actions"><button data-grant="${k.ID}">${tr("编辑权限", "Edit permissions")}</button><button class="danger" data-revoke="${k.ID}">${tr("撤销", "Revoke")}</button></div>` : ""}</div>`;
+      })
+      .join("") ||
+    `<small>${tr("还没有签发令牌。", "No tokens issued yet.")}</small>`
+  }</div>`;
+    $("#newKey").onclick = () => edit();
+    $("#refreshKeys").onclick = () => run(list);
+    for (const btn of dialog.querySelectorAll("[data-grant]"))
+      btn.onclick = () =>
+        edit(keys.find((k) => k.ID === Number(btn.dataset.grant)));
+    for (const btn of dialog.querySelectorAll("[data-revoke]"))
+      btn.onclick = () => {
+        if (
+          confirm(
+            tr(
+              "撤销后此令牌立即失效，确认撤销？",
+              "Revoke this token immediately?",
+            ),
+          )
+        )
+          run(async () => {
+            await api("DELETE", "/" + btn.dataset.revoke);
+            await list();
+          });
+      };
+  }
+  const user = currentUser;
+  $("#openAccess").hidden = !user.Permissions.includes("admin");
+  $("#openAccess").onclick = () => {
+    open("key", title, '<div role="alert"></div>');
+    run(list);
+  };
+  const permissions = user.Permissions.map((p) => scopes[p] || p).join(" · ");
+  $("#openLogin").innerHTML =
+    svg("M10 4H4v16h6M9 12h12m-5-5 5 5-5 5") +
+    tr("退出登录", "Sign out") +
+    `<strong id="sessionName">${esc(user.Name)}</strong>`;
+  $("#openLogin").title =
+    user.Name + " · " + permissions + " · " + when(user.Expires);
+  let leaving = false;
+  function leave() {
+    if (leaving) return;
+    leaving = true;
+    document.documentElement.style.visibility = "hidden";
+    location.replace(
+      "/login?next=" + encodeURIComponent(location.pathname + location.search),
+    );
+  }
+  // Translate controller validation messages only. Driver output and inventory
+  // values may contain user-supplied text and should be preserved.
+  const validationErrors = {
+    令牌没有此操作的权限:
+      "This token does not have permission for this action.",
+    无法验证令牌: "Could not verify the token.",
+    "无效设备 ID": "Invalid device ID.",
+    "请选择本机网卡或 Bond 主接口": "Choose a local NIC or a bond interface.",
+    "VLAN ID 须为 1–4094，未打标签请留空":
+      "Enter a VLAN ID from 1 to 4094 or leave it blank for untagged traffic.",
+    "MTU 须在 68–65535 之间": "MTU must be between 68 and 65535.",
+    "请填写单播 IPv4 或 IPv6 地址和前缀长度，例如 10.20.0.1/24":
+      "Enter a unicast IPv4 or IPv6 address with a prefix length, such as 10.20.0.1/24.",
+    "IPv6 接口的 MTU 至少为 1280": "IPv6 requires an MTU of at least 1280.",
+    无效网络配置: "Invalid network configuration.",
+    网络配置数据库操作失败:
+      "Could not access the network configuration database.",
+    "未找到服务器网卡，请核对设备与扫描结果":
+      "No server NICs found. Check the device and scan results.",
+    "网络配置已更新，请重新读取":
+      "Network settings have changed. Reload before saving.",
+    "设备不存在或未发现可配置接口，请刷新后重试":
+      "Device or configurable interfaces not found. Refresh and try again.",
+    缺少有效的无损参数: "Provide valid lossless settings.",
+    配置数据库不可用: "The configuration database is unavailable.",
+    "设备或接口不存在，请刷新后重试":
+      "Device or interface not found. Refresh and try again.",
+    无法读取无损参数: "Could not load lossless settings.",
+    "RDMA 优先级须为 0–7 的整数":
+      "RDMA priority must be an integer from 0 to 7.",
+    "无损参数已更新，请重新读取":
+      "Lossless settings have changed. Reload before saving.",
+    请选择启用端口: "Select the ports to enable.",
+    "请指定 0–7 的 PFC 优先级和至少一个 PFC 端口":
+      "Choose a PFC priority from 0 to 7 and at least one port.",
+    端口不存在或重复: "Port not found or selected more than once.",
+    "服务器全部 RoCE 网卡共用无损参数，不支持单卡例外":
+      "All RoCE NICs on this server must share lossless settings.",
+    保存无损参数失败: "Could not save lossless settings.",
+    请先保存本设备的无损参数: "Save lossless settings for this device first.",
+    请核对设备类型和接口: "Check the device type and interface.",
+    "请先恢复 DSCP 26 → 队列 3":
+      "Restore the mapping from DSCP 26 to queue 3 first.",
+    "仿真端口未提供完整的无损参数基线，无法生成变更":
+      "Cannot preview changes without a complete baseline from the simulated port.",
+    无损参数须与整机已保存的目标一致:
+      "Lossless settings must match the saved device target.",
+    "无损参数已更新，请重新生成变更":
+      "Lossless settings have changed. Generate a new preview.",
+    变更与整机无损参数不一致:
+      "This change does not match the device lossless settings.",
+    "网卡需指定 ECN NP 和 RP，不能使用交换机阈值":
+      "Set ECN NP and RP for a NIC. Switch thresholds are not supported.",
+    "交换机需指定 ECN 标记开关，不能设置网卡 NP 或 RP":
+      "Set ECN marking for a switch. NIC NP and RP settings are not supported.",
+    "关闭 ECN 标记时请移除阈值和概率":
+      "Remove thresholds and probability when marking is off.",
+    "需满足 0 ≤ Kmin < Kmax ≤ 1073741824 KiB，标记概率为 1–100%":
+      "Use 0 ≤ Kmin < Kmax ≤ 1073741824 KiB and a marking probability of 1–100%.",
+  };
+  async function errorText(response) {
+    const message = (await response.text()).trim();
+    if (!english) return message;
+    if (Object.hasOwn(validationErrors, message))
+      return validationErrors[message];
+    return message
+      .replace(
+        / 的 VLAN 重复，请合并到同一条配置$/,
+        " has duplicate VLAN entries. Merge them into a single row.",
+      )
+      .replace(/ 为网络地址或广播地址$/, " is a network or broadcast address.")
+      .replace(/ 在本机重复$/, " is already in use on this host.")
+      .replace(
+        / 已在其他服务器的网络目标中使用$/,
+        " is already assigned to another server.",
+      )
+      .replace(
+        /^仿真仅支持 RDMA 与 PFC 优先级 (\d+)，当前目标只可保存$/,
+        "Simulation requires RDMA and PFC priority $1. You can only save this target.",
+      );
+  }
+  async function request(url, options) {
+    const response = await fetch(url, {
+      cache: "no-store",
+      redirect: "error",
+      ...options,
+    });
+    if (response.status === 401) {
+      leave();
+      throw Error(tr("会话已失效", "Session expired"));
+    }
+    return response;
+  }
+  $("#openLogin").onclick = () => {
+    open(
+      "key",
+      tr("退出登录", "Sign out"),
+      `<p>${esc(user.Name)} · ${esc(permissions)}</p><small>${tr("登录到期", "Session expires")} ${when(user.Expires)}</small><div role="alert"></div><div class="actions"><button id="signOut" class="danger">${glyph("key")}${tr("退出登录", "Sign out")}</button></div>`,
+    );
+    $("#signOut").onclick = () =>
+      run(async () => {
+        const r = await request("/api/v1/session", { method: "DELETE" });
+        if (!r.ok)
+          throw Error(tr("退出失败，请重试。", "Sign out failed. Try again."));
+        leave();
+      });
+  };
+  // Recheck an idle tab after revocation, a controller restart or logout elsewhere.
+  async function check() {
+    try {
+      const r = await request("/api/v1/session");
+      if (!r.ok) return;
+      const now = await r.json();
+      if (
+        now.Name !== user.Name ||
+        now.Expires !== user.Expires ||
+        String(now.Permissions) !== String(user.Permissions)
+      )
+        location.reload();
+    } catch {
+      /* A temporary network outage is not a logout. */
+    }
+  }
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) location.reload();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) check();
+  });
+  setInterval(() => {
+    if (!document.hidden) check();
+  }, 30000);
+  setTimeout(check, Math.max(0, user.Expires * 1000 - Date.now() + 500));
+  const actions = {
+    "session.login": tr("登录", "Sign in"),
+    "session.logout": tr("退出登录", "Sign out"),
+    "session.verify": tr("验证设备令牌", "Verify device token"),
+    "device.add": tr("录入设备", "Add device"),
+    "device.edit": tr("编辑设备", "Edit device"),
+    "device.delete": tr("删除设备", "Delete device"),
+    "device.scan": tr("扫描设备", "Scan device"),
+    "device.invite": tr("签发邀请", "Issue invitation"),
+    "device.join": tr("节点注册", "Register node"),
+    "config.network": tr("保存网络配置", "Save network"),
+    "config.qos": tr(
+      "保存无损参数与预览仿真变更",
+      "Save lossless settings and preview lab changes",
+    ),
+    "token.issue": tr("签发令牌", "Issue token"),
+    "token.list": tr("查看令牌", "List tokens"),
+    "token.edit": tr("编辑权限", "Edit permissions"),
+    "token.revoke": tr("撤销令牌", "Revoke token"),
+    "lab.control": tr("仿真操作", "Lab action"),
+    "lab.plan": tr("生成变更", "Propose change"),
+    "lab.inject": tr("模拟故障", "Simulate fault"),
+    "lab.approve": tr("审批变更", "Approve change"),
+    "lab.apply": tr("执行变更", "Apply change"),
+    "lab.rollback": tr("回滚变更", "Roll back"),
+    "lab.reconcile": tr("核对变更", "Reconcile change"),
+    "audit.read": tr("查看审计记录", "View audit records"),
+  };
+  function showAudit() {
+    open(
+      "history",
+      auditTitle,
+      `<div id="auditPanel">
+    <form id="auditFilters"><input type="search" name="q" maxlength="80" placeholder="${tr("令牌名、设备名或编号", "Token, device or ID")}" aria-label="${tr("搜索", "Search")}">
+    <select name="period" aria-label="${tr("时间范围", "Time range")}">
+    <option value="">${tr("全部时间", "All time")}</option>
+    <option value="1">${tr("最近 1 小时", "Last hour")}</option>
+    <option value="24">${tr("最近 24 小时", "Last 24 hours")}</option>
+    <option value="168">${tr("最近 7 天", "Last 7 days")}</option>
+    <option value="720">${tr("最近 30 天", "Last 30 days")}</option></select>
+    <select name="group" aria-label="${tr("操作分类", "Category")}"><option value="">${tr("全部操作", "All actions")}</option>
+    <option value="session">${tr("认证", "Authentication")}</option><option value="token">${tr("令牌管理", "Token management")}</option>
+    <option value="device">${tr("设备管理", "Devices")}</option><option value="config">${tr("参数配置", "Configuration")}</option><option value="lab">${tr("仿真变更", "Lab changes")}</option><option value="audit">${tr("审计访问", "Audit access")}</option></select>
+    <select name="result" aria-label="${tr("结果", "Result")}"><option value="">${tr("全部结果", "All results")}</option><option value="ok">${tr("成功", "Success")}</option><option value="failed">${tr("失败", "Failure")}</option></select>
+    <button class="add" type="submit">${glyph("reload")}${tr("查询", "Search")}</button></form>
+    <div role="alert"></div><div id="auditRows"></div>
+    <div class="actions"><button id="newer" disabled>${tr("上一页", "Previous")}</button><small id="auditPage"></small><button id="older" disabled>${tr("下一页", "Next")}</button></div></div>`,
+    );
+    const filters = $("#auditFilters");
+    let cursors = [0],
+      query = "";
+    function loadPage(stack, conditions) {
+      run(async () => {
+        const params = new URLSearchParams(conditions);
+        if (stack.at(-1)) params.set("before", stack.at(-1));
+        const generation = epoch;
+        const r = await request("/api/v1/operations?" + params, {
+          cache: "no-store",
+          redirect: "error",
+        });
+        if (!r.ok) {
+          if (generation === epoch) $("#auditRows").replaceChildren();
+          throw Error(
+            r.status === 403
+              ? tr("此令牌没有审计权限", "Audit permission required")
+              : tr(
+                  "无法读取审计记录，请检查登录状态",
+                  "Cannot read audit records. Check your session.",
+                ),
+          );
+        }
+        const { Items, Before } = await r.json();
+        if (generation !== epoch || !dialog.open) return;
+        query = conditions;
+        cursors = stack;
+        $("#auditPanel [role=alert]").textContent = "";
+        const columns = english
+          ? ["Time", "Actor", "Action", "Target", "Result"]
+          : ["时间", "操作人", "操作", "对象", "结果"];
+        $("#auditRows").innerHTML = Items.length
+          ? `<table><thead><tr>${columns.map((c) => "<th>" + c + "</th>").join("")}</tr></thead><tbody>${Items.map(
+              (op) => {
+                const ok = op.Status >= 200 && op.Status < 300;
+                const actor =
+                  {
+                    admin: tr("本机管理员", "Administrator"),
+                    anonymous: tr("未认证", "Unauthenticated"),
+                    invitation: tr("注册邀请", "Invitation"),
+                    operator: tr("操作人", "Operator"),
+                    reviewer: tr("审批人", "Reviewer"),
+                  }[op.Actor] || op.Actor;
+                return rowHTML([
+                  esc(when(op.At)),
+                  esc(actor),
+                  esc(actions[op.Action] || op.Action),
+                  esc(op.Target || "—"),
+                  `<span class="${ok ? "validKey" : "failure"}">${ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
+                ]);
+              },
+            ).join("")}</tbody></table>`
+          : `<p>${tr("暂无匹配的审计记录", "No matching audit records")}</p>`;
+        $("#auditPage").textContent = tr(
+          "第 " + stack.length + " 页",
+          "Page " + stack.length,
+        );
+        $("#newer").disabled = stack.length === 1;
+        $("#older").disabled = !Before;
+        $("#older").onclick = () => loadPage([...cursors, Before], query);
+        $("#newer").onclick = () => loadPage(cursors.slice(0, -1), query);
+      });
+    }
+    filters.onsubmit = (e) => {
+      e.preventDefault();
+      const params = new URLSearchParams(new FormData(filters));
+      const hours = Number(params.get("period"));
+      params.delete("period");
+      // Keep the same lower bound when paging through a search.
+      if (hours)
+        params.set("since", Math.floor(Date.now() / 1000) - hours * 3600);
+      loadPage([0], params.toString());
+    };
+    loadPage([0], "");
+  }
+  $("#openAudit").onclick = showAudit;
+  return {
+    errorText,
+    request,
+    check,
+    get leaving() {
+      return leaving;
+    },
+  };
+})();

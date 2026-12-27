@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="510" viewBox="0 0 1120 510" role="img" aria-labelledby="title desc">
+  <title id="title">GoRoCE 节点上线与交换机注册</title>
+  <desc id="desc">运维人员在控制器签发文件，节点主动通过 HTTPS 注册，随后控制器发起受限 SSH 采集。交换机由控制器登记并通过驱动采集。</desc>
+  <defs>
+    <marker id="incoming" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#5ed5ff" d="M0 0L8 4L0 8Z"/></marker>
+    <marker id="outgoing" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#67edb5" d="M0 0L8 4L0 8Z"/></marker>
+    <style>
+      text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:17px;fill:#c0cfdf}
+      .title{font-size:26px;fill:#f8fafc;font-weight:700}.h{font-size:21px;fill:#f8fafc;font-weight:600}
+      .blue{fill:#5ed5ff}.green{fill:#67edb5}.box{fill:#111e30;stroke:#334961;stroke-width:1.5}
+      .send{stroke:#67edb5;stroke-width:3;marker-end:url(#outgoing)}
+    </style>
+  </defs>
+  <rect width="1120" height="510" rx="16" fill="#080e19"/>
+  <text x="34" y="49" class="title">GoRoCE  ·  设备接入与采集方向</text>
+  <text x="1084" y="48" text-anchor="end">示例管理网   /   箭头指向连接接收方</text>
+  <rect class="box" x="34" y="83" width="315" height="376" rx="12"/>
+  <rect class="box" x="771" y="83" width="315" height="203" rx="12"/>
+  <rect class="box" x="771" y="313" width="315" height="146" rx="12"/>
+  <g transform="translate(59 120)">
+    <text class="h">控制器</text><text y="32">Dashboard  /  CLI</text>
+    <path stroke="#334961" d="M0 55H264M0 205H264"/>
+    <text class="blue" y="90">服务器 → 签发注册文件</text>
+    <text y="123">goroce invite</text>
+    <text y="160">一台一份 · 10 分钟内有效</text>
+    <text class="green" y="243">交换机 → 新增交换机</text>
+    <text y="276">goroce enroll -scan</text>
+    <text y="310">设备名、驱动、接入目标</text>
+  </g>
+  <g text-anchor="middle">
+    <text x="560" y="112" class="blue">节点主动加入 · HTTPS 8443</text>
+    <path d="M759 132H361" stroke="#5ed5ff" stroke-width="3" marker-end="url(#incoming)"/>
+    <text x="560" y="161">提交一次性凭据和节点主机公钥</text>
+    <text x="560" y="217" class="green">控制器回连 · SSH 22</text>
+    <path class="send" d="M361 237H759"/>
+    <text x="560" y="266">首次自动采集，之后按需重扫</text>
+    <text x="560" y="362" class="green">控制器主动采集 · SSH</text>
+    <path class="send" d="M361 382H759"/>
+    <text x="560" y="412">按驱动能力读取端口和邻居</text>
+  </g>
+  <g transform="translate(795 120)">
+    <text class="h">Linux 节点</text>
+    <text class="blue" y="38">goroce join -file node.join</text>
+    <text y="78">仅授权固定采集命令</text>
+    <text y="114">HCA · Bond · LLDP</text>
+    <text class="h" y="232">交换机</text>
+    <text y="273">SONiC  /  FakeNOS</text>
+    <text y="310">预置只读 SSH 访问</text>
+  </g>
+</svg>

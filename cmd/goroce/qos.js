@@ -1,0 +1,453 @@
+function qosText(q, server, desired = false) {
+  if (!q)
+    return desired ? tr("尚未保存", "Not saved") : tr("无回读", "No reading");
+  const flag = (v) =>
+    v == null
+      ? tr("未知", "Unknown")
+      : v
+        ? tr("开启", "On")
+        : tr("关闭", "Off");
+  const ecn = server
+    ? `NP ${flag(q.NP)} · RP ${flag(q.RP)}`
+    : `ECN ${flag(q.Marking)}` +
+      (q.Marking
+        ? ` · ${q.MinKiB ?? 0}–${q.MaxKiB} KiB · ${q.Probability}%`
+        : "");
+  return (
+    ecn +
+    " · PFC " +
+    (desired && q.PFC == null ? tr("保持原配置", "Unchanged") : flag(q.PFC))
+  );
+}
+
+// One profile per device. Switch RDMA/ECN and PFC scopes are independent.
+function mountQoS(root, { id, name, server, interfaces, request }) {
+  if (!interfaces.length) {
+    root.textContent = server
+      ? tr(
+          "未发现 RDMA 网卡，请先扫描服务器。",
+          "No RDMA NICs found. Scan the server first.",
+        )
+      : tr(
+          "未发现端口，请先扫描交换机。",
+          "No ports found. Scan the switch first.",
+        );
+    return;
+  }
+  const prefix = interfaces[0].Name.match(
+    /^(?:Eth(?:ernet)?\d+\/|Ethernet)/,
+  )?.[0];
+  const skip =
+    prefix && interfaces.every((i) => i.Name.startsWith(prefix))
+      ? prefix.length
+      : 0;
+  const onOff = `<option value="on">${tr("开启", "On")}</option><option value="off">${tr("关闭", "Off")}</option>`;
+  const priorities = Array.from(
+    { length: 8 },
+    (_, i) => `<option value="${i}" ${i === 3 ? "selected" : ""}>${i}</option>`,
+  ).join("");
+  const portGrid = (key, label) =>
+    `<div class="maskGrid">${interfaces.map((i) => `<label title="${esc([i.Name, i.peer].filter(Boolean).join(" · "))}"><input type="checkbox" name="${key}" value="${esc(i.Name)}" aria-label="${esc(i.Name)} ${label}"><span>${esc(i.Name.slice(skip))}</span></label>`).join("")}</div>`;
+  root.innerHTML = `<form class="qos">
+ <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(server ? tr("配置节点的 RDMA 优先级、拥塞响应和优先级流控。", "Set RDMA priority, congestion response and priority flow control.") : tr("选择交换机端口，分别设置 ECN 标记与 PFC 流控。", "Select ports and configure ECN marking and PFC independently."))}</h2><small>RoCEv2</small></div>
+ <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div><div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div></div></div>
+ <fieldset><legend>${icon("overview")}${tr("RDMA 流量分类", "RDMA traffic classification")}</legend>
+ <div class="actions"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<select name="RDMAPriority">${priorities}</select></label>
+ <small>${tr("指定 RoCE 流量所属的优先级，不会自动开启 PFC 或修改 DSCP、队列映射。", "Set the priority for RoCE traffic. This leaves PFC, DSCP and queue mappings unchanged.")}<br><span class="priorityHint"></span></small></div></fieldset>
+ <fieldset><legend>${icon("diag")}${tr("显式拥塞通知（ECN）", "Explicit congestion notification (ECN)")}</legend>
+ ${
+   server
+     ? `<div class="qosFields"><label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP">${onOff}</select></label>
+ <label>${tr("RP · 发送端响应 CNP", "RP · Sender responds to CNPs")}<select name="RP">${onOff}</select></label></div>
+ <small>${tr("NP 收到拥塞标记后通知发送端，RP 收到通知后调整发送速率。", "The receiver reports congestion marks to the sender, which then adjusts its transmission rate.")}</small>`
+     : `<div class="qosFields"><label>${tr("队列标记", "Queue marking")}<select name="Marking">${onOff}</select></label>
+ <label>${tr("Kmin · 起始阈值 (KiB)", "Kmin · Start threshold (KiB)")}<input name="MinKiB" type="number" min="0" max="1073741823" required></label>
+ <label>${tr("Kmax · 结束阈值 (KiB)", "Kmax · End threshold (KiB)")}<input name="MaxKiB" type="number" min="1" max="1073741824" required></label>
+ <label>${tr("标记概率 (%)", "Marking probability (%)")}<input name="Probability" type="number" min="1" max="100" required></label></div>
+ <small>${tr("起始阈值须低于结束阈值。请按设备队列和缓冲能力填写。", "Kmin must be below Kmax. Use thresholds appropriate for the device queues and buffers.")}</small>`
+ }
+ </fieldset>
+
+ ${
+   server
+     ? ""
+     : `<fieldset class="portMask"><legend>${icon("ports")}${tr("RDMA / ECN 端口", "RDMA / ECN ports")}</legend>
+ <div class="row"><div class="buttons"><button type="button" data-pick="all">${tr("全选", "Select all")}</button><button type="button" data-pick="linked">${tr("仅已连接", "Connected only")}</button><button type="button" data-pick="none">${tr("全不选", "Clear selection")}</button></div><small class="picked"></small></div>
+ ${portGrid("enabled", tr("启用 RDMA / ECN", "Enable RDMA / ECN"))}
+ <small>${tr("选中端口共用 RDMA 优先级和 ECN 参数。未选端口关闭 ECN 标记，不改变 PFC。", "Selected ports share RDMA priority and ECN settings. Unselected ports disable ECN marking and retain their PFC settings.")}</small></fieldset>`
+ }
+ <fieldset><legend>${icon("tune")}${tr("优先级流量控制（PFC）· 可选", "Priority flow control (PFC) · Optional")}</legend>
+ <div class="actions"><label><span class="pfcTarget"></span><select name="PFC"><option value="">${tr("保持原配置", "Keep current settings")}</option>${onOff}</select></label>
+ ${server ? "" : `<label class="pfcPriority">${tr("PFC 优先级", "PFC priority")}<select name="PFCPriority">${priorities}</select></label>`}
+ <small>${tr("拥塞时允许对端暂停该优先级的流量。请核对链路两端的优先级映射和缓冲配置。", "Allows a peer to pause this traffic priority during congestion. Check priority mappings and buffers at both ends.")}</small></div>
+ ${
+   server
+     ? ""
+     : `<div class="pfcMask" hidden>
+ <div class="row"><div class="buttons"><button type="button" data-pfc-pick="all">${tr("全选", "Select all")}</button><button type="button" data-pfc-pick="rdma">${tr("复制当前 RDMA 选择", "Copy RDMA selection")}</button><button type="button" data-pfc-pick="none">${tr("全不选", "Clear selection")}</button></div><small class="pfcPicked"></small></div>
+ ${portGrid("pfcEnabled", tr("管理 PFC", "Manage PFC"))}
+ <small>${tr("仅对勾选的端口执行 PFC 动作。其余端口保持原配置。回读与仿真仅支持优先级 3。", "Only selected ports change their PFC settings. Readback and simulation support priority 3 only.")}</small></div>`
+ }</fieldset>
+ <div class="row"><div class="actions"><button class="add" type="submit">${glyph("save")}${tr("保存无损参数", "Save lossless settings")}</button>
+ <button type="button" class="preview" hidden>${glyph("preview")}${tr("生成仿真变更", "Preview simulated changes")}</button>
+ <button type="button" class="refresh">${glyph("reload")}${tr("重新读取", "Reload")}</button></div>
+ <small role="status"></small></div>
+ <small class="scope"></small></form>
+ <details class="panel qosObserved" ${server ? "open" : ""}><summary>${icon("reconcile")}${tr("接口回读与目标核对", "Observed and saved settings")} · ${interfaces.length}${tr(" 个接口", " interfaces")}${panelNote(tr("逐口对比设备回读值与已保存的无损参数。", "Compare observed and desired lossless settings on each port."))}</summary><div></div></details>`;
+  const form = root.querySelector("form"),
+    fields = form.elements;
+  const submit = form.querySelector('[type="submit"]'),
+    preview = form.querySelector(".preview");
+  const show = (selector, text) => {
+    form.querySelector(selector).textContent = text;
+  };
+  const status = (text) => show("[role=status]", text);
+  const isLab = !!id && !!document.querySelector("#live");
+  const endpoint =
+    "/api/v1/qos?" +
+    new URLSearchParams({ ...(id ? { id } : { plan: plan.Name }), name });
+  const checks = [...form.querySelectorAll("[name=enabled]")];
+  const linked = (i) =>
+    i.State ? capacity.state(i.State) === "used" : !!i.peer;
+  const pfcChecks = [...form.querySelectorAll("[name=pfcEnabled]")];
+  const mask = (items = checks) =>
+    items
+      .filter((c) => c.checked)
+      .map((c) => c.value)
+      .sort();
+  const observed = root.querySelector(".qosObserved>div");
+  let revision = 0,
+    seq = 0,
+    savedPriority = 3,
+    savedPfcPriority = 3,
+    pfcPorts = [],
+    saved,
+    enabled = [],
+    samples = new Map(),
+    changes = [];
+  function effective(port) {
+    if (server || !saved) return saved;
+    const goal = enabled.includes(port) ? { ...saved } : { Marking: false };
+    if (pfcPorts.includes(port)) goal.PFC = saved.PFC;
+    else delete goal.PFC;
+    return goal;
+  }
+  function syncPFC(policy) {
+    if (server) return;
+    savedPfcPriority = policy.PFCPriority ?? 3;
+    pfcPorts = (policy.PFCPorts || []).sort();
+    fields.PFCPriority.value = String(savedPfcPriority);
+    pfcChecks.forEach((c) => (c.checked = pfcPorts.includes(c.value)));
+  }
+  function render() {
+    changes = [];
+    show(
+      ".saved",
+      (saved
+        ? `${tr("RDMA 优先级", "RDMA priority")} ${savedPriority} · `
+        : "") +
+        qosText(saved, server, true) +
+        (!server && saved?.PFC != null
+          ? `${tr("（优先级", " (priority")} ${savedPfcPriority} · ${pfcPorts.length}${tr(" 个端口）", " ports)")}`
+          : ""),
+    );
+    observed.innerHTML = table(
+      [
+        tr("接口", "Interface"),
+        tr("对端", "Peer"),
+        tr("ECN / PFC 回读", "Observed ECN / PFC"),
+        tr("已保存目标", "Saved target"),
+        tr("ECN / PFC 核对", "ECN / PFC comparison"),
+      ],
+      interfaces.map((i) => {
+        const sample = samples.get(i.Name);
+        const actual =
+            savedPriority === 3 && savedPfcPriority === 3
+              ? sample?.QoS || i.QoS
+              : null,
+          goal = effective(i.Name);
+        const keys = Object.keys(goal || {});
+        if (goal?.Marking && !goal.MinKiB) keys.push("MinKiB");
+        const read = (k) =>
+          k === "MinKiB" && actual?.Marking
+            ? (actual.MinKiB ?? 0)
+            : actual?.[k];
+        const diff = keys.some(
+          (k) => read(k) != null && read(k) !== (goal[k] ?? 0),
+        );
+        const label = !goal
+          ? tr("未保存", "Not saved")
+          : diff
+            ? tr("有差异", "Mismatch")
+            : keys.some((k) => read(k) == null)
+              ? tr("未知", "Unknown")
+              : tr("一致", "Match");
+        if (
+          sample?.Plane === "A" &&
+          sample.Queue === 3 &&
+          sample.QoS?.PFC != null &&
+          diff
+        )
+          changes.push({ Name: name, Port: i.Name, QoS: goal });
+        return [
+          esc(i.Name),
+          esc(i.peer || "—"),
+          esc(qosText(actual, server)),
+          !goal
+            ? "—"
+            : server
+              ? tr("节点统一", "All interfaces")
+              : `RDMA ${enabled.includes(i.Name) ? tr("启用", "Enabled") : tr("未启用", "Disabled")} · PFC ${goal.PFC == null ? tr("保持", "Unchanged") : goal.PFC ? tr("开启", "On") : tr("关闭", "Off")}`,
+          `<span class="${diff ? "failure" : ""}">${label}</span>`,
+        ];
+      }),
+    );
+    preview.hidden = !changes.length;
+    preview.innerHTML =
+      glyph("preview") +
+      tr("生成仿真变更 · ", "Preview simulated changes · ") +
+      changes.length;
+    show(
+      ".scope",
+      !id
+        ? tr(
+            "规划无损参数仅保存到本地，不下发设备。",
+            "Planned settings are saved locally and are not applied to devices.",
+          )
+        : changes.length
+          ? tr(
+              "仅为有差异且支持回读的 A 平面仿真端口生成变更，逐口审批、排空后执行。",
+              "Changes are available for simulated plane A ports with readback and detected differences. Approve each port and drain the plane before applying.",
+            )
+          : tr(
+              "保存无损参数不会直接下发设备。只有支持配置回读的 A 平面仿真端口可生成变更。",
+              "Saving settings leaves devices unchanged. Only simulated plane A ports with readback support change previews.",
+            ),
+    );
+  }
+  function update() {
+    const priority = Number(fields.RDMAPriority.value);
+    show(
+      ".pfcTarget",
+      server
+        ? tr("优先级 " + priority + " 的 PFC", "PFC for priority " + priority)
+        : tr("PFC 动作", "PFC action"),
+    );
+    show(
+      ".priorityHint",
+      priority === 3
+        ? tr(
+            "当前仿真使用 DSCP 26、优先级 3、队列 3。实际流量分类需在设备侧核对。",
+            "This simulation uses DSCP 26, priority 3 and queue 3. Verify actual traffic classification on the device.",
+          )
+        : tr(
+            "当前仅可保存该优先级的目标。采集与仿真变更只支持优先级 3。",
+            "You can save this priority as a target. Collection and simulated changes support priority 3 only.",
+          ),
+    );
+    if (!server) {
+      const manage = !!fields.PFC.value;
+      fields.PFCPriority.disabled = !manage;
+      form.querySelector(".pfcMask").hidden = !manage;
+      const n = mask(pfcChecks).length;
+      show(
+        ".pfcPicked",
+        `${tr("PFC 已选", "PFC ports selected")} ${n} / ${interfaces.length}`,
+      );
+      fields.PFC.setCustomValidity(
+        manage && !n
+          ? tr("请至少选择一个 PFC 端口", "Select at least one PFC port")
+          : "",
+      );
+      const off = fields.Marking.value === "off";
+      for (const key of ["MinKiB", "MaxKiB", "Probability"])
+        fields[key].disabled = off;
+      fields.MaxKiB.setCustomValidity(
+        !off &&
+          fields.MaxKiB.value &&
+          fields.MinKiB.valueAsNumber >= fields.MaxKiB.valueAsNumber
+          ? tr("Kmax 必须大于 Kmin", "Kmax must exceed Kmin")
+          : "",
+      );
+    }
+    if (server)
+      show(
+        ".coverage",
+        `${tr("本节点全部 RoCE 网卡", "All RoCE NICs on this node")} · ${interfaces.length}${tr(" 个接口", " interfaces")}`,
+      );
+    else {
+      const n = mask().length;
+      show(
+        ".coverage",
+        `RDMA / ECN · ${tr("已选", "Selected")} ${n} / ${interfaces.length}${tr(" 个端口", " ports")}`,
+      );
+      show(".picked", `${tr("已选", "Selected")} ${n} / ${interfaces.length}`);
+    }
+    preview.disabled =
+      !saved ||
+      priority !== savedPriority ||
+      priority !== 3 ||
+      (!server &&
+        fields.PFC.value &&
+        (Number(fields.PFCPriority.value) !== 3 ||
+          savedPfcPriority !== 3 ||
+          JSON.stringify(mask(pfcChecks)) !== JSON.stringify(pfcPorts))) ||
+      JSON.stringify(value()) !== JSON.stringify(saved) ||
+      (!server && JSON.stringify(mask()) !== JSON.stringify(enabled));
+  }
+  function value() {
+    const q = server
+      ? { NP: fields.NP.value === "on", RP: fields.RP.value === "on" }
+      : { Marking: fields.Marking.value === "on" };
+    if (q.Marking) {
+      if (fields.MinKiB.valueAsNumber !== 0)
+        q.MinKiB = fields.MinKiB.valueAsNumber;
+      q.MaxKiB = fields.MaxKiB.valueAsNumber;
+      q.Probability = fields.Probability.valueAsNumber;
+    }
+    if (fields.PFC.value) q.PFC = fields.PFC.value === "on";
+    return q;
+  }
+  async function load() {
+    const run = ++seq;
+    submit.disabled = true;
+    preview.hidden = true;
+    observed.innerHTML = "";
+    show(".saved", "—");
+    show(".scope", "");
+    status(tr("读取中…", "Loading…"));
+    try {
+      const [policy, live] = await Promise.all([
+        request(endpoint),
+        isLab ? request("/api/v1/performance").catch(() => null) : null,
+      ]);
+      if (run !== seq) return;
+      samples = new Map((live?.[name] || []).map((p) => [p.Port, p]));
+      saved = policy.QoS;
+      syncPFC(policy);
+      delete form.dataset.dirty;
+      savedPriority = policy.RDMAPriority ?? 3;
+      fields.RDMAPriority.value = String(savedPriority);
+      revision = policy.Revision;
+      enabled = (policy.EnabledPorts || []).sort();
+      checks.forEach(
+        (el, i) =>
+          (el.checked = revision
+            ? enabled.includes(el.value)
+            : linked(interfaces[i])),
+      );
+      const reads = interfaces.map((i) => samples.get(i.Name)?.QoS || i.QoS);
+      const same =
+        reads.length &&
+        reads.every((v) => JSON.stringify(v) === JSON.stringify(reads[0]));
+      const q = saved || (same ? reads[0] : null);
+      render();
+      for (const key of server ? ["NP", "RP"] : ["Marking"])
+        fields[key].value = q?.[key] === false ? "off" : "on";
+      if (!server) {
+        fields.MinKiB.value = q?.Marking ? (q.MinKiB ?? 0) : "";
+        fields.MaxKiB.value = q?.MaxKiB ?? "";
+        fields.Probability.value = q?.Probability ?? "";
+      }
+      fields.PFC.value = saved?.PFC == null ? "" : saved.PFC ? "on" : "off";
+
+      submit.disabled = false;
+      update();
+      status(
+        policy.Conflict
+          ? tr(
+              "旧端口目标不一致，请确认整机参数后保存",
+              "Existing port targets differ. Review the device settings before saving.",
+            )
+          : revision
+            ? tr("版本 ", "Revision ") + revision
+            : tr("尚未保存", "Not saved"),
+      );
+    } catch (e) {
+      if (run === seq) status(e.message);
+    }
+  }
+  form.oninput = () => {
+    form.dataset.dirty = "1";
+    update();
+    status(tr("有未保存的修改", "Unsaved changes"));
+  };
+  for (const button of form.querySelectorAll("[data-pick]")) {
+    button.onclick = () => {
+      const pick = button.dataset.pick;
+      checks.forEach(
+        (el, i) =>
+          (el.checked =
+            pick === "all" || (pick === "linked" && linked(interfaces[i]))),
+      );
+      form.oninput();
+    };
+  }
+  for (const btn of form.querySelectorAll("[data-pfc-pick]")) {
+    btn.onclick = () => {
+      const pick = btn.dataset.pfcPick;
+      pfcChecks.forEach(
+        (el, i) =>
+          (el.checked =
+            pick === "all" || (pick === "rdma" && checks[i].checked)),
+      );
+      form.oninput();
+    };
+  }
+  form.querySelector(".refresh").onclick = load;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const run = seq;
+    submit.disabled = true;
+    try {
+      const result = await request(endpoint, "PUT", {
+        Revision: revision,
+        RDMAPriority: Number(fields.RDMAPriority.value),
+        QoS: value(),
+        ...(server
+          ? {}
+          : {
+              EnabledPorts: mask(),
+              ...(fields.PFC.value
+                ? {
+                    PFCPriority: Number(fields.PFCPriority.value),
+                    PFCPorts: mask(pfcChecks),
+                  }
+                : {}),
+            }),
+      });
+      if (run !== seq) return;
+      revision = result.Revision;
+      saved = result.QoS;
+      savedPriority = result.RDMAPriority;
+      enabled = result.EnabledPorts || [];
+      syncPFC(result);
+      delete form.dataset.dirty;
+      render();
+      update();
+      status(
+        tr("已保存 · 版本 ", "Saved · Revision ") +
+          revision +
+          tr(" · 未下发", " · Not applied"),
+      );
+    } catch (err) {
+      if (run === seq) status(err.message);
+    } finally {
+      if (run === seq) submit.disabled = false;
+    }
+  };
+  preview.onclick = async () => {
+    if (changes.length && saved && !preview.disabled) {
+      const target = new URL(location.href);
+      target.searchParams.set("tab", "performance");
+      await navigate(target);
+      if (location.href !== target.href) return;
+      window.dispatchEvent(
+        new CustomEvent("qos-plan", {
+          detail: { Name: name, changes },
+        }),
+      );
+    }
+  };
+  load();
+}

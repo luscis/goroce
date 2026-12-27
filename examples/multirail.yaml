@@ -1,0 +1,38 @@
+name: fabric-rail-demo
+switches:
+  - {name: spine-a, role: spine, plane: A, naming: nexus-nxos, ports: 64}
+  - {name: leaf-r1a, role: leaf, plane: A, naming: nexus-nxos, ports: 64}
+  - {name: spine-b, role: spine, plane: B, naming: nexus-nxos, ports: 64}
+  - {name: leaf-r1b, role: leaf, plane: B, naming: nexus-nxos, ports: 64}
+  - {name: leaf-r2a, role: leaf, plane: A, naming: nexus-nxos, ports: 64}
+  - {name: leaf-r2b, role: leaf, plane: B, naming: nexus-nxos, ports: 64}
+uplinks:
+  - {leaf: leaf-r1a, leafport: 33, spine: spine-a, spineport: 1}
+  - {leaf: leaf-r1b, leafport: 33, spine: spine-b, spineport: 1}
+  - {leaf: leaf-r2a, leafport: 33, spine: spine-a, spineport: 2}
+  - {leaf: leaf-r2b, leafport: 33, spine: spine-b, spineport: 2}
+hosts:
+  - name: node-001
+    connections:
+      - {card: hca-1a, rail: "0", netdev: enp33s0f0, port: 1, leaf: leaf-r1a, leafport: 1}
+      - {card: hca-1b, rail: "1", netdev: enp65s0f0, port: 1, leaf: leaf-r1b, leafport: 1}
+      - {card: hca-2a, rail: "2", netdev: enp97s0f0, port: 1, leaf: leaf-r2a, leafport: 1}
+      - {card: hca-2b, rail: "3", netdev: enp129s0f0, port: 1, leaf: leaf-r2b, leafport: 1}
+  - name: node-002
+    connections:
+      - {card: hca-1a, rail: "0", netdev: enp33s0f0, port: 1, leaf: leaf-r1a, leafport: 2}
+      - {card: hca-1b, rail: "1", netdev: enp65s0f0, port: 1, leaf: leaf-r1b, leafport: 2}
+      - {card: hca-2a, rail: "2", netdev: enp97s0f0, port: 1, leaf: leaf-r2a, leafport: 2}
+      - {card: hca-2b, rail: "3", netdev: enp129s0f0, port: 1, leaf: leaf-r2b, leafport: 2}
+  - name: node-003
+    connections:
+      - {card: hca-1a, rail: "0", netdev: enp33s0f0, port: 1, leaf: leaf-r1a, leafport: 3}
+      - {card: hca-1b, rail: "1", netdev: enp65s0f0, port: 1, leaf: leaf-r1b, leafport: 3}
+      - {card: hca-2a, rail: "2", netdev: enp97s0f0, port: 1, leaf: leaf-r2a, leafport: 3}
+      - {card: hca-2b, rail: "3", netdev: enp129s0f0, port: 1, leaf: leaf-r2b, leafport: 3}
+  - name: node-004
+    connections:
+      - {card: hca-1a, rail: "0", netdev: enp33s0f0, port: 1, leaf: leaf-r1a, leafport: 4}
+      - {card: hca-1b, rail: "1", netdev: enp65s0f0, port: 1, leaf: leaf-r1b, leafport: 4}
+      - {card: hca-2a, rail: "2", netdev: enp97s0f0, port: 1, leaf: leaf-r2a, leafport: 4}
+      - {card: hca-2b, rail: "3", netdev: enp129s0f0, port: 1, leaf: leaf-r2b, leafport: 4}

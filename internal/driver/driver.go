@@ -1,0 +1,198 @@
+// Package driver exposes the same read-only contract for servers and switches.
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/luscis/goroce/internal/probe"
+)
+
+type Driver interface {
+	Capabilities() Capabilities
+	Snapshot(context.Context) (Snapshot, error)
+}
+type Capabilities struct {
+	Kind, Transport string
+	PowerControl    bool
+}
+type Neighbor struct{ Local, Remote, Port string }
+type Disk struct {
+	Mount       string
+	Total, Free uint64
+}
+
+type Hardware struct {
+	CPUModel     string
+	CPUs         int
+	CPUBusy      *float64
+	MemTotal     uint64
+	MemAvailable *uint64
+	Disks        []Disk
+}
+
+// Network describes an untagged parent or one of its VLANs. Zero MTU is unmanaged.
+type Network struct {
+	Interface string
+	VLAN      int
+	MTU       int
+	Up        *bool
+	Addresses []string
+}
+
+type Snapshot struct {
+	Networks   []Network `json:",omitempty"`
+	Hardware   *Hardware `json:",omitempty"`
+	LLDP       string
+	Neighbors  []Neighbor
+	Target     string
+	Time       time.Time
+	Interfaces []Interface
+}
+type Interface struct {
+	QoS                               *QoS `json:",omitempty"`
+	Name, State                       string
+	MAC, PCI, PCIID                   string
+	Card, Bond, BondMode, MemberState string
+	Counters                          map[string]*uint64
+	RDMA                              *probe.Port `json:",omitempty"`
+}
+type runSSH func(context.Context, string, string) ([]byte, error)
+type device struct {
+	mode, target string
+	ssh          runSSH
+}
+
+var alias = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*@)?[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+
+func Open(mode, target string) (Driver, error) {
+	switch mode {
+	case "linux-local":
+		if target != "" {
+			return nil, fmt.Errorf("local driver does not accept a target")
+		}
+		target = "localhost"
+	case "fakenos":
+		return openFakeNOS(target)
+	case "linux-inventory", "linux-ssh", "sonic-ssh":
+		if !alias.MatchString(target) {
+			return nil, fmt.Errorf("expected SSH config alias or hostname")
+		}
+	default:
+		return nil, fmt.Errorf("unknown driver %q", mode)
+	}
+	return device{mode, target, func(ctx context.Context, host, command string) ([]byte, error) {
+		args := []string{"-T"}
+		if config := os.Getenv("GOROCE_SSH_CONFIG"); config != "" {
+			args = append(args, "-F", config)
+		}
+		args = append(args, "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5", "-oClearAllForwardings=yes", "-oForwardAgent=no", host, command)
+		return exec.CommandContext(ctx, "ssh", args...).Output()
+	}}, nil
+}
+func (d device) Capabilities() Capabilities {
+	c := Capabilities{Kind: "server", Transport: "ssh"}
+	if d.mode == "sonic-ssh" {
+		c.Kind = "switch"
+	}
+	if d.mode == "linux-local" {
+		c.Transport = "sysfs"
+	}
+	return c
+}
+func (d device) Snapshot(ctx context.Context) (Snapshot, error) {
+	snap := Snapshot{Target: d.target, Time: time.Now().UTC(), Interfaces: []Interface{}}
+	if err := ctx.Err(); err != nil {
+		return snap, err
+	}
+	if d.mode == "linux-inventory" {
+		return d.inventory(ctx)
+	}
+	if d.mode == "sonic-ssh" {
+		b, e := d.ssh(ctx, d.target, "show interfaces counters")
+		if e != nil {
+			return snap, e
+		}
+		snap.Interfaces, e = parseSONiC(string(b))
+		if e == nil {
+			d.sonicQoS(ctx, snap.Interfaces)
+		}
+		return snap, e
+	}
+	var s probe.Sample
+	var err error
+	if d.mode == "linux-local" {
+		s, err = probe.Collect("/sys")
+	} else {
+		b, e := d.ssh(ctx, d.target, "goroce probe -count 1")
+		if e != nil {
+			return snap, e
+		}
+		err = json.Unmarshal(b, &s)
+	}
+	if err != nil {
+		return snap, err
+	}
+	if s.Time.IsZero() || s.Ports == nil {
+		return snap, fmt.Errorf("missing probe data")
+	}
+	snap.Time = s.Time
+	if d.mode == "linux-ssh" {
+		// Older probe binaries only return RDMA ports. Hardware is optional.
+		snap.Hardware = d.hardware(ctx)
+	}
+	for i := range s.Ports {
+		p := &s.Ports[i]
+		snap.Interfaces = append(snap.Interfaces, Interface{Name: p.Device + "/" + p.Port, State: p.State, Counters: p.Counters, RDMA: p})
+	}
+	return snap, nil
+}
+
+// SONiC aligns columns with two or more spaces. Preserve spaces within rates.
+var columns = regexp.MustCompile(`[ \t]{2,}`)
+
+func parseSONiC(raw string) ([]Interface, error) {
+	var result []Interface
+	var fields []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "IFACE ") {
+			fields = columns.Split(line, -1)
+			continue
+		}
+		if !strings.HasPrefix(line, "Ethernet") {
+			continue
+		}
+		values := columns.Split(line, -1)
+		if len(values) != len(fields) || len(fields) < 3 {
+			return nil, fmt.Errorf("unsupported SONiC columns")
+		}
+		row := Interface{Name: values[0], Counters: map[string]*uint64{}}
+		for i, k := range fields {
+			switch k {
+			case "STATE":
+				row.State = values[i]
+			case "RX_OK", "TX_OK", "RX_ERR", "TX_ERR", "RX_DRP", "TX_DRP":
+				row.Counters[k] = nil
+				if v, e := strconv.ParseUint(strings.ReplaceAll(values[i], ",", ""), 10, 64); e == nil {
+					row.Counters[k] = &v
+				}
+			}
+		}
+		if row.State == "" || len(row.Counters) == 0 {
+			return nil, fmt.Errorf("missing SONiC state or counters")
+		}
+		result = append(result, row)
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("no SONiC Ethernet interfaces")
+	}
+	return result, nil
+}

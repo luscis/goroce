@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/logo.svg">
+<title>登录 · GoRoCE</title>
+<style>
+:root{color-scheme:dark;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#edf2fa;background:#050608}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;padding:28px 16px;background:radial-gradient(ellipse at 50% 25%,#101a29,transparent 56%),#050608}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background-image:radial-gradient(#42516a 0.8px,transparent 1px);background-size:24px 24px;mask-image:linear-gradient(#0007,transparent 85%)}
+main{width:min(432px,100%);min-width:0;position:relative}
+header{display:flex;align-items:center;justify-content:center;gap:10px;font-size:25px;font-weight:650;letter-spacing:-.7px;margin-bottom:26px}
+section{border:1px solid #2a303b;border-radius:17px;background:#101317;box-shadow:0 24px 80px #0006,inset 0 1px #ffffff06;overflow:hidden}
+form{padding:30px 32px 26px}
+h1{font-size:21px;margin:0 0 5px;letter-spacing:.2px;font-weight:600}
+p{margin:0;color:#99a5b7;font-size:13px}
+label{display:block;font-weight:550;margin:24px 0 8px}
+button,input{font:inherit;color:inherit;border:0;background:none;padding:0}
+button,summary{cursor:pointer}
+button:hover,summary:hover{color:#c6dcff}
+button:disabled{opacity:.65;cursor:wait}
+:focus-visible{outline:2px solid #79b1ff;outline-offset:3px}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.field,button,summary,.command,footer{display:flex;align-items:center;gap:9px}
+.field,.command{background:#090c10;border:1px solid #313946;border-radius:8px;color:#95a3b6;padding-left:13px}
+.field:focus-within{border-color:#689ee5;box-shadow:0 0 0 3px #6aabff17}
+input{width:100%;min-width:0;height:44px;outline:none!important;color:#f5f7fc}
+input::placeholder{color:#788598;font-size:13px}
+button{justify-content:center;min-width:40px;min-height:40px}
+button[type=submit]{margin-top:22px;width:100%;height:43px;border-radius:8px;font-weight:650;color:#081322;background:#8cbcff}
+button[type=submit]:hover{background:#a2c9ff}
+[role=alert]{color:#ff9797;font-size:13px;margin-top:10px}
+[role=alert]:empty{display:none}
+details{border-top:1px solid #252c35;padding:0 32px}
+summary{color:#b3c0d3;list-style:none;padding:15px 0;font-size:13px}
+summary::-webkit-details-marker{display:none}
+summary svg:last-child{margin-left:auto;width:15px}
+details[open] summary svg:last-child{transform:rotate(180deg)}
+details p{margin:0 0 15px}
+.command{margin:0 0 16px;padding:8px 0 8px 12px;color:#c7dcf7}
+code{font:12px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;user-select:all;flex:1}
+footer{justify-content:center;color:#828fa3;margin-top:21px;font-size:12px}
+footer svg{width:14px}
+@media(max-width:480px){form{padding:24px 20px}details{padding:0 20px}}
+</style>
+<main>
+<header><img src="/logo.svg" width="38" height="38" alt="">GoRoCE</header>
+<section>
+<form id="loginForm" method="post">
+<h1 data-en="Sign in to the console">登录控制台</h1>
+<p data-en="Use an administrator or delegated token for this controller.">使用当前控制面的管理员令牌或授权令牌。</p>
+<label for="token" data-en="Access token">访问令牌</label>
+<div class="field">
+<svg viewBox="0 0 24 24"><path d="M14 14a6 6 0 1 0-4-4L2 18v4h4v-3h3v-3h3zM17 7h.01"/></svg>
+<input id="token" autocomplete="off" type="password" placeholder="粘贴 Token" required autofocus spellcheck="false" aria-describedby="error">
+<button id="reveal" type="button" aria-label="显示令牌" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path id="slash" d=""/></svg></button>
+</div>
+<p id="error" role="alert"></p>
+<button type="submit"><span data-en="Sign in">登录</span><svg viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+</form>
+<details>
+<summary><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3q-1 .4-1 2m0 3h.01"/></svg><span data-en="Get your initial token">获取初始令牌</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+<p data-en="The controller creates its administrator token on first start. Run this on the controller as the service account.">首次启动会自动生成管理员令牌。请用运行 GoRoCE 的账号在控制器终端执行以下命令。</p>
+{{if .Custom}}<p data-en="Set GOROCE_TOKEN_FILE to the configured token file first.">本实例使用自定义路径。请先将 GOROCE_TOKEN_FILE 设为服务使用的令牌文件路径。</p>{{end}}
+<div class="command"><code>{{.Read}}</code></div>
+</details>
+<details>
+<summary><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v6l3 2"/></svg><span data-en="Recover access">恢复访问</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+<p data-en="If the file exists, use the instructions above. For a lost delegated token, ask an administrator to revoke it and issue a replacement.">管理员令牌文件还在时，按上方步骤取回。若丢失的是授权令牌，请联系管理员撤销并重新签发。</p>
+<p data-en="If the administrator file is lost or compromised, run this on the controller as the service account. Restart the service, then retrieve the new token above. This invalidates the old administrator token and all sessions.">管理员令牌文件丢失或泄露时，用服务账号在控制器上执行重置。重启服务后，原管理员令牌和所有会话失效。再按上方步骤获取新令牌。</p>
+{{if .Custom}}<p data-en="Set GOROCE_TOKEN_FILE to the service token path first.">请先将 GOROCE_TOKEN_FILE 设为服务使用的令牌文件路径。</p>{{end}}
+<div class="command"><code>{{.Reset}}</code></div>
+</details>
+</section>
+<footer><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg><span id="host"></span> · <span data-en="Up to 8 hours">会话最长 8 小时</span></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s),en=localStorage.getItem("goroce.language")==="en",tr=(zh,eng)=>en?eng:zh;
+const input=$("#token"),reveal=$("#reveal"),submit=$("[type=submit]"),error=$("#error");
+if(en){
+ document.documentElement.lang="en";document.title="Sign in · GoRoCE";
+ document.querySelectorAll("[data-en]").forEach(el=>el.textContent=el.dataset.en);
+ input.placeholder="Paste token";
+}
+$("#host").textContent=location.host;
+function mask(show){
+ input.type=show?"text":"password";
+ reveal.setAttribute("aria-pressed",show);
+ reveal.title=show?tr("隐藏令牌","Hide token"):tr("显示令牌","Show token");
+ reveal.setAttribute("aria-label",reveal.title);
+ $("#slash").setAttribute("d",show?"M3 3L21 21":"");
+}
+mask(false);
+reveal.onclick=()=>mask(input.type==="password");
+for(const block of document.querySelectorAll(".command")){
+ const btn=document.createElement("button");
+ btn.title=tr("复制命令","Copy command");btn.setAttribute("aria-label",btn.title);
+ btn.innerHTML='<svg viewBox="0 0 24 24"><path d="M9 9h12v12H9zM15 6V3H3v12h3"/></svg>';
+ btn.onclick=async()=>{
+   const code=block.querySelector("code");
+   try{
+     await navigator.clipboard.writeText(code.textContent);
+     const path=btn.querySelector("path"),original=path.getAttribute("d");
+     path.setAttribute("d","M4 12l5 5L20 6");setTimeout(()=>path.setAttribute("d",original),1600);
+   }catch{window.getSelection().selectAllChildren(code)}
+ };
+ block.append(btn);
+}
+$("#loginForm").onsubmit=async e=>{
+ e.preventDefault();
+ const token=input.value.trim().replace(/^Bearer\s+/i,"");
+ input.value="";mask(false);error.textContent="";submit.disabled=true;
+ try{
+   if(!/^[A-Za-z0-9._~+\/-]+=*$/.test(token))throw Error(tr("请粘贴有效的令牌。","Enter a valid token."));
+   const res=await fetch("/api/v1/session",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+token,"X-GoRoCE-Session":"cookie"}});
+   if(!res.ok)throw Error(res.status===401?tr("令牌无效、已过期或已撤销，请检查控制面端口。","Invalid, expired or revoked token. Check the controller port."):tr("登录失败，请稍后重试。","Sign-in failed. Try again."));
+   sessionStorage.removeItem("goroce.session");
+   location.replace({{.Next}});
+ }catch(err){
+   error.textContent=err instanceof TypeError?tr("无法连接控制面，请重试。","Cannot reach the controller. Try again."):err.message;
+   submit.disabled=false;input.focus();
+ }
+};
+</script>
+</html>

@@ -1,0 +1,1588 @@
+name: fabric-01-demo
+switches:
+  - {name: spine-a01, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a02, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a03, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a04, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a05, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a06, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a07, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a08, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a09, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a10, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a11, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a12, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a13, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a14, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a15, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-a16, role: spine, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a01, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a02, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a03, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a04, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a05, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a06, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a07, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: leaf-a08, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
+  - {name: spine-b01, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b02, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b03, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b04, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b05, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b06, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b07, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b08, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b09, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b10, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b11, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b12, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b13, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b14, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b15, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-b16, role: spine, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b01, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b02, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b03, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b04, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b05, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b06, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b07, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: leaf-b08, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+uplinks:
+  - {leaf: leaf-a01, leafport: 33, spine: spine-a01, spineport: 1}
+  - {leaf: leaf-a01, leafport: 34, spine: spine-a01, spineport: 2}
+  - {leaf: leaf-a01, leafport: 35, spine: spine-a02, spineport: 1}
+  - {leaf: leaf-a01, leafport: 36, spine: spine-a02, spineport: 2}
+  - {leaf: leaf-a01, leafport: 37, spine: spine-a03, spineport: 1}
+  - {leaf: leaf-a01, leafport: 38, spine: spine-a03, spineport: 2}
+  - {leaf: leaf-a01, leafport: 39, spine: spine-a04, spineport: 1}
+  - {leaf: leaf-a01, leafport: 40, spine: spine-a04, spineport: 2}
+  - {leaf: leaf-a01, leafport: 41, spine: spine-a05, spineport: 1}
+  - {leaf: leaf-a01, leafport: 42, spine: spine-a05, spineport: 2}
+  - {leaf: leaf-a01, leafport: 43, spine: spine-a06, spineport: 1}
+  - {leaf: leaf-a01, leafport: 44, spine: spine-a06, spineport: 2}
+  - {leaf: leaf-a01, leafport: 45, spine: spine-a07, spineport: 1}
+  - {leaf: leaf-a01, leafport: 46, spine: spine-a07, spineport: 2}
+  - {leaf: leaf-a01, leafport: 47, spine: spine-a08, spineport: 1}
+  - {leaf: leaf-a01, leafport: 48, spine: spine-a08, spineport: 2}
+  - {leaf: leaf-a01, leafport: 49, spine: spine-a09, spineport: 1}
+  - {leaf: leaf-a01, leafport: 50, spine: spine-a09, spineport: 2}
+  - {leaf: leaf-a01, leafport: 51, spine: spine-a10, spineport: 1}
+  - {leaf: leaf-a01, leafport: 52, spine: spine-a10, spineport: 2}
+  - {leaf: leaf-a01, leafport: 53, spine: spine-a11, spineport: 1}
+  - {leaf: leaf-a01, leafport: 54, spine: spine-a11, spineport: 2}
+  - {leaf: leaf-a01, leafport: 55, spine: spine-a12, spineport: 1}
+  - {leaf: leaf-a01, leafport: 56, spine: spine-a12, spineport: 2}
+  - {leaf: leaf-a01, leafport: 57, spine: spine-a13, spineport: 1}
+  - {leaf: leaf-a01, leafport: 58, spine: spine-a13, spineport: 2}
+  - {leaf: leaf-a01, leafport: 59, spine: spine-a14, spineport: 1}
+  - {leaf: leaf-a01, leafport: 60, spine: spine-a14, spineport: 2}
+  - {leaf: leaf-a01, leafport: 61, spine: spine-a15, spineport: 1}
+  - {leaf: leaf-a01, leafport: 62, spine: spine-a15, spineport: 2}
+  - {leaf: leaf-a01, leafport: 63, spine: spine-a16, spineport: 1}
+  - {leaf: leaf-a01, leafport: 64, spine: spine-a16, spineport: 2}
+  - {leaf: leaf-a02, leafport: 33, spine: spine-a01, spineport: 3}
+  - {leaf: leaf-a02, leafport: 34, spine: spine-a01, spineport: 4}
+  - {leaf: leaf-a02, leafport: 35, spine: spine-a02, spineport: 3}
+  - {leaf: leaf-a02, leafport: 36, spine: spine-a02, spineport: 4}
+  - {leaf: leaf-a02, leafport: 37, spine: spine-a03, spineport: 3}
+  - {leaf: leaf-a02, leafport: 38, spine: spine-a03, spineport: 4}
+  - {leaf: leaf-a02, leafport: 39, spine: spine-a04, spineport: 3}
+  - {leaf: leaf-a02, leafport: 40, spine: spine-a04, spineport: 4}
+  - {leaf: leaf-a02, leafport: 41, spine: spine-a05, spineport: 3}
+  - {leaf: leaf-a02, leafport: 42, spine: spine-a05, spineport: 4}
+  - {leaf: leaf-a02, leafport: 43, spine: spine-a06, spineport: 3}
+  - {leaf: leaf-a02, leafport: 44, spine: spine-a06, spineport: 4}
+  - {leaf: leaf-a02, leafport: 45, spine: spine-a07, spineport: 3}
+  - {leaf: leaf-a02, leafport: 46, spine: spine-a07, spineport: 4}
+  - {leaf: leaf-a02, leafport: 47, spine: spine-a08, spineport: 3}
+  - {leaf: leaf-a02, leafport: 48, spine: spine-a08, spineport: 4}
+  - {leaf: leaf-a02, leafport: 49, spine: spine-a09, spineport: 3}
+  - {leaf: leaf-a02, leafport: 50, spine: spine-a09, spineport: 4}
+  - {leaf: leaf-a02, leafport: 51, spine: spine-a10, spineport: 3}
+  - {leaf: leaf-a02, leafport: 52, spine: spine-a10, spineport: 4}
+  - {leaf: leaf-a02, leafport: 53, spine: spine-a11, spineport: 3}
+  - {leaf: leaf-a02, leafport: 54, spine: spine-a11, spineport: 4}
+  - {leaf: leaf-a02, leafport: 55, spine: spine-a12, spineport: 3}
+  - {leaf: leaf-a02, leafport: 56, spine: spine-a12, spineport: 4}
+  - {leaf: leaf-a02, leafport: 57, spine: spine-a13, spineport: 3}
+  - {leaf: leaf-a02, leafport: 58, spine: spine-a13, spineport: 4}
+  - {leaf: leaf-a02, leafport: 59, spine: spine-a14, spineport: 3}
+  - {leaf: leaf-a02, leafport: 60, spine: spine-a14, spineport: 4}
+  - {leaf: leaf-a02, leafport: 61, spine: spine-a15, spineport: 3}
+  - {leaf: leaf-a02, leafport: 62, spine: spine-a15, spineport: 4}
+  - {leaf: leaf-a02, leafport: 63, spine: spine-a16, spineport: 3}
+  - {leaf: leaf-a02, leafport: 64, spine: spine-a16, spineport: 4}
+  - {leaf: leaf-a03, leafport: 33, spine: spine-a01, spineport: 5}
+  - {leaf: leaf-a03, leafport: 34, spine: spine-a01, spineport: 6}
+  - {leaf: leaf-a03, leafport: 35, spine: spine-a02, spineport: 5}
+  - {leaf: leaf-a03, leafport: 36, spine: spine-a02, spineport: 6}
+  - {leaf: leaf-a03, leafport: 37, spine: spine-a03, spineport: 5}
+  - {leaf: leaf-a03, leafport: 38, spine: spine-a03, spineport: 6}
+  - {leaf: leaf-a03, leafport: 39, spine: spine-a04, spineport: 5}
+  - {leaf: leaf-a03, leafport: 40, spine: spine-a04, spineport: 6}
+  - {leaf: leaf-a03, leafport: 41, spine: spine-a05, spineport: 5}
+  - {leaf: leaf-a03, leafport: 42, spine: spine-a05, spineport: 6}
+  - {leaf: leaf-a03, leafport: 43, spine: spine-a06, spineport: 5}
+  - {leaf: leaf-a03, leafport: 44, spine: spine-a06, spineport: 6}
+  - {leaf: leaf-a03, leafport: 45, spine: spine-a07, spineport: 5}
+  - {leaf: leaf-a03, leafport: 46, spine: spine-a07, spineport: 6}
+  - {leaf: leaf-a03, leafport: 47, spine: spine-a08, spineport: 5}
+  - {leaf: leaf-a03, leafport: 48, spine: spine-a08, spineport: 6}
+  - {leaf: leaf-a03, leafport: 49, spine: spine-a09, spineport: 5}
+  - {leaf: leaf-a03, leafport: 50, spine: spine-a09, spineport: 6}
+  - {leaf: leaf-a03, leafport: 51, spine: spine-a10, spineport: 5}
+  - {leaf: leaf-a03, leafport: 52, spine: spine-a10, spineport: 6}
+  - {leaf: leaf-a03, leafport: 53, spine: spine-a11, spineport: 5}
+  - {leaf: leaf-a03, leafport: 54, spine: spine-a11, spineport: 6}
+  - {leaf: leaf-a03, leafport: 55, spine: spine-a12, spineport: 5}
+  - {leaf: leaf-a03, leafport: 56, spine: spine-a12, spineport: 6}
+  - {leaf: leaf-a03, leafport: 57, spine: spine-a13, spineport: 5}
+  - {leaf: leaf-a03, leafport: 58, spine: spine-a13, spineport: 6}
+  - {leaf: leaf-a03, leafport: 59, spine: spine-a14, spineport: 5}
+  - {leaf: leaf-a03, leafport: 60, spine: spine-a14, spineport: 6}
+  - {leaf: leaf-a03, leafport: 61, spine: spine-a15, spineport: 5}
+  - {leaf: leaf-a03, leafport: 62, spine: spine-a15, spineport: 6}
+  - {leaf: leaf-a03, leafport: 63, spine: spine-a16, spineport: 5}
+  - {leaf: leaf-a03, leafport: 64, spine: spine-a16, spineport: 6}
+  - {leaf: leaf-a04, leafport: 33, spine: spine-a01, spineport: 7}
+  - {leaf: leaf-a04, leafport: 34, spine: spine-a01, spineport: 8}
+  - {leaf: leaf-a04, leafport: 35, spine: spine-a02, spineport: 7}
+  - {leaf: leaf-a04, leafport: 36, spine: spine-a02, spineport: 8}
+  - {leaf: leaf-a04, leafport: 37, spine: spine-a03, spineport: 7}
+  - {leaf: leaf-a04, leafport: 38, spine: spine-a03, spineport: 8}
+  - {leaf: leaf-a04, leafport: 39, spine: spine-a04, spineport: 7}
+  - {leaf: leaf-a04, leafport: 40, spine: spine-a04, spineport: 8}
+  - {leaf: leaf-a04, leafport: 41, spine: spine-a05, spineport: 7}
+  - {leaf: leaf-a04, leafport: 42, spine: spine-a05, spineport: 8}
+  - {leaf: leaf-a04, leafport: 43, spine: spine-a06, spineport: 7}
+  - {leaf: leaf-a04, leafport: 44, spine: spine-a06, spineport: 8}
+  - {leaf: leaf-a04, leafport: 45, spine: spine-a07, spineport: 7}
+  - {leaf: leaf-a04, leafport: 46, spine: spine-a07, spineport: 8}
+  - {leaf: leaf-a04, leafport: 47, spine: spine-a08, spineport: 7}
+  - {leaf: leaf-a04, leafport: 48, spine: spine-a08, spineport: 8}
+  - {leaf: leaf-a04, leafport: 49, spine: spine-a09, spineport: 7}
+  - {leaf: leaf-a04, leafport: 50, spine: spine-a09, spineport: 8}
+  - {leaf: leaf-a04, leafport: 51, spine: spine-a10, spineport: 7}
+  - {leaf: leaf-a04, leafport: 52, spine: spine-a10, spineport: 8}
+  - {leaf: leaf-a04, leafport: 53, spine: spine-a11, spineport: 7}
+  - {leaf: leaf-a04, leafport: 54, spine: spine-a11, spineport: 8}
+  - {leaf: leaf-a04, leafport: 55, spine: spine-a12, spineport: 7}
+  - {leaf: leaf-a04, leafport: 56, spine: spine-a12, spineport: 8}
+  - {leaf: leaf-a04, leafport: 57, spine: spine-a13, spineport: 7}
+  - {leaf: leaf-a04, leafport: 58, spine: spine-a13, spineport: 8}
+  - {leaf: leaf-a04, leafport: 59, spine: spine-a14, spineport: 7}
+  - {leaf: leaf-a04, leafport: 60, spine: spine-a14, spineport: 8}
+  - {leaf: leaf-a04, leafport: 61, spine: spine-a15, spineport: 7}
+  - {leaf: leaf-a04, leafport: 62, spine: spine-a15, spineport: 8}
+  - {leaf: leaf-a04, leafport: 63, spine: spine-a16, spineport: 7}
+  - {leaf: leaf-a04, leafport: 64, spine: spine-a16, spineport: 8}
+  - {leaf: leaf-a05, leafport: 33, spine: spine-a01, spineport: 9}
+  - {leaf: leaf-a05, leafport: 34, spine: spine-a01, spineport: 10}
+  - {leaf: leaf-a05, leafport: 35, spine: spine-a02, spineport: 9}
+  - {leaf: leaf-a05, leafport: 36, spine: spine-a02, spineport: 10}
+  - {leaf: leaf-a05, leafport: 37, spine: spine-a03, spineport: 9}
+  - {leaf: leaf-a05, leafport: 38, spine: spine-a03, spineport: 10}
+  - {leaf: leaf-a05, leafport: 39, spine: spine-a04, spineport: 9}
+  - {leaf: leaf-a05, leafport: 40, spine: spine-a04, spineport: 10}
+  - {leaf: leaf-a05, leafport: 41, spine: spine-a05, spineport: 9}
+  - {leaf: leaf-a05, leafport: 42, spine: spine-a05, spineport: 10}
+  - {leaf: leaf-a05, leafport: 43, spine: spine-a06, spineport: 9}
+  - {leaf: leaf-a05, leafport: 44, spine: spine-a06, spineport: 10}
+  - {leaf: leaf-a05, leafport: 45, spine: spine-a07, spineport: 9}
+  - {leaf: leaf-a05, leafport: 46, spine: spine-a07, spineport: 10}
+  - {leaf: leaf-a05, leafport: 47, spine: spine-a08, spineport: 9}
+  - {leaf: leaf-a05, leafport: 48, spine: spine-a08, spineport: 10}
+  - {leaf: leaf-a05, leafport: 49, spine: spine-a09, spineport: 9}
+  - {leaf: leaf-a05, leafport: 50, spine: spine-a09, spineport: 10}
+  - {leaf: leaf-a05, leafport: 51, spine: spine-a10, spineport: 9}
+  - {leaf: leaf-a05, leafport: 52, spine: spine-a10, spineport: 10}
+  - {leaf: leaf-a05, leafport: 53, spine: spine-a11, spineport: 9}
+  - {leaf: leaf-a05, leafport: 54, spine: spine-a11, spineport: 10}
+  - {leaf: leaf-a05, leafport: 55, spine: spine-a12, spineport: 9}
+  - {leaf: leaf-a05, leafport: 56, spine: spine-a12, spineport: 10}
+  - {leaf: leaf-a05, leafport: 57, spine: spine-a13, spineport: 9}
+  - {leaf: leaf-a05, leafport: 58, spine: spine-a13, spineport: 10}
+  - {leaf: leaf-a05, leafport: 59, spine: spine-a14, spineport: 9}
+  - {leaf: leaf-a05, leafport: 60, spine: spine-a14, spineport: 10}
+  - {leaf: leaf-a05, leafport: 61, spine: spine-a15, spineport: 9}
+  - {leaf: leaf-a05, leafport: 62, spine: spine-a15, spineport: 10}
+  - {leaf: leaf-a05, leafport: 63, spine: spine-a16, spineport: 9}
+  - {leaf: leaf-a05, leafport: 64, spine: spine-a16, spineport: 10}
+  - {leaf: leaf-a06, leafport: 33, spine: spine-a01, spineport: 11}
+  - {leaf: leaf-a06, leafport: 34, spine: spine-a01, spineport: 12}
+  - {leaf: leaf-a06, leafport: 35, spine: spine-a02, spineport: 11}
+  - {leaf: leaf-a06, leafport: 36, spine: spine-a02, spineport: 12}
+  - {leaf: leaf-a06, leafport: 37, spine: spine-a03, spineport: 11}
+  - {leaf: leaf-a06, leafport: 38, spine: spine-a03, spineport: 12}
+  - {leaf: leaf-a06, leafport: 39, spine: spine-a04, spineport: 11}
+  - {leaf: leaf-a06, leafport: 40, spine: spine-a04, spineport: 12}
+  - {leaf: leaf-a06, leafport: 41, spine: spine-a05, spineport: 11}
+  - {leaf: leaf-a06, leafport: 42, spine: spine-a05, spineport: 12}
+  - {leaf: leaf-a06, leafport: 43, spine: spine-a06, spineport: 11}
+  - {leaf: leaf-a06, leafport: 44, spine: spine-a06, spineport: 12}
+  - {leaf: leaf-a06, leafport: 45, spine: spine-a07, spineport: 11}
+  - {leaf: leaf-a06, leafport: 46, spine: spine-a07, spineport: 12}
+  - {leaf: leaf-a06, leafport: 47, spine: spine-a08, spineport: 11}
+  - {leaf: leaf-a06, leafport: 48, spine: spine-a08, spineport: 12}
+  - {leaf: leaf-a06, leafport: 49, spine: spine-a09, spineport: 11}
+  - {leaf: leaf-a06, leafport: 50, spine: spine-a09, spineport: 12}
+  - {leaf: leaf-a06, leafport: 51, spine: spine-a10, spineport: 11}
+  - {leaf: leaf-a06, leafport: 52, spine: spine-a10, spineport: 12}
+  - {leaf: leaf-a06, leafport: 53, spine: spine-a11, spineport: 11}
+  - {leaf: leaf-a06, leafport: 54, spine: spine-a11, spineport: 12}
+  - {leaf: leaf-a06, leafport: 55, spine: spine-a12, spineport: 11}
+  - {leaf: leaf-a06, leafport: 56, spine: spine-a12, spineport: 12}
+  - {leaf: leaf-a06, leafport: 57, spine: spine-a13, spineport: 11}
+  - {leaf: leaf-a06, leafport: 58, spine: spine-a13, spineport: 12}
+  - {leaf: leaf-a06, leafport: 59, spine: spine-a14, spineport: 11}
+  - {leaf: leaf-a06, leafport: 60, spine: spine-a14, spineport: 12}
+  - {leaf: leaf-a06, leafport: 61, spine: spine-a15, spineport: 11}
+  - {leaf: leaf-a06, leafport: 62, spine: spine-a15, spineport: 12}
+  - {leaf: leaf-a06, leafport: 63, spine: spine-a16, spineport: 11}
+  - {leaf: leaf-a06, leafport: 64, spine: spine-a16, spineport: 12}
+  - {leaf: leaf-a07, leafport: 33, spine: spine-a01, spineport: 13}
+  - {leaf: leaf-a07, leafport: 34, spine: spine-a01, spineport: 14}
+  - {leaf: leaf-a07, leafport: 35, spine: spine-a02, spineport: 13}
+  - {leaf: leaf-a07, leafport: 36, spine: spine-a02, spineport: 14}
+  - {leaf: leaf-a07, leafport: 37, spine: spine-a03, spineport: 13}
+  - {leaf: leaf-a07, leafport: 38, spine: spine-a03, spineport: 14}
+  - {leaf: leaf-a07, leafport: 39, spine: spine-a04, spineport: 13}
+  - {leaf: leaf-a07, leafport: 40, spine: spine-a04, spineport: 14}
+  - {leaf: leaf-a07, leafport: 41, spine: spine-a05, spineport: 13}
+  - {leaf: leaf-a07, leafport: 42, spine: spine-a05, spineport: 14}
+  - {leaf: leaf-a07, leafport: 43, spine: spine-a06, spineport: 13}
+  - {leaf: leaf-a07, leafport: 44, spine: spine-a06, spineport: 14}
+  - {leaf: leaf-a07, leafport: 45, spine: spine-a07, spineport: 13}
+  - {leaf: leaf-a07, leafport: 46, spine: spine-a07, spineport: 14}
+  - {leaf: leaf-a07, leafport: 47, spine: spine-a08, spineport: 13}
+  - {leaf: leaf-a07, leafport: 48, spine: spine-a08, spineport: 14}
+  - {leaf: leaf-a07, leafport: 49, spine: spine-a09, spineport: 13}
+  - {leaf: leaf-a07, leafport: 50, spine: spine-a09, spineport: 14}
+  - {leaf: leaf-a07, leafport: 51, spine: spine-a10, spineport: 13}
+  - {leaf: leaf-a07, leafport: 52, spine: spine-a10, spineport: 14}
+  - {leaf: leaf-a07, leafport: 53, spine: spine-a11, spineport: 13}
+  - {leaf: leaf-a07, leafport: 54, spine: spine-a11, spineport: 14}
+  - {leaf: leaf-a07, leafport: 55, spine: spine-a12, spineport: 13}
+  - {leaf: leaf-a07, leafport: 56, spine: spine-a12, spineport: 14}
+  - {leaf: leaf-a07, leafport: 57, spine: spine-a13, spineport: 13}
+  - {leaf: leaf-a07, leafport: 58, spine: spine-a13, spineport: 14}
+  - {leaf: leaf-a07, leafport: 59, spine: spine-a14, spineport: 13}
+  - {leaf: leaf-a07, leafport: 60, spine: spine-a14, spineport: 14}
+  - {leaf: leaf-a07, leafport: 61, spine: spine-a15, spineport: 13}
+  - {leaf: leaf-a07, leafport: 62, spine: spine-a15, spineport: 14}
+  - {leaf: leaf-a07, leafport: 63, spine: spine-a16, spineport: 13}
+  - {leaf: leaf-a07, leafport: 64, spine: spine-a16, spineport: 14}
+  - {leaf: leaf-a08, leafport: 33, spine: spine-a01, spineport: 15}
+  - {leaf: leaf-a08, leafport: 34, spine: spine-a01, spineport: 16}
+  - {leaf: leaf-a08, leafport: 35, spine: spine-a02, spineport: 15}
+  - {leaf: leaf-a08, leafport: 36, spine: spine-a02, spineport: 16}
+  - {leaf: leaf-a08, leafport: 37, spine: spine-a03, spineport: 15}
+  - {leaf: leaf-a08, leafport: 38, spine: spine-a03, spineport: 16}
+  - {leaf: leaf-a08, leafport: 39, spine: spine-a04, spineport: 15}
+  - {leaf: leaf-a08, leafport: 40, spine: spine-a04, spineport: 16}
+  - {leaf: leaf-a08, leafport: 41, spine: spine-a05, spineport: 15}
+  - {leaf: leaf-a08, leafport: 42, spine: spine-a05, spineport: 16}
+  - {leaf: leaf-a08, leafport: 43, spine: spine-a06, spineport: 15}
+  - {leaf: leaf-a08, leafport: 44, spine: spine-a06, spineport: 16}
+  - {leaf: leaf-a08, leafport: 45, spine: spine-a07, spineport: 15}
+  - {leaf: leaf-a08, leafport: 46, spine: spine-a07, spineport: 16}
+  - {leaf: leaf-a08, leafport: 47, spine: spine-a08, spineport: 15}
+  - {leaf: leaf-a08, leafport: 48, spine: spine-a08, spineport: 16}
+  - {leaf: leaf-a08, leafport: 49, spine: spine-a09, spineport: 15}
+  - {leaf: leaf-a08, leafport: 50, spine: spine-a09, spineport: 16}
+  - {leaf: leaf-a08, leafport: 51, spine: spine-a10, spineport: 15}
+  - {leaf: leaf-a08, leafport: 52, spine: spine-a10, spineport: 16}
+  - {leaf: leaf-a08, leafport: 53, spine: spine-a11, spineport: 15}
+  - {leaf: leaf-a08, leafport: 54, spine: spine-a11, spineport: 16}
+  - {leaf: leaf-a08, leafport: 55, spine: spine-a12, spineport: 15}
+  - {leaf: leaf-a08, leafport: 56, spine: spine-a12, spineport: 16}
+  - {leaf: leaf-a08, leafport: 57, spine: spine-a13, spineport: 15}
+  - {leaf: leaf-a08, leafport: 58, spine: spine-a13, spineport: 16}
+  - {leaf: leaf-a08, leafport: 59, spine: spine-a14, spineport: 15}
+  - {leaf: leaf-a08, leafport: 60, spine: spine-a14, spineport: 16}
+  - {leaf: leaf-a08, leafport: 61, spine: spine-a15, spineport: 15}
+  - {leaf: leaf-a08, leafport: 62, spine: spine-a15, spineport: 16}
+  - {leaf: leaf-a08, leafport: 63, spine: spine-a16, spineport: 15}
+  - {leaf: leaf-a08, leafport: 64, spine: spine-a16, spineport: 16}
+  - {leaf: leaf-b01, leafport: 33, spine: spine-b01, spineport: 1}
+  - {leaf: leaf-b01, leafport: 34, spine: spine-b01, spineport: 2}
+  - {leaf: leaf-b01, leafport: 35, spine: spine-b02, spineport: 1}
+  - {leaf: leaf-b01, leafport: 36, spine: spine-b02, spineport: 2}
+  - {leaf: leaf-b01, leafport: 37, spine: spine-b03, spineport: 1}
+  - {leaf: leaf-b01, leafport: 38, spine: spine-b03, spineport: 2}
+  - {leaf: leaf-b01, leafport: 39, spine: spine-b04, spineport: 1}
+  - {leaf: leaf-b01, leafport: 40, spine: spine-b04, spineport: 2}
+  - {leaf: leaf-b01, leafport: 41, spine: spine-b05, spineport: 1}
+  - {leaf: leaf-b01, leafport: 42, spine: spine-b05, spineport: 2}
+  - {leaf: leaf-b01, leafport: 43, spine: spine-b06, spineport: 1}
+  - {leaf: leaf-b01, leafport: 44, spine: spine-b06, spineport: 2}
+  - {leaf: leaf-b01, leafport: 45, spine: spine-b07, spineport: 1}
+  - {leaf: leaf-b01, leafport: 46, spine: spine-b07, spineport: 2}
+  - {leaf: leaf-b01, leafport: 47, spine: spine-b08, spineport: 1}
+  - {leaf: leaf-b01, leafport: 48, spine: spine-b08, spineport: 2}
+  - {leaf: leaf-b01, leafport: 49, spine: spine-b09, spineport: 1}
+  - {leaf: leaf-b01, leafport: 50, spine: spine-b09, spineport: 2}
+  - {leaf: leaf-b01, leafport: 51, spine: spine-b10, spineport: 1}
+  - {leaf: leaf-b01, leafport: 52, spine: spine-b10, spineport: 2}
+  - {leaf: leaf-b01, leafport: 53, spine: spine-b11, spineport: 1}
+  - {leaf: leaf-b01, leafport: 54, spine: spine-b11, spineport: 2}
+  - {leaf: leaf-b01, leafport: 55, spine: spine-b12, spineport: 1}
+  - {leaf: leaf-b01, leafport: 56, spine: spine-b12, spineport: 2}
+  - {leaf: leaf-b01, leafport: 57, spine: spine-b13, spineport: 1}
+  - {leaf: leaf-b01, leafport: 58, spine: spine-b13, spineport: 2}
+  - {leaf: leaf-b01, leafport: 59, spine: spine-b14, spineport: 1}
+  - {leaf: leaf-b01, leafport: 60, spine: spine-b14, spineport: 2}
+  - {leaf: leaf-b01, leafport: 61, spine: spine-b15, spineport: 1}
+  - {leaf: leaf-b01, leafport: 62, spine: spine-b15, spineport: 2}
+  - {leaf: leaf-b01, leafport: 63, spine: spine-b16, spineport: 1}
+  - {leaf: leaf-b01, leafport: 64, spine: spine-b16, spineport: 2}
+  - {leaf: leaf-b02, leafport: 33, spine: spine-b01, spineport: 3}
+  - {leaf: leaf-b02, leafport: 34, spine: spine-b01, spineport: 4}
+  - {leaf: leaf-b02, leafport: 35, spine: spine-b02, spineport: 3}
+  - {leaf: leaf-b02, leafport: 36, spine: spine-b02, spineport: 4}
+  - {leaf: leaf-b02, leafport: 37, spine: spine-b03, spineport: 3}
+  - {leaf: leaf-b02, leafport: 38, spine: spine-b03, spineport: 4}
+  - {leaf: leaf-b02, leafport: 39, spine: spine-b04, spineport: 3}
+  - {leaf: leaf-b02, leafport: 40, spine: spine-b04, spineport: 4}
+  - {leaf: leaf-b02, leafport: 41, spine: spine-b05, spineport: 3}
+  - {leaf: leaf-b02, leafport: 42, spine: spine-b05, spineport: 4}
+  - {leaf: leaf-b02, leafport: 43, spine: spine-b06, spineport: 3}
+  - {leaf: leaf-b02, leafport: 44, spine: spine-b06, spineport: 4}
+  - {leaf: leaf-b02, leafport: 45, spine: spine-b07, spineport: 3}
+  - {leaf: leaf-b02, leafport: 46, spine: spine-b07, spineport: 4}
+  - {leaf: leaf-b02, leafport: 47, spine: spine-b08, spineport: 3}
+  - {leaf: leaf-b02, leafport: 48, spine: spine-b08, spineport: 4}
+  - {leaf: leaf-b02, leafport: 49, spine: spine-b09, spineport: 3}
+  - {leaf: leaf-b02, leafport: 50, spine: spine-b09, spineport: 4}
+  - {leaf: leaf-b02, leafport: 51, spine: spine-b10, spineport: 3}
+  - {leaf: leaf-b02, leafport: 52, spine: spine-b10, spineport: 4}
+  - {leaf: leaf-b02, leafport: 53, spine: spine-b11, spineport: 3}
+  - {leaf: leaf-b02, leafport: 54, spine: spine-b11, spineport: 4}
+  - {leaf: leaf-b02, leafport: 55, spine: spine-b12, spineport: 3}
+  - {leaf: leaf-b02, leafport: 56, spine: spine-b12, spineport: 4}
+  - {leaf: leaf-b02, leafport: 57, spine: spine-b13, spineport: 3}
+  - {leaf: leaf-b02, leafport: 58, spine: spine-b13, spineport: 4}
+  - {leaf: leaf-b02, leafport: 59, spine: spine-b14, spineport: 3}
+  - {leaf: leaf-b02, leafport: 60, spine: spine-b14, spineport: 4}
+  - {leaf: leaf-b02, leafport: 61, spine: spine-b15, spineport: 3}
+  - {leaf: leaf-b02, leafport: 62, spine: spine-b15, spineport: 4}
+  - {leaf: leaf-b02, leafport: 63, spine: spine-b16, spineport: 3}
+  - {leaf: leaf-b02, leafport: 64, spine: spine-b16, spineport: 4}
+  - {leaf: leaf-b03, leafport: 33, spine: spine-b01, spineport: 5}
+  - {leaf: leaf-b03, leafport: 34, spine: spine-b01, spineport: 6}
+  - {leaf: leaf-b03, leafport: 35, spine: spine-b02, spineport: 5}
+  - {leaf: leaf-b03, leafport: 36, spine: spine-b02, spineport: 6}
+  - {leaf: leaf-b03, leafport: 37, spine: spine-b03, spineport: 5}
+  - {leaf: leaf-b03, leafport: 38, spine: spine-b03, spineport: 6}
+  - {leaf: leaf-b03, leafport: 39, spine: spine-b04, spineport: 5}
+  - {leaf: leaf-b03, leafport: 40, spine: spine-b04, spineport: 6}
+  - {leaf: leaf-b03, leafport: 41, spine: spine-b05, spineport: 5}
+  - {leaf: leaf-b03, leafport: 42, spine: spine-b05, spineport: 6}
+  - {leaf: leaf-b03, leafport: 43, spine: spine-b06, spineport: 5}
+  - {leaf: leaf-b03, leafport: 44, spine: spine-b06, spineport: 6}
+  - {leaf: leaf-b03, leafport: 45, spine: spine-b07, spineport: 5}
+  - {leaf: leaf-b03, leafport: 46, spine: spine-b07, spineport: 6}
+  - {leaf: leaf-b03, leafport: 47, spine: spine-b08, spineport: 5}
+  - {leaf: leaf-b03, leafport: 48, spine: spine-b08, spineport: 6}
+  - {leaf: leaf-b03, leafport: 49, spine: spine-b09, spineport: 5}
+  - {leaf: leaf-b03, leafport: 50, spine: spine-b09, spineport: 6}
+  - {leaf: leaf-b03, leafport: 51, spine: spine-b10, spineport: 5}
+  - {leaf: leaf-b03, leafport: 52, spine: spine-b10, spineport: 6}
+  - {leaf: leaf-b03, leafport: 53, spine: spine-b11, spineport: 5}
+  - {leaf: leaf-b03, leafport: 54, spine: spine-b11, spineport: 6}
+  - {leaf: leaf-b03, leafport: 55, spine: spine-b12, spineport: 5}
+  - {leaf: leaf-b03, leafport: 56, spine: spine-b12, spineport: 6}
+  - {leaf: leaf-b03, leafport: 57, spine: spine-b13, spineport: 5}
+  - {leaf: leaf-b03, leafport: 58, spine: spine-b13, spineport: 6}
+  - {leaf: leaf-b03, leafport: 59, spine: spine-b14, spineport: 5}
+  - {leaf: leaf-b03, leafport: 60, spine: spine-b14, spineport: 6}
+  - {leaf: leaf-b03, leafport: 61, spine: spine-b15, spineport: 5}
+  - {leaf: leaf-b03, leafport: 62, spine: spine-b15, spineport: 6}
+  - {leaf: leaf-b03, leafport: 63, spine: spine-b16, spineport: 5}
+  - {leaf: leaf-b03, leafport: 64, spine: spine-b16, spineport: 6}
+  - {leaf: leaf-b04, leafport: 33, spine: spine-b01, spineport: 7}
+  - {leaf: leaf-b04, leafport: 34, spine: spine-b01, spineport: 8}
+  - {leaf: leaf-b04, leafport: 35, spine: spine-b02, spineport: 7}
+  - {leaf: leaf-b04, leafport: 36, spine: spine-b02, spineport: 8}
+  - {leaf: leaf-b04, leafport: 37, spine: spine-b03, spineport: 7}
+  - {leaf: leaf-b04, leafport: 38, spine: spine-b03, spineport: 8}
+  - {leaf: leaf-b04, leafport: 39, spine: spine-b04, spineport: 7}
+  - {leaf: leaf-b04, leafport: 40, spine: spine-b04, spineport: 8}
+  - {leaf: leaf-b04, leafport: 41, spine: spine-b05, spineport: 7}
+  - {leaf: leaf-b04, leafport: 42, spine: spine-b05, spineport: 8}
+  - {leaf: leaf-b04, leafport: 43, spine: spine-b06, spineport: 7}
+  - {leaf: leaf-b04, leafport: 44, spine: spine-b06, spineport: 8}
+  - {leaf: leaf-b04, leafport: 45, spine: spine-b07, spineport: 7}
+  - {leaf: leaf-b04, leafport: 46, spine: spine-b07, spineport: 8}
+  - {leaf: leaf-b04, leafport: 47, spine: spine-b08, spineport: 7}
+  - {leaf: leaf-b04, leafport: 48, spine: spine-b08, spineport: 8}
+  - {leaf: leaf-b04, leafport: 49, spine: spine-b09, spineport: 7}
+  - {leaf: leaf-b04, leafport: 50, spine: spine-b09, spineport: 8}
+  - {leaf: leaf-b04, leafport: 51, spine: spine-b10, spineport: 7}
+  - {leaf: leaf-b04, leafport: 52, spine: spine-b10, spineport: 8}
+  - {leaf: leaf-b04, leafport: 53, spine: spine-b11, spineport: 7}
+  - {leaf: leaf-b04, leafport: 54, spine: spine-b11, spineport: 8}
+  - {leaf: leaf-b04, leafport: 55, spine: spine-b12, spineport: 7}
+  - {leaf: leaf-b04, leafport: 56, spine: spine-b12, spineport: 8}
+  - {leaf: leaf-b04, leafport: 57, spine: spine-b13, spineport: 7}
+  - {leaf: leaf-b04, leafport: 58, spine: spine-b13, spineport: 8}
+  - {leaf: leaf-b04, leafport: 59, spine: spine-b14, spineport: 7}
+  - {leaf: leaf-b04, leafport: 60, spine: spine-b14, spineport: 8}
+  - {leaf: leaf-b04, leafport: 61, spine: spine-b15, spineport: 7}
+  - {leaf: leaf-b04, leafport: 62, spine: spine-b15, spineport: 8}
+  - {leaf: leaf-b04, leafport: 63, spine: spine-b16, spineport: 7}
+  - {leaf: leaf-b04, leafport: 64, spine: spine-b16, spineport: 8}
+  - {leaf: leaf-b05, leafport: 33, spine: spine-b01, spineport: 9}
+  - {leaf: leaf-b05, leafport: 34, spine: spine-b01, spineport: 10}
+  - {leaf: leaf-b05, leafport: 35, spine: spine-b02, spineport: 9}
+  - {leaf: leaf-b05, leafport: 36, spine: spine-b02, spineport: 10}
+  - {leaf: leaf-b05, leafport: 37, spine: spine-b03, spineport: 9}
+  - {leaf: leaf-b05, leafport: 38, spine: spine-b03, spineport: 10}
+  - {leaf: leaf-b05, leafport: 39, spine: spine-b04, spineport: 9}
+  - {leaf: leaf-b05, leafport: 40, spine: spine-b04, spineport: 10}
+  - {leaf: leaf-b05, leafport: 41, spine: spine-b05, spineport: 9}
+  - {leaf: leaf-b05, leafport: 42, spine: spine-b05, spineport: 10}
+  - {leaf: leaf-b05, leafport: 43, spine: spine-b06, spineport: 9}
+  - {leaf: leaf-b05, leafport: 44, spine: spine-b06, spineport: 10}
+  - {leaf: leaf-b05, leafport: 45, spine: spine-b07, spineport: 9}
+  - {leaf: leaf-b05, leafport: 46, spine: spine-b07, spineport: 10}
+  - {leaf: leaf-b05, leafport: 47, spine: spine-b08, spineport: 9}
+  - {leaf: leaf-b05, leafport: 48, spine: spine-b08, spineport: 10}
+  - {leaf: leaf-b05, leafport: 49, spine: spine-b09, spineport: 9}
+  - {leaf: leaf-b05, leafport: 50, spine: spine-b09, spineport: 10}
+  - {leaf: leaf-b05, leafport: 51, spine: spine-b10, spineport: 9}
+  - {leaf: leaf-b05, leafport: 52, spine: spine-b10, spineport: 10}
+  - {leaf: leaf-b05, leafport: 53, spine: spine-b11, spineport: 9}
+  - {leaf: leaf-b05, leafport: 54, spine: spine-b11, spineport: 10}
+  - {leaf: leaf-b05, leafport: 55, spine: spine-b12, spineport: 9}
+  - {leaf: leaf-b05, leafport: 56, spine: spine-b12, spineport: 10}
+  - {leaf: leaf-b05, leafport: 57, spine: spine-b13, spineport: 9}
+  - {leaf: leaf-b05, leafport: 58, spine: spine-b13, spineport: 10}
+  - {leaf: leaf-b05, leafport: 59, spine: spine-b14, spineport: 9}
+  - {leaf: leaf-b05, leafport: 60, spine: spine-b14, spineport: 10}
+  - {leaf: leaf-b05, leafport: 61, spine: spine-b15, spineport: 9}
+  - {leaf: leaf-b05, leafport: 62, spine: spine-b15, spineport: 10}
+  - {leaf: leaf-b05, leafport: 63, spine: spine-b16, spineport: 9}
+  - {leaf: leaf-b05, leafport: 64, spine: spine-b16, spineport: 10}
+  - {leaf: leaf-b06, leafport: 33, spine: spine-b01, spineport: 11}
+  - {leaf: leaf-b06, leafport: 34, spine: spine-b01, spineport: 12}
+  - {leaf: leaf-b06, leafport: 35, spine: spine-b02, spineport: 11}
+  - {leaf: leaf-b06, leafport: 36, spine: spine-b02, spineport: 12}
+  - {leaf: leaf-b06, leafport: 37, spine: spine-b03, spineport: 11}
+  - {leaf: leaf-b06, leafport: 38, spine: spine-b03, spineport: 12}
+  - {leaf: leaf-b06, leafport: 39, spine: spine-b04, spineport: 11}
+  - {leaf: leaf-b06, leafport: 40, spine: spine-b04, spineport: 12}
+  - {leaf: leaf-b06, leafport: 41, spine: spine-b05, spineport: 11}
+  - {leaf: leaf-b06, leafport: 42, spine: spine-b05, spineport: 12}
+  - {leaf: leaf-b06, leafport: 43, spine: spine-b06, spineport: 11}
+  - {leaf: leaf-b06, leafport: 44, spine: spine-b06, spineport: 12}
+  - {leaf: leaf-b06, leafport: 45, spine: spine-b07, spineport: 11}
+  - {leaf: leaf-b06, leafport: 46, spine: spine-b07, spineport: 12}
+  - {leaf: leaf-b06, leafport: 47, spine: spine-b08, spineport: 11}
+  - {leaf: leaf-b06, leafport: 48, spine: spine-b08, spineport: 12}
+  - {leaf: leaf-b06, leafport: 49, spine: spine-b09, spineport: 11}
+  - {leaf: leaf-b06, leafport: 50, spine: spine-b09, spineport: 12}
+  - {leaf: leaf-b06, leafport: 51, spine: spine-b10, spineport: 11}
+  - {leaf: leaf-b06, leafport: 52, spine: spine-b10, spineport: 12}
+  - {leaf: leaf-b06, leafport: 53, spine: spine-b11, spineport: 11}
+  - {leaf: leaf-b06, leafport: 54, spine: spine-b11, spineport: 12}
+  - {leaf: leaf-b06, leafport: 55, spine: spine-b12, spineport: 11}
+  - {leaf: leaf-b06, leafport: 56, spine: spine-b12, spineport: 12}
+  - {leaf: leaf-b06, leafport: 57, spine: spine-b13, spineport: 11}
+  - {leaf: leaf-b06, leafport: 58, spine: spine-b13, spineport: 12}
+  - {leaf: leaf-b06, leafport: 59, spine: spine-b14, spineport: 11}
+  - {leaf: leaf-b06, leafport: 60, spine: spine-b14, spineport: 12}
+  - {leaf: leaf-b06, leafport: 61, spine: spine-b15, spineport: 11}
+  - {leaf: leaf-b06, leafport: 62, spine: spine-b15, spineport: 12}
+  - {leaf: leaf-b06, leafport: 63, spine: spine-b16, spineport: 11}
+  - {leaf: leaf-b06, leafport: 64, spine: spine-b16, spineport: 12}
+  - {leaf: leaf-b07, leafport: 33, spine: spine-b01, spineport: 13}
+  - {leaf: leaf-b07, leafport: 34, spine: spine-b01, spineport: 14}
+  - {leaf: leaf-b07, leafport: 35, spine: spine-b02, spineport: 13}
+  - {leaf: leaf-b07, leafport: 36, spine: spine-b02, spineport: 14}
+  - {leaf: leaf-b07, leafport: 37, spine: spine-b03, spineport: 13}
+  - {leaf: leaf-b07, leafport: 38, spine: spine-b03, spineport: 14}
+  - {leaf: leaf-b07, leafport: 39, spine: spine-b04, spineport: 13}
+  - {leaf: leaf-b07, leafport: 40, spine: spine-b04, spineport: 14}
+  - {leaf: leaf-b07, leafport: 41, spine: spine-b05, spineport: 13}
+  - {leaf: leaf-b07, leafport: 42, spine: spine-b05, spineport: 14}
+  - {leaf: leaf-b07, leafport: 43, spine: spine-b06, spineport: 13}
+  - {leaf: leaf-b07, leafport: 44, spine: spine-b06, spineport: 14}
+  - {leaf: leaf-b07, leafport: 45, spine: spine-b07, spineport: 13}
+  - {leaf: leaf-b07, leafport: 46, spine: spine-b07, spineport: 14}
+  - {leaf: leaf-b07, leafport: 47, spine: spine-b08, spineport: 13}
+  - {leaf: leaf-b07, leafport: 48, spine: spine-b08, spineport: 14}
+  - {leaf: leaf-b07, leafport: 49, spine: spine-b09, spineport: 13}
+  - {leaf: leaf-b07, leafport: 50, spine: spine-b09, spineport: 14}
+  - {leaf: leaf-b07, leafport: 51, spine: spine-b10, spineport: 13}
+  - {leaf: leaf-b07, leafport: 52, spine: spine-b10, spineport: 14}
+  - {leaf: leaf-b07, leafport: 53, spine: spine-b11, spineport: 13}
+  - {leaf: leaf-b07, leafport: 54, spine: spine-b11, spineport: 14}
+  - {leaf: leaf-b07, leafport: 55, spine: spine-b12, spineport: 13}
+  - {leaf: leaf-b07, leafport: 56, spine: spine-b12, spineport: 14}
+  - {leaf: leaf-b07, leafport: 57, spine: spine-b13, spineport: 13}
+  - {leaf: leaf-b07, leafport: 58, spine: spine-b13, spineport: 14}
+  - {leaf: leaf-b07, leafport: 59, spine: spine-b14, spineport: 13}
+  - {leaf: leaf-b07, leafport: 60, spine: spine-b14, spineport: 14}
+  - {leaf: leaf-b07, leafport: 61, spine: spine-b15, spineport: 13}
+  - {leaf: leaf-b07, leafport: 62, spine: spine-b15, spineport: 14}
+  - {leaf: leaf-b07, leafport: 63, spine: spine-b16, spineport: 13}
+  - {leaf: leaf-b07, leafport: 64, spine: spine-b16, spineport: 14}
+  - {leaf: leaf-b08, leafport: 33, spine: spine-b01, spineport: 15}
+  - {leaf: leaf-b08, leafport: 34, spine: spine-b01, spineport: 16}
+  - {leaf: leaf-b08, leafport: 35, spine: spine-b02, spineport: 15}
+  - {leaf: leaf-b08, leafport: 36, spine: spine-b02, spineport: 16}
+  - {leaf: leaf-b08, leafport: 37, spine: spine-b03, spineport: 15}
+  - {leaf: leaf-b08, leafport: 38, spine: spine-b03, spineport: 16}
+  - {leaf: leaf-b08, leafport: 39, spine: spine-b04, spineport: 15}
+  - {leaf: leaf-b08, leafport: 40, spine: spine-b04, spineport: 16}
+  - {leaf: leaf-b08, leafport: 41, spine: spine-b05, spineport: 15}
+  - {leaf: leaf-b08, leafport: 42, spine: spine-b05, spineport: 16}
+  - {leaf: leaf-b08, leafport: 43, spine: spine-b06, spineport: 15}
+  - {leaf: leaf-b08, leafport: 44, spine: spine-b06, spineport: 16}
+  - {leaf: leaf-b08, leafport: 45, spine: spine-b07, spineport: 15}
+  - {leaf: leaf-b08, leafport: 46, spine: spine-b07, spineport: 16}
+  - {leaf: leaf-b08, leafport: 47, spine: spine-b08, spineport: 15}
+  - {leaf: leaf-b08, leafport: 48, spine: spine-b08, spineport: 16}
+  - {leaf: leaf-b08, leafport: 49, spine: spine-b09, spineport: 15}
+  - {leaf: leaf-b08, leafport: 50, spine: spine-b09, spineport: 16}
+  - {leaf: leaf-b08, leafport: 51, spine: spine-b10, spineport: 15}
+  - {leaf: leaf-b08, leafport: 52, spine: spine-b10, spineport: 16}
+  - {leaf: leaf-b08, leafport: 53, spine: spine-b11, spineport: 15}
+  - {leaf: leaf-b08, leafport: 54, spine: spine-b11, spineport: 16}
+  - {leaf: leaf-b08, leafport: 55, spine: spine-b12, spineport: 15}
+  - {leaf: leaf-b08, leafport: 56, spine: spine-b12, spineport: 16}
+  - {leaf: leaf-b08, leafport: 57, spine: spine-b13, spineport: 15}
+  - {leaf: leaf-b08, leafport: 58, spine: spine-b13, spineport: 16}
+  - {leaf: leaf-b08, leafport: 59, spine: spine-b14, spineport: 15}
+  - {leaf: leaf-b08, leafport: 60, spine: spine-b14, spineport: 16}
+  - {leaf: leaf-b08, leafport: 61, spine: spine-b15, spineport: 15}
+  - {leaf: leaf-b08, leafport: 62, spine: spine-b15, spineport: 16}
+  - {leaf: leaf-b08, leafport: 63, spine: spine-b16, spineport: 15}
+  - {leaf: leaf-b08, leafport: 64, spine: spine-b16, spineport: 16}
+hosts:
+  - name: node-001
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 1}
+  - name: node-002
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 2}
+  - name: node-003
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 3}
+  - name: node-004
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 4}
+  - name: node-005
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 5}
+  - name: node-006
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 6}
+  - name: node-007
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 7}
+  - name: node-008
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 8}
+  - name: node-009
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 9}
+  - name: node-010
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 10}
+  - name: node-011
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 11}
+  - name: node-012
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 12}
+  - name: node-013
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 13}
+  - name: node-014
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 14}
+  - name: node-015
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 15}
+  - name: node-016
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 16}
+  - name: node-017
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 17}
+  - name: node-018
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 18}
+  - name: node-019
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 19}
+  - name: node-020
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 20}
+  - name: node-021
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 21}
+  - name: node-022
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 22}
+  - name: node-023
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 23}
+  - name: node-024
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 24}
+  - name: node-025
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 25}
+  - name: node-026
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 26}
+  - name: node-027
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 27}
+  - name: node-028
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 28}
+  - name: node-029
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 29}
+  - name: node-030
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 30}
+  - name: node-031
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 31}
+  - name: node-032
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a01, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b01, leafport: 32}
+  - name: node-033
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 1}
+  - name: node-034
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 2}
+  - name: node-035
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 3}
+  - name: node-036
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 4}
+  - name: node-037
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 5}
+  - name: node-038
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 6}
+  - name: node-039
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 7}
+  - name: node-040
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 8}
+  - name: node-041
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 9}
+  - name: node-042
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 10}
+  - name: node-043
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 11}
+  - name: node-044
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 12}
+  - name: node-045
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 13}
+  - name: node-046
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 14}
+  - name: node-047
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 15}
+  - name: node-048
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 16}
+  - name: node-049
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 17}
+  - name: node-050
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 18}
+  - name: node-051
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 19}
+  - name: node-052
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 20}
+  - name: node-053
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 21}
+  - name: node-054
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 22}
+  - name: node-055
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 23}
+  - name: node-056
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 24}
+  - name: node-057
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 25}
+  - name: node-058
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 26}
+  - name: node-059
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 27}
+  - name: node-060
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 28}
+  - name: node-061
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 29}
+  - name: node-062
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 30}
+  - name: node-063
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 31}
+  - name: node-064
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a02, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b02, leafport: 32}
+  - name: node-065
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 1}
+  - name: node-066
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 2}
+  - name: node-067
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 3}
+  - name: node-068
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 4}
+  - name: node-069
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 5}
+  - name: node-070
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 6}
+  - name: node-071
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 7}
+  - name: node-072
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 8}
+  - name: node-073
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 9}
+  - name: node-074
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 10}
+  - name: node-075
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 11}
+  - name: node-076
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 12}
+  - name: node-077
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 13}
+  - name: node-078
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 14}
+  - name: node-079
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 15}
+  - name: node-080
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 16}
+  - name: node-081
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 17}
+  - name: node-082
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 18}
+  - name: node-083
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 19}
+  - name: node-084
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 20}
+  - name: node-085
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 21}
+  - name: node-086
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 22}
+  - name: node-087
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 23}
+  - name: node-088
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 24}
+  - name: node-089
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 25}
+  - name: node-090
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 26}
+  - name: node-091
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 27}
+  - name: node-092
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 28}
+  - name: node-093
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 29}
+  - name: node-094
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 30}
+  - name: node-095
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 31}
+  - name: node-096
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a03, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b03, leafport: 32}
+  - name: node-097
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 1}
+  - name: node-098
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 2}
+  - name: node-099
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 3}
+  - name: node-100
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 4}
+  - name: node-101
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 5}
+  - name: node-102
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 6}
+  - name: node-103
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 7}
+  - name: node-104
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 8}
+  - name: node-105
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 9}
+  - name: node-106
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 10}
+  - name: node-107
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 11}
+  - name: node-108
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 12}
+  - name: node-109
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 13}
+  - name: node-110
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 14}
+  - name: node-111
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 15}
+  - name: node-112
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 16}
+  - name: node-113
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 17}
+  - name: node-114
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 18}
+  - name: node-115
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 19}
+  - name: node-116
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 20}
+  - name: node-117
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 21}
+  - name: node-118
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 22}
+  - name: node-119
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 23}
+  - name: node-120
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 24}
+  - name: node-121
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 25}
+  - name: node-122
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 26}
+  - name: node-123
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 27}
+  - name: node-124
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 28}
+  - name: node-125
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 29}
+  - name: node-126
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 30}
+  - name: node-127
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 31}
+  - name: node-128
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a04, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b04, leafport: 32}
+  - name: node-129
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 1}
+  - name: node-130
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 2}
+  - name: node-131
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 3}
+  - name: node-132
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 4}
+  - name: node-133
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 5}
+  - name: node-134
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 6}
+  - name: node-135
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 7}
+  - name: node-136
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 8}
+  - name: node-137
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 9}
+  - name: node-138
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 10}
+  - name: node-139
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 11}
+  - name: node-140
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 12}
+  - name: node-141
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 13}
+  - name: node-142
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 14}
+  - name: node-143
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 15}
+  - name: node-144
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 16}
+  - name: node-145
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 17}
+  - name: node-146
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 18}
+  - name: node-147
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 19}
+  - name: node-148
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 20}
+  - name: node-149
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 21}
+  - name: node-150
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 22}
+  - name: node-151
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 23}
+  - name: node-152
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 24}
+  - name: node-153
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 25}
+  - name: node-154
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 26}
+  - name: node-155
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 27}
+  - name: node-156
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 28}
+  - name: node-157
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 29}
+  - name: node-158
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 30}
+  - name: node-159
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 31}
+  - name: node-160
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a05, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b05, leafport: 32}
+  - name: node-161
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 1}
+  - name: node-162
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 2}
+  - name: node-163
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 3}
+  - name: node-164
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 4}
+  - name: node-165
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 5}
+  - name: node-166
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 6}
+  - name: node-167
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 7}
+  - name: node-168
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 8}
+  - name: node-169
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 9}
+  - name: node-170
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 10}
+  - name: node-171
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 11}
+  - name: node-172
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 12}
+  - name: node-173
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 13}
+  - name: node-174
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 14}
+  - name: node-175
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 15}
+  - name: node-176
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 16}
+  - name: node-177
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 17}
+  - name: node-178
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 18}
+  - name: node-179
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 19}
+  - name: node-180
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 20}
+  - name: node-181
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 21}
+  - name: node-182
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 22}
+  - name: node-183
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 23}
+  - name: node-184
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 24}
+  - name: node-185
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 25}
+  - name: node-186
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 26}
+  - name: node-187
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 27}
+  - name: node-188
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 28}
+  - name: node-189
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 29}
+  - name: node-190
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 30}
+  - name: node-191
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 31}
+  - name: node-192
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a06, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b06, leafport: 32}
+  - name: node-193
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 1}
+  - name: node-194
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 2}
+  - name: node-195
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 3}
+  - name: node-196
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 4}
+  - name: node-197
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 5}
+  - name: node-198
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 6}
+  - name: node-199
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 7}
+  - name: node-200
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 8}
+  - name: node-201
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 9}
+  - name: node-202
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 10}
+  - name: node-203
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 11}
+  - name: node-204
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 12}
+  - name: node-205
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 13}
+  - name: node-206
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 14}
+  - name: node-207
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 15}
+  - name: node-208
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 16}
+  - name: node-209
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 17}
+  - name: node-210
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 18}
+  - name: node-211
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 19}
+  - name: node-212
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 20}
+  - name: node-213
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 21}
+  - name: node-214
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 22}
+  - name: node-215
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 23}
+  - name: node-216
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 24}
+  - name: node-217
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 25}
+  - name: node-218
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 26}
+  - name: node-219
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 27}
+  - name: node-220
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 28}
+  - name: node-221
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 29}
+  - name: node-222
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 30}
+  - name: node-223
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 31}
+  - name: node-224
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a07, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b07, leafport: 32}
+  - name: node-225
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 1}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 1}
+  - name: node-226
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 2}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 2}
+  - name: node-227
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 3}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 3}
+  - name: node-228
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 4}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 4}
+  - name: node-229
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 5}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 5}
+  - name: node-230
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 6}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 6}
+  - name: node-231
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 7}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 7}
+  - name: node-232
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 8}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 8}
+  - name: node-233
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 9}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 9}
+  - name: node-234
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 10}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 10}
+  - name: node-235
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 11}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 11}
+  - name: node-236
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 12}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 12}
+  - name: node-237
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 13}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 13}
+  - name: node-238
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 14}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 14}
+  - name: node-239
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 15}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 15}
+  - name: node-240
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 16}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 16}
+  - name: node-241
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 17}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 17}
+  - name: node-242
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 18}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 18}
+  - name: node-243
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 19}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 19}
+  - name: node-244
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 20}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 20}
+  - name: node-245
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 21}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 21}
+  - name: node-246
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 22}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 22}
+  - name: node-247
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 23}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 23}
+  - name: node-248
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 24}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 24}
+  - name: node-249
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 25}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 25}
+  - name: node-250
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 26}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 26}
+  - name: node-251
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 27}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 27}
+  - name: node-252
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 28}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 28}
+  - name: node-253
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 29}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 29}
+  - name: node-254
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 30}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 30}
+  - name: node-255
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 31}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 31}
+  - name: node-256
+    connections:
+      - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 32}
+      - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 32}

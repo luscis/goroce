@@ -1,0 +1,416 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/luscis/goroce/internal/driver"
+	"github.com/luscis/goroce/internal/fabric"
+	"github.com/luscis/goroce/internal/probe"
+)
+
+// Only the device transport is substituted. The tests enroll and scan through
+// HTTP, and discover from the resulting SQLite snapshots without importing a plan.
+type fixtureDevice struct {
+	mode string
+	snap driver.Snapshot
+}
+
+func (d *fixtureDevice) Capabilities() driver.Capabilities                 { return driver.Capabilities{} }
+func (d *fixtureDevice) Snapshot(context.Context) (driver.Snapshot, error) { return d.snap, nil }
+
+type scenario struct {
+	name  string
+	cards int
+	bond  string
+}
+
+func (s scenario) ports() int {
+	if s.bond != "" {
+		return 2
+	}
+	return 1
+}
+func (s scenario) fixtures() map[string]*fixtureDevice {
+	devices := map[string]*fixtureDevice{}
+	add := func(name, mode string) *driver.Snapshot {
+		d := &fixtureDevice{mode, driver.Snapshot{Time: time.Unix(100, 0).UTC(), Target: name, LLDP: "fixture", Interfaces: []driver.Interface{}}}
+		devices[name] = d
+		return &d.snap
+	}
+	sw := func(name string) *driver.Snapshot {
+		d := add(name, "fakenos")
+		for n := 1; n <= 16; n++ {
+			d.Interfaces = append(d.Interfaces, driver.Interface{Name: fmt.Sprintf("Eth1/%d", n), State: "notconnect"})
+		}
+		return d
+	}
+	connect := func(a, b *driver.Snapshot, port int, remote string) {
+		i := &a.Interfaces[port-1]
+		i.State = "connected"
+		a.Neighbors = append(a.Neighbors, driver.Neighbor{Local: i.Name, Remote: b.Target, Port: remote})
+	}
+	spines := []*driver.Snapshot{sw("spine-a"), sw("spine-b")}
+	busy, avail := 37.5, uint64(48<<30)
+	for _, name := range []string{"node-1", "node-2"} {
+		host := add(name, "linux-inventory")
+		host.Hardware = &driver.Hardware{CPUs: 16, CPUBusy: &busy, MemTotal: 64 << 30, MemAvailable: &avail, Disks: []driver.Disk{{Mount: "/", Total: 256 << 30, Free: 128 << 30}}}
+	}
+	for r := 0; r < s.cards; r++ {
+		leaf := sw(fmt.Sprintf("leaf-%c%d", 'a'+r%2, r/2))
+		spine := spines[r%2]
+		connect(leaf, spine, 16, spine.Interfaces[r/2].Name)
+		connect(spine, leaf, r/2+1, "Eth1/16")
+		for n, name := range []string{"node-1", "node-2"} {
+			host := &devices[name].snap
+			for f := 0; f < s.ports(); f++ {
+				nic := driver.Interface{Name: fmt.Sprintf("enp%ds0f%d", r+1, f), PCI: fmt.Sprintf("0000:%02x:00.%d", r+1, f), State: "up",
+					RDMA: &probe.Port{Device: fmt.Sprintf("mlx5_%d", r*s.ports()+f), Port: "1", Model: "ConnectX-5", State: "4: ACTIVE"}}
+				if s.bond != "" {
+					nic.Bond, nic.BondMode, nic.MemberState = "bond"+strconv.Itoa(r), s.bond, "active"
+					if f == 1 && s.bond == "active-backup" {
+						nic.MemberState = "backup"
+					}
+				}
+				host.Interfaces = append(host.Interfaces, nic)
+				port := 1 + n*s.ports() + f
+				connect(leaf, host, port, nic.Name)
+				// The standby link is only advertised on the switch side.
+				if nic.MemberState != "backup" {
+					host.Neighbors = append(host.Neighbors, driver.Neighbor{Local: nic.Name, Remote: leaf.Target, Port: leaf.Interfaces[port-1].Name})
+				}
+			}
+		}
+	}
+	return devices
+}
+
+const scenarioToken = "isolated-scenario-token-0123456789"
+
+func scenarioCall(t *testing.T, h http.Handler, method, path string, body, out any) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(method, "http://127.0.0.1:8080/api/v1/"+path, bytes.NewReader(raw))
+	r.Header.Set("Authorization", "Bearer "+scenarioToken)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 && !(method == "DELETE" && w.Code == 204) {
+		t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+	}
+	if out != nil {
+		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+func scenarioPlan(t *testing.T, h http.Handler) fabric.Plan {
+	t.Helper()
+	var res struct {
+		Source string
+		Fabric fabric.Plan
+	}
+	scenarioCall(t, h, "GET", "topology", nil, &res)
+	if res.Source != "discovered" {
+		t.Fatal(res.Source)
+	}
+	return res.Fabric
+}
+
+func TestFabricScenarios(t *testing.T) {
+	for _, s := range []scenario{{"dual", 2, ""}, {"eight", 8, ""}, {"lacp", 2, "802.3ad"}, {"standby", 2, "active-backup"}} {
+		t.Run(s.name, func(t *testing.T) {
+			db, err := sql.Open("sqlite", ":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			fixtures := s.fixtures()
+			inv := inventory{db: db, legacy: true, open: func(mode, target string) (driver.Driver, error) {
+				d := fixtures[target]
+				if d == nil || d.mode != mode {
+					return nil, fmt.Errorf("unexpected device %s %s", mode, target)
+				}
+				return d, nil
+			}}
+			view := serveView(fabric.Plan{}, true, db)
+			h, err := inv.handler(view, scenarioToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := map[string]int64{}
+			scan := func(name string) {
+				var snap driver.Snapshot
+				scenarioCall(t, h, "POST", fmt.Sprintf("devices/%d/scan", ids[name]), nil, &snap)
+				if len(snap.Neighbors) != len(fixtures[name].snap.Neighbors) {
+					t.Fatal("neighbor count", name)
+				}
+			}
+			for _, mode := range []string{"linux-inventory", "fakenos"} {
+				for _, name := range keys(fixtures) {
+					if fixtures[name].mode != mode {
+						continue
+					}
+					var saved asset
+					scenarioCall(t, h, "POST", "devices", map[string]string{"Name": name, "Target": name, "Driver": mode}, &saved)
+					if saved.ID == 0 {
+						t.Fatal("missing asset ID")
+					}
+					ids[name] = saved.ID
+					scan(name)
+				}
+				if mode == "linux-inventory" {
+					partial := scenarioPlan(t, h)
+					if len(partial.Hosts) != 0 || len(partial.Switches) != 0 || len(partial.Issues) == 0 {
+						t.Fatal("inferred network before switch scan")
+					}
+				}
+			}
+			var assets []asset
+			scenarioCall(t, h, "GET", "devices", nil, &assets)
+			if len(assets) != s.cards+4 {
+				t.Fatal(len(assets))
+			}
+			for _, d := range assets {
+				if d.Snapshot == nil || d.Driver == "linux-inventory" && (d.Snapshot.Hardware == nil || d.Snapshot.Hardware.CPUs != 16) {
+					t.Fatal("snapshot", d.Name)
+				}
+			}
+			plan := scenarioPlan(t, h)
+			if len(plan.Issues) != 0 || len(plan.Hosts) != 2 || len(plan.Switches) != s.cards+2 || len(plan.Uplinks) != s.cards {
+				t.Fatalf("unexpected topology %+v", plan)
+			}
+			if err := plan.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			for _, sw := range plan.Switches {
+				plane := "A"
+				if strings.HasPrefix(sw.Name, "leaf-b") || sw.Name == "spine-b" {
+					plane = "B"
+				}
+				if sw.Plane != plane || sw.Ports != 16 {
+					t.Fatal(sw)
+				}
+			}
+			for hostIndex, host := range plan.Hosts {
+				if len(host.Connections) != s.cards*s.ports() {
+					t.Fatal(host)
+				}
+				for j, c := range host.Connections {
+					r, f := j/s.ports(), j%s.ports()
+					member := ""
+					if s.bond != "" {
+						member = "active"
+						if f == 1 && s.bond == "active-backup" {
+							member = "backup"
+						}
+					}
+					if c.Rail != strconv.Itoa(r) || c.Leaf != fmt.Sprintf("leaf-%c%d", 'a'+r%2, r/2) ||
+						c.Card != fmt.Sprintf("0000:%02x:00", r+1) || c.Port != f+1 ||
+						c.BondMode != s.bond || c.MemberState != member || c.LeafPort != hostIndex*s.ports()+f+1 {
+						t.Fatalf("bad connection %+v", c)
+					}
+				}
+			}
+			m := &monitor{db: db, endpoints: map[string]int{}, expected: map[string]map[string]metric{}, latest: map[string][]metric{}}
+			for k := range fixtures {
+				m.endpoints[k] = 1
+			}
+			routes, err := m.routes(plan, view)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joinServer, inv, err := inv.startJoin("127.0.0.1:0", t.TempDir()+"/controller-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer joinServer.Close()
+			ui, err := inv.handler(routes, scenarioToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exerciseAlerts(t, m, ui, s)
+			if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
+				if s.name == "dual" {
+					// The UI re-adds spine-b and issues an invitation for node-3.
+					scenarioCall(t, ui, "DELETE", fmt.Sprintf("devices/%d", ids["spine-b"]), nil, nil)
+				}
+				server := httptest.NewServer(ui)
+				defer server.Close()
+				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+				defer cancel()
+				script, err := filepath.Abs("../../tests/scenarios.cjs")
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(ctx, "node", script, server.URL, s.name, strconv.Itoa(s.cards), strconv.Itoa(s.ports()))
+				cmd.Dir = os.TempDir()
+				cmd.Env = append(os.Environ(), "SCENARIO_TOKEN="+scenarioToken)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("browser: %v %s", err, out)
+				} else {
+					t.Log(string(out))
+				}
+			}
+			if s.bond != "" {
+				host := &fixtures["node-1"].snap
+				host.Interfaces[0].MemberState = "inactive"
+				if s.bond == "active-backup" {
+					host.Interfaces[0].MemberState = "backup"
+					host.Interfaces[1].MemberState = "active"
+					// Only the new active port advertises on the server.
+					host.Neighbors[0].Local = host.Interfaces[1].Name
+					host.Neighbors[0].Port = "Eth1/2"
+				}
+				scan("node-1")
+				changed := scenarioPlan(t, h)
+				if len(changed.Issues) != 0 || len(changed.Hosts) != 2 || len(changed.Hosts[0].Connections) != 4 {
+					t.Fatal("member transition dropped a physical link", changed)
+				}
+				for i, c := range changed.Hosts[0].Connections {
+					want := plan.Hosts[0].Connections[i]
+					want.MemberState = host.Interfaces[i].MemberState
+					if c != want {
+						t.Fatalf("changed cabling during %s transition: %+v", s.bond, c)
+					}
+				}
+				host.Interfaces[0].MemberState = "active"
+				if s.bond == "active-backup" {
+					host.Interfaces[1].MemberState = "backup"
+					host.Neighbors[0].Local = host.Interfaces[0].Name
+					host.Neighbors[0].Port = "Eth1/1"
+				}
+				scan("node-1")
+				if restored := scenarioPlan(t, h); !reflect.DeepEqual(restored, plan) {
+					t.Fatal("bond state not restored")
+				}
+			}
+			// Conflicting LLDP must not silently keep the old link. Restore and rescan.
+			edge := &fixtures["leaf-a0"].snap.Neighbors[1]
+			old := edge.Port
+			edge.Port = "wrong-port"
+			scan("leaf-a0")
+			broken := scenarioPlan(t, h)
+			if len(broken.Issues) == 0 || len(broken.Hosts[0].Connections) != s.cards*s.ports()-1 {
+				t.Fatal("missed conflict", broken.Issues)
+			}
+			edge.Port = old
+			scan("leaf-a0")
+			if fixed := scenarioPlan(t, h); len(fixed.Issues) > 0 || len(fixed.Hosts[0].Connections) != s.cards*s.ports() {
+				t.Fatal("rescan did not restore link")
+			}
+		})
+	}
+}
+
+// Drive the same window, event persistence and SSE snapshot used by live polling.
+// A synthetic clock keeps the checks deterministic and avoids background pollers.
+func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
+	t.Helper()
+	var tick, marks, drops, pfc uint64
+	const node = "node-1"
+	const port = "enp1s0f0"
+	step := func(fault, want string) {
+		t.Helper()
+		tick++
+		switch fault {
+		case "busy":
+			marks += 20
+		case "drop":
+			drops++
+		case "pfc":
+			pfc++
+		}
+		for name, ports := range m.expected {
+			data := sample{Name: name, Simulated: true}
+			for id, x := range ports {
+				r := reading{Port: id, Queue: 3, Counters: map[string]uint64{"rx_packets": 100 * tick, "rx_bytes": 1000000 * tick, "tx_bytes": 2000000 * tick, "ecn_marks": 0, "pfc_frames": 0, "queue_drops": 0}}
+				if _, err := fmt.Sscan(x.Expected, &r.Peer, &r.Remote); err != nil {
+					t.Fatal(err)
+				}
+				if name == node && id == port {
+					r.Counters["ecn_marks"] = marks
+					r.Counters["queue_drops"] = drops
+					r.Counters["pfc_frames"] = pfc
+					switch fault {
+					case "offline":
+						continue
+					case "drift":
+						r.Queue = 0
+					case "busy":
+						r.Depth = 32
+					case "wrong":
+						r.Peer = "wrong"
+					}
+				}
+				data.Ports = append(data.Ports, r)
+			}
+			m.record(name, data, time.Unix(int64(tick), 0).UTC())
+		}
+		var performance map[string][]metric
+		scenarioCall(t, h, "GET", "performance", nil, &performance)
+		count := 0
+		for _, rows := range performance {
+			for _, x := range rows {
+				count++
+				if x.Name == node && x.Port == port {
+					if x.Status != want || x.Valid != (want != "未知") || x.Plane != "A" || x.Expected != "leaf-a0 Eth1/1" {
+						t.Fatalf("tick %d got %+v want %s", tick, x, want)
+					}
+				} else if tick > 1 && x.Status != "正常" {
+					t.Fatal("unrelated link affected", x)
+				}
+			}
+		}
+		if count != 2*(2*s.cards*s.ports()+s.cards) {
+			t.Fatal("endpoint count", count)
+		}
+	}
+	step("", "未知")
+	step("", "正常")
+	step("wrong", "接线不符")
+	step("drift", "DSCP 26 队列漂移")
+	step("pfc", "PFC 事件")
+	step("busy", "正常")
+	step("busy", "正常")
+	step("busy", "持续拥塞")
+	step("", "持续拥塞")
+	step("", "持续拥塞")
+	step("", "正常")
+	step("offline", "未知")
+	step("", "未知")
+	step("", "正常")
+	step("drop", "无损队列丢弃")
+	step("", "无损队列丢弃")
+	step("", "无损队列丢弃")
+	step("", "正常")
+	step("drop", "无损队列丢弃")
+	var events []metric
+	scenarioCall(t, h, "GET", "events", nil, &events)
+	var states []string
+	for _, e := range events {
+		if e.Name == node && e.Port == port {
+			states = append(states, e.Status)
+		}
+	}
+	want := []string{"无损队列丢弃", "正常", "无损队列丢弃", "正常", "未知", "正常", "持续拥塞", "正常", "PFC 事件", "DSCP 26 队列漂移", "接线不符", "正常"}
+	if !slices.Equal(states, want) {
+		t.Fatalf("event transitions %v", states)
+	}
+}

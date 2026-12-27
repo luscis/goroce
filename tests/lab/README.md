@@ -1,0 +1,66 @@
+# GoRoCE 双轨双平面仿真
+
+一套独立的 Compose 项目包含 32 台 SSH 服务器模拟器和 16 台 FakeNOS 交换机。每台服务器两张 HCA，R0 接 A，R1 接 B。每平面有 4 台 Leaf、4 台 Spine。Leaf 使用 Eth1/1–8 接服务器、Eth1/33–40 接 Spine，每个 Spine 两条等价链路。64 条接入加 64 条上联共 128 条物理链路、256 个受监控端点。端口速率按 100G 建模。服务器按编号交替模拟 CX-4 与 CX-5。
+
+## 初始化
+
+在 Linux Docker 主机创建私有目录 /opt/goroce-lab，权限 0700。复制本目录的 Python 脚本及 Linux 版本的 goroce 到该目录，进入目录执行。需要 Docker Compose、Python 3、ssh-keygen 和 OpenSSH 客户端。脚本使用 UID 1001 运行容器，由 root 初始化挂载卷的权限。所有端口只发布在本机回环地址。
+
+```sh
+umask 077
+export LAB_IMAGE=python:3.13-slim
+mkdir -p vendor
+docker run --rm -v "$PWD/vendor:/deps" "$LAB_IMAGE" python -m pip install --target /deps fakenos==1.2.1
+chmod -R a+rX vendor
+chmod 644 node.py
+python3 setup.py
+docker compose -f compose.json --parallel 4 up -d
+./goroce check -inventory plan.yaml
+set -a
+. ./env
+set +a
+export GOROCE_TOKEN_FILE="$PWD/device.token"
+./goroce serve -allow-legacy-ssh -port 18082 -inventory plan.yaml -db lab.db &
+pid=$!
+sleep 3
+./goroce enroll -file devices.json -scan -port 18082
+kill "$pid"
+wait "$pid" || true
+GOROCE_LAB_SSH=1 ./goroce serve -port 18082 -db lab.db -lab-dir .
+```
+
+旧 Docker 节点没有 join 命令，首次录入时临时使用 `-allow-legacy-ssh`。录入后启动常驻服务时移除该开关。新 Linux 节点按[节点上线与交换机注册](../../docs/device-onboarding.md)操作。
+
+服务首次启动生成私有设备管理令牌文件 device.token，CLI 通过 Bearer 认证调用设备 API。新终端需重新设置 GOROCE_TOKEN_FILE 或传入 `-token-file /opt/goroce-lab/device.token`。首次启动等容器就绪，扫描失败可重跑 enroll。命令先 GET /api/v1/devices，按名称核对 Driver 与 Target，缺失时 POST 创建，然后并发调用 POST /api/v1/devices/{id}/scan。命令不打开数据库。规划清单独立导入，不会自动创建资产。实际 167 环境复用已有 Python 3.13 容器镜像和独立依赖挂载，运行服务为 goroce-lab，数据目录为 /opt/goroce-lab。
+
+## 观测
+
+本地用 SSH 转发 8082 至目标主机回环地址的 18082。拓扑页可以选择源和目标主机，交换方向，核对同轨的所有候选 Spine 及端口。设备列表「更多」中的星标可以收藏一个操作。登录后在「实时性能」查看全网采样和事件。「诊断」展示最近一次 SSH 扫描结果，实时面板独立显示按实际采样间隔换算的速率。
+
+- 服务器通过 SSH 返回模拟 Linux 设备快照，容器内的仿真探针提供秒级计数。FakeNOS 每台交换机维持一个 SSH 会话，通过实验命令 show goroce telemetry 采集。连接异常后重连。
+- 读取接口需要控制面令牌或登录会话。运行 latency.cjs 时将本机 GOROCE_TOKEN_FILE 指向该控制器签发的授权令牌文件。操作与审批密钥留在实验主机上。
+- GET /api/v1/performance 返回最新状态，/api/v1/performance/stream 用 SSE 推送增量。GET /api/v1/events、/changes、/audit 分别读取最近 100 条事件、变更和审计。密钥、数据库和生成的配置均留在实验目录。
+- 计数回退、缺失或采样间隔异常显示未知。丢弃增长立即告警，单次 PFC 单列事件。ECN 比例至少 10% 且有积压连续三个窗口触发持续拥塞，连续三个有效正常窗口恢复。阈值只用于仿真。
+
+## 变更与验收
+
+仅在隔离仿真环境运行。管理员或拥有 qos 权限的用户可在「实时性能」预览队列修复，也可从设备详情「无损参数」生成仿真变更。预览使用登录会话调用 `POST /api/v1/lab/preview`，只允许 plan，核对 A 平面端口，记录待审批或无需变更的结果，不写入设备。审批、执行、回滚仍通过原有 `POST /api/v1/lab` 校验角色令牌。操作人与审批人的令牌分别在 operator 和 reviewer 文件中，分开保管。浏览器输入后不持久化。仅允许修改规划 A 平面端口的模拟 DSCP 26 队列、ECN 和可选 PFC。写入前人工确认排空、检查邻居与原值，保存预期值和逆操作，提交后回读。断连时先回读，无法确认则保留未知状态。按单端口变更，同一规则适用于服务器和交换机。回滚会恢复审批时的原值，包括原来的错误映射。
+
+使用 `python3 verify.py` 通过 API 验证接入、错接、漂移、拒绝未授权与自审批、重复应用、回滚、响应丢失、丢弃、PFC、持续拥塞和断流。运行前确保无其他演练，脚本会修改模拟 A 平面。使用 `LAB_HOST=root@goroce-lab node tests/lab/latency.cjs` 在已配置 8082 转发、Chrome 和 playwright-core 的客户端测量告警。请将 `root@goroce-lab` 替换为实验主机的 SSH 用户及地址。每组四个端点，五组共 20 次。两个演练不要同时运行。
+
+仿真脚本不向真实硬件下发命令。P99、吞吐和重传为合成数据，时延测试只覆盖仿真告警链路。真机仍需按 [MVP 验收](../../docs/mvp.md) 测量并独立签收。
+
+## 保留环境和恢复
+
+[32 台服务器与 16 台交换机的固定规划](../../examples/lab-32x16.yaml)可单独加载。首次完成 API 录入后，停止临时控制面，将本目录的 goroce-lab.service 安装到 /etc/systemd/system/，执行 `systemctl daemon-reload` 和 `systemctl enable --now goroce-lab`。服务从 lab.db 读取规划。容器使用 unless-stopped，手动停止的容器需用 `docker compose -f compose.json up -d` 恢复。
+
+在 Docker 主机执行 backup.sh 会将 SQLite 在线备份、仿真节点状态、凭据、依赖和运行文件保存在独立的私有目录。归档不含 Docker 基础镜像，恢复时需保留 compose.json 指定的镜像。备份前暂停变更演练。恢复时先在备份目录执行 `sha256sum -c SHA256SUMS`，停止控制面和仿真容器，保留原目录，在空的 /opt/goroce-lab 中解包 runtime.tar.gz 并复制备份的 lab.db，恢复容器后启动服务。不要把运行归档上传至仓库。
+
+
+## 无损参数变更
+
+新版 node.py 的每条端口样本带有 QoS 字段。模拟网卡初始 NP/RP 均开启，交换机标记阈值为 64–256 KiB，概率 10%，两端初始 PFC 关闭。以上数值仅用于仿真。故障注入仍由独立的合成计数器驱动，不能用于评估参数对吞吐或拥塞的影响。
+
+在设备详情选择「无损参数」，保存整机目标后为存在差异且支持回读的 A 平面端口生成变更。同一节点所有 RoCE 网卡共用一套参数，同一交换机各端口只选择是否启用整机参数。整机目标版本更新后，旧变更需重新生成。原有 DSCP 队列修复独立执行。生成配置变更时检查邻居和队列 3，保留未指定的 PFC 值。仿真节点在写入时再次比较原队列和完整配置。回滚恢复审批前的配置，操作记录保存在 changes 和 audit 中。
+
+旧节点若没有 QoS 字段，需在实验室维护窗口更新挂载的 node.py 并重建仿真容器后才能使用回读与执行。接口配置保存及浏览器回归无需重启实验室。

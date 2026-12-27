@@ -1,0 +1,200 @@
+// Package fabric validates planned cabling independently of observations.
+package fabric
+
+import (
+	"fmt"
+	"github.com/luscis/goroce/internal/driver"
+	"gopkg.in/yaml.v3"
+	"io"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type Switch struct {
+	Name, Role, Plane, Naming string
+	Rail                      string `yaml:"rail,omitempty" json:",omitempty"` // Legacy switch-based inventory only.
+	PortPrefix                string `yaml:"-"`
+	Ports                     int
+}
+type Uplink struct {
+	Leaf, Spine         string
+	LeafPort, SpinePort int
+}
+type Connection struct {
+	Card, Leaf, Netdev, Rail    string
+	Bond, BondMode, MemberState string
+	Port, LeafPort              int
+}
+
+// ServerSpec describes planned capacity, independent of measured utilization.
+type ServerSpec struct {
+	CPUs      int
+	MemoryGiB int
+	DiskGiB   int
+	HCAs      int
+}
+type Host struct {
+	Spec        *ServerSpec `yaml:"spec,omitempty" json:",omitempty"`
+	Name        string
+	Connections []Connection
+}
+type Plan struct {
+	ServerDefaults *ServerSpec `yaml:"serverdefaults,omitempty" json:",omitempty"`
+	Name           string
+	Issues         []string `yaml:"-" json:",omitempty"`
+	Switches       []Switch
+	Uplinks        []Uplink
+	Hosts          []Host
+}
+
+func Parse(r io.Reader) (Plan, error) {
+	var p Plan
+	d := yaml.NewDecoder(r)
+	d.KnownFields(true)
+	if err := d.Decode(&p); err != nil {
+		return p, err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return p, fmt.Errorf("expected a single YAML document")
+	}
+	return p, p.Validate()
+}
+
+var railID = regexp.MustCompile("^[A-Za-z0-9_-]{1,32}$")
+var planeID = regexp.MustCompile("^[A-Z]$")
+
+func (p Plan) Validate() error {
+	if strings.TrimSpace(p.Name) == "" || len(p.Hosts) == 0 {
+		return fmt.Errorf("fabric name and hosts required")
+	}
+	switches := map[string]Switch{}
+	names := map[string]bool{}
+	legacy := map[string]string{}
+	for i, s := range p.Switches {
+		if (s.Rail != "" && !railID.MatchString(s.Rail)) || !planeID.MatchString(s.Plane) {
+			return fmt.Errorf("invalid rail/plane for %s", s.Name)
+		}
+		if s.Role == "leaf" {
+			legacy[s.Rail+"/"+s.Plane] = ""
+		}
+		prefix, err := driver.PortPrefix(s.Naming)
+		if err != nil {
+			return fmt.Errorf("%s: %w", s.Name, err)
+		}
+		p.Switches[i].PortPrefix = prefix
+		if strings.TrimSpace(s.Name) == "" || names[s.Name] || s.Ports < 1 || (s.Role != "leaf" && s.Role != "spine") {
+			return fmt.Errorf("invalid or duplicate switch %q", s.Name)
+		}
+		switches[s.Name] = s
+		p.Switches[i].Rail = ""
+		names[s.Name] = true
+	}
+	type socket struct {
+		name string
+		port int
+	}
+	used := map[socket]bool{}
+	claim := func(name string, port int, role string) error {
+		s := switches[name]
+		k := socket{name, port}
+		if s.Role != role || port < 1 || port > s.Ports || used[k] {
+			return fmt.Errorf("invalid or occupied %s port %s/%d", role, name, port)
+		}
+		used[k] = true
+		return nil
+	}
+	connected := map[string]bool{}
+	for _, u := range p.Uplinks {
+		if err := claim(u.Leaf, u.LeafPort, "leaf"); err != nil {
+			return err
+		}
+		if err := claim(u.Spine, u.SpinePort, "spine"); err != nil {
+			return err
+		}
+		if switches[u.Leaf].Plane != switches[u.Spine].Plane {
+			return fmt.Errorf("cross-plane uplink %s to %s", u.Leaf, u.Spine)
+		}
+		connected[u.Leaf] = true
+	}
+	// Old plans identified an HCA path by its Leaf's (rail, plane) pair.
+	keys := make([]string, 0, len(legacy))
+	for key := range legacy {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for i, key := range keys {
+		legacy[key] = strconv.Itoa(i)
+	}
+	railPlane := map[string]string{}
+	hostRails := map[string]map[string]string{}
+	for _, h := range p.Hosts {
+		if strings.TrimSpace(h.Name) == "" || names[h.Name] {
+			return fmt.Errorf("invalid or duplicate host %q", h.Name)
+		}
+		names[h.Name] = true
+		cards := map[string]string{}
+		netdevs := map[string]bool{}
+		ports := map[socket]bool{}
+		rails := map[string]string{}
+		hostRails[h.Name] = rails
+		if len(h.Connections) == 0 {
+			return fmt.Errorf("%s missing rail connections", h.Name)
+		}
+		for i, c := range h.Connections {
+			if c.Netdev != "" {
+				if strings.TrimSpace(c.Netdev) != c.Netdev || netdevs[c.Netdev] {
+					return fmt.Errorf("invalid or duplicate netdev %s/%s", h.Name, c.Netdev)
+				}
+				netdevs[c.Netdev] = true
+			}
+			if err := claim(c.Leaf, c.LeafPort, "leaf"); err != nil {
+				return err
+			}
+			if !connected[c.Leaf] {
+				return fmt.Errorf("no uplink for %s", c.Leaf)
+			}
+			leaf := switches[c.Leaf]
+			if c.Rail == "" {
+				c.Rail = legacy[leaf.Rail+"/"+leaf.Plane]
+				h.Connections[i].Rail = c.Rail
+			}
+			if !railID.MatchString(c.Rail) {
+				return fmt.Errorf("invalid rail for %s/%s", h.Name, c.Card)
+			}
+			k := socket{c.Card, c.Port}
+			if strings.TrimSpace(c.Card) == "" || c.Port < 1 || ports[k] {
+				return fmt.Errorf("invalid HCA port %s/%s/%d", h.Name, c.Card, c.Port)
+			}
+			if r := cards[c.Card]; r != "" && r != c.Rail {
+				return fmt.Errorf("%s HCA %s spans rails %s and %s", h.Name, c.Card, r, c.Rail)
+			}
+			if card := rails[c.Rail]; card != "" && card != c.Card {
+				return fmt.Errorf("%s rail %s has multiple HCAs", h.Name, c.Rail)
+			}
+			if plane := railPlane[c.Rail]; plane != "" && plane != leaf.Plane {
+				return fmt.Errorf("%s rail %s changes plane from %s to %s", h.Name, c.Rail, plane, leaf.Plane)
+			}
+			cards[c.Card] = c.Rail
+			rails[c.Rail] = c.Card
+			railPlane[c.Rail] = leaf.Plane
+			ports[k] = true
+		}
+		spec := h.Spec
+		if spec == nil {
+			spec = p.ServerDefaults
+		}
+		if spec != nil && (spec.CPUs < 0 || spec.MemoryGiB < 0 || spec.DiskGiB < 0 || spec.HCAs < 0 || spec.HCAs > 0 && spec.HCAs < len(cards)) {
+			return fmt.Errorf("invalid server capacity for %s", h.Name)
+		}
+	}
+	for host, rails := range hostRails {
+		for rail := range railPlane {
+			if rails[rail] == "" {
+				return fmt.Errorf("%s missing rail %s", host, rail)
+			}
+		}
+	}
+	return nil
+}

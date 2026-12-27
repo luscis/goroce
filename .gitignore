@@ -221,3 +221,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# GoRoCE local build and pilot database
+/goroce
+/goroce.db
+/goroce.db-*
+/goroce-*.db*
+
+# Local management credentials
+*.token
+
+/tests/node_modules/
+
+*.controller-key
+*.join

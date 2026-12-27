@@ -1,0 +1,368 @@
+/* Shared visual hierarchy for inventory, topology and detail views. */
+:root {
+  --panel: #111316;
+  --inset: #0b0d10;
+  --raised: #191c21;
+  --edge: #262a30;
+  --line: #22262c;
+  --control: #353b44;
+  --heading: #f5f7fa;
+  --text: #d4d9e1;
+  --secondary: #abb3c0;
+  --muted: #9099a8;
+  --blue: #86b9ff;
+  --accent: #639fff;
+  --selected: #15243e;
+  --plane-a: #52cda6;
+  --plane-b: #aa91f5;
+  --good: #57d5a2;
+  --warning: #efb363;
+  --danger: #ff9199;
+  --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  scrollbar-color: #343a44 transparent;
+}
+body {
+  background: #000;
+  color: var(--text);
+  font: 14px/1.55 var(--ui);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background:#294c81; color:white }
+a { color:var(--blue) }
+a:hover { color:#c1dcff }
+small, p, dt, .network p, .pager small { color:var(--muted); font-size:12px; font-weight:400 }
+label, .qos label { color:var(--secondary) }
+h1, h2, h3, .brand, strong { color:var(--heading) }
+h2, .panel h2, .specTitle h2, .qos h2, dialog h2 {
+  font-size:15px;
+  font-weight:600;
+  letter-spacing:.01em;
+  gap:9px;
+}
+h2 small, .row>small, #selection { color:var(--muted);font-size:12px;letter-spacing:normal }
+:is(h2,h3,legend,summary,.hardware strong,.rack strong)>.icon {
+  color:var(--blue);
+  stroke-width:1.75;
+}
+
+/* Navigation and page heading */
+header { background:#090a0c; border-color:#202328 }
+.brand { font-size:20px;letter-spacing:-.6px;gap:10px }
+.brand img { width:30px;height:30px }
+#toggle { color:var(--muted);background:#101216;border-color:var(--edge) }
+nav a { color:var(--secondary);gap:12px;font-weight:500 }
+nav a .icon { width:18px;height:18px;color:#959eac }
+nav a:hover { color:var(--heading);background:#14171b }
+nav a.active { background:var(--selected);color:#bdd7ff;border-color:transparent }
+nav a.active .icon { color:#80afff }
+nav em, nav a.active em { background:transparent;color:var(--muted);font-size:12px;font-weight:500;min-width:0 }
+nav a.active em { color:#94bfff }
+footer { border-color:var(--edge) }
+#settings .icon { width:18px; height:18px; color:var(--secondary) }
+#settings small { color:var(--muted) }
+main { border:0;background:transparent;border-radius:0;overflow:visible }
+.top { border:0;background:none;padding:0 0 22px }
+.top h1 { font-size:23px;line-height:1.35;letter-spacing:-.025em;font-weight:650;gap:10px;overflow-wrap:anywhere }
+.top h1 .icon { width:23px;height:23px;padding:0;border:0;border-radius:0;background:none;color:var(--blue) }
+.top h1 a { font-size:14px;font-weight:500;letter-spacing:normal;color:var(--muted) }
+.top h1 a:hover { color:var(--blue) }
+#pageDesc { color:var(--muted);font-size:13px;margin:5px 0 0 33px }
+.top h1:has(a) + #pageDesc { margin-left:0 }
+.top .actions small { color:var(--muted);margin-right:6px }
+section { padding:0 }
+@media(min-width:831px){
+  header { padding-top:23px }
+  .brand { padding-bottom:28px }
+  #toggle { top:25px }
+  nav a { min-height:42px;margin:4px 0 }
+  main { margin:24px 28px 38px calc(var(--rail) + 28px) }
+}
+
+/* Numbers lead. Context and links share a quiet secondary line. */
+#stats,.metrics { gap:14px }
+article,.panel,.detailpage .panel,.detailpage.panel,.specCard,.detailCard,.detailpage .metrics article {
+  border:1px solid var(--edge);
+  border-radius:12px;
+  background:var(--panel);
+}
+article { padding:16px 18px;position:relative }
+article small:first-child { font-size:13px;color:#b9c1ce;gap:8px;font-weight:500 }
+article .icon { color:var(--blue);width:16px;height:16px }
+article b { font-size:30px;line-height:1.22;font-weight:620;letter-spacing:-.035em;margin:8px 0 4px;color:var(--heading) }
+article a, article small:not(:first-child) { color:var(--muted);font-size:12px;font-weight:400 }
+article a:hover { color:var(--blue) }
+article:has(a:hover) { border-color:#3e5674 }
+.metrics article b { margin-bottom:0;font-size:26px }
+article b:last-child { margin-bottom:0 }
+.panel>.row:first-child,.panel>h2:first-child,.detailpage .detailCard>.row:first-child,.specCard>.row:first-child {
+  background:transparent;
+  border-color:var(--line);
+  padding:15px 18px;
+}
+.panel>.row>a, #content>.row>a { color:var(--secondary);font-size:12px }
+.panel>.row>a:hover, #content>.row>a:hover { color:var(--blue) }
+#content>.row:first-child { margin:24px 2px 0 }
+#content>.row:first-child h2 { font-size:17px }
+#assets .strip { gap:18px;color:var(--secondary);font-size:13px }
+.strip a { color:var(--secondary) }
+.strip a:hover { color:var(--blue) }
+.strip b { font-weight:600;color:var(--heading) }
+.strip>.icon,.strip a>.icon { color:var(--blue) }
+
+/* A real warning is the only warm accent in the overview. */
+#health {
+  display:inline-flex;align-items:center;gap:8px;
+  color:var(--secondary);font-size:12px;font-weight:500;
+}
+#health::before {
+  content:"";width:6px;height:6px;border-radius:50%;background:var(--muted)
+}
+#health[data-state="ok"]::before { background:var(--good);box-shadow:0 0 0 4px #57d5a215 }
+#health[data-state="warning"] { color:var(--warning) }
+#health[data-state="warning"]::before { background:var(--warning);box-shadow:0 0 0 4px #efb36315 }
+#notices:not(:empty) { padding:7px 14px;background:#211912;border-left:2px solid var(--warning);border-radius:5px;margin-bottom:12px }
+#notices>div { font-size:13px;color:var(--text);padding:4px 0 }
+#live>details { background:var(--inset);border-color:var(--line);padding:6px 13px;margin-top:8px }
+#live>details:hover { border-color:var(--control) }
+#live>details[open] { padding-bottom:14px }
+#live>details[open]>summary { border-color:var(--edge);color:var(--heading) }
+#live>details>summary,.planned summary,#assets summary { color:var(--text);font-weight:500;font-size:13px }
+#live summary:hover,summary:hover { color:var(--heading) }
+summary::marker { color:#7d8796;font-size:11px }
+summary>.icon,#live summary>.icon { color:#95a5ba }
+.discoveryIssues { background:#17140f;border-color:#392e1e;padding:12px 16px }
+.discoveryIssues summary,.discoveryIssues summary>.icon { color:var(--warning);font-size:13px }
+.discoveryIssues p { color:#c5bac0;padding-top:6px }
+
+/* Tables and data controls */
+table { font-size:13px;color:var(--text) }
+th,td { border:0;border-bottom:1px solid var(--line) }
+th { font-size:12px;font-weight:500;color:var(--secondary);background:var(--raised) }
+td,tr:nth-child(even) td { background:transparent }
+tr:last-child td { border-bottom:0 }
+tr:hover td { background:#191e26 }
+tr:has(input:checked) td { background:#142037 }
+td a { font-weight:500 }
+#assets td small { color:var(--muted);font:12px/1.4 var(--ui);font-variant-numeric:tabular-nums;margin-top:2px }
+#assets tr:has([data-select]) td:nth-child(2)>a { font-size:14px;font-weight:600 }
+#assets tr:has([data-select]) td:last-child { text-align:right }
+#assets tr:has([data-select]) td:nth-last-child(2) { color:var(--secondary);font-size:12px }
+#assets .tableScroll table:has([data-select]) td { padding:11px 9px }
+.usedCount { color:var(--good) }
+.capacityBar { height:4px;background:#2a3039 }
+.capacityBar i { background:#53caa2 }
+.pager,.peer { border-color:var(--edge) }
+.pageLinks button[aria-current], #assets .pageLinks button[aria-current] { color:#a7caff;background:var(--selected);border-color:#294773 }
+button,select,input,.buttons output,#assets .buttons [data-view] {
+  background:var(--raised);
+  color:var(--text);
+  border-color:var(--control);
+  font-size:13px;
+  font-weight:500;
+}
+button { transition:background-color .12s,border-color .12s,color .12s }
+button:not(:disabled):hover { color:var(--heading);background:#242931;border-color:#495360 }
+button:disabled { opacity:.5 }
+button .actionIcon { stroke-width:1.7 }
+input:not([type=checkbox]),select,#body form input,#body form select { background:var(--inset);border-color:var(--control);font-weight:400 }
+input::placeholder { color:#848d9c }
+input[type=checkbox] { border-color:#505867;background:#101216 }
+input[type=checkbox]:is(:checked,:indeterminate) { background:#326bdd;border-color:#528cff }
+button.add { color:white;background:#3168d5;border-color:#487fea;font-weight:550 }
+button.add:not(:disabled):hover { background:#3876eb;border-color:#669bff }
+button.danger { color:var(--danger) }
+button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-color:#74353d }
+:focus-visible { outline-color:var(--accent) }
+
+/* Monitoring stays compact while all sections are closed. */
+@media(min-width:1060px) {
+  #live:not(:has(>details[open])) {
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    column-gap:10px;
+  }
+  #live>.row,#notices { grid-column:1/-1 }
+  #live:not(:has(>details[open]))>details { margin:0 }
+}
+#live { margin-bottom:16px }
+#live h2 { flex-wrap:wrap;row-gap:3px }
+#live h2 small { margin-left:2px }
+#live summary { line-height:1.65 }
+#assets .strip strong { font-weight:600 }
+#assets .buttons button[data-more] {
+  width:32px;
+  height:32px;
+  padding:0;
+  background:transparent;
+  border-color:var(--control);
+  color:var(--secondary);
+}
+#assets .buttons button[data-more]:only-child { border:0;border-radius:6px }
+#assets button[data-more] .actionIcon { width:20px;height:20px }
+#assets .buttons button[data-more]:hover { background:var(--raised);color:white;border-color:var(--control) }
+#assets .moreMenu,#settingsMenu { background:#191c21;border-color:var(--control);box-shadow:0 14px 36px #0009 }
+#assets .moreMenu button:hover,#settingsMenu button:hover { background:#262d38 }
+
+/* Detail navigation, hardware and port views */
+.detailNav {
+  background:var(--panel);
+  border-color:var(--edge);
+  box-shadow:none;
+  border-radius:11px;
+  margin-bottom:18px;
+}
+.tabs a {
+  font-size:13px;
+  color:var(--secondary);
+  font-weight:500;
+  border-bottom-width:2px;
+  padding-inline:12px;
+}
+.tabs a:hover { background:var(--raised);color:var(--heading) }
+.tabs a.on { color:#a5caff;background:#131f32;border-color:var(--accent);font-weight:600 }
+.detailpage .detailCard>.row:first-child,.specCard>.row:first-child { padding-block:16px }
+.detailpage :is(dt,dd) { border-color:var(--line) }
+.detailpage dt { color:var(--muted) }
+.detailpage dd { color:var(--text);font-weight:500 }
+.hardware>div,.detailpage .hardware>div,.rack,.detailpage .rack {
+  background:var(--inset);
+  border-color:var(--edge);
+}
+.hardware b { font-size:20px;font-weight:600;letter-spacing:-.02em;color:var(--heading) }
+.hardware .capacityBar { height:5px }
+.hardware .capacityBar i { background:var(--accent) }
+.hardware span,.legend,.mounts { font-size:12px;color:var(--secondary) }
+.hardware small,.hcaSlot small { color:var(--muted) }
+.specs .used { --lamp:var(--good);--lamp-bg:#102820 }
+.specs .unknown { --lamp:var(--warning);--lamp-bg:#332719 }
+.specs .free { --lamp:#939dad;--lamp-bg:#171b22 }
+.hcaSlot {
+  background:var(--raised);
+  border:1px solid var(--edge);
+  border-left:3px solid var(--lamp);
+}
+.hcaSlot .row span { font-weight:500 }
+.cardPort { border-color:#2c3036;font:12px/1.6 var(--mono) }
+.cardPort small { color:var(--secondary);font-size:12px }
+#canvas { border-color:var(--edge);border-radius:12px }
+#canvas .tools { background:var(--panel);border-color:var(--edge);border-radius:12px 12px 0 0 }
+#detail svg:not(.icon) { background:#060709 }
+#detail small { font-size:12px }
+.meters a { background:#22262b }
+.resources .allocation { display:flex; align-items:baseline; justify-content:space-between; gap:16px; color:var(--muted) }
+.allocation b { color:var(--heading);font-weight:600 }
+.resources .capacityBar { margin-top:7px }
+.resources .usage { margin:13px 0 }
+.resources .usage small { min-width:3em;text-align:right }
+.resources .meters { height:46px;min-width:0;overflow-x:auto }
+.resources .meters a { min-width:5px }
+.resources .usage+small { display:block;margin-top:16px }
+@media(min-width:1320px) {
+  .resources { display:grid;grid-template-columns:1.08fr 1fr;gap:14px 16px }
+  .resources>.row { grid-column:1/-1 }
+  .resources>.panel { margin:0 }
+  .resources td { padding-block:14px }
+}
+.wire { background:var(--inset);border-color:var(--edge) }
+
+/* Editing and dialogs */
+.qos,.netRows fieldset,.qos fieldset,.keyItem { border-color:var(--edge);background:var(--inset) }
+.qos { padding:0;background:none;border:0 }
+.qos .row:first-child { border-bottom:1px solid var(--edge);padding-bottom:14px }
+.qos legend,.netRows legend { font-size:14px;color:var(--text) }
+.qos label,.network label { font-size:13px;color:var(--secondary) }
+.qos label :is(input,select),#prefBody input:not([type=checkbox]) { background:#13161b;color:var(--heading) }
+.qos .saved,.qos [role=status] { color:var(--blue) }
+dialog { background:var(--panel);border-color:var(--control);box-shadow:0 25px 85px #000c }
+dialog::backdrop { background:#000a;backdrop-filter:blur(4px) }
+dialog>.row,.prefTop { background:var(--raised);border-color:var(--edge) }
+dialog>form { margin:0;padding:24px;gap:16px }
+dialog>form input:not([type=checkbox]) { min-height:39px }
+dialog pre { background:var(--inset);border-color:var(--edge);color:#b8cdf0;font-family:var(--mono) }
+#body .actions,#prefBody fieldset { border-color:var(--edge) }
+.failure,#prefBody [role=alert] { color:var(--danger) }
+@media(min-width:831px) and (max-width:1200px){
+  main { margin-inline:calc(var(--rail) + 20px) 18px }
+  .top .actions small { display:none }
+  #stats,.metrics { gap:10px }
+  article { padding:14px }
+}
+@media(max-width:830px) {
+  main { margin:16px 12px 30px }
+  header { position:relative; border:0;border-bottom:1px solid var(--edge);padding:12px }
+  footer { position:fixed;inset:auto auto 12px 10px;z-index:4 }
+  #settings { min-height:36px;background:var(--inset);border:1px solid var(--edge) }
+  #settingsMenu { inset:auto auto 58px 10px;max-height:calc(100dvh - 70px);overflow:auto }
+  nav a { padding:7px 8px;gap:6px;font-size:13px }
+  nav a .icon { width:16px;height:16px }
+  .top { padding:0 0 14px;gap:12px }
+  .top h1 { font-size:20px }
+  .top h1 .icon { width:20px;height:20px }
+  #pageDesc { font-size:12px;margin:4px 0 0 }
+  #stats,.metrics { gap:9px;grid-template-columns:repeat(2,minmax(0,1fr)) }
+  article { padding:12px }
+  article b,.metrics article b { font-size:24px }
+  article small:first-child { font-size:12px }
+  .tabs a { padding:11px 8px;font-size:12px }
+  .detailNav .tabs { flex-wrap:wrap;border-color:var(--edge) }
+  #assets .strip { gap:8px 14px }
+  #assets .panel>.row .actions { flex-wrap:wrap }
+  #assets .buttons button { padding:5px 7px }
+  #live>details { padding-inline:9px }
+  .top .actions,.detailNav .buttons { max-width:100%;overflow:auto }
+  h2,.panel h2 { font-size:14px }
+}
+@media(max-width:420px){
+  nav { justify-content:space-between }
+  nav a { gap:5px;padding-inline:5px }
+  #live h2 small { font-size:11px }
+  #assets .buttons button { font-size:12px }
+}
+@media(prefers-reduced-motion:reduce){
+  button,.tabs a { transition:none }
+}
+
+/* Keep the description under the text, with the icon aligned to the first line. */
+h2:has(>.panelNote), #live h2:has(>.panelNote) {
+  display:grid;
+  grid-template-columns:18px minmax(0,1fr);
+  gap:3px 9px;
+  line-height:1.45;
+  align-items:center;
+  flex:1 1 280px;
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+h2:has(>.panelNote)>.icon { grid-area:1/1 }
+h2>.panelNote, #live h2>.panelNote, summary>.panelNote {
+  display:block;
+  grid-column:2;
+  color:var(--muted);
+  font:400 12px/1.55 var(--ui);
+  letter-spacing:normal;
+  margin:0;
+  text-wrap:pretty;
+}
+summary>.panelNote { margin:3px 0 0 37px }
+#live summary>.panelNote { margin-top:3px }
+.network .netCounts { align-self:flex-start }
+#navigationError:empty { display:none }
+#navigationError { padding:12px 0 }
+html { scrollbar-gutter:stable }
+@media(max-width:600px){
+  h2:has(>.panelNote),#live h2:has(>.panelNote) { flex-basis:100% }
+  .network .netCounts { margin-left:27px }
+}
+
+#live .liveSearch { margin:10px 0 12px }
+.liveSearch label { position:relative;display:flex;align-items:center;width:min(100%,388px) }
+.liveSearch .icon { position:absolute;left:12px;pointer-events:none;color:var(--muted) }
+.liveSearch input[type=search] { width:100%;padding-left:36px }
+.liveSearch small { font-variant-numeric:tabular-nums }
+
+.detailCard tbody tr[aria-current=true] td { background:#21354a; color:var(--heading) }
+.detailCard tbody tr[aria-current=true] td:first-child { box-shadow:inset 3px 0 var(--accent) }
+.detailCard .peerLink { white-space:nowrap }
+.cardPort .peerLink { overflow-wrap:anywhere }

@@ -1,0 +1,319 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"github.com/luscis/goroce/internal/driver"
+	"github.com/luscis/goroce/internal/fabric"
+	"github.com/luscis/goroce/internal/probe"
+	"html/template"
+	"log"
+	_ "modernc.org/sqlite"
+	"net/http"
+	"os"
+	"runtime"
+	"time"
+)
+
+const version = "1.0.1-beta"
+
+//go:embed index.html
+var index string
+
+func load(dbPath, src string) (fabric.Plan, error) {
+	var p fabric.Plan
+	var err error
+	if src != "" {
+		f, e := os.Open(src)
+		if e != nil {
+			return p, e
+		}
+		defer f.Close()
+		p, err = fabric.Parse(f)
+		if err != nil {
+			return p, err
+		}
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return p, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS pilot_plan(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)"); err != nil {
+		return p, err
+	}
+	if src != "" {
+		b, e := json.Marshal(p)
+		if e != nil {
+			return p, e
+		}
+		_, err = db.Exec("INSERT OR REPLACE INTO pilot_plan(id,body) VALUES(1,?)", string(b))
+		return p, err
+	}
+	var raw string
+	err = db.QueryRow("SELECT body FROM pilot_plan WHERE id=1").Scan(&raw)
+	if err == sql.ErrNoRows {
+		return p, fmt.Errorf("no saved plan; specify -inventory")
+	}
+	if err != nil {
+		return p, err
+	}
+	if err = json.Unmarshal([]byte(raw), &p); err != nil {
+		return p, err
+	}
+	return p, p.Validate()
+}
+
+//go:embed logo.svg
+var logo string
+
+//go:embed capacity.js
+var capacityJS string
+
+//go:embed theme.css
+var themeCSS string
+
+//go:embed navigation.js
+var navigationJS string
+
+//go:embed dashboard.js
+var dashboard string
+
+//go:embed live.js
+var live string
+
+func handler(p fabric.Plan) http.Handler       { return web(p, false) }
+func web(p fabric.Plan, lab bool) http.Handler { return serveView(p, lab, nil) }
+func serveView(p fabric.Plan, lab bool, db *sql.DB) http.Handler {
+	current := func() (fabric.Plan, error) {
+		if db == nil {
+			return p, nil
+		}
+		return discover(db)
+	}
+	source := "planned"
+	if db != nil {
+		source = "discovered"
+	}
+	tpl := template.Must(template.New("topology").Parse(index))
+	m := http.NewServeMux()
+	m.HandleFunc("GET /live.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write([]byte(live))
+	})
+	m.HandleFunc("GET /logo.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write([]byte(logo))
+	})
+	m.HandleFunc("GET /api/v1/topology", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		p, e := current()
+		if e != nil {
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"source": source, "fabric": p})
+	})
+	m.HandleFunc("GET /capacity.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write([]byte(capacityJS))
+	})
+	m.HandleFunc("GET /theme.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write([]byte(themeCSS))
+	})
+	m.HandleFunc("GET /navigation.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write([]byte(navigationJS))
+	})
+	m.HandleFunc("GET /dashboard.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write([]byte(dashboard))
+	})
+	for _, route := range []string{"/{$}", "/switches", "/servers", "/topology", "/performance"} {
+		m.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			p, e := current()
+			if e != nil {
+				http.Error(w, e.Error(), 500)
+				return
+			}
+			who, _ := r.Context().Value(identityKey{}).(identity)
+			if err := tpl.Execute(w, struct {
+				User identity
+				fabric.Plan
+				Lab        bool
+				Discovered bool
+				Build      string
+			}{who, p, lab, db != nil, "GoRoCE " + version + " · " + runtime.Version() + " · " + runtime.GOOS + "/" + runtime.GOARCH}); err != nil {
+				log.Print(err)
+			}
+		})
+	}
+	return m
+}
+
+func run() error {
+	if len(os.Args) < 2 {
+		return fmt.Errorf("usage: goroce version | token | invite | join | enroll | check | serve | probe | inspect")
+	}
+	fs := flag.NewFlagSet(os.Args[1], flag.ContinueOnError)
+	switch os.Args[1] {
+	case "version", "--version":
+		fmt.Println("GoRoCE", version)
+		return nil
+	case "token":
+		return tokenCommand(os.Args[2:])
+	case "invite":
+		return invite(fs)
+	case "join":
+		return joinNode(fs)
+	case "collect":
+		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+		defer cancel()
+		return driver.Collect(ctx, os.Stdout)
+	case "enroll":
+		return enroll(fs)
+	case "inspect":
+		mode := fs.String("driver", "linux-local", "linux-local, linux-inventory, linux-ssh, fakenos or sonic-ssh")
+		target := fs.String("target", "", "SSH config alias")
+		if e := fs.Parse(os.Args[2:]); e != nil {
+			return e
+		}
+		d, e := driver.Open(*mode, *target)
+		if e != nil {
+			return e
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		snap, e := d.Snapshot(ctx)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"capabilities": d.Capabilities(), "snapshot": snap})
+	case "probe":
+		count := fs.Int("count", 1, "number of samples, 0 for continuous")
+		interval := fs.Duration("interval", time.Second, "sampling interval")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			return err
+		}
+		if *count < 0 || *interval <= 0 {
+			return fmt.Errorf("invalid sampling options")
+		}
+		tick := time.NewTicker(*interval)
+		defer tick.Stop()
+		for i := 0; *count == 0 || i < *count; i++ {
+			if i > 0 {
+				<-tick.C
+			}
+			s, err := probe.Collect("/sys")
+			if err != nil {
+				return err
+			}
+			if err = json.NewEncoder(os.Stdout).Encode(s); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "check", "serve":
+		src := fs.String("inventory", "", "planned topology YAML")
+		if os.Args[1] == "check" {
+			if err := fs.Parse(os.Args[2:]); err != nil {
+				return err
+			}
+			f, err := os.Open(*src)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			p, err := fabric.Parse(f)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s: %d hosts, %d switches, %d uplinks\n", p.Name, len(p.Hosts), len(p.Switches), len(p.Uplinks))
+			return nil
+		}
+		db := fs.String("db", "goroce.db", "SQLite database")
+		tokenFile := fs.String("token-file", "", "private device API bearer token file")
+		joinAddr := fs.String("join-addr", "127.0.0.1:0", "management IP:port for node registration over HTTPS")
+		keyPath := fs.String("controller-key", "", "controller identity file (default <db>.controller-key)")
+		legacy := fs.Bool("allow-legacy-ssh", false, "allow direct Linux SSH enrollment for legacy simulators")
+		auto := fs.Bool("discover", false, "derive topology from enrolled SSH snapshots")
+		lab := fs.String("lab-dir", "", "enable isolated Docker simulation telemetry and lab changes")
+		port := fs.Int("port", 8080, "loopback HTTP port")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			return err
+		}
+		if *port < 1 || *port > 65535 {
+			return fmt.Errorf("invalid port")
+		}
+		token, err := deviceToken(*tokenFile, *port, true)
+		if err != nil {
+			return err
+		}
+		var p fabric.Plan
+		if *auto {
+			if *src != "" {
+				return fmt.Errorf("choose either -discover or -inventory")
+			}
+		} else {
+			p, err = load(*db, *src)
+			if err != nil {
+				return err
+			}
+		}
+		store, err := sql.Open("sqlite", *db)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		var source *sql.DB
+		if *auto {
+			source = store
+			if *lab != "" {
+				p, err = discover(store)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		var ui http.Handler = serveView(p, *lab != "", source)
+		if *lab != "" {
+			ui, err = startLab(*lab, store, p, ui)
+			if err != nil {
+				return err
+			}
+		}
+		if *keyPath == "" {
+			*keyPath = *db + ".controller-key"
+		}
+		inv := inventory{db: store, open: driver.Open, legacy: *legacy,
+			login: loginConfig{Port: *port, OS: runtime.GOOS, Custom: *tokenFile != "" || os.Getenv("GOROCE_TOKEN_FILE") != ""}}
+		joinSrv, inv, err := inv.startJoin(*joinAddr, *keyPath)
+		if err != nil {
+			return err
+		}
+		defer joinSrv.Close()
+		log.Printf("Node registration https://%s · %s", inv.reg.info.Controller, inv.reg.info.Fingerprint)
+		api, err := inv.handler(ui, token)
+		if err != nil {
+			return err
+		}
+		srv := http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: api, ReadHeaderTimeout: 5 * time.Second}
+		log.Printf("GoRoCE at http://%s", srv.Addr)
+		return srv.ListenAndServe()
+	default:
+		return fmt.Errorf("unknown command %q", os.Args[1])
+	}
+}
+func main() {
+	if err := run(); err != nil && err != flag.ErrHelp {
+		log.Fatal(err)
+	}
+}

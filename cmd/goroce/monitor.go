@@ -1,0 +1,382 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/luscis/goroce/internal/driver"
+	"github.com/luscis/goroce/internal/fabric"
+)
+
+type reading struct {
+	QoS                *driver.QoS `json:",omitempty"`
+	Port, Peer, Remote string
+	Queue, Depth       int
+	P99                int `json:"p99_us"`
+	Counters           map[string]uint64
+}
+type sample struct {
+	Name      string
+	Ports     []reading
+	Simulated bool
+}
+type metric struct {
+	IsSwitch bool
+	reading
+	Name, Plane, Expected, Status string
+	Time                          time.Time
+	RX, TX, ECN                   float64
+	Valid, Drop, Congested, PFC   bool
+	busy, normal, clean           int
+}
+type monitor struct {
+	db        *sql.DB
+	endpoints map[string]int
+	auth      string
+	keys      map[string]string
+	expected  map[string]map[string]metric
+	mu        sync.RWMutex
+	latest    map[string][]metric
+	client    http.Client
+	change    sync.Mutex
+}
+
+func (m *monitor) device(ctx context.Context, name string, body any) (sample, error) {
+	var s sample
+	port, ok := m.endpoints[name]
+	if !ok {
+		return s, fmt.Errorf("unknown device")
+	}
+	method := "GET"
+	var b []byte
+	if body != nil {
+		method = "POST"
+		b, _ = json.Marshal(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d/", port), bytes.NewReader(b))
+	if err != nil {
+		return s, err
+	}
+	req.Header.Set("Authorization", "Bearer "+m.auth)
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return s, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return s, fmt.Errorf("%s: %s", name, resp.Status)
+	}
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&s); err != nil || s.Name != name || !s.Simulated {
+		return s, fmt.Errorf("invalid lab response")
+	}
+	return s, nil
+}
+func advance(old metric, r reading, now time.Time) metric {
+	x := old
+	x.Time = now
+	x.reading = r
+	x.Valid = false
+	x.RX = 0
+	x.TX = 0
+	x.ECN = 0
+	x.PFC = false
+	x.Status = "未知"
+	dt := now.Sub(old.Time).Seconds()
+	delta := map[string]uint64{}
+	if dt < 0.4 || dt > 1.8 {
+		x.busy = 0
+		x.normal = 0
+		x.clean = 0
+		return x
+	}
+	for _, k := range []string{"rx_bytes", "tx_bytes", "rx_packets", "queue_drops", "ecn_marks", "pfc_frames"} {
+		a, ok := old.Counters[k]
+		b, ok2 := r.Counters[k]
+		if !ok || !ok2 || b < a {
+			x.busy = 0
+			x.normal = 0
+			x.clean = 0
+			return x
+		}
+		delta[k] = b - a
+	}
+	x.Valid = true
+	x.Status = "正常"
+	x.RX = float64(delta["rx_bytes"]) * 8 / dt / 1e9
+	x.TX = float64(delta["tx_bytes"]) * 8 / dt / 1e9
+	x.PFC = delta["pfc_frames"] > 0
+	x.clean++
+	if delta["queue_drops"] > 0 {
+		x.Drop = true
+		x.clean = 0
+	} else if x.clean >= 3 {
+		x.Drop = false
+	}
+	if delta["rx_packets"] == 0 {
+		x.busy = 0
+		x.normal = 0
+		x.Status = "无流量"
+	} else {
+		x.ECN = float64(delta["ecn_marks"]) * 100 / float64(delta["rx_packets"])
+		if x.ECN >= 10 && r.Depth > 0 {
+			x.busy++
+			x.normal = 0
+			if x.busy >= 3 {
+				x.Congested = true
+			}
+		} else {
+			x.busy = 0
+			x.normal++
+			if x.normal >= 3 {
+				x.Congested = false
+			}
+		}
+	}
+	if x.PFC {
+		x.Status = "PFC 事件"
+	}
+	if r.Queue != 3 {
+		x.Status = "DSCP 26 队列漂移"
+	}
+	if r.Peer+" "+r.Remote != x.Expected {
+		x.Status = "接线不符"
+	}
+	if x.Congested {
+		x.Status = "持续拥塞"
+	}
+	if x.Drop {
+		x.Status = "无损队列丢弃"
+	}
+	return x
+}
+func (m *monitor) poll(name string, target string) {
+	var session *driver.NXSession
+	read := func() sample {
+		if target == "" {
+			s, _ := m.device(context.Background(), name, nil)
+			return s
+		}
+
+		if session == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			session, _ = driver.OpenNXSession(ctx, target)
+			if session == nil {
+				return sample{}
+			}
+		}
+		raw, err := session.LabTelemetry(time.Now().Add(850 * time.Millisecond))
+		var s sample
+		if err != nil || json.Unmarshal(raw, &s) != nil || s.Name != name || !s.Simulated {
+			session.Close()
+			session = nil
+			return sample{}
+		}
+		return s
+	}
+
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		s := read()
+		m.record(name, s, time.Now().UTC())
+		<-ticker.C
+	}
+}
+
+func (m *monitor) record(name string, s sample, now time.Time) {
+	ports := map[string]reading{}
+	for _, p := range s.Ports {
+		ports[p.Port] = p
+	}
+	m.mu.RLock()
+	prev := m.latest[name]
+	m.mu.RUnlock()
+	next := make([]metric, 0, len(prev))
+	for _, p := range prev {
+		r := ports[p.Port]
+		r.Port = p.Port
+		x := advance(p, r, now)
+		if x.Status != p.Status || x.PFC {
+			data, _ := json.Marshal(x)
+			if _, err := m.db.Exec("INSERT INTO events(at,device,port,status,data) VALUES(?,?,?,?,?)", now.Format(time.RFC3339Nano), name, p.Port, x.Status, data); err != nil {
+				fmt.Println(err)
+			}
+		}
+		next = append(next, x)
+	}
+	m.mu.Lock()
+	m.latest[name] = next
+	m.mu.Unlock()
+}
+
+func startLab(dir string, db *sql.DB, plan fabric.Plan, next http.Handler) (http.Handler, error) {
+	m := &monitor{db: db, expected: map[string]map[string]metric{}, latest: map[string][]metric{}, keys: map[string]string{}, client: http.Client{Timeout: 800 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	b, err := os.ReadFile(filepath.Join(dir, "endpoints.json"))
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(b, &m.endpoints); err != nil {
+		return nil, err
+	}
+	for _, k := range []string{"auth", "operator", "reviewer"} {
+		b, e := os.ReadFile(filepath.Join(dir, k))
+		if e != nil {
+			return nil, e
+		}
+		if len(b) < 32 {
+			return nil, fmt.Errorf("invalid lab credential")
+		}
+		m.keys[k] = string(b)
+	}
+	m.auth = m.keys["auth"]
+	if m.keys["operator"] == m.keys["reviewer"] {
+		return nil, fmt.Errorf("separate reviewer required")
+	}
+	mux, err := m.routes(plan, next)
+	if err != nil {
+		return nil, err
+	}
+	targets := map[string]string{}
+	if os.Getenv("GOROCE_LAB_SSH") == "1" {
+		for _, sw := range plan.Switches {
+			if len(m.latest[sw.Name]) == 0 {
+				continue
+			}
+			var target string
+			if err := db.QueryRow("SELECT target FROM devices WHERE name=? AND driver='fakenos'", sw.Name).Scan(&target); err != nil {
+				return nil, fmt.Errorf("enroll %s first: %w", sw.Name, err)
+			}
+			targets[sw.Name] = target
+		}
+	}
+	names := keys(m.latest)
+	for i, name := range names {
+		time.AfterFunc(time.Duration(i)*time.Second/time.Duration(len(names)), func() { m.poll(name, targets[name]) })
+	}
+	return mux, nil
+}
+
+// Configure the expected links and API independently of the sampling transport.
+func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, error) {
+	db := m.db
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at TEXT,device TEXT,port TEXT,status TEXT,data BLOB);
+ CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY,body BLOB);
+ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT,actor TEXT,body BLOB);`)
+	if err != nil {
+		return nil, err
+	}
+	sw := map[string]fabric.Switch{}
+	for _, s := range plan.Switches {
+		sw[s.Name] = s
+	}
+	iface := func(name string, n int) string { return sw[name].PortPrefix + strconv.Itoa(n) }
+	add := func(a, p, b, q, plane string) {
+		if m.expected[a] == nil {
+			m.expected[a] = map[string]metric{}
+		}
+		_, isSwitch := sw[a]
+		x := metric{IsSwitch: isSwitch, Name: a, Plane: plane, Expected: b + " " + q, Status: "未知", reading: reading{Port: p}}
+		m.expected[a][p] = x
+		m.latest[a] = append(m.latest[a], x)
+	}
+	for _, h := range plan.Hosts {
+		for _, c := range h.Connections {
+			p := iface(c.Leaf, c.LeafPort)
+			plane := sw[c.Leaf].Plane
+			add(h.Name, c.Netdev, c.Leaf, p, plane)
+			add(c.Leaf, p, h.Name, c.Netdev, plane)
+		}
+	}
+	for _, u := range plan.Uplinks {
+		a, b := iface(u.Leaf, u.LeafPort), iface(u.Spine, u.SpinePort)
+		add(u.Leaf, a, u.Spine, b, sw[u.Leaf].Plane)
+		add(u.Spine, b, u.Leaf, a, sw[u.Leaf].Plane)
+	}
+	for n := range m.latest {
+		if m.endpoints[n] < 1 {
+			return nil, fmt.Errorf("missing endpoint %s", n)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", next)
+	mux.HandleFunc("GET /api/v1/performance/stream", m.stream)
+	mux.HandleFunc("GET /api/v1/performance", func(w http.ResponseWriter, r *http.Request) {
+		m.mu.RLock()
+		snap := make(map[string][]metric, len(m.latest))
+		for n, v := range m.latest {
+			snap[n] = v
+		}
+		m.mu.RUnlock()
+		json.NewEncoder(w).Encode(snap)
+	})
+	for path, query := range map[string]string{"events": "SELECT data FROM events ORDER BY id DESC LIMIT 100", "audit": "SELECT json_object('actor',actor,'at',at,'change',json(body)) FROM audit ORDER BY id DESC LIMIT 100", "changes": "SELECT body FROM changes ORDER BY id DESC LIMIT 100"} {
+		mux.HandleFunc("GET /api/v1/"+path, func(w http.ResponseWriter, r *http.Request) {
+			rows, e := db.Query(query)
+			if e != nil {
+				http.Error(w, e.Error(), 500)
+				return
+			}
+			defer rows.Close()
+			list := []json.RawMessage{}
+			for rows.Next() {
+				var raw []byte
+				if rows.Scan(&raw) == nil {
+					list = append(list, raw)
+				}
+			}
+			json.NewEncoder(w).Encode(list)
+		})
+	}
+	mux.HandleFunc("POST /api/v1/lab/preview", m.control)
+	mux.HandleFunc("POST /api/v1/lab", m.control)
+	return mux, nil
+}
+
+// stream sends a full state on connect, then only the devices sampled since the last frame.
+func (m *monitor) stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	sent := map[string]time.Time{}
+	ticker := time.NewTicker(125 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		batch := map[string][]metric{}
+		m.mu.RLock()
+		for name, rows := range m.latest {
+			t, seen := sent[name]
+			if len(rows) > 0 && (!seen || rows[0].Time.After(t)) {
+				batch[name] = rows
+				sent[name] = rows[0].Time
+			}
+		}
+		m.mu.RUnlock()
+		if len(batch) > 0 {
+			payload, e := json.Marshal(batch)
+			if e != nil {
+				return
+			}
+			if _, e = fmt.Fprintf(w, "data: %s\n\n", payload); e != nil {
+				return
+			}
+			if http.NewResponseController(w).Flush() != nil {
+				return
+			}
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

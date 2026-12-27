@@ -1,0 +1,798 @@
+// Invoked by TestFabricScenarios against a throwaway loopback HTTP server.
+const { chromium } = require("playwright-core");
+const assert = require("node:assert/strict");
+const [base, scenario, n, p] = process.argv.slice(2);
+const cards = Number(n),
+  ports = Number(p);
+
+(async () => {
+  if (!base) {
+    // Share one browser process across the isolated Go subtests.
+    const { execFile } = require("node:child_process");
+    const server = await chromium.launchServer({
+      channel: process.env.CHROME_CHANNEL || "chrome",
+      host: "127.0.0.1",
+    });
+    try {
+      const cmd = execFile(
+        "go",
+        [
+          "test",
+          "-v",
+          "-count=1",
+          "-run",
+          "^TestFabricScenarios$",
+          "./cmd/goroce",
+        ],
+        {
+          cwd: require("node:path").resolve(__dirname, ".."),
+          env: { ...process.env, GOROCE_TEST_BROWSER_WS: server.wsEndpoint() },
+        },
+      );
+      cmd.stdout.pipe(process.stdout);
+      cmd.stderr.pipe(process.stderr);
+      const [code] = await require("node:events").once(cmd, "close");
+      process.exitCode = code ?? 1;
+    } finally {
+      await server.close();
+    }
+    return;
+  }
+  assert(new URL(base).hostname === "127.0.0.1" && process.env.SCENARIO_TOKEN);
+  const browser = await chromium.connect(process.env.GOROCE_TEST_BROWSER_WS, {
+    timeout: 5000,
+  });
+  try {
+    const page = await browser.newPage({
+      baseURL: base,
+      viewport: { width: 1366, height: 900 },
+    });
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("response", (r) => {
+      if (r.status() >= 400) errors.push(r.url() + " " + r.status());
+    });
+    const loc = (s) => page.locator(s);
+    const go = async (url) => {
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+    };
+    async function signIn() {
+      await loc("#loginForm").waitFor();
+      assert.equal(await loc("#navigation").count(), 0);
+      await page.fill("#token", process.env.SCENARIO_TOKEN);
+      await page.click("#loginForm [type=submit]");
+      await loc("#navigation").waitFor();
+      assert.equal(
+        await page.evaluate(() => document.cookie.includes("goroce_session")),
+        false,
+      );
+    }
+    await go("/performance");
+    await signIn();
+    await loc("#metrics table").first().waitFor();
+    assert((await loc(".liveSearch svg").first().boundingBox()).width <= 20);
+    await page.fill("#metricsSearch", "NODE-1 enp1s0f0");
+    assert((await loc("#metrics tbody tr").count()) > 0);
+    assert(
+      (await loc("#metrics tbody tr").allInnerTexts()).every(
+        (x) => x.includes("node-1") && x.includes("enp1s0f0"),
+      ),
+    );
+    await page.fill("#metricsSearch", "no-such-port");
+    assert.equal(await loc("#metrics tbody tr").count(), 0);
+    await page.fill("#metricsSearch", "");
+    await loc("#notices").getByText("无损队列丢弃").first().waitFor();
+    assert.match(await page.innerText("#notices"), /node-1.*enp1s0f0/s);
+    assert.equal(await page.innerText("h1"), "实时性能");
+    await checkTitleIcons();
+    async function checkTitleIcons() {
+      const untitled = await page.evaluate(() =>
+        [
+          ...document.querySelectorAll(
+            ".panel h2, details.panel > summary, #live summary",
+          ),
+        ]
+          .filter((el) =>
+            ["", "undefined", "null"].includes(
+              el.querySelector(":scope > .panelNote")?.textContent.trim() ?? "",
+            ),
+          )
+          .map((el) => el.textContent.trim()),
+      );
+      assert.deepEqual(
+        untitled,
+        [],
+        "Missing panel descriptions on " + page.url(),
+      );
+      const missing = await page.evaluate(() =>
+        [
+          ...document.querySelectorAll(
+            "h2, h3, summary, legend, article > small:first-child",
+          ),
+        ]
+          .filter((el) => {
+            if (!el.textContent.trim()) return false;
+            const icons = el.querySelectorAll(":scope > svg");
+            const path = icons[0]?.querySelector("path")?.getAttribute("d");
+            return (
+              icons.length !== 1 ||
+              !path?.startsWith("M") ||
+              icons[0].getAttribute("aria-hidden") !== "true"
+            );
+          })
+          .map((el) => el.textContent.trim()),
+      );
+      assert.deepEqual(
+        missing,
+        [],
+        "Missing or duplicated panel icons on " + page.url(),
+      );
+    }
+    async function configureQoS(server) {
+      await page.click('a[href$="tab=qos"]');
+      await loc(".qos [type=submit]:enabled").waitFor();
+      await checkTitleIcons();
+      assert.equal(await page.inputValue(".qos [name=PFC]"), "");
+      assert.equal(await page.innerText('a[href$="tab=qos"]'), "无损参数");
+      const priority = ".qos [name=RDMAPriority]";
+      const up = server ? "0" : "7";
+      assert.equal(await page.inputValue(priority), "3");
+      assert.equal(await loc(priority + " option").count(), 8);
+      await page.selectOption(priority, up);
+      assert.equal(await page.inputValue(".qos [name=PFC]"), "");
+      if (server)
+        assert.match(
+          await page.innerText(".pfcTarget"),
+          new RegExp("优先级 " + up),
+        );
+      assert.equal(await loc(".qos [name=port]").count(), 0);
+      const checks = loc(".maskGrid [name=enabled]");
+      const selected = () =>
+        loc(".maskGrid [name=enabled]:checked").evaluateAll((xs) =>
+          xs.map((x) => x.value).sort(),
+        );
+      let mask = null;
+      if (server) {
+        assert.equal(await checks.count(), 0);
+        assert.equal(await loc(".qosObserved tbody tr").count(), cards * ports);
+        await page.selectOption(".qos [name=RP]", "off");
+      } else {
+        await page.fill(".qos [name=MinKiB]", "64");
+        await page.fill(".qos [name=MaxKiB]", "32");
+        await page.fill(".qos [name=Probability]", "10");
+        assert.equal(
+          await loc("form.qos").evaluate((f) => f.checkValidity()),
+          false,
+        );
+        await page.fill(".qos [name=MaxKiB]", "256");
+        await page.selectOption(".qos [name=PFC]", "on");
+        assert.equal(await page.inputValue(".qos [name=PFCPriority]"), "3");
+        assert.equal(
+          await loc("form.qos").evaluate((f) => f.checkValidity()),
+          false,
+        );
+        await page.selectOption(".qos [name=PFCPriority]", "2");
+        await loc('[name=pfcEnabled][value="Eth1/1"]').check();
+        await page.selectOption(priority, "4");
+        await page.selectOption(priority, up);
+        assert.equal(await checks.count(), 16);
+        for (const [pick, count] of [
+          ["none", 0],
+          ["all", 16],
+          ["linked", 2 * ports + 1],
+        ]) {
+          await page.click(".qos [data-pick=" + pick + "]");
+          assert.equal((await selected()).length, count);
+        }
+        await loc('.maskGrid [name=enabled][value="Eth1/1"]').uncheck();
+        mask = await selected();
+        assert.equal(mask.length, 2 * ports);
+        assert(mask.includes("Eth1/16"));
+        assert(!mask.includes("Eth1/1"));
+      }
+      const saved = page.waitForResponse(
+        (r) =>
+          r.request().method() === "PUT" && r.url().includes("/api/v1/qos?"),
+      );
+      await page.click(".qos [type=submit]");
+      const response = await saved;
+      const payload = await response.json();
+      const { QoS, Revision, EnabledPorts } = payload;
+      assert.deepEqual(EnabledPorts, mask);
+      if (!server) {
+        assert.equal(payload.PFCPriority, 2);
+        assert.deepEqual(payload.PFCPorts, ["Eth1/1"]);
+      }
+      assert.equal(payload.RDMAPriority, Number(up));
+      const alias = new URL(response.url());
+      assert(!alias.searchParams.has("port"));
+      alias.searchParams.set("port", server ? "enp2s0f0" : "Eth1/2");
+      assert.deepEqual(
+        await (await page.request.get(alias.href)).json(),
+        payload,
+      );
+      assert.equal(Revision, 1);
+      assert.deepEqual(
+        QoS,
+        server
+          ? { NP: true, RP: false }
+          : {
+              Marking: true,
+              MinKiB: 64,
+              MaxKiB: 256,
+              Probability: 10,
+              PFC: true,
+            },
+      );
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await loc(".qos [type=submit]:enabled").waitFor();
+      assert.match(
+        await page.innerText(".qos .saved"),
+        server ? /RP 关闭.*PFC 保持原配置/ : /64–256 KiB.*10%.*PFC 开启/,
+      );
+      assert.equal(await page.inputValue(priority), up);
+      assert.match(
+        await page.innerText(".qos .saved"),
+        new RegExp("RDMA 优先级 " + up),
+      );
+      assert(await loc(".qos .preview").isHidden());
+      if (!server) {
+        assert.deepEqual(await selected(), mask);
+        assert.equal(await page.inputValue(".qos [name=PFCPriority]"), "2");
+        assert.deepEqual(
+          await loc("[name=pfcEnabled]:checked").evaluateAll((xs) =>
+            xs.map((el) => el.value),
+          ),
+          ["Eth1/1"],
+        );
+      }
+      assert.equal(
+        await page.inputValue(".qos [name=PFC]"),
+        server ? "" : "on",
+      );
+    }
+    async function add(path, name, driver) {
+      await go(path);
+      await page.click("#add");
+      await page.fill("[name=Name]", name);
+      await page.selectOption("[name=Driver]", driver);
+      await page.fill("[name=Target]", name);
+      const scanned = page.waitForResponse((r) => r.url().endsWith("/scan"));
+      await page.click("#popup [type=submit]");
+      const snap = await (await scanned).json();
+      assert(snap.Neighbors.length);
+      const row = loc("#assets tbody tr").filter({ hasText: name }).first();
+      await row.locator("[data-view]:enabled").waitFor({ state: "attached" });
+      const more = row.locator("[data-more]");
+      assert.equal(await more.innerText(), "");
+      assert.equal(await more.locator("svg").count(), 1);
+      assert.match(await more.getAttribute("aria-label"), /更多操作/);
+      await more.click();
+      await row.locator("[data-view]").click();
+      await loc("#popup .rack").waitFor();
+      await checkTitleIcons();
+      await page.click("#close");
+    }
+    if (scenario === "dual") {
+      await go("/");
+      await loc("#assets .strip").waitFor();
+      await checkTitleIcons();
+      assert(await loc("#settingsMenu").isHidden());
+      await page.click("#toggle");
+      for (const item of ["#about", "#openAccess"]) {
+        await page.click("#settings");
+        await page.click(item);
+        await loc("#prefTitle").waitFor();
+        await checkTitleIcons();
+        if (item === "#about") {
+          assert(
+            (await page.innerText("#prefBody")).includes(new URL(base).host),
+          );
+          assert.match(await page.innerText("#prefBody"), /GoRoCE .+ · go1\./);
+        } else {
+          await page.click("#newKey");
+          await page.fill("#keyEditor [name=Name]", "test-key");
+          await page.check("#keyEditor [value=qos]");
+          await page.click("#keyEditor [type=submit]");
+          const token = await page.inputValue("#issuedToken");
+          assert(token.startsWith("gr_"));
+          await page.click("#doneKey");
+          await page.click("[data-grant]");
+          await page.check("#keyEditor [value=scan]");
+          await page.click("#keyEditor [type=submit]");
+          await loc(".keyItem").filter({ hasText: "扫描设备" }).waitFor();
+          page.once("dialog", (d) => d.accept());
+          await page.click("[data-revoke]");
+          await loc(".keyItem").filter({ hasText: "已撤销" }).waitFor();
+          assert.equal(await loc("#issuedToken").count(), 0);
+          const stored = await page.evaluate(() =>
+            JSON.stringify([localStorage, sessionStorage]),
+          );
+          assert(
+            !stored.includes(token) &&
+              !stored.includes(process.env.SCENARIO_TOKEN),
+          );
+        }
+        await page.click("#dismiss");
+      }
+      await page.click("#settings");
+      await page.click("#openAccess");
+      await loc("#newKey").waitFor();
+      await page.click("#dismiss");
+      await page.click("#toggle");
+      for (const lang of ["en", "zh"]) {
+        await page.click("#settings");
+        await Promise.all([page.waitForEvent("load"), page.click("#language")]);
+        await loc("#assets .strip").waitFor();
+        if (lang === "en") {
+          assert.equal(await page.innerText("h1"), "Dashboard");
+          await page.reload();
+          await loc("#assets .strip").waitFor();
+          assert.equal(await page.innerText("h1"), "Dashboard");
+          async function checkEnglish() {
+            const chinese = await page.evaluate(() =>
+              [...document.querySelectorAll("body *:not(script,style)")]
+                .flatMap((el) => [
+                  ...[...el.childNodes]
+                    .filter((n) => n.nodeType === Node.TEXT_NODE)
+                    .map((n) => n.textContent),
+                  ...["aria-label", "title", "placeholder"].map((k) =>
+                    el.getAttribute(k),
+                  ),
+                ])
+                .filter((t) => t && /\p{Script=Han}/u.test(t)),
+            );
+            assert.deepEqual([...new Set(chinese)], [], page.url());
+          }
+          await checkEnglish();
+          for (const [route, name] of [
+            ["servers", "node-1"],
+            ["switches", "leaf-a0"],
+          ]) {
+            await page.click('nav a[href="/' + route + '"]');
+            const link = loc("#assets a").filter({ hasText: name }).first();
+            await link.waitFor();
+            await checkEnglish();
+            await link.click();
+            await loc(".detailpage .rack").waitFor();
+            await checkEnglish();
+            if (route === "servers")
+              assert.match(await page.innerText(".hardware"), /16 threads/);
+            for (const tab of [
+              route === "servers" ? "network" : "ports",
+              "qos",
+              "performance",
+              "diag",
+            ]) {
+              await page.click('.tabs a[href$="tab=' + tab + '"]');
+              await loc(
+                '.tabs a[aria-current][href$="tab=' + tab + '"]',
+              ).waitFor();
+              if (tab === "network") {
+                await loc(".addNet").first().click();
+                await checkEnglish();
+                await loc(".removeNet").first().click();
+              }
+              if (tab === "qos")
+                await loc(".qos [type=submit]:enabled").waitFor();
+              if (tab === "performance")
+                await loc("#metrics tbody tr").first().waitFor();
+              await checkEnglish();
+            }
+          }
+          await page.click('nav a[href="/"]');
+          await loc("#assets .strip").waitFor();
+          await page.click("#settings");
+          assert.equal((await page.innerText("#openAudit")).trim(), "Audit");
+          await page.click("#openAudit");
+          assert.equal((await page.innerText("#prefTitle")).trim(), "Audit");
+          await loc("#auditRows tbody tr").first().waitFor();
+          await page.click("#dismiss");
+        } else assert.notEqual(await page.innerText("h1"), "Dashboard");
+      }
+      assert(!(await page.innerText("body")).includes("LLDP"));
+      await page.reload();
+      await page.click("#settings");
+      await loc("#sessionName").filter({ hasText: "admin" }).waitFor();
+      assert(
+        !(await page.evaluate(() => JSON.stringify(sessionStorage))).includes(
+          process.env.SCENARIO_TOKEN,
+        ),
+      );
+      await page.click("#openAudit");
+      await loc("#auditRows tbody tr").first().waitFor();
+      assert.equal((await page.innerText("#prefTitle")).trim(), "审计");
+      await page.selectOption("#auditFilters [name=period]", "24");
+      await page.selectOption("#auditFilters [name=group]", "token");
+      await page.fill("#auditFilters [name=q]", "test-key");
+      const search = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === "/api/v1/operations" && url.searchParams.get("q") === "test-key";
+      });
+      await page.click("#auditFilters [type=submit]");
+      const since = Number(new URL((await search).url()).searchParams.get("since"));
+      assert(Math.abs(Date.now() / 1000 - since - 86400) < 10);
+      await loc("#auditRows tr")
+        .filter({ hasText: "签发令牌" })
+        .filter({ hasText: "test-key" })
+        .first()
+        .waitFor();
+      assert(
+        !(await page.innerText("#auditRows")).includes(
+          process.env.SCENARIO_TOKEN,
+        ),
+      );
+      await page.click("#dismiss");
+      await page.click("#settings");
+      await page.click("#openAccess");
+      await loc("#newKey").waitFor();
+      await page.click("#dismiss");
+      await page.click("#settings");
+      await page.click("#openLogin");
+      await page.click("#signOut");
+      await loc("#loginForm").waitFor();
+      assert.equal((await page.request.get("/api/v1/topology")).status(), 401);
+      await signIn();
+      await loc("#assets .strip").waitFor();
+      const navigation = await loc("#navigation").elementHandle();
+      await page.click('nav a[href="/servers"]');
+      await loc("#add").waitFor();
+      assert(await navigation.evaluate((el) => el.isConnected));
+      await page.click('#assets a[href^="/servers?id="]');
+      await loc(".hcaGrid").waitFor();
+      const livePanel = await loc("#live").elementHandle();
+      assert(await loc("#live").isHidden());
+      await page.click('a[href$="tab=performance"]');
+      await loc(".detailpage #metrics tbody tr").first().waitFor();
+      await page.click('a[href$="tab=overview"]');
+      await loc(".hcaGrid").waitFor();
+      assert(await loc("#live").isHidden());
+      await page.click('a[href$="tab=network"]');
+      await loc(".network h2 .panelNote")
+        .filter({ hasText: "每个 VLAN" })
+        .waitFor();
+      await page.goBack();
+      await loc(".hcaGrid").waitFor();
+      await page.goForward();
+      await loc(".network h2").waitFor();
+      assert(await livePanel.evaluate((el) => el.isConnected));
+      await page.click('nav a[href="/servers"]');
+      await page.click("#add");
+      await page.fill("[name=Target]", "node-3");
+      const download = page.waitForEvent("download");
+      await page.click("#popup [type=submit]");
+      const file = await download;
+      assert.equal(file.suggestedFilename(), "node-3.join");
+      let raw = "";
+      for await (const chunk of await file.createReadStream()) raw += chunk;
+      const v = JSON.parse(raw);
+      assert.equal(v.Target, "node-3:22");
+      assert.match(v.PublicKey, /^ssh-ed25519 /);
+      assert(!raw.includes(process.env.SCENARIO_TOKEN));
+      await loc("#joinState").waitFor();
+      await checkTitleIcons();
+      const text = await page.innerText("#popup");
+      assert(text.includes("goroce join -file ./node-3.join"));
+      assert(!text.includes(v.Token));
+      await page.click("#close");
+      await add("/switches", "spine-b", "fakenos");
+    }
+    await go("/topology");
+    await loc("#detail svg").first().waitFor();
+    assert.equal(
+      await loc("#neighborReports").evaluate((el) => el.open),
+      false,
+    );
+    assert.match(await page.innerText("#wires"), /物理链路/);
+    await page.click("#neighborReports summary");
+    await loc("#neighborReports table").waitFor();
+    await page.click("#neighborReports summary");
+    const diagram = await loc("#detail svg").first().boundingBox();
+    assert(diagram.y + diagram.height <= page.viewportSize().height);
+    assert(diagram.y + diagram.height <= (await loc("#live").boundingBox()).y);
+    // A down sibling does not make a dual-port card free. Missing state
+    // must never be counted as available capacity.
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const nic = (Name, PCI, State) => ({
+          Name,
+          PCI,
+          State,
+          RDMA: { Device: Name },
+        });
+        const { total, used, free, unknown } = capacity.observed(
+          {
+            Interfaces: [
+              nic("a", "0000:01:00.0", "4: ACTIVE"),
+              nic("b", "0000:01:00.1", "down"),
+              nic("c", "0000:02:00.0", "2: DOWN"),
+              nic("d", "0000:03:00.0", "unknown"),
+              { Name: "mgmt0", State: "up" },
+            ],
+          },
+          true,
+        );
+        return [total, used, free, unknown];
+      }),
+      [3, 1, 1, 1],
+    );
+    assert.equal(await loc("#plane option").count(), 3);
+    assert.equal(await loc("#rail option").count(), cards + 1);
+    assert.equal(await loc(".cable.access").count(), 2 * cards * ports);
+    assert.equal(await loc(".cable.uplink").count(), cards);
+    assert.equal(
+      await loc(".cable").evaluateAll((a) =>
+        a.every(
+          (c) => c.getTotalLength() > 0 && !/NaN/.test(c.getAttribute("d")),
+        ),
+      ),
+      true,
+    );
+    assert.match(await page.innerText("#detail"), /Plane A/);
+    assert.match(await page.innerText("#detail"), /Plane B/);
+    assert.equal(
+      await loc("#detail svg").first().getAttribute("data-layout"),
+      "vertical",
+    );
+    const iconPath = (selector) =>
+      loc(selector + " svg path")
+        .first()
+        .getAttribute("d");
+    const topologyIcon = await iconPath('#navigation a[href="/topology"]');
+    const discoveryIcon = await iconPath("#neighborReports summary");
+    assert(topologyIcon && discoveryIcon);
+    assert.notEqual(topologyIcon, discoveryIcon);
+    assert.equal(await iconPath("h1"), topologyIcon);
+    assert.equal(await iconPath("#reset"), topologyIcon);
+    await page.click("#orientation");
+    const layout = await loc("#detail svg")
+      .first()
+      .evaluate((svg) => {
+        const y = (name) =>
+          svg.querySelector('a[href$="device=' + name + '"] rect').getBBox().y;
+        return ["spine-a", "leaf-a0", "node-1", "leaf-b0", "spine-b"].map(y);
+      });
+    assert(
+      layout.every((y, i) => !i || y > layout[i - 1]),
+      "planes above and below the server row",
+    );
+    if (scenario === "lacp")
+      assert.match(await page.innerText("#wires"), /bond0 · LACP · 活动/);
+    if (scenario === "standby") {
+      assert.match(await page.innerText("#wires"), /bond0 · 主备 · 备用/);
+      assert.match(await page.innerText("#routes"), /主备 · 备用/);
+    }
+    await page.selectOption("#plane", "B");
+    assert.equal(await loc(".cable.access").count(), cards * ports);
+    for (let r = 0; r < cards; r++) {
+      await page.selectOption("#rail", String(r));
+      assert.equal(await page.inputValue("#plane"), r % 2 ? "B" : "A");
+      assert.equal(await loc(".cable.access").count(), 2 * ports);
+      assert.equal(await loc(".cable.uplink").count(), 1);
+    }
+    await page.click("#reset");
+    await page.selectOption("#device", "node-1");
+    assert.equal(
+      await loc('.cable.access[stroke-opacity="1"]').count(),
+      cards * ports,
+    );
+    if (scenario === "eight") {
+      await page.click("#orientation");
+      const vertical = await loc("#detail svg").evaluate((svg) => {
+        const x = (name) =>
+          svg.querySelector('a[href$="device=' + name + '"] rect').getBBox().x;
+        return (
+          svg.dataset.layout === "vertical" &&
+          x("leaf-a0") < x("node-1") &&
+          x("node-1") < x("leaf-b0") &&
+          Math.abs(
+            svg.getBoundingClientRect().width -
+              document.querySelector("#viewport").clientWidth,
+          ) < 2
+        );
+      });
+      assert(vertical, "vertical topology fills the viewport width");
+      const originalSize = page.viewportSize();
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.waitForFunction(
+        () => document.querySelector("#zoom").textContent === "100%",
+      );
+      await page.click("#plus");
+      assert.equal(await page.innerText("#zoom"), "120%");
+      await page.click("#fit");
+      assert(parseInt(await page.innerText("#zoom"), 10) <= 100);
+      await page.setViewportSize(originalSize);
+      const diagram = await page.innerText("#detail");
+      const cables = await loc(".cable.access title").allTextContents();
+      for (let r = 0; r < 8; r++) {
+        const nic = "enp" + (r + 1) + "s0f0";
+        const leaf = "leaf-" + (r % 2 ? "b" : "a") + Math.floor(r / 2);
+        assert(diagram.includes("R" + r + " · " + leaf));
+        assert(
+          cables.some(
+            (t) =>
+              t.startsWith(leaf + " ") &&
+              t.includes(nic) &&
+              t.endsWith("R" + r),
+          ),
+        );
+      }
+    }
+    await page.click('nav a[href="/performance"]');
+    await loc(
+      '#navigation a[href="/performance"][aria-current=page]',
+    ).waitFor();
+    await page.click("#history>summary");
+    await loc("#log tbody").waitFor();
+    await checkTitleIcons();
+    await page.fill("#eventSearch", "NODE-1 拥塞");
+    assert.match(await page.innerText("#log"), /持续拥塞/);
+    assert.doesNotMatch(await page.innerText("#log"), /PFC 事件/);
+    await page.fill("#eventSearch", "");
+    const log = await page.innerText("#log");
+    for (const status of [
+      "持续拥塞",
+      "接线不符",
+      "队列漂移",
+      "PFC 事件",
+      "无损队列丢弃",
+      "未知",
+      "正常",
+    ])
+      assert(log.includes(status), status);
+    await go("/servers");
+    const server = loc("#assets tbody tr")
+      .filter({ hasText: "node-1" })
+      .first();
+    await server.waitFor();
+    await server.locator("[data-select]").check();
+    await page.fill("#deviceSearch", "NODE-2 enp1s0f0");
+    assert.equal(await loc("#assets tbody tr:visible").count(), 1);
+    assert(await loc("#batch").isDisabled());
+    await page.fill("#deviceSearch", "absent-no-peer");
+    assert.match(await page.innerText("#searchSummary"), /没有匹配/);
+    await page.fill("#deviceSearch", "node-1");
+    assert.equal(await loc("#assets tbody tr:visible").count(), 1);
+    await page.fill("#deviceSearch", "");
+    assert.match(await server.innerText(), /16 线程.*64 GiB.*256 GiB/s);
+    assert.deepEqual(
+      (await server.locator("td").allInnerTexts()).slice(5, 8).map(Number),
+      [cards, cards, 0],
+    );
+    await server.locator("a").first().click();
+    await loc(".hcaGrid").waitFor();
+    await checkTitleIcons();
+    assert.equal(await loc(".hcaSlot.used").count(), cards);
+    assert.equal(await loc(".cardPort").count(), cards * ports);
+    assert.equal(await loc(".hardware .capacityBar").count(), 3);
+    await page.click(".mounts summary");
+    assert.match(await page.innerText(".mounts"), /128 GiB/);
+    assert.equal((await page.innerText('a[href$="tab=diag"]')).trim(), "诊断");
+    assert.equal(await loc('.tabs a[href$="tab=lldp"]').count(), 0);
+    await loc(".cardPort .peerLink")
+      .filter({ hasText: "leaf-a0" })
+      .first()
+      .waitFor();
+    await page.click('a[href$="tab=network"]');
+    const peers = loc(".detailCard .peerLink");
+    assert.equal(
+      await peers.count(),
+      scenario === "standby" ? cards : cards * ports,
+    );
+    assert.match(await page.innerText(".detailCard thead"), /接线发现/);
+    const legacy = new URL(page.url());
+    legacy.searchParams.set("tab", "lldp");
+    legacy.searchParams.set("port", "enp1s0f0");
+    await go(legacy.pathname + legacy.search);
+    const selectedNeighbor = loc('.detailCard tr[aria-current="true"]');
+    await selectedNeighbor.waitFor();
+    assert.match(
+      await selectedNeighbor.innerText(),
+      /enp1s0f0.*leaf-a0.*Eth1\/1/,
+    );
+    await selectedNeighbor.locator(".peerLink").click();
+    await loc("h1").filter({ hasText: "leaf-a0" }).waitFor();
+    assert.equal(await loc('.tabs a[href$="tab=lldp"]').count(), 0);
+    assert.match(await page.innerText(".detailCard thead"), /接线发现/);
+    assert.equal(new URL(page.url()).searchParams.get("tab"), "ports");
+    const oldSwitch = new URL(page.url());
+    oldSwitch.searchParams.set("tab", "lldp");
+    await go(oldSwitch.pathname + oldSwitch.search);
+    await loc('.tabs a[aria-current][href$="tab=ports"]').waitFor();
+    await selectedNeighbor.waitFor();
+    assert.match(
+      await selectedNeighbor.innerText(),
+      /Eth1\/1.*node-1.*enp1s0f0/,
+    );
+    await selectedNeighbor.locator(".peerLink").click();
+    await loc("h1").filter({ hasText: "node-1" }).waitFor();
+    assert.match(await selectedNeighbor.innerText(), /enp1s0f0/);
+    await page.click('a[href$="tab=performance"]');
+    await loc("#metrics tbody tr").first().waitFor();
+    assert.equal(await loc("#metrics tbody tr").count(), cards * ports);
+    await configureQoS(true);
+    await page.click('a[href$="tab=network"]');
+    await loc("form.network [type=submit]:enabled").waitFor();
+    await checkTitleIcons();
+    assert.equal(await loc('.tabs a[href$="tab=ports"]').count(), 0);
+    assert.match(await page.innerText(".detailpage .detailCard"), /enp1s0f0/);
+    assert.equal(await loc(".netRows fieldset").count(), cards);
+    assert.equal(
+      await loc(".netRows fieldset").first().getAttribute("data-nic"),
+      ports === 2 ? "bond0" : "enp1s0f0",
+    );
+    await loc(".addNet").first().click();
+    await page.fill(".netLine [name=VLAN]", "4095");
+    assert.equal(
+      await loc("form.network").evaluate((f) => f.checkValidity()),
+      false,
+    );
+    await page.fill(".netLine [name=VLAN]", "120");
+    await page.fill(".netLine [name=MTU]", "9000");
+    await page.selectOption(".netLine [name=Up]", "up");
+    await page.fill(".netLine [name=Addresses]", "10.22.0.1/24, fd10::1/64");
+    await page.click("form.network [type=submit]");
+    await loc("form.network [role=status]")
+      .getByText("已保存", { exact: false })
+      .waitFor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await loc("form.network [type=submit]:enabled").waitFor();
+    assert.equal(await page.inputValue(".netLine [name=VLAN]"), "120");
+    assert.equal(
+      await page.inputValue(".netLine [name=Addresses]"),
+      "10.22.0.1/24, fd10::1/64",
+    );
+    await loc(".removeNet").click();
+    assert.equal(await loc(".netLine").count(), 0);
+    await go("/switches");
+    const leaf = loc("#assets tbody tr").filter({ hasText: "leaf-a0" }).first();
+    await leaf.waitFor();
+    await page.fill("#deviceSearch", "spine-a");
+    assert.equal(
+      await loc("#assets tbody tr:visible")
+        .first()
+        .locator("a")
+        .first()
+        .innerText(),
+      "spine-a",
+    );
+    await page.fill("#deviceSearch", "LEAF-A0 node-1");
+    assert.equal(await loc("#assets tbody tr:visible").count(), 1);
+    await page.fill("#deviceSearch", "");
+    const used = 2 * ports + 1;
+    assert.deepEqual(
+      (await leaf.locator("td").allInnerTexts()).slice(2, 5).map(Number),
+      [16, used, 16 - used],
+    );
+    await leaf.locator("a").first().click();
+    await loc(".portGrid").waitFor();
+    await checkTitleIcons();
+    assert.equal(await loc(".socket.used").count(), used);
+    assert.equal(await loc(".socket.free").count(), 16 - used);
+    await loc(".socket").first().click();
+    assert.match(await page.innerText(".portHint"), /node-1.*enp1s0f0/);
+    await page.setViewportSize({ width: 390, height: 830 });
+    assert(
+      await page.evaluate(
+        () =>
+          document.querySelector(".rack").getBoundingClientRect().right <=
+          innerWidth,
+      ),
+    );
+    await configureQoS(false);
+    assert.deepEqual(errors, []);
+    console.log(
+      scenario,
+      "passed, rails",
+      cards,
+      "physical cables",
+      2 * cards * ports + cards,
+    );
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
