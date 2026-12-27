@@ -815,7 +815,7 @@ function mountDevices(initial, signal) {
       `<div class="detailpage ${tab === "qos" ? "panel qosCard" : ""}">${html}</div>`;
     capacity.bindPorts(assets);
     if (tab === "planning")
-      mountNodePlan(assets.querySelector(".detailpage"), d, request, popup, modal, load);
+      mountNodePlan(assets.querySelector(".detailpage"), d, devices, request, popup, modal, load);
     if (tab === "ports" && !isServer && ports.length)
       mountSwitchPorts(assets.querySelector(".detailCard"), d, request, popup, modal, !!live);
     if (interfacesTab) highlightInterface(ports, params.get("port"));

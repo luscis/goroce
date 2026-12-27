@@ -52,7 +52,68 @@ function reviewNodePlan(device) {
   return { nics, links, snap, expected, targets, observed, peers, names, details, hardware, peer, results, conflicts };
 }
 
-function mountNodePlan(root, device, request, popup, modal, refresh) {
+// A plan can precede discovery, so a suggestion is never required.
+function planPicker(input, options) {
+  const list = input.nextElementSibling;
+  let active = -1;
+  function close() {
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    active = -1;
+  }
+  function show(query = "") {
+    close();
+    const q = query.trim().toLowerCase();
+    const matches = [...options()].filter(([value, hint]) =>
+      (value + " " + hint).toLowerCase().includes(q));
+    if (!matches.length) {
+      list.replaceChildren();
+      return;
+    }
+    list.innerHTML = matches.map(([value, hint], i) =>
+      `<div id="${list.id}-${i}" role="option" aria-selected="false" data-value="${esc(value)}">${esc(value)}${hint ? `<small>${esc(hint)}</small>` : ""}</div>`).join("");
+    list.hidden = false;
+    list.scrollTop = 0;
+    input.setAttribute("aria-expanded", "true");
+  }
+  function choose(option) {
+    input.value = option.dataset.value;
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+    close();
+  }
+  input.onclick = () => show();
+  input.oninput = () => show(input.value);
+  input.onblur = close;
+  list.onmousedown = (e) => e.preventDefault();
+  list.onclick = (e) => {
+    const option = e.target.closest("[role=option]");
+    if (option) choose(option);
+  };
+  input.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Escape" && !list.hidden) {
+      e.preventDefault();
+      close();
+    } else if (e.key === "Enter" && active >= 0) {
+      e.preventDefault();
+      choose(list.children[active]);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.hidden) show();
+      if (list.hidden) return;
+      const items = list.children;
+      if (active >= 0) items[active].setAttribute("aria-selected", "false");
+      active = e.key === "ArrowDown" ? (active + 1) % items.length
+        : active <= 0 ? items.length - 1 : active - 1;
+      items[active].setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", items[active].id);
+      items[active].scrollIntoView({block: "nearest"});
+    }
+  };
+}
+
+function mountNodePlan(root, device, devices, request, popup, modal, refresh) {
   const { nics, links, snap, expected, targets, observed, peers, names, details, hardware, peer, results, conflicts } = reviewNodePlan(device);
   const canEdit = currentUser.Permissions.some((p) => ["devices", "admin"].includes(p));
   const note = device.Snapshot?.BeforeJoin
@@ -86,7 +147,7 @@ function mountNodePlan(root, device, request, popup, modal, refresh) {
     const current = { Name: name, ...nic, ...targets.get(name) };
     const actual = observed.get(name);
     const reports = peers.get(name) || [];
-    const canCopy = device.Driver === "linux-managed" && actual && snap.LLDP !== "simulated";
+    const canCopy = device.Driver === "linux-managed" && observed.size && snap.LLDP !== "simulated";
     const fields = [
       ["Name", tr("本端网卡", "Local NIC"), "enp1s0f0"],
       ["RDMA", tr("RDMA 设备", "RDMA device"), "mlx5_0"],
@@ -99,7 +160,11 @@ function mountNodePlan(root, device, request, popup, modal, refresh) {
       ${canCopy ? `<button type="button" id="copyObserved">${tr("带入本端采集值和唯一 LLDP 邻居", "Use scanned values and a unique LLDP peer")}</button>
       <small>${tr("缺失的字段和未确认的对端保留原值，核对后保存。", "Missing fields and ambiguous neighbors keep their planned values. Review before saving.")}</small>` : ""}
       <div class="planFields">${fields.map(([key, label, hint]) =>
-        `<label>${label}<input name="${key}" maxlength="255" ${key === "Name" ? "required" : ""} value="${esc(current[key] || "")}" placeholder="${hint}"></label>`).join("")}</div>
+        `<div class="planPicker"><label for="plan${key}">${label}</label>
+        <input id="plan${key}" name="${key}" role="combobox" autocomplete="off" aria-autocomplete="list" aria-expanded="false"
+          aria-controls="choices${key}" maxlength="255" ${key === "Name" ? "required" : ""} value="${esc(current[key] || "")}" placeholder="${hint}">
+        <div id="choices${key}" role="listbox" aria-label="${label}" hidden></div></div>`).join("")}</div>
+      <small>${tr("点击选择或输入搜索，也可手动填写未采集的信息。", "Click to select or type to search. You can also enter values manually.")}</small>
       <small>${tr("暂不规划接线时，对端设备与端口均留空。", "Leave both peer fields empty to omit the link.")}</small>
       <div class="actions">
       ${nic ? `<button type="button" class="danger" id="removePlanPort">${tr("移除规划", "Remove port")}</button>` : ""}
@@ -107,15 +172,70 @@ function mountNodePlan(root, device, request, popup, modal, refresh) {
       <section class="confirmPlan" hidden></section><div class="failure" role="alert"></div></form>`);
     const form = modal.querySelector("#planPortForm");
     const f = form.elements;
-    if (canCopy) form.querySelector("#copyObserved").onclick = () => {
-      const values = details(actual);
-      if (snap.LLDP && snap.LLDP !== "unavailable" && reports.length === 1) {
-        values.Remote = reports[0].Remote;
-        values.Port = reports[0].Port;
+    const inventory = new Map(devices.filter(d => d.ID !== device.ID).map(d => [d.Name, d]));
+    const local = () => f.Name.value.trim();
+    const neighbors = () => peers.get(local()) || [];
+    const copy = form.querySelector("#copyObserved");
+    function choices(key) {
+      const options = new Map();
+      function add(value, hint = "") {
+        if (value && !options.has(value)) options.set(value, hint);
       }
-      f.Name.value = name;
-      for (const [key, value] of Object.entries(values)) if (value) f[key].value = value;
-    };
+      const remote = f.Remote.value.trim();
+      if (key === "Name") {
+        for (const port of names) {
+          if (port !== name && expected.has(port)) continue;
+          const info = details(observed.get(port));
+          add(port, [info.RDMA, info.MAC, info.PCI].filter(Boolean).join(" · "));
+        }
+      } else if (key === "Remote") {
+        for (const edge of neighbors())
+          add(edge.Remote, ["LLDP", edge.Port, inventory.get(edge.Remote)?.Target].filter(Boolean).join(" · "));
+        for (const d of inventory.values()) add(d.Name, d.Target);
+        add(current.Remote, tr("原规划", "Original"));
+      } else if (key === "Port") {
+        for (const edge of neighbors()) if (edge.Remote === remote) add(edge.Port, "LLDP");
+        const d = inventory.get(remote);
+        if (d?.Snapshot && !d.Snapshot.BeforeJoin)
+          for (const port of d.Snapshot.Interfaces || []) add(port.Name, port.RDMA?.Device);
+        for (const port of d?.Plan?.Interfaces || []) add(port.Name, tr("规划", "Planned"));
+        if (remote === current.Remote) add(current.Port, tr("原规划", "Original"));
+      } else {
+        add(details(observed.get(local()))[key], tr("最近采集", "Observed"));
+        add(expected.get(local())?.[key], tr("原规划", "Original"));
+      }
+      return options;
+    }
+    for (const [key] of fields) planPicker(f[key], () => choices(key));
+    function updatePickers() {
+      for (const [key] of fields)
+        f[key].parentElement.classList.toggle("hasChoices", choices(key).size > 0);
+    }
+    updatePickers();
+    f.Name.addEventListener("input", updatePickers);
+    let lastPeer = f.Remote.value.trim();
+    f.Remote.addEventListener("input", () => {
+      const next = f.Remote.value.trim();
+      if (lastPeer && lastPeer !== next) f.Port.value = "";
+      lastPeer = next;
+      f.Port.parentElement.classList.toggle("hasChoices", choices("Port").size > 0);
+    });
+    if (copy) {
+      const updateCopy = () => { copy.disabled = !observed.has(local()); };
+      f.Name.addEventListener("input", updateCopy);
+      updateCopy();
+      copy.onclick = () => {
+        const values = details(observed.get(local()));
+        const edges = neighbors();
+        if (snap.LLDP && snap.LLDP !== "unavailable" && edges.length === 1) {
+          values.Remote = edges[0].Remote;
+          values.Port = edges[0].Port;
+        }
+        for (const [key, value] of Object.entries(values)) if (value) f[key].value = value;
+        lastPeer = f.Remote.value.trim();
+        updatePickers();
+      };
+    }
     const draft = form.querySelector(".draftPort");
     const review = form.querySelector(".confirmPlan");
     const failure = form.querySelector(".failure");

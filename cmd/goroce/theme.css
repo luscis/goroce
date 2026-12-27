@@ -441,6 +441,15 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .nodePlan p { color:var(--muted); font-size:13px }
 #planPortForm .planFields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:12px }
 #planPortForm input { width:100%; min-width:0 }
+.planPicker { position:relative; min-width:0 }
+.planPicker label { margin-bottom:6px }
+.planPicker.hasChoices::after { content:""; position:absolute; right:14px; bottom:16px; width:6px; height:6px; border:solid var(--secondary); border-width:0 1px 1px 0; transform:rotate(45deg); pointer-events:none }
+#body #planPortForm input { padding-right:32px }
+.planPicker [role=listbox] { position:absolute; z-index:2; left:0; right:0; top:calc(100% + 4px); max-height:155px; overflow:auto; overscroll-behavior:contain; padding:4px; background:var(--raised); border:1px solid var(--control); border-radius:8px; box-shadow:0 8px 22px #0008 }
+.planPicker:nth-last-child(-n+2) [role=listbox] { top:auto; bottom:calc(100% - 20px) }
+.planPicker [role=option] { cursor:pointer; padding:6px 9px; border-radius:5px; overflow-wrap:anywhere; font-size:13px }
+.planPicker [role=option] small { display:block; color:var(--secondary) }
+.planPicker [role=option]:is(:hover,[aria-selected=true]) { background:var(--control); color:var(--heading) }
 #removePlanPort { margin-right:auto }
 #assets .conflictNote { color:#efbd75 }
 #planPortForm section { display:grid; gap:14px; min-width:0 }
