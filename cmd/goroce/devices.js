@@ -221,7 +221,7 @@ function mountDevices(initial, signal) {
           "Checking SSH access and collection permissions…",
         );
         try {
-          const result = await request(api + "/test", "POST", data());
+          const result = await request(api + "/test", "POST", await data());
           out.textContent =
             tr("连接成功 · 接口数 ", "Connected · Interfaces ") +
             result.Interfaces;
@@ -264,10 +264,11 @@ function mountDevices(initial, signal) {
       const button = form.querySelector("button[type=submit]");
       button.disabled = true;
       try {
+        const input = await data();
         const saved = await request(
           api + (d.ID ? "/" + d.ID : ""),
           d.ID ? "PUT" : "POST",
-          data(),
+          input,
         );
         modal.close();
         await load();
@@ -785,6 +786,7 @@ function mountDevices(initial, signal) {
         request,
         interfaces: ports.map((n) => ({ ...n, peer: peers.get(n.Name) })),
         observed: s.Networks,
+        device: d, devices, popup, modal, lab: !!live,
       });
     }
     if (tab === "qos" && s) {

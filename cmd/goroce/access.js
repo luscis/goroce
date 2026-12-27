@@ -85,8 +85,8 @@ const account = (() => {
   const scopes = {
     devices: tr("设备录入、编辑和删除", "Manage inventory"),
     apply: tr(
-      "下发真实网卡 ECN / PFC（需无损参数权限）",
-      "Apply NIC ECN / PFC (requires lossless settings permission)",
+      "下发网卡 ECN / PFC 或 Bond（另需对应配置权限）",
+      "Apply ECN / PFC or bonds with the corresponding configuration permission",
     ),
     credentials: tr(
       "管理和使用 SSH 凭据、签发节点脚本",
@@ -297,6 +297,9 @@ const account = (() => {
       "Enter a valid password or unencrypted SSH private key.",
     "无效的 SSH 用户名": "Invalid SSH username.",
     凭据名称已存在或无法保存: "Duplicate credential name or storage error.",
+    "请选择 SSH 私钥凭据": "Choose an SSH private key credential.",
+    "生成 SSH 私钥时不能指定其他认证方式或密钥内容":
+      "Generate an SSH key without specifying another method or key material.",
     凭据正被设备使用或已删除: "Credential in use or already deleted.",
     "请填写有效的管理地址和 SSH 端口":
       "Enter a valid management address and SSH port.",
@@ -449,6 +452,7 @@ const account = (() => {
     "device.revoke": tr("撤销节点脚本", "Revoke node script"),
     "device.test": tr("测试连接", "Test connection"),
     "credential.list": tr("查看凭据列表", "List credentials"),
+    "credential.public": tr("查看 SSH 公钥", "View SSH public key"),
     "credential.create": tr("新建凭据", "Create credential"),
     "credential.update": tr("更新凭据", "Update credential"),
     "credential.delete": tr("删除凭据", "Delete credential"),
@@ -456,6 +460,9 @@ const account = (() => {
     "device.invite": tr("签发节点脚本", "Issue node scripts"),
     "device.join": tr("节点注册", "Register node"),
     "config.ports": tr("配置交换机端口", "Configure switch ports"),
+    "config.bond": tr("保存 Bond 配置","Save bond settings"),
+    "config.bondApply": tr("下发 Bond","Apply bond"),
+    "config.bondRollback": tr("回滚 Bond","Roll back bond"),
     "config.network": tr("保存网络配置", "Save network"),
     "config.apply": tr("下发网卡 ECN / PFC", "Apply NIC ECN / PFC"),
     "config.qos": tr(

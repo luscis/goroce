@@ -16,11 +16,13 @@ import (
 )
 
 type change struct {
-	SwitchID                         int64       `json:",omitempty"`
-	SwitchBefore, SwitchAfter        portMap     `json:",omitempty"`
-	PolicyRevision                   int64       `json:",omitempty"`
-	QoSBefore                        *driver.QoS `json:",omitempty"`
-	QoSAfter                         *driver.QoS `json:",omitempty"`
+	NodeID                           int64             `json:",omitempty"`
+	BondBefore, BondAfter            *driver.BondState `json:",omitempty"`
+	SwitchID                         int64             `json:",omitempty"`
+	SwitchBefore, SwitchAfter        portMap           `json:",omitempty"`
+	PolicyRevision                   int64             `json:",omitempty"`
+	QoSBefore                        *driver.QoS       `json:",omitempty"`
+	QoSAfter                         *driver.QoS       `json:",omitempty"`
 	ID                               int64
 	Name, Port, Plane, State, Detail string
 	Before, After, Writes            int
@@ -28,6 +30,12 @@ type change struct {
 
 // Match only the configuration covered by approval, never live counters.
 func (c change) matches(r reading, after bool) bool {
+	if c.BondAfter != nil {
+		if after {
+			return reflect.DeepEqual(c.BondAfter, r.bond)
+		}
+		return reflect.DeepEqual(c.BondBefore, r.bond)
+	}
 	if c.SwitchAfter != nil {
 		if after {
 			return maps.Equal(r.batch, c.SwitchAfter)
@@ -83,6 +91,8 @@ func (m *monitor) read(ctx context.Context, n, p string) (reading, error) {
 }
 func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		NodeID                    int64
+		Bond                      string
 		Ports                     []string
 		SwitchID, Revision        int64
 		QoS                       *driver.QoS
@@ -92,7 +102,8 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 	}
 	op := auditEntry(r)
 	portPreview := r.URL.Path == "/api/v1/lab/ports/preview"
-	preview := portPreview || r.URL.Path == "/api/v1/lab/preview"
+	bondPreview := r.URL.Path == "/api/v1/lab/bond/preview"
+	preview := bondPreview || portPreview || r.URL.Path == "/api/v1/lab/preview"
 	actor := ""
 	if preview {
 		// The inventory router verifies the relevant configuration permission. Never accept a role
@@ -122,7 +133,16 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "preview only", 403)
 		return
 	}
-	if portPreview {
+	if !bondPreview && (input.Bond != "" || input.NodeID != 0) {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+	if bondPreview {
+		if input.NodeID <= 0 || input.Revision <= 0 || input.Bond == "" || input.QoS != nil || input.Ports != nil || input.SwitchID != 0 {
+			http.Error(w, "请先选择已保存的 Bond", 400)
+			return
+		}
+	} else if portPreview {
 		if len(input.Ports) == 0 || input.SwitchID <= 0 || input.Revision <= 0 || input.QoS != nil || input.Port != "" {
 			http.Error(w, "请先选择已保存的交换机端口", 400)
 			return
@@ -182,7 +202,15 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(c)
 			return
 		}
-		if portPreview {
+		if bondPreview {
+			c.NodeID, c.PolicyRevision = input.NodeID, input.Revision
+			c.BondAfter = &driver.BondState{Bond: driver.Bond{Name: input.Bond}}
+			op.Target = c.Name + " / " + input.Bond
+			if err := m.planBond(ctx, &c); err != nil {
+				fail(err)
+				return
+			}
+		} else if portPreview {
 			c.SwitchID, c.PolicyRevision = input.SwitchID, input.Revision
 			op.Target = c.Name + " / " + strings.Join(input.Ports, ", ")
 			if err := m.planPorts(ctx, &c, input.Ports); err != nil {
@@ -238,6 +266,15 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 		if x, ok := m.expected[c.Name][c.Port]; !ok || x.Plane != "A" || c.Plane != x.Plane || c.QoSAfter != nil && c.QoSAfter.Validate(x.IsSwitch) != nil {
 			fail("port or plane changed")
 			return
+		}
+		if c.BondAfter != nil {
+			op.Target = fmt.Sprintf("#%d · %s / %s", c.ID, c.Name, c.BondAfter.Bond.Name)
+			if input.Action == "apply" || input.Action == "approve" {
+				if err := m.checkBondChange(ctx, c); err != nil {
+					fail(err)
+					return
+				}
+			}
 		}
 		if c.SwitchAfter != nil {
 			op.Target = fmt.Sprintf("#%d · %s / %s", c.ID, c.Name, strings.Join(keys(c.SwitchAfter), ", "))
@@ -313,7 +350,12 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				body := map[string]any{"port": c.Port, "disconnect": input.Disconnect}
-				if c.SwitchAfter != nil {
+				if c.BondAfter != nil {
+					body["expected_bond"], body["bond"] = c.BondBefore, c.BondAfter
+					if undo {
+						body["expected_bond"], body["bond"] = c.BondAfter, c.BondBefore
+					}
+				} else if c.SwitchAfter != nil {
 					body["expected_ports"], body["ports"] = c.SwitchBefore, c.SwitchAfter
 					if undo {
 						body["expected_ports"], body["ports"] = c.SwitchAfter, c.SwitchBefore

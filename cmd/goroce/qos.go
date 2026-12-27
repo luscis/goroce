@@ -36,6 +36,7 @@ type policy struct {
 }
 
 type policyDevice struct {
+	nics        []driver.Interface
 	name, scope string
 	sw          bool
 	ports       map[string]bool
@@ -57,6 +58,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 		d.scope = fmt.Sprintf("asset/%d/%s/%s", id, mode, target)
 		d.sw = !strings.HasPrefix(mode, "linux")
 		d.observed = snap.Networks
+		d.nics = snap.Interfaces
 		for _, nic := range snap.Interfaces {
 			if !d.sw {
 				name := nic.Name

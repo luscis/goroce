@@ -502,12 +502,63 @@ const cards = Number(n),
       await page.fill("#credentialForm [name=User]", "collector");
       await page.click("#credentialForm [type=submit]");
       await loc("[data-change]").first().waitFor();
+      const { privateKey } = require("node:crypto").generateKeyPairSync("ed25519");
+      const keyFile = {
+        name: "id_ed25519",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from(privateKey.export({ format: "pem", type: "pkcs8" })),
+      };
+      const publicKeys = new Set([keyText.trim()]);
+      for (const source of ["generate", "upload"]) {
+        await page.click("#newCredential");
+        await page.selectOption("#credentialForm [name=Kind]", "key");
+        await page.fill("#credentialForm [name=Profile]", "lab-" + source);
+        await page.fill("#credentialForm [name=User]", "collector");
+        await page.selectOption("#credentialForm [name=KeySource]", source);
+        if (source === "upload") {
+          await page.setInputFiles("#credentialForm [name=KeyFile]", {
+            ...keyFile,
+            name: "id_ed25519.pub",
+            buffer: Buffer.from(keyText),
+          });
+          await page.click("#credentialForm [type=submit]");
+          await loc("#credentialForm [role=alert]").filter({ hasText: "不能上传公钥" }).waitFor();
+          await page.setInputFiles("#credentialForm [name=KeyFile]", keyFile);
+          assert.equal(await loc("#credentialForm [name=Secret]").count(), 0);
+        }
+        await page.click("#credentialForm [type=submit]");
+        const item = loc(".keyItem").filter({ hasText: "lab-" + source });
+        const link = item.locator("[data-public] a[download]");
+        await link.waitFor();
+        const download = page.waitForEvent("download");
+        await link.click();
+        let pub = "";
+        for await (const chunk of await (await download).createReadStream())
+          pub += chunk;
+        assert.match(pub, /^ssh-ed25519 [A-Za-z0-9+/=]+\n$/);
+        publicKeys.add(pub.trim());
+        await item.locator("[data-change]").click();
+        assert.equal(await page.inputValue("#credentialForm [name=KeySource]"), "keep");
+        await page.click("#credentialForm [type=submit]");
+        await link.waitFor();
+      }
+      assert.equal(publicKeys.size, 3);
       await page.click("#dismiss");
       await page.click("#add");
+      await page.selectOption("#popup [name=Driver]", "linux-inventory");
       await page.selectOption("#popup [name=Kind]", "saved");
       await loc("#popup [name=CredentialID] option")
         .filter({ hasText: "lab-controller" })
         .waitFor({ state: "attached" });
+      await page.selectOption("#popup [name=Kind]", "key");
+      await page.fill("#popup [name=Profile]", "inline-key");
+      await page.fill("#popup [name=User]", "collector");
+      await page.fill("#popup [name=Port]", "2222");
+      await page.click("#popup [data-generate]");
+      await loc("#popup [data-public] a[download]").waitFor();
+      assert.equal(await page.inputValue("#popup [name=Kind]"), "saved");
+      assert.equal(await page.inputValue("#popup [name=Port]"), "2222");
+      assert.match(await loc("#popup [name=CredentialID] option:checked").textContent(), /inline-key/);
       await page.click("#cancel");
       await page.click("#scripts");
       await page.fill("[name=nodes]", "node-3 node-3");
@@ -542,6 +593,26 @@ const cards = Number(n),
       await review.fill("");
       assert((await loc(".discoveryIssues tbody tr").count()) > 1);
       await add("/switches", "spine-b", "fakenos");
+      await page.click("#add");
+      await page.selectOption("#popup [name=Kind]", "saved");
+      await loc("#popup [name=CredentialID] option")
+        .filter({ hasText: "inline-key" })
+        .waitFor({ state: "attached" });
+      await page.selectOption("#popup [name=Kind]", "key");
+      await page.selectOption("#popup [name=KeySource]", "upload");
+      await page.setInputFiles("#popup [name=KeyFile]", keyFile);
+      await page.fill("#popup [name=Name]", "switch-test");
+      await page.fill("#popup [name=Target]", "switch-test");
+      await page.fill("#popup [name=Profile]", "switch-key");
+      await page.fill("#popup [name=User]", "collector");
+      await page.route("**/api/v1/devices/test", async (route) => {
+        const { Credential } = route.request().postDataJSON();
+        assert(Credential.Kind === "key" && Credential.Secret === keyFile.buffer.toString());
+        await route.fulfill({ json: { Interfaces: 12 } });
+      }, { times: 1 });
+      await page.click("#testConnection");
+      await loc("#popup [role=status]").filter({ hasText: "连接成功" }).waitFor();
+      await page.click("#cancel");
     }
     await go("/topology");
     await loc("#detail svg").first().waitFor();
@@ -851,6 +922,38 @@ const cards = Number(n),
     while (await loc(".removeNet").count())
       await loc(".removeNet").first().click();
     assert.equal(await loc(".netLine").count(), 0);
+    if (scenario === "dual") {
+      await page.click("[data-create-bond]");
+      const editor = loc("#bondEditor");
+      await editor.locator("[name=Mode]").selectOption("active-backup");
+      const members = editor.locator("[name=Member]");
+      await members.first().check();
+      await editor.locator("[type=submit]").click();
+      assert.match(await editor.innerText(), /至少选择两个/);
+      await members.nth(1).check();
+      await editor.locator("[name=Primary]").selectOption("enp2s0f0");
+      await editor.locator("[name=MIIMon]").fill("250");
+      await editor.locator("[type=submit]").click();
+      assert.equal(await loc(".netRows fieldset").count(), 1);
+      await page.click('[data-nic="bond0"] .addNet');
+      await page.fill(".netLine [name=VLAN]", "120");
+      await page.fill(".netLine [name=Addresses]", "10.22.0.1/24");
+      await page.click("form.network [type=submit]");
+      await loc("form.network [role=status]").filter({hasText:"已保存"}).waitFor();
+      await page.reload({waitUntil:"domcontentloaded"});
+      await page.click("[data-edit-bond]");
+      assert.equal(await editor.locator("[name=Primary]").inputValue(), "enp2s0f0");
+      assert.equal(await editor.locator("[name=MIIMon]").inputValue(), "250");
+      await editor.locator("[name=Mode]").selectOption("802.3ad");
+      await editor.locator("[name=Hash]").selectOption("layer2+3");
+      await editor.locator("[type=submit]").click();
+      assert.match(await loc(".bondBox").innerText(), /layer2\+3/);
+      assert.equal(await page.inputValue(".netLine [name=Addresses]"), "10.22.0.1/24");
+      page.once("dialog", (d) => d.accept());
+      await page.click("[data-remove-bond]");
+      assert.equal(await loc(".netRows fieldset").count(), 2);
+      assert.equal(await loc(".netLine").count(), 0);
+    }
     await go("/switches");
     const leaf = loc("#assets tbody tr").filter({ hasText: "leaf-a0" }).first();
     await leaf.waitFor();

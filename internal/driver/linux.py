@@ -75,6 +75,7 @@ def networks(interfaces):
 
 
 interfaces = []
+bonds = {}
 for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
     dev = net / "device"
     if not dev.exists():
@@ -108,6 +109,14 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         row["Bond"] = master.resolve().name
         row["BondMode"] = mode[0] if mode else "unknown"
         row["MemberState"] = read(net / "bonding_slave/state") or "unknown"
+        cfg = bonds.setdefault(row["Bond"], dict(Name=row["Bond"], Mode=row["BondMode"],
+                                MIIMon=number(read(bond / "miimon")) or 0, Members=[]))
+        cfg["Members"].append(net.name)
+        if row["BondMode"] == "802.3ad":
+            cfg["Hash"] = read(bond / "xmit_hash_policy").split(" ")[0]
+            cfg["Rate"] = read(bond / "lacp_rate").split(" ")[0]
+        elif row["BondMode"] == "active-backup":
+            cfg["Primary"] = read(bond / "primary")
         if row["BondMode"] == "active-backup":
             active = read(bond / "active_slave")
             if active:
@@ -221,4 +230,4 @@ def lldp_neighbors():
 
 
 neighbors, status = lldp_neighbors()
-print(json.dumps(dict(Interfaces=interfaces, Networks=networks(interfaces), Neighbors=neighbors, LLDP=status, Hardware=hardware())))
+print(json.dumps(dict(Interfaces=interfaces, Bonds=list(bonds.values()), Networks=networks(interfaces), Neighbors=neighbors, LLDP=status, Hardware=hardware())))

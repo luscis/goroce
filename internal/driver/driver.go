@@ -48,6 +48,9 @@ type Network struct {
 }
 
 type Snapshot struct {
+	BeforeJoin bool      `json:",omitempty"`
+	Bonds      []Bond    `json:",omitempty"`
+	BondLab    bool      `json:",omitempty"`
 	Networks   []Network `json:",omitempty"`
 	Hardware   *Hardware `json:",omitempty"`
 	LLDP       string

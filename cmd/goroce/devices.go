@@ -95,10 +95,16 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("GET /api/v1/devices/{id}/ports", acl.require("", inv.switchPorts))
 	mux.HandleFunc("PUT /api/v1/devices/{id}/ports", record(db, "config.ports", acl.require("network", inv.switchPorts)))
 	mux.HandleFunc("POST /api/v1/lab/ports/preview", record(db, "lab.plan", acl.require("network", next.ServeHTTP)))
+	mux.HandleFunc("GET /bond.js", acl.require("", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		io.WriteString(w, bondJS)
+	}))
+	mux.HandleFunc("POST /api/v1/lab/bond/preview", record(db, "lab.plan", acl.require("network", next.ServeHTTP)))
 	mux.HandleFunc("GET /network.js", acl.require("", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		io.WriteString(w, networkJS)
 	}))
+	mux.HandleFunc("POST /api/v1/network/bond", record(db, "config.bondApply", acl.require("apply", inv.applyBond)))
 	mux.HandleFunc("GET /api/v1/network", acl.require("", inv.network))
 	mux.HandleFunc("PUT /api/v1/network", record(db, "config.network", acl.require("network", inv.network)))
 	mux.HandleFunc("GET /qos.js", acl.require("", func(w http.ResponseWriter, r *http.Request) {
@@ -135,8 +141,8 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Content-Type", "application/json")
 		}
-		if r.Method != "GET" && r.Method != "HEAD" && (strings.HasPrefix(r.URL.Path, "/api/v1/devices") || strings.HasPrefix(r.URL.Path, "/api/v1/credentials") || strings.HasPrefix(r.URL.Path, "/api/v1/qos") || r.URL.Path == "/api/v1/network") {
-			if r.URL.Path == "/api/v1/qos/apply" {
+		if r.Method != "GET" && r.Method != "HEAD" && (strings.HasPrefix(r.URL.Path, "/api/v1/devices") || strings.HasPrefix(r.URL.Path, "/api/v1/credentials") || strings.HasPrefix(r.URL.Path, "/api/v1/qos") || strings.HasPrefix(r.URL.Path, "/api/v1/network")) {
+			if r.URL.Path == "/api/v1/qos/apply" || r.URL.Path == "/api/v1/network/bond" {
 				if !applyLock.TryLock() {
 					http.Error(w, "设备正在变更，请稍后重试", 409)
 					return

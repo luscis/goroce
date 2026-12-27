@@ -19,6 +19,7 @@ import (
 )
 
 type reading struct {
+	bond               *driver.BondState
 	Switch             *switchPort `json:",omitempty"`
 	batch, allPorts    portMap
 	QoS                *driver.QoS `json:",omitempty"`
@@ -28,6 +29,7 @@ type reading struct {
 	Counters           map[string]uint64
 }
 type sample struct {
+	Bonds     map[string]driver.BondState `json:",omitempty"`
 	Name      string
 	Ports     []reading
 	Simulated bool
@@ -351,6 +353,7 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 	}
 	mux.HandleFunc("POST /api/v1/lab/preview", m.control)
 	mux.HandleFunc("POST /api/v1/lab/ports/preview", m.control)
+	mux.HandleFunc("POST /api/v1/lab/bond/preview", m.control)
 	mux.HandleFunc("POST /api/v1/lab", m.control)
 	return mux, nil
 }

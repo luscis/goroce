@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +63,7 @@ func (i inventory) credentialRoutes(mux *http.ServeMux, acl accessControl) {
 	} {
 		mux.HandleFunc(route, record(i.db, action, acl.require("credentials", i.credentials)))
 	}
+	mux.HandleFunc("GET /api/v1/credentials/{id}/public-key", record(i.db, "credential.public", acl.require("credentials", i.credentialPublicKey)))
 	mux.HandleFunc("POST /api/v1/devices/test", record(i.db, "device.test", acl.require("scan", i.testDevice)))
 }
 
@@ -154,6 +157,46 @@ func (i inventory) writeCredential(tx *sql.Tx, id int64, c credentialInput) (int
 	return id, nil
 }
 
+func generateSSHKey() (string, error) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	block, err := ssh.MarshalPrivateKey(key, "GoRoCE")
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(block)), nil
+}
+
+func (i inventory) credentialPublicKey(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.Error(w, "无效的凭据编号", 400)
+		return
+	}
+	c, err := i.readCredential(i.db, id)
+	if err != nil {
+		http.Error(w, errCredential.Error(), 500)
+		return
+	}
+	if c.Kind != "key" {
+		http.Error(w, "请选择 SSH 私钥凭据", 400)
+		return
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(c.Secret))
+	if err != nil {
+		http.Error(w, errCredential.Error(), 500)
+		return
+	}
+	auditEntry(r).Target = fmt.Sprintf("#%d · %s", id, c.Name)
+	pub := signer.PublicKey()
+	json.NewEncoder(w).Encode(struct{ PublicKey, Fingerprint string }{
+		strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), ssh.FingerprintSHA256(pub),
+	})
+	return
+}
+
 func (i inventory) credentials(w http.ResponseWriter, r *http.Request) {
 	fail := func() { http.Error(w, errCredential.Error(), 500) }
 	if r.Method == "GET" {
@@ -237,9 +280,25 @@ func (i inventory) credentials(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
-	var c credentialInput
-	if !readInput(w, r, &c) {
+	var input struct {
+		credentialInput
+		Generate bool
+	}
+	if !readInput(w, r, &input) {
 		return
+	}
+	c := input.credentialInput
+	if input.Generate {
+		if c.Kind != "key" || c.Secret != "" {
+			http.Error(w, "生成 SSH 私钥时不能指定其他认证方式或密钥内容", 400)
+			return
+		}
+		key, err := generateSSHKey()
+		if err != nil {
+			fail()
+			return
+		}
+		c.Secret = key
 	}
 	tx, err := i.db.BeginTx(r.Context(), nil)
 	if err != nil {

@@ -37,6 +37,7 @@ CREATE TRIGGER IF NOT EXISTS replace_network AFTER UPDATE OF driver,target ON de
 END;`
 
 type networkPolicy struct {
+	Bonds    []driver.Bond
 	Revision int64
 	Links    []driver.Network
 }
@@ -143,6 +144,13 @@ func (i inventory) network(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "网络配置已更新，请重新读取", 409)
 		return
 	}
+	if next.Bonds == nil {
+		next.Bonds = current.Bonds
+	}
+	if err = d.bondParents(next.Bonds); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
 	ips, err := next.validate(d.network)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
@@ -172,6 +180,16 @@ func (i inventory) network(w http.ResponseWriter, r *http.Request) {
 		if n, _ := result.RowsAffected(); n != 1 {
 			http.Error(w, ip.String()+" 已在其他服务器的网络目标中使用", 409)
 			return
+		}
+	}
+	if len(next.Bonds) > 0 || len(current.Bonds) > 0 {
+		op := auditEntry(r)
+		op.Action = "config.bond"
+		for _, b := range next.Bonds {
+			op.Target += " · " + b.Name + " " + b.Mode + " " + strings.Join(b.Members, ",")
+			if b.Remove {
+				op.Target += "remove"
+			}
 		}
 	}
 	next.Revision++

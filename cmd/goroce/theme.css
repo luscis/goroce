@@ -392,10 +392,16 @@ html { scrollbar-gutter:stable }
 .detailCard .peerLink { white-space:nowrap }
 .cardPort .peerLink { overflow-wrap:anywhere }
 
-.authFields,.credentialFields {display:grid;gap:12px;min-width:0}
+.authFields,.credentialFields,.keySource,.publicKey {display:grid;gap:12px;min-width:0}
+.credentialFields label {display:grid;gap:5px;min-width:0}
+.credentialFields input,.credentialFields select {min-width:0;width:100%}
+.keySource:empty,.savedKey:empty {display:none}
+.keySource button {justify-self:start}
+[data-public] summary {cursor:pointer;color:var(--accent)}
+[data-public] .publicKey {margin-top:8px;overflow-wrap:anywhere}
 .credentialFields:empty,.authHint:empty,#body [role=status]:empty {display:none}
 dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radius:7px;color:var(--heading);background:var(--inset);border:1px solid var(--control);font:13px/1.5 var(--mono)}
-#credentialPanel pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
+.publicKey pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
 #credentialPanel .keyItem {min-width:0}
 #body form .actions {flex-wrap:wrap}
 
@@ -412,3 +418,17 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .portPair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 #portEditor [hidden] { display:none }
 #portEditor .danger { margin-right:auto }
+
+.bondBox { margin:0 0 16px; padding:12px 14px; border:1px solid var(--edge); border-radius:8px; background:var(--inset) }
+.bondBox>.row,.bondItem>.row { margin:0 }
+.bondItem { margin-top:10px; padding:12px; display:grid; gap:6px; overflow-wrap:anywhere }
+.bondItem .buttons { flex-wrap:wrap }
+.bondLinks { line-height:1.8; font-size:13px }
+.bondPair { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px }
+.bondMembers { max-height:240px; overflow:auto; border:1px solid var(--edge); border-radius:8px }
+#body .bondMembers label { display:grid; align-items:center; grid-template-columns:auto 1fr auto; padding:10px }
+#body .bondMembers input { width:16px; min-width:16px; height:16px; padding:0 }
+.bondMembers label:has(:checked) { background:var(--inset) }
+.bondMembers label:has(:disabled) { opacity:.55 }
+.bondNote,.bondStatus { line-height:1.6 }
+.bondStatus:empty { display:none }

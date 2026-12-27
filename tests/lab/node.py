@@ -1,6 +1,6 @@
 """Isolated lab endpoint. No received command is executed on the host."""
 
-import hmac, json, socket, sys, threading, time
+import hmac, json, re, socket, sys, threading, time
 from pathlib import Path
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import paramiko
@@ -90,6 +90,60 @@ def valid_ports(ports):
     return all(len(group) >= 2 and len(set(group)) == 1 for group in groups.values())
 
 
+def initial_bonds():
+    result = {}
+    for port, nic in cfg.get("nics", {}).items():
+        if "Bond" not in nic:
+            continue
+        key = nic["Bond"]
+        initial = dict(
+            Bond=dict(Name=key, Mode=nic["BondMode"], Members=[], Hash="layer3+4",
+                      Rate="fast", Primary="", MIIMon=100, Remove=False),
+            Links=[dict(Interface=key, VLAN=120, MTU=9000, Up=True, Addresses=None)],
+        )
+        result.setdefault(key, initial)["Bond"]["Members"].append(port)
+    return result
+
+
+def change_bond(obj):
+    if not cfg["server"] or obj.keys() - {"port", "expected_bond", "bond", "disconnect"}:
+        return False
+    state = obj["bond"]
+    bond = state["Bond"]
+    key = bond["Name"]
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,14}", key) or key in links:
+        return False
+    bonds = settings.get("_bonds", initial_bonds()).copy()
+    empty = dict(Bond=dict(Name=key, Mode="", Members=None, Hash="", Rate="",
+                           Primary="", MIIMon=0, Remove=True), Links=None)
+    current = bonds.get(key, empty)
+    if current != obj.get("expected_bond"):
+        return False
+    if bond["Remove"]:
+        if state != empty:
+            return False
+        bonds.pop(key, None)
+    else:
+        members = bond["Members"]
+        if (len(set(members)) != len(members) or len(members) < 2 or
+                not set(members) <= links.keys() or not 1 <= bond["MIIMon"] <= 60000):
+            return False
+        if bond["Mode"] == "active-backup":
+            if bond["Primary"] not in members:
+                return False
+        elif bond["Mode"] != "802.3ad" or bond["Rate"] not in ("slow", "fast"):
+            return False
+        if any(set(members).intersection(b["Bond"]["Members"])
+               for n, b in bonds.items() if n != key):
+            return False
+        for net in state["Links"] or []:
+            if net["Interface"] != key or not 0 <= net["VLAN"] <= 4094:
+                return False
+        bonds[key] = state
+    settings["_bonds"] = bonds
+    return True
+
+
 def sample():
     global start
     with lock:
@@ -140,7 +194,11 @@ class API(BaseHTTPRequestHandler):
         ):
             return self.send_error(403)
         try:
-            data = json.dumps(dict(name=name, ports=sample(), simulated=True)).encode()
+            response = dict(name=name, ports=sample(), simulated=True)
+            if cfg["server"]:
+                with lock:
+                    response["Bonds"] = settings.get("_bonds", initial_bonds())
+            data = json.dumps(response).encode()
         except ConnectionError:
             return self.send_error(503)
         self.send_response(200)
@@ -160,6 +218,12 @@ class API(BaseHTTPRequestHandler):
         if p not in links:
             return self.send_error(400)
         with lock:
+            if "bond" in obj:
+                try:
+                    if not change_bond(obj):
+                        return self.send_error(409)
+                except (ValueError, TypeError, KeyError):
+                    return self.send_error(400)
             if "ports" in obj:
                 after = obj["ports"]
                 if (cfg["server"] or not isinstance(after, dict) or p not in after
@@ -204,14 +268,19 @@ class API(BaseHTTPRequestHandler):
 def inventory():
     ports = []
     neighbors = []
-    networks = {}
+    with lock:
+        states = settings.get("_bonds", initial_bonds())
+    networks = [n for state in states.values() for n in state["Links"] or []]
+    bonds = [state["Bond"] for state in states.values()]
+    members = {p: b for b in bonds for p in b["Members"]}
     for i, row in enumerate(sample()):
         dev = row["port"]
         nic = cfg.get("nics", {}).get(dev, {})
         pci = nic.get("PCI", f"0000:{65+64*i:02x}:00.0")
-        if "Bond" in nic:
-            bond = nic["Bond"]
-            networks[bond] = dict(Interface=bond, VLAN=120, MTU=9000, Up=True)
+        bond = members.get(dev, {})
+        status = "active" if bond else ""
+        if bond.get("Mode") == "active-backup" and dev != bond["Primary"]:
+            status = "backup"
         chip = "0x15b3:0x1013" if int(name[-3:]) % 2 else "0x15b3:0x1017"
         rd = dict(
             Device=f"mlx5_{i}",
@@ -227,9 +296,9 @@ def inventory():
                 Name=dev,
                 State="up",
                 Card=pci.rsplit(".", 1)[0],
-                Bond=nic.get("Bond", ""),
-                BondMode=nic.get("BondMode", ""),
-                MemberState=nic.get("MemberState", ""),
+                Bond=bond.get("Name", ""),
+                BondMode=bond.get("Mode", ""),
+                MemberState=status,
                 PCI=pci,
                 PCIID=chip,
                 RDMA=rd,
@@ -239,7 +308,7 @@ def inventory():
         )
         neighbors.append(dict(Local=dev, Remote=row["peer"], Port=row["remote"]))
     return json.dumps(dict(Interfaces=ports, Neighbors=neighbors, LLDP="simulated",
-                           Networks=list(networks.values())))
+                           Networks=networks, Bonds=bonds, BondLab=True))
 
 
 class SSH(paramiko.ServerInterface):

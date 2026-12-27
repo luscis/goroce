@@ -39,6 +39,9 @@ func (d policyDevice) vlans(tx *sql.Tx, id int64, next *networkPolicy) (map[stri
 			return nil, err
 		}
 	}
+	if err := d.bondParents(next.Bonds); err != nil {
+		return nil, err
+	}
 	tags := map[string][]int{}
 	for _, l := range next.Links {
 		if !d.parents[l.Interface] || (l.Up != nil && !*l.Up) {
@@ -109,7 +112,7 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var snap driver.Snapshot
-	if json.Unmarshal(raw, &snap) != nil || snap.LLDP == "simulated" {
+	if json.Unmarshal(raw, &snap) != nil || snap.BeforeJoin || snap.LLDP == "simulated" {
 		http.Error(w, "请先扫描真实网卡", 400)
 		return
 	}

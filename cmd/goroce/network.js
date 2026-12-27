@@ -1,5 +1,6 @@
 // The parent of a tagged or untagged address is the Bond, not a slave NIC.
-function mountNetwork(root, { id, name, request, interfaces, observed }) {
+function mountNetwork(root, ctx) {
+  const { id, name, request, interfaces, observed } = ctx;
   const parents = new Map();
   for (const nic of interfaces) {
     const parent = nic.Bond || nic.Name;
@@ -24,7 +25,7 @@ function mountNetwork(root, { id, name, request, interfaces, observed }) {
  <div class="row"><h2>${icon("hca")}${tr("网卡、VLAN 与 IP 地址", "NICs, VLANs and IP addresses")}${panelNote(tr("无损网卡或 Bond 必须使用 VLAN，普通接口可留空。每个 VLAN 单独一行，多个地址用逗号分隔，需包含前缀长度。", "Lossless NICs and bonds require a VLAN. Other NICs can be untagged. Use one row per VLAN and separate addresses with commas. Include a prefix length for each address."))}</h2><small class="netCounts"></small></div>
  <div class="netRows"></div>
  <div class="row netSave"><div class="buttons"><button type="submit" class="add" disabled>${glyph("save")}${tr("保存网络目标", "Save network settings")}</button><button type="button" class="reread">${glyph("reload")}${tr("重新读取", "Reload")}</button></div><small role="status">${tr("读取中…", "Loading…")}</small></div>
- <small>${tr("仅保存到本地，不下发设备。留空的状态和 MTU 保持不变。移除只清除已保存的目标。", "Settings are saved locally. Blank status and MTU fields keep their current values. Removing a row only deletes the saved target.")}</small></form>
+ <small>${tr("保存仅更新本地目标，Bond 变更须另行执行。留空的状态和 MTU 保持不变。移除只清除已保存的目标。", "Saving only updates local targets. Apply bond changes separately. Blank status and MTU fields keep their current values. Removing a row only deletes the saved target.")}</small></form>
  ${id ? `<div class="panel netObserved"><div class="row"><h2>${icon("scan")}${tr("最近扫描的网络配置", "Last observed network configuration")}${panelNote(tr("对照已保存的目标，检查节点当前的地址、MTU 和链路状态。", "Compare observed addresses, MTU and link state with saved targets."))}</h2></div><div class="netActual"></div></div>` : ""}`,
   );
   const form = root.querySelector("form.network"),
@@ -76,10 +77,25 @@ function mountNetwork(root, { id, name, request, interfaces, observed }) {
     group.append(line);
     return line;
   }
-  function display(policy) {
-    revision = policy.Revision;
+  const bonds =
+    id && ctx.device
+      ? mountBonds(form, ctx, data, (net) => {
+          drawRows(net);
+          update();
+        })
+      : null;
+  function drawRows(links) {
+    if (bonds) {
+      const members = bonds.members();
+      parents.clear();
+      for (const i of interfaces) {
+        const b = members.get(i.Name);
+        const key = b?.Name || i.Name;
+        if (!parents.has(key)) parents.set(key, []);
+        parents.get(key).push({ ...i, Bond: b?.Name, BondMode: b?.Mode });
+      }
+    }
     rows.replaceChildren();
-    const links = policy.Links;
     for (const key of new Set([
       ...parents.keys(),
       ...links.map((l) => l.Interface),
@@ -105,13 +121,20 @@ function mountNetwork(root, { id, name, request, interfaces, observed }) {
       for (const link of target) add(group, link);
       rows.append(group);
     }
+    bonds?.render();
+  }
+  function display(policy) {
+    revision = policy.Revision;
+    const links = policy.Links;
+    bonds?.load(policy);
+    drawRows(links);
     update();
     delete form.dataset.dirty;
     status(
       revision
         ? tr("已保存 · 版本 ", "Saved · Revision ") +
             revision +
-            tr(" · 未下发", " · Not applied")
+            tr(" · 请核对最近扫描", " · Check latest scan")
         : tr("尚未保存", "Not saved"),
     );
     if (id) {
@@ -173,13 +196,15 @@ function mountNetwork(root, { id, name, request, interfaces, observed }) {
   }
   async function sync(put) {
     if (form.inert) return;
-    const payload = put ? { Revision: revision, Links: data() } : undefined;
+    const payload = put
+      ? { Revision: revision, Links: data(), Bonds: bonds?.goals() }
+      : undefined;
     form.inert = true;
     status(put ? tr("正在保存…", "Saving…") : tr("读取中…", "Loading…"));
     try {
       const policy = await request(endpoint, put ? "PUT" : "GET", payload);
       display(policy);
-      submit.disabled = false;
+      submit.disabled = bonds && !bonds.allowed;
     } catch (e) {
       status(e.message, true);
     } finally {

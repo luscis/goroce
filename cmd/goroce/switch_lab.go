@@ -10,6 +10,9 @@ import (
 // Batch changes use one simulated device write. All physical peers must
 // still match the approved wiring, including on rollback.
 func (m *monitor) readChange(ctx context.Context, c change) (reading, error) {
+	if c.BondAfter != nil {
+		return m.readBond(ctx, c, false)
+	}
 	if c.SwitchAfter == nil {
 		return m.read(ctx, c.Name, c.Port)
 	}
