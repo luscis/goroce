@@ -50,10 +50,16 @@ const cards = Number(n),
     page.setDefaultTimeout(6000);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", async (dialog) => {
+      errors.push("Unexpected browser dialog: " + dialog.type());
+      await dialog.dismiss();
+    });
     page.on("response", (r) => {
       if (r.status() >= 400) errors.push(r.url() + " " + r.status());
     });
     const loc = (s) => page.locator(s);
+    const decision = loc("dialog.actionDialog[open]");
+    const accept = decision.locator("[data-accept]");
     const go = async (url) => {
       await page.goto(url, { waitUntil: "domcontentloaded" });
     };
@@ -310,8 +316,9 @@ const cards = Number(n),
           await page.check("#keyEditor [value=scan]");
           await page.click("#keyEditor [type=submit]");
           await loc(".keyItem").filter({ hasText: "扫描设备" }).waitFor();
-          page.once("dialog", (d) => d.accept());
           await page.click("[data-revoke]");
+          assert.match(await decision.innerText(), /test-key/);
+          await accept.click();
           await loc(".keyItem").filter({ hasText: "已撤销" }).waitFor();
           assert.equal(await loc("#issuedToken").count(), 0);
           const stored = await page.evaluate(() =>
@@ -678,8 +685,31 @@ const cards = Number(n),
       assert.equal((await current()).Plan.Interfaces[0].RDMA, "mlx5_0");
       assert.equal((await current()).Plan.Connections[0].Remote, "real-leaf");
       await page.unroute("**/api/v1/devices");
-      for (const id of prepared)
-        assert.equal((await page.request.delete("/api/v1/devices/" + id, {headers:{Origin:base}})).status(), 204);
+      // Dismiss from the detail page, then confirm from the inventory menu.
+      const remove = loc(`[data-delete="${prepared[0]}"]`);
+      await remove.click();
+      assert.match(await decision.innerText(), /worker-1.*采集快照.*SSH/s);
+      assert(await decision.locator("[data-cancel]:focus").isVisible());
+      await page.keyboard.press("Escape");
+      await decision.waitFor({ state: "hidden" });
+      assert.equal((await current()).Plan.Connections[0].Remote, "real-leaf");
+      await go("/servers");
+      const more = loc(`[data-more="${prepared[0]}"]`);
+      await more.click();
+      await remove.click();
+      await decision.locator("[data-cancel]").click();
+      assert(await current());
+      await more.click();
+      await remove.click();
+      await accept.click();
+      await more.waitFor({ state: "detached" });
+      assert.equal(await current(), undefined);
+      await go("/servers?id=" + prepared[1]);
+      await page.click(".detailNav [data-delete]");
+      assert.match(await decision.innerText(), /worker-2/);
+      await accept.click();
+      await page.waitForURL("/servers");
+      assert(!(await inventory()).some(d => d.ID === Number(prepared[1])));
       // The missing spine leaves the B-plane interfaces unverified.
       await go("/topology");
       await page.click(".discoveryIssues summary");
@@ -890,7 +920,42 @@ const cards = Number(n),
     await page.click("#history>summary");
     await loc("#log tbody").waitFor();
     await checkTitleIcons();
+    await page.fill("#eventSearch", "leaf-b0 Eth1/16 拥塞");
+    assert.equal(await loc("#log [data-impact]").count(), 1);
+    assert.match(await page.innerText("#log"), /0 条候选路径/);
     await page.fill("#eventSearch", "NODE-1 拥塞");
+    await loc("#log [data-impact]").click();
+    const impact = loc("#live dialog");
+    await impact.locator("summary").click();
+    assert.match(await impact.innerText(), /node-1 ↔ node-2/);
+    assert.equal(await impact.locator(".bucket").count(), 5);
+    const rates = impact.locator(".alertRates");
+    assert.match(await rates.innerText(), /100 Gbps/);
+    assert.equal(await rates.locator(".rx").innerText(), "0.01 Gbps");
+    assert.equal(await rates.locator(".tx").innerText(), "0.02 Gbps");
+    assert.match(await rates.innerText(), /利用率 0.02%/);
+    const totals = await impact.locator(".windowTitle").first().innerText();
+    assert.match(totals, /接收总量 \(RX\) 5\.00 MB/);
+    assert.match(totals, /发送总量 \(TX\) 10\.00 MB/);
+    assert.match(totals, /逐秒速率（Gbps）/);
+    assert.match(await impact.locator(".trafficUnits").innerText(), /8 Gbps.*1 GB/);
+    if (scenario === "dual") {
+      assert.deepEqual(await impact.locator(".pathHost small").allTextContents(), [
+        "enp1s0f0", "enp1s0f0",
+      ]);
+      assert.equal(await impact.locator(".nicOrigin").count(), 0);
+    } else {
+      assert.match(await impact.innerText(), /缺少连续的逐路径计数/);
+    }
+    assert.match(
+      await impact.innerText(),
+      new RegExp((ports === 2 && scenario !== "standby" ? 2 : 1) + " 条候选路径 · 1 对主机 · 2 台服务器"),
+    );
+    assert.match(
+      await impact.innerText(),
+      ports === 2 && scenario !== "standby" ? /2 \/ 4/ : scenario === "eight" ? /1 \/ 4/ : /1 \/ 1/,
+    );
+    await impact.locator("button").click();
     assert.match(await page.innerText("#log"), /持续拥塞/);
     assert.doesNotMatch(await page.innerText("#log"), /PFC 事件/);
     await page.fill("#eventSearch", "");
@@ -905,6 +970,36 @@ const cards = Number(n),
       "正常",
     ])
       assert(log.includes(status), status);
+    if (scenario === "dual") {
+      await page.fill("#eventSearch", "NODE-1 拥塞");
+      await loc("#log [data-impact]").click();
+      await impact.locator("#impactTitle .topologyPort").click();
+      await loc("#rankFocus").waitFor();
+      assert.equal(await page.inputValue("#rankFocus"), "0");
+      assert.equal(await loc("#detail .congestedLink").count(), 1);
+      assert.equal(await loc("#detail .contributorLink").count(), 1);
+      assert.equal(await loc("#wires tbody tr").count(), 2);
+      await page.click("#portFocus a");
+      await impact.locator(".txPath").click();
+      await loc("#rankFocus").waitFor();
+      assert.equal(await page.inputValue("#rankFocus"), "1");
+      await page.selectOption("#rankFocus", "0");
+      assert.equal(await loc("#detail .contributorLink").count(), 1);
+      await go("/performance");
+      await page.click("#history>summary");
+      await loc("#log tbody").waitFor();
+    }
+    await page.fill("#eventSearch", "leaf-b0 Eth1/16 拥塞");
+    await loc("#log [data-impact]").click();
+    await impact.locator(".snapshotMeta .topologyPort").click();
+    await loc("#portFocus").waitFor();
+    assert.equal(await page.inputValue("#device"), "spine-b");
+    assert.equal(await page.innerText("#portFocus"), "spine-b Eth1/1 ↔ leaf-b0 Eth1/16");
+    assert.equal(await loc('#detail .cable[stroke-opacity="1"]').count(), 1);
+    assert.equal(await loc("#wires tbody tr").count(), 1);
+    await page.click("#reset");
+    assert(await loc("#portFocus").isHidden());
+    assert.equal(await page.inputValue("#device"), "");
     await go("/servers");
     const server = loc("#assets tbody tr")
       .filter({ hasText: "node-1" })
@@ -991,6 +1086,11 @@ const cards = Number(n),
       }
       assert.equal(await loc(".detailCard tbody tr").nth(2).locator(".portTarget").count(), 0);
       await selectedNeighbor.locator("[data-edit-port]").click();
+      await editor.locator("[data-remove]").click();
+      await decision.waitFor();
+      await page.keyboard.press("Escape");
+      await decision.waitFor({ state: "hidden" });
+      assert(await editor.isVisible());
       assert.equal(await editor.locator("[name=Group]").inputValue(), "10");
       await editor.locator("[data-cancel]").click();
     }
@@ -1087,8 +1187,8 @@ const cards = Number(n),
       await editor.locator("[type=submit]").click();
       assert.match(await first.innerText(), /layer2\+3/);
       assert.equal(await page.inputValue('[data-nic="bond0"] [name=Addresses]'), "10.22.0.1/24");
-      page.once("dialog", (d) => d.accept());
       await first.locator("[data-remove-bond]").click();
+      await accept.click();
       await loc('[data-nic="enp1s0f1"]').waitFor();
       assert.equal(await loc(".netRows fieldset").count(), 3);
       assert.equal(await loc(".netLine").count(), 1);

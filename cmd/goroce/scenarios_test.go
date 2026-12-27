@@ -335,13 +335,16 @@ func TestFabricScenarios(t *testing.T) {
 // A synthetic clock keeps the checks deterministic and avoids background pollers.
 func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 	t.Helper()
-	var tick, marks, drops, pfc uint64
+	var tick, marks, drops, pfc, uplinkMarks uint64
 	const node = "node-1"
 	const port = "enp1s0f0"
-	step := func(fault, want string) {
+	const leaf, uplink = "leaf-b0", "Eth1/16"
+	sampleStep := func(fault, want, wantUplink string) {
 		t.Helper()
 		tick++
 		switch fault {
+		case "uplink":
+			uplinkMarks += 10
 		case "busy":
 			marks += 20
 		case "drop":
@@ -356,7 +359,16 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 				if _, err := fmt.Sscan(x.Expected, &r.Peer, &r.Remote); err != nil {
 					t.Fatal(err)
 				}
+				if name == leaf && id == uplink {
+					r.Counters["ecn_marks"] = uplinkMarks
+					if fault == "uplink" {
+						r.Depth = 1
+					}
+				}
 				if name == node && id == port {
+					if s.name == "dual" {
+						r.PathTX = map[string]uint64{"node-1 → leaf-a0 → node-2": 2000000 * tick}
+					}
 					r.Counters["ecn_marks"] = marks
 					r.Counters["queue_drops"] = drops
 					r.Counters["pfc_frames"] = pfc
@@ -378,10 +390,17 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 		var performance map[string][]metric
 		scenarioCall(t, h, "GET", "performance", nil, &performance)
 		count := 0
+		var sawNode, sawUplink bool
 		for _, rows := range performance {
 			for _, x := range rows {
 				count++
-				if x.Name == node && x.Port == port {
+				if x.Name == leaf && x.Port == uplink {
+					sawUplink = true
+					if !x.IsSwitch || x.Plane != "B" || x.Expected != "spine-b Eth1/1" || x.Status != wantUplink || x.Congested != (wantUplink == "持续拥塞") {
+						t.Fatalf("tick %d uplink got %+v want %s", tick, x, wantUplink)
+					}
+				} else if x.Name == node && x.Port == port {
+					sawNode = true
 					if x.Status != want || x.Valid != (want != "未知") || x.Plane != "A" || x.Expected != "leaf-a0 Eth1/1" {
 						t.Fatalf("tick %d got %+v want %s", tick, x, want)
 					}
@@ -390,11 +409,27 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 				}
 			}
 		}
+		if !sawNode || !sawUplink {
+			t.Fatal("missing monitored port")
+		}
 		if count != 2*(2*s.cards*s.ports()+s.cards) {
 			t.Fatal("endpoint count", count)
 		}
 	}
-	step("", "未知")
+	sampleStep("", "未知", "未知")
+	sampleStep("", "正常", "正常")
+	// The B-plane uplink reaches the ECN threshold for four windows.
+	// Only one congestion transition should be persisted.
+	sampleStep("uplink", "正常", "正常")
+	sampleStep("uplink", "正常", "正常")
+	sampleStep("uplink", "正常", "持续拥塞")
+	sampleStep("uplink", "正常", "持续拥塞")
+	sampleStep("", "正常", "持续拥塞")
+	sampleStep("", "正常", "持续拥塞")
+	step := func(fault, want string) {
+		t.Helper()
+		sampleStep(fault, want, "正常")
+	}
 	step("", "正常")
 	step("wrong", "接线不符")
 	step("drift", "DSCP 26 队列漂移")
@@ -415,11 +450,17 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 	step("drop", "无损队列丢弃")
 	var events []metric
 	scenarioCall(t, h, "GET", "events", nil, &events)
-	var states []string
+	var states, uplinkStates []string
 	for _, e := range events {
+		if e.Name == leaf && e.Port == uplink {
+			uplinkStates = append(uplinkStates, e.Status)
+		}
 		if e.Name == node && e.Port == port {
 			states = append(states, e.Status)
 		}
+	}
+	if !slices.Equal(uplinkStates, []string{"正常", "持续拥塞", "正常"}) {
+		t.Fatalf("uplink event transitions %v", uplinkStates)
 	}
 	want := []string{"无损队列丢弃", "正常", "无损队列丢弃", "正常", "未知", "正常", "持续拥塞", "正常", "PFC 事件", "DSCP 26 队列漂移", "接线不符", "正常"}
 	if !slices.Equal(states, want) {

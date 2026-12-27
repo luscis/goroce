@@ -459,24 +459,18 @@ function mountQoS(
   };
   if (apply)
     apply.onclick = async () => {
-      if (
-        apply.disabled ||
-        !confirm(
-          name +
-            " · v" +
-            revision +
-            " · " +
-            qosText(saved, true, true) +
-            "\n" +
-            interfaces.map((i) => i.Name).join(", ") +
-            "\n" +
-            tr(
-              "确认已排空业务并下发到以上物理接口？",
-              "Confirm the listed NICs are drained and apply these settings?",
-            ),
-        )
-      )
-        return;
+      if (apply.disabled) return;
+      const confirmed = await actionDialog({
+        title: tr("下发无损配置", "Apply QoS settings"),
+        subject: name + " · v" + revision,
+        message: qosText(saved, true, true) + "\n" + interfaces.map((i) => i.Name).join(", "),
+        warning: tr(
+          "请确认以上物理接口的业务已排空。",
+          "Confirm traffic has been drained from the listed NICs.",
+        ),
+        action: tr("确认下发", "Apply"),
+      });
+      if (!confirmed || apply.disabled) return;
       form.inert = true;
       status(
         tr(

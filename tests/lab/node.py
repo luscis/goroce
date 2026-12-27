@@ -13,6 +13,7 @@ address = "127.0.0.1" if local else "0.0.0.0"
 ssh_port = cfg["ssh_port"] if local else 2222
 http_port = cfg["http_port"] if local else 8080
 name, links = cfg["name"], cfg["neighbors"]
+link_gbps = 100
 key = paramiko.RSAKey.from_private_key_file(str(root / "key"))
 state = root / "state.json"
 settings = json.loads(state.read_text()) if state.exists() else {}
@@ -30,6 +31,18 @@ counters = {
     for p in links
 }
 lock = threading.Lock()
+
+# Explicit synthetic TX streams for the 32-host fixture. Rates are packets/s
+# before and during congestion. The sum drives the port counter itself.
+streams = {
+    "node-001 → leaf-a0 → spine-a0:3 → leaf-a1 → node-009": (260000, 3600000),
+    "node-002 → leaf-a0 → spine-a0:5 → leaf-a2 → node-017": (220000, 2100000),
+    "node-003 → leaf-a0 → spine-a0:7 → leaf-a3 → node-025": (180000, 1700000),
+    "node-005 → leaf-a0 → spine-a0:4 → leaf-a1 → node-012": (150000, 1300000),
+    "node-006 → leaf-a0 → spine-a0:6 → leaf-a2 → node-022": (110000, 900000),
+    "node-007 → leaf-a0 → spine-a0:8 → leaf-a3 → node-031": (80000, 400000),
+}
+path_tx = dict.fromkeys(streams, 0)
 
 
 def current_qos(conf):
@@ -164,12 +177,21 @@ def sample():
             if fault == "offline":
                 raise ConnectionError()
             q = conf.get("queue", 3)
-            busy = fault == "congestion"
+            busy = fault == "congestion" and time.time() < conf.get("until", float("inf"))
             c = counters[port]
             packets = int(dt * 1000000)
+            tx = packets * 960
+            extra = {}
+            if (name, port, peer) == ("leaf-a0", "Eth1/33", "spine-a0"):
+                tx = 0
+                for path, rates in streams.items():
+                    sent = int(dt * rates[int(busy)]) * 960
+                    path_tx[path] += sent
+                    tx += sent
+                extra["PathTX"] = path_tx.copy()
             for field, delta in dict(
                 rx_bytes=packets * 1024,
-                tx_bytes=packets * 960,
+                tx_bytes=tx,
                 rx_packets=packets,
                 ecn_marks=packets // 4 if busy else 0,
                 retrans=packets // 10000 if q != 3 else 0,
@@ -181,11 +203,13 @@ def sample():
                     peer="unexpected" if fault == "miscable" else peer,
                     remote=remote,
                     queue=q,
+                    LinkGbps=link_gbps,
                     QoS=current_qos(conf),
                     Switch=None if cfg["server"] else current_port(port),
                     depth=96 if busy else 0,
                     p99_us=85 if busy or q != 3 else 12,
                     counters=c.copy(),
+                    **extra,
                 )
             )
         return rows
@@ -264,6 +288,9 @@ class API(BaseHTTPRequestHandler):
                     counters[p][f] += 1
                 else:
                     conf["fault"] = f
+                    conf.pop("until", None)
+                    if f == "congestion" and obj.get("duration"):
+                        conf["until"] = time.time() + obj["duration"]
             tmp = state.with_suffix(".tmp")
             tmp.write_text(json.dumps(settings))
             tmp.replace(state)
@@ -386,7 +413,7 @@ else:
     for n in range(1, 65):
         p = f"Eth1/{n}"
         status.append(
-            f'{p:<11}{"connected" if p in links else "notconnect":<13}1 full 100G'
+            f'{p:<11}{"connected" if p in links else "notconnect":<13}1 full {link_gbps}G'
         )
     cmds["show interface status"]["output"] = "\n".join(status)
     def lldp(*args, **kwargs):

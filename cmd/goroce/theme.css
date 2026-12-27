@@ -259,6 +259,8 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .cardPort small { color:var(--secondary);font-size:12px }
 #canvas { border-color:var(--edge);border-radius:12px }
 #canvas .tools { background:var(--panel);border-color:var(--edge);border-radius:12px 12px 0 0 }
+#portFocus { margin:10px 2px 0;padding:8px 12px;color:var(--blue);background:var(--selected);border-radius:6px;font:13px/1.5 var(--mono);overflow-wrap:anywhere }
+.snapshot a.topologyPort { text-decoration:underline;text-underline-offset:3px }
 #canvas .roleKey { display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;padding:10px 2px 0;color:var(--secondary);font-size:12px }
 .roleKey strong { font-weight:500 }
 .roleKey span { white-space:nowrap }
@@ -306,6 +308,16 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .qos .saved,.qos [role=status] { color:var(--blue) }
 dialog { background:var(--panel);border-color:var(--control);box-shadow:0 25px 85px #000c }
 dialog::backdrop { background:#000a;backdrop-filter:blur(4px) }
+dialog.actionDialog { width:min(480px,92vw);max-height:90dvh;overflow:auto }
+#actionTitle .icon { color:var(--warning) }
+#actionDetails { display:grid;gap:12px;padding:20px;overflow-wrap:anywhere }
+#actionDetails strong { font-size:16px }
+#actionDetails p { margin:0;font-size:14px;line-height:1.7;color:var(--text);white-space:pre-line }
+#actionDetails .actionWarning { padding:10px 12px;border-radius:6px;color:#ffd293;background:#302417 }
+.actionButtons { display:flex;justify-content:flex-end;gap:10px;padding:0 20px 20px }
+.actionButtons button { min-width:76px }
+button.destructive { color:white;background:#bc3541;border-color:#dc5360 }
+button.destructive:not(:disabled):hover { background:#ce3c49;border-color:#f46d79 }
 dialog>.row,.prefTop { background:var(--raised);border-color:var(--edge) }
 dialog>form { margin:0;padding:24px;gap:16px }
 dialog>form input:not([type=checkbox]) { min-height:39px }
@@ -451,8 +463,55 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .planPicker [role=option] small { display:block; color:var(--secondary) }
 .planPicker [role=option]:is(:hover,[aria-selected=true]) { background:var(--control); color:var(--heading) }
 #removePlanPort { margin-right:auto }
+
+/* Frozen congestion event */
+#live dialog.snapshot { width:min(920px,96vw);max-height:92vh }
+.snapshot>.row { position:sticky;top:0;z-index:2 }
+.snapshotBody { padding:16px 20px 18px;overflow-wrap:anywhere }
+.snapshotMeta { color:var(--secondary);font-size:13px }
+.snapshot .alertRates { display:grid;grid-template-columns:repeat(3,1fr);margin-top:14px;padding:10px 0;background:var(--raised);border-radius:8px }
+.snapshot .alertRates>div { display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 10px;padding:0 14px }
+.snapshot .alertRates>div+div { border-left:1px solid var(--control) }
+.snapshot .alertRates small:first-child { width:100%;color:var(--secondary) }
+.snapshot .alertRates strong { font-size:16px;font-weight:600 }
+.snapshot .windowTitle { display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin:16px 0 8px;font-size:13px }
+.snapshot .windowTitle small { margin-left:auto }
+.snapshot .buckets { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:12px }
+.snapshot .rx { color:var(--blue) }
+.snapshot .tx { color:var(--plane-a) }
+.snapshot .rate,.snapshot .share { position:relative;display:block;text-align:right;font-size:12px;padding:2px 6px;margin-top:3px }
+.snapshot .share { min-width:78px;color:var(--blue) }
+.snapshot i { position:absolute;top:0;left:0;height:100%;border-radius:3px;background:currentColor;opacity:.2 }
+#live .snapshot td { padding:7px 9px }
+#live .snapshot td:nth-child(2) { white-space:normal }
+.snapshot .txPath { display:flex;align-items:center;gap:10px;white-space:nowrap }
+.snapshot .pathHost { color:var(--heading);font-weight:500 }
+.snapshot .pathHost small { display:block;color:var(--blue);font:12px/1.55 var(--mono) }
+.snapshot .pathHops { color:var(--secondary) }
+.snapshot .trafficUnits,.snapshot .nicOrigin { display:block;margin-top:7px }
+@media (max-width:640px) {
+  .snapshot .txPath { flex-direction:column;align-items:start;gap:4px;white-space:normal;min-width:140px }
+}
+#live .snapshot details { border-top:1px solid var(--edge);padding-top:7px }
+#live [data-impact] { margin-left:6px;color:var(--blue);font-size:12px }
+@media (max-width:640px) {
+  .snapshotBody { padding:12px }
+  .snapshot .alertRates { grid-template-columns:1fr;gap:8px }
+  .snapshot .alertRates>div+div { border:0 }
+  .snapshot .alertRates strong { font-size:14px }
+  .snapshot .buckets { gap:4px;padding:6px }
+  .snapshot .rate { padding-inline:1px }
+}
 #assets .conflictNote { color:#efbd75 }
 #planPortForm section { display:grid; gap:14px; min-width:0 }
 #planPortForm :is(th,td) { white-space:normal; overflow-wrap:anywhere; padding:8px; font-size:12px }
 #planPortForm th:first-child { width:20% }
 #planPortForm td strong { color:#efbd75 }
+
+#portFocus:not([hidden]) { display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px }
+#portFocus .traceLegend { color:var(--warning);font-family:var(--ui) }
+#portFocus a { margin-left:auto }
+#detail .cable.contributorLink { stroke-width:3;stroke:#54dabc }
+#detail .cable.congestedLink { stroke-width:5;stroke:#ff9e48 }
+#detail .cable:is(.contributorLink,.congestedLink):hover { stroke:#fff }
+.snapshot a.txPath:hover :is(.pathHost,.pathHops) { color:var(--blue);text-decoration:underline }

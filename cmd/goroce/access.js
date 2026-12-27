@@ -22,19 +22,19 @@ const account = (() => {
   trigger.setAttribute("aria-label", settings);
   menu.innerHTML = `<button id="openLogin"></button><button id="language">${globe}${tr("语言", "Language")}<strong>${tr("English", "Simplified Chinese")}</strong></button>
  <button id="openAccess">${glyph("key")}${title}</button><button id="openCredentials">${glyph("key")}${credentials.title}</button><button id="openAudit">${glyph("history")}${auditTitle}</button><button id="about">${info}${about}</button>`;
-  $("#language").onclick = () => {
-    if (
-      [...document.querySelectorAll(".network,.qos")].some(
-        (f) => f.dataset.dirty === "1",
-      ) &&
-      !confirm(
-        tr(
-          "切换语言将丢弃未保存的修改，继续吗？",
-          "Discard unsaved changes and switch languages?",
-        ),
-      )
-    )
-      return;
+  $("#language").onclick = async () => {
+    menu.hidePopover();
+    const dirty = [...document.querySelectorAll(".network,.qos")].some(
+      (f) => f.dataset.dirty === "1",
+    );
+    if (dirty) {
+      const confirmed = await actionDialog({
+        title: tr("切换语言", "Switch language"),
+        message: tr("切换语言将丢弃未保存的修改。", "Switching languages will discard unsaved changes."),
+        action: tr("丢弃并切换", "Discard and switch"),
+      });
+      if (!confirmed) return;
+    }
     localStorage.setItem("goroce.language", english ? "zh" : "en");
     location.reload();
   };
@@ -238,19 +238,19 @@ const account = (() => {
       btn.onclick = () =>
         edit(keys.find((k) => k.ID === Number(btn.dataset.grant)));
     for (const btn of dialog.querySelectorAll("[data-revoke]"))
-      btn.onclick = () => {
-        if (
-          confirm(
-            tr(
-              "撤销后此令牌立即失效，确认撤销？",
-              "Revoke this token immediately?",
-            ),
-          )
-        )
-          run(async () => {
-            await api("DELETE", "/" + btn.dataset.revoke);
-            await list();
-          });
+      btn.onclick = async () => {
+        const key = keys.find((k) => k.ID === Number(btn.dataset.revoke));
+        const confirmed = await actionDialog({
+          title: tr("撤销令牌", "Revoke token"),
+          subject: key.Name + " · #" + key.ID,
+          message: tr("撤销后此令牌立即失效。", "This token will stop working immediately."),
+          action: tr("确认撤销", "Revoke"),
+        });
+        if (!confirmed) return;
+        run(async () => {
+          await api("DELETE", "/" + key.ID);
+          await list();
+        });
       };
   }
   $("#openCredentials").hidden = !credentials.allowed;

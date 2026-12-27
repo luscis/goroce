@@ -18,7 +18,12 @@ import (
 	"github.com/luscis/goroce/internal/fabric"
 )
 
+// Original lab images model every NIC and switch port at 100 Gbps.
+const legacyLabGbps = 100
+
 type reading struct {
+	LinkGbps           float64           `json:",omitempty"`
+	PathTX             map[string]uint64 `json:",omitempty"`
 	bond               *driver.BondState
 	Switch             *switchPort `json:",omitempty"`
 	batch, allPorts    portMap
@@ -35,6 +40,10 @@ type sample struct {
 	Simulated bool
 }
 type metric struct {
+	history  []trafficSample
+	Snapshot *congestionSnapshot `json:",omitempty"`
+	EventID  int64               `json:",omitempty"`
+	Impact   *pathImpact         `json:",omitempty"`
 	IsSwitch bool
 	reading
 	Name, Plane, Expected, Status string
@@ -44,6 +53,7 @@ type metric struct {
 	busy, normal, clean           int
 }
 type monitor struct {
+	paths     *pathIndex
 	db        *sql.DB
 	endpoints map[string]int
 	auth      string
@@ -218,11 +228,24 @@ func (m *monitor) record(name string, s sample, now time.Time) {
 	for _, p := range prev {
 		r := ports[p.Port]
 		r.Port = p.Port
+		if s.Simulated && r.LinkGbps == 0 && r.Counters != nil {
+			r.LinkGbps = legacyLabGbps
+		}
 		x := advance(p, r, now)
-		if x.Status != p.Status || x.PFC {
+		x.trackTraffic()
+		if !x.Congested {
+			x.Impact, x.Snapshot, x.EventID = nil, nil, 0
+		} else if x.Impact == nil && m.paths != nil {
+			x.Impact = m.paths.impact(endpoint{name, p.Port})
+			x.Snapshot = x.freeze()
+			m.paths.resolveNICs(x.Snapshot, x.Plane, "snapshot")
+		}
+		if x.Status != p.Status || x.PFC || x.Congested && !p.Congested {
 			data, _ := json.Marshal(x)
-			if _, err := m.db.Exec("INSERT INTO events(at,device,port,status,data) VALUES(?,?,?,?,?)", now.Format(time.RFC3339Nano), name, p.Port, x.Status, data); err != nil {
+			if result, err := m.db.Exec("INSERT INTO events(at,device,port,status,data) VALUES(?,?,?,?,?)", now.Format(time.RFC3339Nano), name, p.Port, x.Status, data); err != nil {
 				fmt.Println(err)
+			} else if x.Snapshot != nil && x.EventID == 0 {
+				x.EventID, _ = result.LastInsertId()
 			}
 		}
 		next = append(next, x)
@@ -293,6 +316,7 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 	for _, s := range plan.Switches {
 		sw[s.Name] = s
 	}
+	m.paths = newPathIndex(plan, sw)
 	iface := func(name string, n int) string { return sw[name].PortPrefix + strconv.Itoa(n) }
 	add := func(a, p, b, q, plane string) {
 		if m.expected[a] == nil {
@@ -333,7 +357,37 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 		m.mu.RUnlock()
 		json.NewEncoder(w).Encode(snap)
 	})
-	for path, query := range map[string]string{"events": "SELECT data FROM events ORDER BY id DESC LIMIT 100", "audit": "SELECT json_object('actor',actor,'at',at,'change',json(body)) FROM audit ORDER BY id DESC LIMIT 100", "changes": "SELECT body FROM changes ORDER BY id DESC LIMIT 100"} {
+	mux.HandleFunc("GET /api/v1/events/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var data []byte
+		if err != nil || id <= 0 || db.QueryRow("SELECT data FROM events WHERE id=?", id).Scan(&data) != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		// Legacy events have only the original path labels. Supplement the
+		// response without rewriting the historical record.
+		var event metric
+		if err := json.Unmarshal(data, &event); err == nil && event.Snapshot != nil {
+			s := event.Snapshot
+			m.paths.resolveNICs(s, event.Plane, "current")
+			if s.LinkGbps == 0 {
+				s.LinkGbps = legacyLabGbps
+				s.LegacySpeed = true
+				if s.At.Equal(event.Time) {
+					s.RXGbps, s.TXGbps = event.RX, event.TX
+				} else if len(s.Buckets) > 0 {
+					// A later event may carry a copy of the earlier snapshot.
+					last := s.Buckets[len(s.Buckets)-1]
+					s.RXGbps, s.TXGbps = last.RX, last.TX
+				}
+			}
+			json.NewEncoder(w).Encode(event)
+			return
+		}
+		w.Write(data)
+	})
+	for path, query := range map[string]string{"events": "SELECT json_set(CAST(data AS TEXT), '$.EventID', id) FROM events ORDER BY id DESC LIMIT 100", "audit": "SELECT json_object('actor',actor,'at',at,'change',json(body)) FROM audit ORDER BY id DESC LIMIT 100", "changes": "SELECT body FROM changes ORDER BY id DESC LIMIT 100"} {
 		mux.HandleFunc("GET /api/v1/"+path, func(w http.ResponseWriter, r *http.Request) {
 			rows, e := db.Query(query)
 			if e != nil {

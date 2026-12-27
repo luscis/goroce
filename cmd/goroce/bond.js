@@ -350,32 +350,35 @@ function mountBonds(form, ctx, links, onChange) {
       };
       if (!b.Remove) {
         button(tr("编辑", "Edit"), "editBond", () => edit(b), allowed && availablePairs(b).length > 0);
-        button(tr("解除聚合", "Remove bond"), "removeBond", () => {
-          if (
-            confirm(
-              tr(
-                "删除此 Bond 及其 VLAN、地址目标？保存后仍需单独下发。",
-                "Remove this bond and its network targets? Applying is separate.",
-              ),
-            )
-          )
-            commit(
-              { Name: b.Name, Remove: true },
-              links().filter((l) => l.Interface !== b.Name),
-            );
+        button(tr("解除聚合", "Remove bond"), "removeBond", async () => {
+          const confirmed = await actionDialog({
+            title: tr("解除聚合", "Remove bond"),
+            subject: d.Name + " · " + b.Name,
+            message: tr(
+              "将删除此 Bond 及其 VLAN、地址目标。保存后仍需单独下发。",
+              "This removes the bond and its VLAN and address targets. Apply separately after saving.",
+            ),
+            action: tr("确认解除", "Remove bond"),
+          });
+          if (!confirmed) return;
+          commit(
+            { Name: b.Name, Remove: true },
+            links().filter((l) => l.Interface !== b.Name),
+          );
         });
       }
       if (goal)
-        button(tr("清除目标", "Clear target"), "resetBond", () => {
-          if (
-            !confirm(
-              tr(
-                "清除此 Bond 的目标并恢复按扫描结果分组？",
-                "Clear this target and regroup based on the scan?",
-              ),
-            )
-          )
-            return;
+        button(tr("清除目标", "Clear target"), "resetBond", async () => {
+          const confirmed = await actionDialog({
+            title: tr("清除聚合目标", "Clear bond target"),
+            subject: d.Name + " · " + b.Name,
+            message: tr(
+              "将清除此 Bond 的目标并恢复按扫描结果分组。",
+              "This clears the bond target and restores grouping based on the scan.",
+            ),
+            action: tr("确认清除", "Clear target"),
+          });
+          if (!confirmed) return;
           goals = goals.filter((g) => g.Name !== b.Name);
           onChange(links().filter((l) => l.Interface !== b.Name));
         });
@@ -387,23 +390,27 @@ function mountBonds(form, ctx, links, onChange) {
             "Save targets first",
           ));
         const preview = action === "preview";
-        if (
-          !preview &&
-          !confirm(
-            tr(
-              "确认业务已排空且有独立管理通道？此操作会修改节点网络。",
-              "Confirm traffic is drained and management is independent. This changes node networking.",
-            ) +
-              "\n" +
-              (action === "apply"
-                ? bondSummary({
-                    Bond: b,
-                    Links: links().filter((l) => l.Interface === b.Name),
-                  })
-                : tr("回滚 ", "Roll back ") + b.Name),
-          )
-        )
-          return;
+        if (!preview) {
+          const applying = action === "apply";
+          const confirmed = await actionDialog({
+            title: applying
+              ? tr("下发聚合配置", "Apply bond settings")
+              : tr("回滚聚合配置", "Roll back bond settings"),
+            subject: d.Name,
+            message: applying
+              ? bondSummary({
+                  Bond: b,
+                  Links: links().filter((l) => l.Interface === b.Name),
+                })
+              : tr("回滚 ", "Roll back ") + b.Name,
+            warning: tr(
+              "此操作会修改节点网络。请确认业务已排空且有独立管理通道。",
+              "This changes node networking. Confirm traffic is drained and management is independent.",
+            ),
+            action: applying ? tr("确认下发", "Apply") : tr("确认回滚", "Roll back"),
+          });
+          if (!confirmed) return;
+        }
         form.inert = true;
         try {
           const url = preview

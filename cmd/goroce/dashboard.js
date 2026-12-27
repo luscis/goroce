@@ -105,6 +105,33 @@ const esc = (value) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+// Keep any underlying editor open while the user reviews the action.
+function actionDialog({ title, subject, message, warning, action }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "actionDialog";
+  dialog.setAttribute("aria-labelledby", "actionTitle");
+  dialog.setAttribute("aria-describedby", "actionDetails");
+  dialog.innerHTML = `<div class="row"><h2 id="actionTitle">${icon("alert")}${esc(title)}</h2></div>
+    <div id="actionDetails">
+      ${subject ? `<strong>${esc(subject)}</strong>` : ""}
+      ${message ? `<p>${esc(message)}</p>` : ""}
+      ${warning ? `<p class="actionWarning">${esc(warning)}</p>` : ""}
+    </div>
+    <div class="actionButtons">
+      ${action ? `<button type="button" data-cancel autofocus>${tr("取消", "Cancel")}</button>` : ""}
+      <button type="button" data-accept class="${action ? "destructive" : "add"}">${esc(action || tr("知道了", "OK"))}</button>
+    </div>`;
+  if (action) dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+  dialog.querySelector("[data-accept]").onclick = () => dialog.close("accept");
+  document.body.append(dialog);
+  return new Promise((resolve) => {
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "accept");
+    };
+    dialog.showModal();
+  });
+}
 const panelNote = (text) =>
   text ? `<small class="panelNote">${esc(text)}</small>` : "";
 const link = (name, target = "/topology") =>
@@ -433,7 +460,7 @@ function liveTable(container, titles, rows, reset = false) {
   pages.liveRows = rows;
   pages.show(reset ? 0 : pages.page);
 }
-function renderDashboard(signal) {
+function renderDashboard(signal, traceEvent) {
   path = location.pathname;
   indexFabric();
   renderHeading();
@@ -503,6 +530,7 @@ function renderDashboard(signal) {
       .join("");
     content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option>${deviceOptions}</select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
  <div class="buttons" role="group" aria-label="${tr("拓扑视图", "Topology view")}"><button id="orientation">横向</button><button id="grouping" hidden>展开设备</button><button id="minus" aria-label="${tr("缩小", "Zoom out")}">${glyph("minus")}</button><output id="zoom"></output><button id="plus" aria-label="${tr("放大", "Zoom in")}">${glyph("add")}</button><button id="fit">${glyph("fit")}${tr("适应窗口", "Fit")}</button><button id="full">${glyph("full")}${tr("全屏", "Full screen")}</button></div></div>
+ <div id="portFocus" hidden></div>
  <div class="roleKey"><strong>${tr("命名规范", "Device codes")}</strong>${roleKey}</div>
  <div id="viewport"><div id="detail"></div></div><div id="wires"></div></div>`;
     const select = $("#device"),
@@ -515,6 +543,11 @@ function renderDashboard(signal) {
       $("#stats").after(canvas);
       content.append($("#wires"));
     }
+    const query = new URLSearchParams(location.search);
+    let focusPort = query.get("port") || "";
+    let rank = Number(query.get("rank"));
+    const ranking = traceEvent?.Snapshot?.Ranking || [];
+    if (!Number.isInteger(rank) || rank < 0 || rank > ranking.length) rank = 0;
     let scale = 1,
       auto = true,
       vertical = true,
@@ -606,8 +639,46 @@ function renderDashboard(signal) {
             ? s.Rail === $("#rail").value
             : served.get(s.Name).has($("#rail").value))) &&
         (!$("#plane").value || $("#plane").value === s.Plane);
+      const endpoints = n ? devicePorts(n, visible) : [];
+      const pinned = focusPort ? endpoints.find((e) => e.local === focusPort) : null;
+      const trace = pinned && ranking.length ? traceContributors(traceEvent, rank) : null;
+      const banner = $("#portFocus");
+      banner.hidden = !focusPort;
+      banner.textContent = pinned
+        ? `${n} ${pinned.local} ↔ ${pinned.target} ${pinned.remote}`
+        : focusPort
+          ? tr("当前拓扑未找到该端口", "Port not found in current topology") + " · " + focusName + " " + focusPort
+          : "";
+      if (trace) {
+        const picker = document.createElement("select");
+        picker.id = "rankFocus";
+        picker.setAttribute("aria-label", tr("贡献路径", "Contributing path"));
+        picker.add(new Option(tr("全部贡献路径", "All contributors") + " · " + ranking.length, "0"));
+        ranking.forEach((p, i) => {
+          const hops = p.Path.split(" → ");
+          picker.add(new Option(`#${i + 1}  ${hops[0]} → ${hops.at(-1)}`, String(i + 1)));
+        });
+        picker.value = String(rank);
+        picker.onchange = () => {
+          rank = Number(picker.value);
+          if (rank) query.set("rank", rank);
+          else query.delete("rank");
+          history.replaceState(null, "", "/topology?" + query);
+          render();
+          $("#rankFocus").focus({preventScroll:true});
+        };
+        const legend = document.createElement("span");
+        legend.className = "traceLegend";
+        legend.textContent = tr(`橙色为拥塞链路 · 共 ${trace.links.size} 条物理链路`, `Orange marks congestion · ${trace.links.size} physical links`);
+        if (trace.complete < trace.total)
+          legend.textContent += tr(` · ${trace.total - trace.complete} 条路径待确认`, ` · ${trace.total - trace.complete} unconfirmed paths`);
+        const back = document.createElement("a");
+        back.href = "/performance?snapshot=" + encodeURIComponent(query.get("snapshot"));
+        back.textContent = tr("返回快照", "Back to snapshot");
+        banner.append(picker, legend, back);
+      }
       for (const u of uplinks.filter((u) => visible(byName.get(u.Leaf))))
-        if (!n || [u.Leaf, u.Spine].includes(n))
+        if (trace ? trace.links.has(cableKey(u)) : matchesUplink(u, n, focusPort))
           rows.push([
             domain(byName.get(u.Leaf)),
             tr("上联", "Uplinks"),
@@ -617,7 +688,7 @@ function renderDashboard(signal) {
             switchPort(u.Spine, u.SpinePort),
           ]);
       for (const c of access.filter((c) => visible(c)))
-        if (!n || [c.Name, c.Leaf].includes(n))
+        if (trace ? trace.links.has(cableKey(c)) : matchesAccess(c, n, focusPort))
           rows.push([
             domain(c),
             esc(bondLabel(c) || tr("接入", "Access")),
@@ -637,6 +708,8 @@ function renderDashboard(signal) {
           list.slice(i, i + 2),
           expanded,
           vertical,
+          focusPort,
+          trace,
         );
       detail.innerHTML =
         html ||
@@ -660,7 +733,7 @@ function renderDashboard(signal) {
         ? tr("分组总览", "Overview")
         : tr("展开设备", "Expand devices");
       $("#wires").innerHTML =
-        (n ? portView(n, visible) : "") +
+        (n ? portView(n, focusPort ? (pinned ? [pinned] : []) : endpoints) : "") +
         `<div class="panel"><div class="row"><h2>${icon("link")}${discovered ? tr("物理链路", "Physical links") : tr("规划链路", "Planned links")} · ` +
         rows.length +
         `${panelNote(tr("每条接线只计一次，显示当前筛选范围内的两端接口。", "One row per cable in the current filter, with both endpoints."))}</h2><input type="search" aria-label="${tr("查找端口", "Find port")}" placeholder="${tr("设备 / HCA / 端口", "Device / HCA / port")}"></div>` +
@@ -701,6 +774,7 @@ function renderDashboard(signal) {
       resize();
     }
     function choose(n) {
+      focusPort = "";
       if (n) expanded = true;
       const sw = byName.get(n);
       if (sw && !served.get(sw.Name).has($("#rail").value))
@@ -837,9 +911,69 @@ function renderDashboard(signal) {
   }
 }
 
-function portView(name, visible) {
+// A Leaf port identifies one physical cable, including parallel uplinks.
+const cableKey = (c) => JSON.stringify([c.Leaf, c.LeafPort]);
+function traceContributors(event, rank) {
+  const s = event.Snapshot;
+  const paths = s.Ranking;
+  const links = new Set(), participants = new Set();
+  const hot = (c) => c.Spine
+    ? matchesUplink(c, event.Name, event.Port)
+    : matchesAccess(c, event.Name, event.Port);
+  const peer = devicePorts(event.Name, () => true).find((e) => e.local === event.Port);
+  const unique = (rows) => rows.length === 1 ? rows[0] : null;
+  const endpoint = (name, leaf, nic) => nic && unique(access.filter((c) =>
+    c.Name === name && c.Leaf === leaf && c.Plane === event.Plane &&
+    netdev(c) === nic.Netdev && switchPort(leaf, c.LeafPort) === nic.LeafPort &&
+    (!c.Bond || c.MemberState === "active"),
+  ));
+  let complete = 0, point;
+  const selected = rank ? paths.slice(rank - 1, rank) : paths;
+  for (const p of selected) {
+    const hops = p.Path.split(" → ");
+    if (hops.length !== 3 && hops.length !== 5) continue;
+    const a = endpoint(hops[0], hops[1], p.SourceNIC);
+    const b = endpoint(hops.at(-1), hops.at(-2), p.DestinationNIC);
+    if (!a || !b || a.Rail !== b.Rail) continue;
+    const cables = [a, b];
+    if (hops.length === 5) {
+      // The simulator records the Spine egress port. Never light up a
+      // parallel cable merely because it shares the same switch pair.
+      const [, spine, out] = /^(.*):(\d+)$/.exec(hops[2]) || [];
+      if (!spine) continue;
+      const incoming = uplinks.filter((u) => u.Spine === spine && u.Leaf === a.Leaf);
+      const first = unique(incoming.filter(hot)) || unique(incoming);
+      const last = unique(uplinks.filter((u) =>
+        u.Spine === spine && u.SpinePort === Number(out) && u.Leaf === b.Leaf,
+      ));
+      if (!first || !last) continue;
+      cables.push(first, last);
+    }
+    const congested = cables.find(hot);
+    if (!congested) continue;
+    if (!peer || peer.target !== s.Peer || peer.remote !== s.Remote) continue;
+    point = cableKey(congested);
+    for (const c of cables) links.add(cableKey(c));
+    participants.add(a.Name);
+    participants.add(b.Name);
+    complete++;
+  }
+  return { links, participants, point, complete, total: selected.length };
+}
+
+function matchesUplink(u, name, port) {
+  return !name ||
+    (u.Leaf === name && (!port || switchPort(name, u.LeafPort) === port)) ||
+    (u.Spine === name && (!port || switchPort(name, u.SpinePort) === port));
+}
+function matchesAccess(c, name, port) {
+  return !name ||
+    (c.Leaf === name && (!port || switchPort(name, c.LeafPort) === port)) ||
+    (c.Name === name && (!port || netdev(c) === port));
+}
+function devicePorts(name, visible) {
   const sw = byName.get(name);
-  const endpoints = sw
+  return sw
     ? connections
         .get(name)
         .filter(([, target, , c]) => visible(c || byName.get(target)))
@@ -860,6 +994,9 @@ function portView(name, visible) {
           plane: c.Plane,
           device: c,
         }));
+}
+function portView(name, endpoints) {
+  const sw = byName.get(name);
   return `<div class="panel"><div class="row"><h2>${icon(sw ? 1 : "hca")}${esc(name)}　·　${sw ? sw.Role.toUpperCase() : tr("服务器 HCA", "Server HCAs")}${panelNote(tr("从本端接口追踪到对端设备和接口。", "Trace a local port to its peer device and port."))}</h2><small>${endpoints.length}${tr(" 条物理链路", " physical links")}</small></div>
  <gr-pages><div class="portgrid ${endpoints.length > 12 ? "dense" : ""}">${endpoints.map((e) => `<div class="wire" style="--accent:${e.plane === "A" ? "#49daba" : "#b699ff"}">${domain(e.device)}<strong>${esc(e.local)}</strong><i></i>${link(e.target)}<small>${esc(e.remote)}</small></div>`).join("")}</div></gr-pages></div>`;
 }
@@ -876,9 +1013,9 @@ function ranges(name, list) {
       .join(", ") || "—"
   );
 }
-function cableMap(focus, rail, visible, expanded, vertical) {
+function cableMap(focus, rail, visible, expanded, vertical, focusPort, trace) {
   // A single server can expose all its rails in one view, even on a large fabric.
-  const selectedHost = plan.Hosts.find((h) => h.Name === focus);
+  const selectedHost = trace ? undefined : plan.Hosts.find((h) => h.Name === focus);
   const focusHost =
     selectedHost &&
     new Set(selectedHost.Connections.map((c) => c.Rail)).size > 2;
@@ -985,21 +1122,31 @@ function cableMap(focus, rail, visible, expanded, vertical) {
   const attached = new Set(
     access.filter((c) => c.Name === focus).map((c) => c.Leaf),
   );
+  const traced = (c) => {
+    const key = cableKey(c);
+    return key === trace.point ? "congestion" : trace.links.has(key);
+  };
   const highlighted = (u) =>
-    u.Spine === focus || u.Leaf === focus || attached.has(u.Leaf);
+    trace ? traced(u) : focus && (matchesUplink(u, focus, focusPort) || (!focusPort && attached.has(u.Leaf)));
+  const hotAccess = (c) => trace ? traced(c) : focus && matchesAccess(c, focus, focusPort);
   const adjacent = new Set([focus]);
   for (const u of uplinks)
     if (highlighted(u)) {
       adjacent.add(u.Leaf);
       adjacent.add(u.Spine);
     }
-  for (const c of access) if (c.Leaf === focus) adjacent.add(c.Name);
+  for (const c of access) {
+    if (hotAccess(c)) {
+      adjacent.add(c.Name);
+      adjacent.add(c.Leaf);
+    }
+  }
   let backdrop = "",
     boxes = "",
     normal = "",
     bright = "";
   function box(items, x, y, w, h, color, lines, title) {
-    const chosen = items.find((i) => i.Name === focus) || items[0];
+    const chosen = items.find((i) => i.Name === focus) || items.find((i) => trace?.participants.has(i.Name)) || items[0];
     const active = chosen.Name === focus;
     const muted = focus && !items.some((i) => adjacent.has(i.Name));
     if (vertical) {
@@ -1195,13 +1342,17 @@ function cableMap(focus, rail, visible, expanded, vertical) {
       const items = batch.flat();
       const chosen = items.find((h) => h.Name === focus);
       const ports = items.reduce((n, h) => n + h.Connections.length, 0);
-      const title = chosen?.Name || caption(items);
+      const contributing = trace ? items.filter((h) => trace.participants.has(h.Name)) : [];
+      const title = contributing.length ? caption(contributing) : chosen?.Name || caption(items);
       const single = chosen || (items.length === 1 ? items[0] : null);
       const details = single
         ? single.Connections.map(netdev)
         : [items.length + tr(" 台 · ", " × ") + ports + tr(" 口", " ports")];
-      const desc =
-        details.length > 2
+      const desc = contributing.length === 1
+        ? contributing[0].Connections.filter(hotAccess).map(netdev)
+        : contributing.length
+        ? [tr(`${contributing.length} 台贡献主机`, `${contributing.length} contributing hosts`)]
+        : details.length > 2
           ? [details.length + tr(" 个接口", " ports")]
           : details;
       box(
@@ -1218,6 +1369,21 @@ function cableMap(focus, rail, visible, expanded, vertical) {
 
   // Count real links between row groups. In detail mode retain every port pair.
   const bundles = new Map();
+  // Separate contributors even when a host group shares a single box.
+  const offsets = new Map();
+  if (trace) {
+    const groups = new Map();
+    for (const c of [...uplinks, ...access]) {
+      if (!traced(c)) continue;
+      const origin = c.Spine || c.Leaf;
+      if (!groups.has(origin)) groups.set(origin, []);
+      groups.get(origin).push(c);
+    }
+    for (const group of groups.values()) {
+      const gap = Math.min(10, 76 / group.length);
+      group.forEach((c, i) => offsets.set(cableKey(c), (i - (group.length - 1) / 2) * gap));
+    }
+  }
   function wire(from, to, plane, kind, tip, hot, offset) {
     const a = location.get(from),
       b = location.get(to);
@@ -1262,7 +1428,8 @@ function cableMap(focus, rail, visible, expanded, vertical) {
           ? 4
           : 1.4
         : 1;
-    const path = `<path class="cable ${kind}" d="M${point(x, y)} C${point(x, mid)} ${point(end, mid)} ${point(end, to)}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
+    const mark = hot === "congestion" ? " congestedLink" : trace && hot ? " contributorLink" : "";
+    const path = `<path class="cable ${kind}${mark}" d="M${point(x, y)} C${point(x, mid)} ${point(end, mid)} ${point(end, to)}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
     if (hot) bright += path;
     else normal += path;
   }
@@ -1280,7 +1447,7 @@ function cableMap(focus, rail, visible, expanded, vertical) {
         " " +
         switchPort(u.Leaf, u.LeafPort),
       highlighted(u),
-      (((u.LeafPort - 1) % 32) - 15.5) * 2,
+      offsets.get(cableKey(u)) ?? (((u.LeafPort - 1) % 32) - 15.5) * 2,
     );
   }
   for (const c of access) {
@@ -1299,7 +1466,7 @@ function cableMap(focus, rail, visible, expanded, vertical) {
           netdev(c) +
           " · R" +
           c.Rail,
-        true,
+        hotAccess(c),
         0,
       );
       continue;
@@ -1320,8 +1487,8 @@ function cableMap(focus, rail, visible, expanded, vertical) {
         bondLabel(c) +
         " · R" +
         c.Rail,
-      c.Name === focus || c.Leaf === focus,
-      (((c.LeafPort - 1) % 32) - 15.5) * 2.5,
+      hotAccess(c),
+      offsets.get(cableKey(c)) ?? (((c.LeafPort - 1) % 32) - 15.5) * 2.5,
     );
   }
   for (const { a, b, plane, kind, count } of bundles.values()) {
@@ -1336,7 +1503,7 @@ function cableMap(focus, rail, visible, expanded, vertical) {
         " · " +
         count +
         tr(" 条物理链路", " physical links"),
-      !!focusHost,
+      !!focusHost && !focusPort,
       0,
     );
   }

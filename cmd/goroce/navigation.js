@@ -28,15 +28,19 @@ async function navigate(url, mode = "push") {
   pending = new AbortController();
   const { signal } = pending;
   const tabOnly = sameDetail(currentRoute, url);
-  let data, topology;
+  let data, topology, traceEvent;
   $("#navigationError").textContent = "";
   const main = $("main");
   main.setAttribute("aria-busy", "true");
   try {
     if (!tabOnly) {
-      [data, topology] = await Promise.all([
+      const snapshot = url.searchParams.get("snapshot");
+      [data, topology, traceEvent] = await Promise.all([
         readRouteData("devices", signal),
         mode === "initial" ? null : readRouteData("topology", signal),
+        url.pathname === "/topology" && /^\d+$/.test(snapshot)
+          ? readRouteData("events/" + snapshot, signal).catch(() => null)
+          : null,
       ]);
     }
   } catch (e) {
@@ -61,6 +65,7 @@ async function navigate(url, mode = "push") {
     if (!signal.aborted) main.removeAttribute("aria-busy");
   }
   if (signal.aborted) return;
+  document.querySelector("dialog.actionDialog[open]")?.close();
   if (mode === "push") history.pushState(null, "", url);
   currentRoute = url;
   if (tabOnly) {
@@ -71,7 +76,7 @@ async function navigate(url, mode = "push") {
     if (topology) plan = topology.fabric;
     if (mode !== "initial")
       main.querySelector("section").replaceWith(pageTemplate.cloneNode(true));
-    renderDashboard(lifetime.signal);
+    renderDashboard(lifetime.signal, traceEvent);
     renderTab = mountDevices(data, lifetime.signal);
     if (
       typeof mountLive === "function" &&

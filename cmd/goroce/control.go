@@ -97,6 +97,7 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 		SwitchID, Revision        int64
 		QoS                       *driver.QoS
 		Action, Name, Port, Fault string
+		Duration                  int
 		ID                        int64
 		Drained, Disconnect       bool
 	}
@@ -184,6 +185,13 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 				body["expected"] = 3
 			case "offline", "normal", "miscable", "queue_drops", "pfc_frames", "congestion":
 				body["fault"] = input.Fault
+				if input.Duration != 0 {
+					if input.Fault != "congestion" || input.Duration < 1 || input.Duration > 3600 {
+						fail("invalid congestion duration in seconds")
+						return
+					}
+					body["duration"] = input.Duration
+				}
 			default:
 				fail("unknown lab scenario")
 				return

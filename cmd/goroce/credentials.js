@@ -171,17 +171,18 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         e.preventDefault();
         run(async () => {
           const c = await value(f);
-          if (
-            old.Kind === "key" &&
-            (c.Kind !== "key" || c.Generate || c.Secret) &&
-            !confirm(
-              tr(
-                "替换后将无法恢复原私钥，关联设备可能无法连接。确认替换？",
-                "Replacing the private key is irreversible and may interrupt device access. Continue?",
+          if (old.Kind === "key" && (c.Kind !== "key" || c.Generate || c.Secret)) {
+            const confirmed = await actionDialog({
+              title: tr("替换私钥", "Replace private key"),
+              subject: old.Name,
+              message: tr(
+                "替换后将无法恢复原私钥，关联设备可能无法连接。",
+                "Replacing the private key is irreversible and may interrupt device access.",
               ),
-            )
-          )
-            return;
+              action: tr("确认替换", "Replace"),
+            });
+            if (!confirmed) return;
+          }
           const { ID } = await api(
             old.ID ? "PUT" : "POST",
             old.ID ? "/" + old.ID : "",
@@ -214,13 +215,19 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       for (const b of root.querySelectorAll("[data-change]"))
         b.onclick = () => edit(Items[b.dataset.change]);
       for (const b of root.querySelectorAll("[data-remove]"))
-        b.onclick = () => {
+        b.onclick = async () => {
           const c = Items[b.dataset.remove];
-          if (confirm(tr("确认删除凭据 ", "Delete credential ") + c.Name + "?"))
-            run(async () => {
-              await api("DELETE", "/" + c.ID);
-              await list();
-            });
+          const confirmed = await actionDialog({
+            title: tr("删除凭据", "Delete credential"),
+            subject: c.Name,
+            message: tr("凭据删除后无法恢复。", "This credential cannot be recovered after deletion."),
+            action: tr("确认删除", "Delete"),
+          });
+          if (!confirmed) return;
+          run(async () => {
+            await api("DELETE", "/" + c.ID);
+            await list();
+          });
         };
     }
     run(list);

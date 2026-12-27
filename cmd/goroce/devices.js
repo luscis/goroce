@@ -137,8 +137,13 @@ function mountDevices(initial, signal) {
         };
         for (const b of box.querySelectorAll("[data-cancel-script]"))
           b.onclick = async () => {
-            if (!confirm(tr("撤销节点脚本？", "Revoke this node script?")))
-              return;
+            const confirmed = await actionDialog({
+              title: tr("撤销节点脚本", "Revoke node script"),
+              subject: b.dataset.cancelScript,
+              message: tr("此脚本将无法再用于注册节点。", "This script will no longer register the node."),
+              action: tr("确认撤销", "Revoke"),
+            });
+            if (!confirmed || signal.aborted) return;
             try {
               await request(
                 "/api/v1/join-scripts/" +
@@ -1416,23 +1421,26 @@ function mountDevices(initial, signal) {
     if (b.scan) await scan(d.ID);
     if (b.edit) edit(d);
     if (b.view) details(d);
-    if (
-      b.delete &&
-      confirm(
-        tr("从接入清单删除 ", "Remove ") +
-          d.Name +
-          tr(" 及采集快照？", " and its snapshots from inventory? ") +
-          (isServer
-            ? tr(
-                "将解除凭据关联并删除网络和无损目标，保留审计和共享凭据。请先排空业务，并在节点撤销该控制器的 SSH 授权。不会修改节点现有网络配置。",
-                "Drain workloads and revoke this controller’s SSH access on the node. This removes the credential binding and saved network and QoS targets. Shared credentials, audit history and live settings remain.",
-              )
-            : tr(
-                "设备配置不会改变。",
-                "The device configuration will remain unchanged.",
-              )),
-      )
-    ) {
+    if (b.delete) {
+      const confirmed = await actionDialog({
+        title: tr("从接入清单删除设备", "Remove device from inventory"),
+        subject: d.Name,
+        message: isServer
+          ? tr(
+              "将删除采集快照、端口规划、网络和无损目标，并解除凭据关联。保留审计记录和共享凭据，节点现有网络配置不变。",
+              "Snapshots, port plans, network and QoS targets, and the credential binding will be removed. Audit records, shared credentials and current node settings will remain.",
+            )
+          : tr(
+              "将删除采集快照和端口目标，并解除凭据关联。保留审计记录和共享凭据，交换机现有配置不变。",
+              "Snapshots, port targets and the credential binding will be removed. Audit records, shared credentials and current switch settings will remain.",
+            ),
+        warning: isServer && tr(
+          "请先排空业务，并在节点上撤销此控制器的 SSH 授权。",
+          "Drain workloads and revoke this controller’s SSH access on the node before deleting.",
+        ),
+        action: tr("确认删除", "Delete"),
+      });
+      if (!confirmed || signal.aborted) return;
       try {
         await request(api + "/" + d.ID, "DELETE");
         if (id) {

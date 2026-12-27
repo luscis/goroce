@@ -173,16 +173,17 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       e.preventDefault();
       save(false);
     };
-    remove.onclick = () => {
-      if (
-        confirm(
-          tr(
-            "清除所选端口的所有目标配置？",
-            "Clear all targets for the selected ports?",
-          ),
-        )
-      )
-        save(true);
+    remove.onclick = async () => {
+      const confirmed = await actionDialog({
+        title: tr("清除端口目标", "Clear port targets"),
+        subject: d.Name + " · " + ports.join(", "),
+        message: tr(
+          "将清除所选端口的所有目标配置。",
+          "All target settings for these ports will be cleared.",
+        ),
+        action: tr("确认清除", "Clear targets"),
+      });
+      if (confirmed) save(true);
     };
   }
   rows.forEach((row, i) => {

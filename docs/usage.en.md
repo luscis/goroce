@@ -1,0 +1,251 @@
+# GoRoCE operations and configuration guide
+
+[Project overview](../README.en.md) · [简体中文](usage.md)
+
+Run the commands below from the repository root.
+
+## Start the console
+
+Requires Go 1.23 or later.
+
+```sh
+go test ./...
+go build -o ./goroce ./cmd/goroce
+./goroce help
+./goroce help serve
+./goroce version
+./goroce check -inventory examples/pilot.yaml
+./goroce serve -inventory examples/pilot.yaml -db goroce.db
+```
+
+The console listens only on the loopback interface. [Retrieve or reset the administrator token](#device-management-tokens), then [sign in](http://127.0.0.1:8080/login). Both the web pages and the data API require authentication.
+
+[Dashboard](http://127.0.0.1:8080/) · [Switches](http://127.0.0.1:8080/switches) · [Servers](http://127.0.0.1:8080/servers) · [Rail and plane topology](http://127.0.0.1:8080/topology) · [Live performance](http://127.0.0.1:8080/performance) · [Topology JSON](http://127.0.0.1:8080/api/v1/topology)
+
+Each SQLite database holds one plan. A validated inventory replaces that plan. Omit `-inventory` on restart to reload the saved plan. The sample includes 3 servers and 6 switches, with port numbers starting at 1. Use a stable physical card identifier for each host's `card` field. Ports on the same host with the same identifier belong to one card.
+
+On a Linux host with RDMA devices, run `./goroce probe -count 30 -interval 1s`. Each sample produces one JSON line on standard output with devices, ports, network interfaces associated with GIDs, and raw cumulative counters. Missing counters appear as `null` and unknown models as `UNKNOWN`. Model detection uses PCI IDs only. Hardware compatibility still requires testing on physical devices.
+
+GoRoCE stores enrolled devices separately from the plan. It displays LLDP discovery snapshots without automatically reconciling them against the plan. The isolated lab supports testing congestion alerts at one-second intervals and changes that require approval. NIC writes require explicit permission and confirmation.
+
+## Documentation
+
+- [GoRoCE MVP deployment and acceptance testing](mvp.md)
+- [Self-hosted deployment and RoCE automation architecture](roce-fabric-design.md)
+
+## Plan a dual-plane fabric for 2,048 servers
+
+```sh
+python3 examples/servers-2048.py --rails 8 > /tmp/goroce-2048.yaml
+./goroce check -inventory /tmp/goroce-2048.yaml
+./goroce serve -port 1080 -inventory /tmp/goroce-2048.yaml -db goroce-2048.db
+```
+
+By default, each server has 8 HCAs. Plane A carries rails R0, R2, R4, and R6. Plane B carries R1, R3, R5, and R7. Each rail has 64 leaf switches with 64 ports each. Ports 1–32 connect to servers. Ports 33–64 connect to the 32 shared 256-port spine switches in that plane.
+
+The fabric has 512 leaf switches, 64 spine switches, 16,384 access links, and 16,384 uplinks. Use `--rails 2` to generate a plan with two HCAs per server.
+
+The [discovered topology](http://127.0.0.1:8080/topology) and [planned topology](http://127.0.0.1:1080/topology) open in a vertical layout. Both views scale to the available width up to 100%. You can zoom in further, switch to a horizontal layout, or select **Fit** to see the entire fabric. The 2,048 servers appear in eight groups in the center, flanked by the two planes. Select [a server](http://127.0.0.1:1080/topology?device=node-001) to check each HCA's rail, network interface, and leaf port. Select **Expand devices** to inspect individual connections.
+
+## Explore a 512-HCA plan
+
+```sh
+./goroce serve -inventory examples/hca-512.yaml -db goroce-512.db
+```
+
+This example models 256 servers with two independent HCAs each. Each plane has 8 leaf switches and 16 spine switches, with two uplinks per leaf–spine pair. The topology groups servers that share the same pair of leaf switches in the center. Select a device to highlight its links and inspect port details. The plan uses synthetic data and has yet to be checked against LLDP reports.
+
+## Read-only drivers
+
+```sh
+./goroce inspect -driver linux-local
+./goroce inspect -driver linux-ssh -target node-001
+./goroce inspect -driver sonic-ssh -target leaf-a01
+```
+
+Use host aliases from the local OpenSSH configuration as targets. Verify host keys in advance and configure non-interactive authentication for a read-only account. Remote Linux hosts need `goroce` on their `PATH`. The SONiC driver runs `show interfaces counters` and parses physical port data by column.
+
+The CLI reports driver capabilities and port snapshots in a common format. Each SSH inspection collects one snapshot. The drivers have been tested with simulated output. Validation on physical devices is pending. The console displays enrolled devices and their snapshots separately from the planned inventory.
+
+In the plan, set `netdev` to the host interface name, such as `enp65s0f0`, and `card` to the physical card identifier. The example switches use `naming: nexus-nxos` to display non-breakout ports on fixed-configuration Cisco Nexus switches as `Eth1/1` through `Eth1/64`. The default labels are P1, P2, and so on. Port names are independent of speed. The naming scheme applies only to the plan view. Collected data retains the device's original interface names.
+
+## Enroll devices and discover LLDP neighbors
+
+For a live network, run `./goroce serve -discover -db direct.db -join-addr 10.20.0.10:8443` with the controller's management IP in place of `10.20.0.10`. See the [onboarding guide](device-onboarding.md).
+
+1. **Add a server.** Select a shared SSH profile from **Settings → Credentials**, or generate a script under **Servers → Issue scripts**. Run `./goroce invite -name node-001 -target 10.20.0.21` on the controller, securely transfer the file and run `sh ./node-001.sh` as the collection user on the node. Use `./goroce invite -file nodes.json` for a batch.
+2. **Register a switch.** Under **Switches → Add switch**, enter the name, driver, and SSH target, then select **Save and scan**. To enroll a batch, run `./goroce enroll -file switches.json -scan` on the controller.
+3. **Verify cabling.** Check the interfaces and LLDP neighbors on each device's details page. After a cabling change, rescan both ends and select **Topology → Recompute**.
+
+In **Settings → Credentials → Add credential**, choose **SSH private key**. Generate a dedicated Ed25519 key pair, upload an unencrypted OpenSSH or PEM private key (up to 64 KiB), or paste the key. After saving, download the public key or copy the Linux install command. Authorize the target account, then select **Saved credential** on the server or switch. Stored private keys cannot be exported.
+
+- `linux-enrolled` Run `./goroce enroll -file nodes.json` with entries such as `[{"Name":"node-001","Target":"10.20.0.21"}]`. Select the servers and choose **Download Join script**, or run `./goroce invite -file nodes.json`. Enrollment requires no SSH credentials. The controller scans NICs and LLDP neighbors after registration.
+- Use `Plan.Interfaces` and `Plan.Connections` for [expected NICs and peers](../examples/enroll-nodes.json). Under **Servers → Plan review**, compare the plan with the latest scan and confirm each correction per port. Neither a rescan nor a repeated import overwrites an existing plan.
+- `linux-managed` pins the SSH host key supplied by the node. Each script contains a single-use token valid for one hour. The node needs Python 3 and SSH. The script reports host and OS details, downloads the matching Linux binary from the controller, verifies its SHA-256 digest and installs it as `~/.local/bin/goroce`. Linux controllers serve their own architecture by default. For macOS or mixed architectures, supply `-node-bin-dir ./node-binaries` with Linux builds. Run `~/.local/bin/goroce join` to check lldpd and list RoCE ports and peers again. Add `--install-lldpd` on CentOS Stream 9 or Debian to install and enable the service.
+- `linux-inventory` runs read-only Python 3 code over OpenSSH without installing a probe. Run `./goroce inspect -driver linux-inventory -target user@host` to read network interfaces, RDMA mappings, counters, and priority 3 statistics. Linux LLDP discovery uses `lldpd` and `lldpcli -f json0 show neighbors`. It infers links only when it receives neighbor data.
+- `fakenos` uses an interactive SSH terminal with the `cisco_nxos` profile bundled in FakeNOS 1.2.1. It runs `show interface status` and `show lldp neighbors`. Specify the target as `host:port` and set `GOROCE_FAKENOS_USER`, `GOROCE_FAKENOS_PASSWORD`, and `GOROCE_FAKENOS_KNOWN_HOSTS` in the service environment. This sample tests command interaction and parsing only. It has no real PFC or ECN counters.
+
+The enrollment API supports `GET/POST /api/v1/devices`, `PUT/DELETE /api/v1/devices/{id}`, and `POST /api/v1/devices/{id}/scan`. CLI reads and writes send `Authorization: Bearer <token>`. The device fields are `Name`, `Driver`, `Target` and optional `CredentialID`. Use this API only for trusted, single-user local testing. Scans run with the service account's SSH privileges. Do not expose the API through an external proxy.
+
+### Test locally with FakeNOS
+
+Build the Go binary first, then run the following commands from the repository root. Standalone demo mode requires local ports 8080 and 26401 to be available.
+
+```sh
+python3.13 -m venv .venv
+.venv/bin/python -m pip install fakenos==1.2.1 pydantic==2.11.7
+.venv/bin/python tests/fakenos/smoke.py
+.venv/bin/python tests/fakenos/smoke.py --demo
+```
+
+Demo mode generates temporary SSH credentials and a separate host key, then starts the emulator and GoRoCE on loopback. On the **Switches** page, enter `fakenos` as the driver and `127.0.0.1:26401` as the target. The built-in sample has 54 Ethernet interfaces and 3 LLDP reports. It is independent of the 512-HCA plan.
+
+### Multiple rails and planes
+
+Run `./goroce serve -inventory examples/multirail.yaml -db rails.db -port 8081`, open [Topology](http://127.0.0.1:8081/topology), and filter connections by rail and plane. The separate database preserves your existing plan. See [fabric constraints and expansion calculations](roce-fabric-design.md#多轨道与多平面).
+
+### Console settings
+
+Open the menu in the lower-left corner to switch between Simplified Chinese and English. The browser remembers your choice for each instance. The menu stays accessible when the sidebar is collapsed. **About GoRoCE** shows the instance address, data source, server and switch counts, rails and planes, build environment, and license.
+
+### Device management tokens
+
+On first start, `serve` generates a random 32-byte administrator token and saves it in a file with permissions `0600`. By default, `serve` and `enroll` share a file for each port. For port 8080, the paths are as follows.
+
+- macOS — `~/Library/Application Support/GoRoCE/8080.token`
+- Linux — `~/.config/GoRoCE/8080.token`
+
+Override the path with `-token-file` or `GOROCE_TOKEN_FILE`. The command-line flag takes precedence. Custom tokens must contain at least 32 characters. Restart the service after replacing the token file.
+
+Open the [login page](http://127.0.0.1:8080/login) and expand **Get your initial token**. Run the appropriate command on the controller as the account that runs GoRoCE. When using an SSH tunnel, specify the port on which the controller listens. For a custom path, use the same environment variable or `-token-file` argument as `serve`.
+
+```sh
+./goroce token path -port 8080
+# macOS: Copy to the clipboard
+pbcopy < "$(./goroce token path -port 8080)"
+# Linux: Display in a private terminal
+cat "$(./goroce token path -port 8080)"
+```
+
+If the administrator token file still exists, you can read it directly. If the file is lost or the token is compromised, run `./goroce token reset -port 8080` and restart the corresponding instance. The command atomically replaces the file with permissions `0600` and prints only the path. **The old administrator token remains valid until restart.** Restarting invalidates all sessions. Read the new token and sign in again.
+
+Resetting the administrator token leaves the controller's SSH keys, device inventory, and separately issued access tokens unchanged. If you lose an access token, ask an administrator to revoke and reissue it under **Settings → Tokens & permissions**.
+
+Unauthenticated page requests redirect to the login page. The API returns `401` for missing or invalid credentials and `403` for insufficient permissions. Device SSH credentials and lab change approval tokens are separate.
+
+Only administrators can list, issue, change permissions on, or revoke tokens. New tokens are valid for 1–365 days. GoRoCE displays the plaintext token once and stores only its digest and management metadata. Revocation takes effect on the next request.
+
+| Permission | Allowed actions |
+| --- | --- |
+| `devices` | Add, edit and delete devices. |
+| `credentials` | Manage SSH credentials. Binding and issuing scripts also require `devices`. |
+| `apply` | Apply NIC ECN and PFC settings with the `qos` permission. |
+| `scan` | Scan devices. Grant both `devices` and `scan` to scan automatically after enrollment. |
+| `network` | Save desired interface, VLAN, and IP address settings. |
+| `qos` | Save lossless settings and preview simulated changes. |
+| `audit` | View audit records. This permission grants no write access. |
+
+Administrators can manage tokens with the following API calls.
+
+- `GET /api/v1/tokens` lists tokens.
+- `POST /api/v1/tokens` issues a token. An example request body is `{"Name":"Operations","Days":30,"Permissions":["scan"]}`.
+- `PATCH /api/v1/tokens/{id}` updates permissions. Send the complete `Permissions` array.
+- `DELETE /api/v1/tokens/{id}` revokes a token.
+
+Approving, executing, and rolling back lab changes require separate role tokens.
+
+### Token login and auditing
+
+Sign in with an administrator or access token to return to the page you requested. Tabs in the same browser share a session cookie with `HttpOnly` and `SameSite=Strict`. The browser does not store the plaintext token. The server checks permissions on every request.
+
+Sessions last up to 8 hours. A session ends when the token expires or is revoked, you sign out from the lower-left settings menu, or the service restarts. Use the console only on a trusted local machine. Each port has a distinct session cookie name, but browsers still send cookies to other ports on the same host. Previewing a lab change grants no approval or execution privileges.
+
+**Live performance** summarizes ports, congestion alerts, events, and simulated changes across the fabric. Instances with collection disabled show the collection status. On a server or switch details page, the **Live performance** tab subscribes only to the live data needed for that view. Open **Diagnostics** to see the latest scan.
+
+Search ports by device, interface, peer, plane, or status. Search the 100 most recent fabric-wide events by device, interface, time, or alert type. Device pages show only matches for that device. Separate keywords with spaces.
+
+The physical link table counts each connection once. Expand **Raw LLDP reports** to see reports by direction. A link advertised by both ends has two reports. Unmatched neighbors appear first to help identify additional devices or links scanned from only one end. Search both endpoints by name, address, port or match status. The **Needs review** table supports searches by device, address, port, card or reason. Each search covers all pages and requires every space-separated term to match.
+
+Administrators and users with `audit` permission can open **Settings → Audit** and filter by time range, operation category, success or failure, token name, and device name. Select a row to view its ID, local and UTC timestamps, actor, source IP, channel, action code, target and HTTP result. Search by IP or channel (web, cli, api, node). The controller records the direct peer IP, usually 127.0.0.1 through an SSH tunnel. Channel labels are informational. Older entries show “Not recorded”. Closing the details preserves the filters and current page.
+
+The audit log covers sign-in and sign-out, token changes, device enrollment and scans, registration, network and lossless settings updates, and simulated changes. It excludes authorization headers, tokens, full request bodies, and device credentials. GoRoCE stores records in local SQLite starting when this version is enabled. Earlier lab change history remains available on the simulation page.
+
+- Sign in with a bearer token using `POST /api/v1/session`. Send the returned `Session` value as `Authorization: Session <session-credential>`. Check your identity with `GET /api/v1/session` and sign out with `DELETE /api/v1/session`.
+- `GET /api/v1/operations` returns the latest 25 records. Pass the returned `Before` value as `before` to retrieve older entries. Supported filters are `group`, `result`, `q`, and `since`. The `since` filter takes an inclusive Unix timestamp in seconds.
+
+### Search and LLDP discovery
+
+The switch and server lists search enrolled devices together with the planned inventory or discovered links. Search by name, management address, interface, or peer. Use spaces between keywords. Exact name matches appear first. Filtering clears selections that no longer match. Clear the search to restore the full list.
+
+The Chinese interface uses **接线发现** for LLDP discovery. In either language, select a device's neighbor count to open **Interfaces**. Each physical port shows its peer device and port, with bond members listed separately. Select a peer to open its details and highlight the corresponding interface. Unenrolled neighbors appear as names only.
+
+### Docker integration lab
+
+- [Local enrollment on port 8080, LLDP topology discovery, and bonding checklist](deployment-checklist.md)
+- [Deployment and acceptance tests](../tests/lab/README.md) for 32 servers, 16 FakeNOS switches, and a dedicated lab database
+
+For initial enrollment of legacy emulators, temporarily start the controller with `-allow-legacy-ssh`. Run `goroce enroll -port 18082 -file devices.json -scan` to enroll and scan devices through the local API. If a name already exists with a different target, the command stops and retains earlier successful enrollments. Lab fault injection and repair require the explicit `-lab-dir` flag.
+
+## Roadmap
+
+[TODO · Planning and deployment](TODO.md)
+
+## Device specifications and utilization
+
+The switch and server lists show total, used, and free capacity from the latest scan. Select a device name to open its overview. Select a switch port to see its link state and LLDP peer.
+
+GoRoCE identifies distinct server cards by physical card ID, PCI slot, or RDMA device. A card counts as used if any port is up and free if all ports are down. Unknown states appear separately. A down link may still be physically connected.
+
+Rescan a Linux server to see its logical CPU count, short-term CPU utilization, system memory, and capacity and mount points for writable local filesystems. GoRoCE uses `MemAvailable` for available memory, counts each filesystem once, and includes reserved blocks in free disk space. The `linux-ssh` driver needs Python 3 on the target to collect hardware data. RDMA snapshots remain available without it. Older simulated nodes marked as examples use sample hardware data.
+
+Use `serverdefaults` in a plan to set default server specifications, or supply a host's `spec` to replace the defaults. The fields are `cpus`, `memorygib`, `diskgib`, and `hcas`. Planned usage comes from the cabling data. A dash (—) indicates missing total capacity. See the [32-server example](../examples/lab-32x16.yaml).
+
+The [automated test scenarios and instructions](../tests/README.md) cover dual-HCA servers, eight-HCA multi-rail fabrics, LACP, active-backup bonding, topology display, monitoring, and alerts.
+
+## Switch ports
+
+Open **Switches → Interfaces** on an enrolled switch. Select physical ports and use **Configure ports** to set LLDP, LACP mode and port-channel ID, and Access or Trunk VLANs. A group needs two or more members with matching LACP and VLAN settings. On leaf-a0, select Eth1/4 and Eth1/9 for active group 10 with tagged VLAN 120 to match node-004.
+
+The `network` permission allows saving targets locally and previewing simulated changes. Hardware switch drivers only collect data. For supported FakeNOS ports on plane A, review the proposed change under **Live performance**. Execution and rollback require separate lab authorization and drain confirmation.
+
+## Network interfaces, VLANs, and IP addresses
+
+Open **Interfaces** on a server's details page to inspect physical ports, HCAs, and bond members. Add settings to a physical network interface or a bond master. For interfaces without lossless settings, leave the VLAN blank for untagged traffic or enter a VLAN ID from 1 to 4094. A parent interface can have multiple entries with distinct VLANs. Each entry has its own administrative state, MTU, and comma-separated list of IPv4 or IPv6 addresses in CIDR notation.
+
+The Linux inventory driver and updated managed nodes use `ip -j -d address show` to read the current network configuration. The console indicates when no data is available.
+
+GoRoCE saves desired settings in local SQLite and leaves device configuration unchanged. It checks for duplicate IP addresses within each plan and separately across enrolled servers. The check covers saved settings only and treats all VRFs as a single address space.
+
+Use `GET` and `PUT` on the appropriate endpoint.
+
+- Enrolled server — `/api/v1/network?id=5&name=node-001`
+- Planned server — `/api/v1/network?plan=dual-plane-2048-8rail&name=node-001`
+
+To save changes, use a session or token with `network` permission. Send the last `Revision` you read and the complete `Links` array. Set `VLAN` to `0` for untagged traffic. Set `MTU` to `0` or `Up` to `null` to preserve the corresponding setting. Send an empty array to clear the desired configuration. A stale revision or an address conflict with another server returns `409` and leaves the previous record intact.
+
+## Lossless settings
+
+Each lossless NIC or bond requires an active VLAN (1–4094). Provision VLANs on the node first. Explicitly applying a saved priority 3 policy to an authenticated Linux inventory node checks mlx5 NICs, configures DSCP trust, ECN, CNP DSCP 48, ToS 106 and optional PFC, then verifies readback. Drain traffic before applying. Hardware validation is pending.
+
+Open **Lossless settings** on a switch or server's details page to configure device-wide RDMA priority, ECN, and optional PFC. Compare each interface's LLDP peer and observed settings with the saved configuration.
+
+RDMA user priority (UP) ranges from 0 to 7 and defaults to 3. Selecting a priority leaves PFC, DSCP, and hardware queue mappings unchanged. Collection and simulation currently use a baseline of DSCP 26, priority 3, and queue 3. GoRoCE saves other priorities but reports their comparison status as unknown.
+
+**Servers.** All RoCE interfaces on a node share notification point (NP) and reaction point (RP) settings, including RDMA ports in a bond. The Linux inventory driver attempts to read the [MLNX_EN ECN sysfs controls](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58) and the priority 3 state from [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html).
+
+**Switches.** Configure ECN marking, Kmin and Kmax in KiB, and marking probability (1–100%) for the switch. Select priorities and ports separately for RDMA/ECN and PFC. The desired configuration disables ECN marking on ports excluded from RDMA/ECN and preserves existing PFC settings on ports excluded from PFC. Copying the current RDMA port selection to PFC is a one-time action. You can edit either selection independently afterward.
+
+The SONiC driver attempts to read each port's PFC mask and the green WRED curve for queue 3 from the [QoS tables](https://github.com/sonic-net/sonic-buildimage/blob/master/files/build_templates/qos_config.j2). Missing or unsupported values and thresholds that cannot be expressed exactly in KiB appear as unknown.
+
+**PFC.** By default, GoRoCE preserves the current configuration. Explicitly enable or disable PFC to set a target for the selected priority. The console displays configuration state and PFC frame counters separately.
+
+**API.** Saving settings requires a session or token with `qos` permission. Each device has one set of settings and one revision. GoRoCE stores plans and enrolled devices separately. Saving settings does not change hardware.
+
+Use the same endpoint for `GET` and `PUT`, for example `/api/v1/qos?id=5&name=node-001`. For `PUT`, follow these rules.
+
+- Send the last `Revision` you read, the device-wide `RDMAPriority`, and the `QoS` object. If an older client omits `RDMAPriority`, GoRoCE preserves its existing value.
+- For switches, include the `EnabledPorts` array. An empty array disables RDMA/ECN on all ports in the saved configuration.
+- When explicitly setting `QoS.PFC`, include `PFCPriority` (0–7) and a nonempty `PFCPorts` array. Omit `QoS.PFC` to preserve the device's existing PFC configuration.
+- Concurrent updates that conflict return `409`. If legacy per-port settings differ, review and save the device-wide settings again.
+
+**Lab changes.** Only [simulated ports in plane A](../tests/lab/README.md) with a complete configuration baseline support change generation. Execution requires separate approval and confirmation that traffic has been drained. Older nodes can store desired settings. GoRoCE skips execution when it cannot read the current configuration.
