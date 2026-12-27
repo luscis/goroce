@@ -98,3 +98,73 @@ func TestLoginAndOperations(t *testing.T) {
 	call("GET", "operations", 401)
 	call("GET", "session", 401)
 }
+
+func TestAuditSourceMigration(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE operations(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+ actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, status INTEGER NOT NULL);
+ INSERT INTO operations VALUES(1,1,'admin','device.add','legacy',200)`); err != nil {
+		t.Fatal(err)
+	}
+	h, err := inventoryHandler(db, http.NotFoundHandler(), scenarioToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureOperationSources(db); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/v1/devices/auth?token=private", nil)
+	r.RemoteAddr = "[2001:db8::5]:18443"
+	r.Header.Set("Authorization", "Bearer "+scenarioToken)
+	r.Header.Set("X-Forwarded-For", "192.0.2.19")
+	r.Header.Set("X-GoRoCE-Client", "cli")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+	var result struct{ Items []operation }
+	qosCall(t, h, "GET", "operations", scenarioToken, nil, 200, &result)
+	if len(result.Items) != 2 || result.Items[1].ID != 1 || result.Items[1].Source != "" || result.Items[1].Channel != "" {
+		t.Fatal("lost old audit data", result)
+	}
+	if result.Items[0].Source != "2001:db8::5" || result.Items[0].Channel != "cli" {
+		t.Fatal(result)
+	}
+	for _, q := range []string{"2001:db8::5", "CLI", "legacy", "192.0.2.19", "private"} {
+		qosCall(t, h, "GET", "operations?q="+q, scenarioToken, nil, 200, &result)
+		want := 1
+		if q == "192.0.2.19" || q == "private" {
+			want = 0
+		}
+		if len(result.Items) != want {
+			t.Fatal(q, result)
+		}
+	}
+}
+
+func TestAuditChannels(t *testing.T) {
+	r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/v1/session", nil)
+	r.RemoteAddr = "127.0.0.1:50001"
+	check := func(action, want string) {
+		t.Helper()
+		ip, channel := operationSource(r, action)
+		if ip != "127.0.0.1" || channel != want {
+			t.Fatalf("got %s %s, want %s", ip, channel, want)
+		}
+	}
+	check("session.login", "api")
+	r.Header.Set("X-GoRoCE-Session", "cookie")
+	check("session.login", "web")
+	r.Header.Del("X-GoRoCE-Session")
+	r.AddCookie(browserCookie(r, "test", 60))
+	check("device.scan", "web")
+	check("device.join", "node")
+	r.Header.Set("Authorization", "Bearer example")
+	check("device.scan", "api")
+}

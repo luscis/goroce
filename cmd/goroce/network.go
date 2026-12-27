@@ -31,8 +31,10 @@ END;
 CREATE TRIGGER IF NOT EXISTS forget_network AFTER DELETE ON devices BEGIN
  DELETE FROM network_policy WHERE asset=OLD.id;
 END;
-CREATE TRIGGER IF NOT EXISTS replace_network AFTER UPDATE OF driver,target ON devices
- WHEN OLD.driver<>NEW.driver OR OLD.target<>NEW.target BEGIN
+DROP TRIGGER IF EXISTS replace_network;
+CREATE TRIGGER IF NOT EXISTS replace_network_target AFTER UPDATE OF driver,target ON devices
+ WHEN OLD.target<>NEW.target OR (OLD.driver<>NEW.driver AND NOT
+  (NEW.driver='linux-managed' AND OLD.driver IN ('linux-enrolled','linux-inventory','linux-ssh') AND OLD.name=NEW.name)) BEGIN
  DELETE FROM network_policy WHERE asset=OLD.id;
 END;`
 

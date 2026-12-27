@@ -164,22 +164,43 @@ func serveView(p fabric.Plan, lab bool, db *sql.DB) http.Handler {
 	return m
 }
 
-func run() error {
-	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: goroce version | token | invite | join | enroll | check | serve | probe | inspect")
+func runCLI(args []string) error {
+	if len(args) == 0 {
+		return showHelp(nil)
 	}
-	fs := flag.NewFlagSet(os.Args[1], flag.ContinueOnError)
-	switch os.Args[1] {
-	case "version", "--version":
+	name, args := args[0], args[1:]
+	if helpArg(name) {
+		return showHelp(args)
+	}
+	if name == "--version" {
+		name = "version"
+	}
+	if len(args) == 1 && args[0] == "help" {
+		args = []string{"--help"}
+	}
+	fs := commandFlags(name, args)
+	switch name {
+	case "version", "collect":
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("Usage  goroce %s", name)
+		}
+		if name == "collect" {
+			ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+			defer cancel()
+			return driver.Collect(ctx, os.Stdout)
+		}
 		fmt.Println("GoRoCE", version)
 		return nil
 	case "token":
-		return tokenCommand(os.Args[2:])
+		return tokenCommand(args)
 	case "invite":
-		return invite(fs)
+		return invite(fs, args)
 	case "join":
-		install := fs.Bool("install-lldpd", false, "install and enable lldpd during local RoCE and neighbor checks")
-		if err := fs.Parse(os.Args[2:]); err != nil {
+		install := fs.Bool("install-lldpd", false, "Install and enable lldpd on CentOS Stream 9 or Debian")
+		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {
@@ -195,16 +216,12 @@ func run() error {
 		cmd := exec.Command("python3", "-I", "-u", "-c", joinCheck, exe, strconv.FormatBool(*install))
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		return cmd.Run()
-	case "collect":
-		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
-		defer cancel()
-		return driver.Collect(ctx, os.Stdout)
 	case "enroll":
-		return enroll(fs)
+		return enroll(fs, args)
 	case "inspect":
 		mode := fs.String("driver", "linux-local", "linux-local, linux-inventory, linux-ssh, fakenos or sonic-ssh")
-		target := fs.String("target", "", "SSH config alias")
-		if e := fs.Parse(os.Args[2:]); e != nil {
+		target := fs.String("target", "", "SSH host or alias, or host:port for FakeNOS")
+		if e := fs.Parse(args); e != nil {
 			return e
 		}
 		d, e := driver.Open(*mode, *target)
@@ -219,9 +236,9 @@ func run() error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"capabilities": d.Capabilities(), "snapshot": snap})
 	case "probe":
-		count := fs.Int("count", 1, "number of samples, 0 for continuous")
-		interval := fs.Duration("interval", time.Second, "sampling interval")
-		if err := fs.Parse(os.Args[2:]); err != nil {
+		count := fs.Int("count", 1, "Number of samples, 0 for continuous sampling")
+		interval := fs.Duration("interval", time.Second, "Sampling interval, e.g. 500ms or 2s")
+		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if *count < 0 || *interval <= 0 {
@@ -243,9 +260,9 @@ func run() error {
 		}
 		return nil
 	case "check", "serve":
-		src := fs.String("inventory", "", "planned topology YAML")
-		if os.Args[1] == "check" {
-			if err := fs.Parse(os.Args[2:]); err != nil {
+		src := fs.String("inventory", "", "Path to the planned topology YAML file")
+		if name == "check" {
+			if err := fs.Parse(args); err != nil {
 				return err
 			}
 			f, err := os.Open(*src)
@@ -260,16 +277,16 @@ func run() error {
 			fmt.Printf("%s: %d hosts, %d switches, %d uplinks\n", p.Name, len(p.Hosts), len(p.Switches), len(p.Uplinks))
 			return nil
 		}
-		db := fs.String("db", "goroce.db", "SQLite database")
-		tokenFile := fs.String("token-file", "", "private device API bearer token file")
-		joinAddr := fs.String("join-addr", "127.0.0.1:0", "HTTPS address for node scripts")
-		binDir := fs.String("node-bin-dir", "", "directory of goroce-linux-{amd64,arm64} binaries (default: running Linux executable)")
-		keyPath := fs.String("controller-key", "", "controller identity file (default <db>.controller-key)")
-		legacy := fs.Bool("allow-legacy-ssh", false, "allow direct Linux SSH enrollment for legacy simulators")
-		auto := fs.Bool("discover", false, "derive topology from enrolled SSH snapshots")
-		lab := fs.String("lab-dir", "", "enable isolated Docker simulation telemetry and lab changes")
-		port := fs.Int("port", 8080, "loopback HTTP port")
-		if err := fs.Parse(os.Args[2:]); err != nil {
+		db := fs.String("db", "goroce.db", "SQLite database file")
+		tokenFile := fs.String("token-file", "", "Controller API token file")
+		joinAddr := fs.String("join-addr", "127.0.0.1:0", "HTTPS registration address. Use a management IP and port for remote nodes")
+		binDir := fs.String("node-bin-dir", "", "Directory with goroce-linux-amd64 or goroce-linux-arm64 builds. Linux defaults to the running binary")
+		keyPath := fs.String("controller-key", "", "Controller identity key (default <db>.controller-key)")
+		legacy := fs.Bool("allow-legacy-ssh", false, "Allow direct Linux SSH enrollment for legacy simulators")
+		auto := fs.Bool("discover", false, "Infer topology from enrolled device snapshots")
+		lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
+		port := fs.Int("port", 8080, "Local console and API port")
+		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if *port < 1 || *port > 65535 {
@@ -341,11 +358,11 @@ func run() error {
 		log.Printf("GoRoCE at http://%s", srv.Addr)
 		return srv.ListenAndServe()
 	default:
-		return fmt.Errorf("unknown command %q", os.Args[1])
+		return fmt.Errorf("unknown command %q. Run goroce help", name)
 	}
 }
 func main() {
-	if err := run(); err != nil && err != flag.ErrHelp {
+	if err := runCLI(os.Args[1:]); err != nil && err != flag.ErrHelp {
 		log.Fatal(err)
 	}
 }

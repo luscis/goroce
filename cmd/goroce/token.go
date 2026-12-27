@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -80,23 +79,34 @@ func deviceToken(path string, port int, create bool) (string, error) {
 }
 
 func tokenCommand(args []string) error {
-	if len(args) == 0 || (args[0] != "path" && args[0] != "reset") {
-		return fmt.Errorf("usage: goroce token path|reset [-port 8080] [-token-file path]")
+	name := "token"
+	if len(args) > 0 && (args[0] == "path" || args[0] == "reset") {
+		name += " " + args[0]
+		args = args[1:]
 	}
-	fs := flag.NewFlagSet("token "+args[0], flag.ContinueOnError)
-	port := fs.Int("port", 8080, "controller port")
-	file := fs.String("token-file", "", "same token file as serve")
-	if err := fs.Parse(args[1:]); err != nil {
+	if len(args) > 0 && args[0] == "help" {
+		if name == "token" && len(args) > 1 {
+			return showHelp(append([]string{"token"}, args[1:]...))
+		}
+		args = []string{"--help"}
+	}
+	if name == "token" && len(args) == 0 {
+		args = []string{"--help"}
+	}
+	fs := commandFlags(name, args)
+	port := fs.Int("port", 8080, "Local controller port")
+	file := fs.String("token-file", "", "Use the same token file as serve")
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected token command arguments")
+	if name == "token" || fs.NArg() != 0 {
+		return fmt.Errorf("Usage  goroce token <path|reset> [options]. Run goroce help token for details")
 	}
 	path, err := tokenPath(*file, *port)
 	if err != nil {
 		return err
 	}
-	if args[0] == "path" {
+	if name == "token path" {
 		fmt.Println(path)
 		return nil
 	}

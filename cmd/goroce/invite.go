@@ -13,16 +13,19 @@ import (
 	"time"
 )
 
-type nodeSpec struct{ Name, Target string }
+type nodeSpec struct {
+	ID           int64 `json:",omitempty"`
+	Name, Target string
+}
 
-func invite(fs *flag.FlagSet) error {
-	tokenFile := fs.String("token-file", "", "private device API bearer token file")
-	port := fs.Int("port", 8080, "local API port")
-	name := fs.String("name", "", "node name (default: management hostname)")
-	target := fs.String("target", "", "management hostname or IP with optional SSH port")
-	file := fs.String("file", "", "JSON array of Name and Target for batch issuance")
-	out := fs.String("out", "", "new script or ZIP file (default <node>.sh or goroce-nodes.zip)")
-	if err := fs.Parse(os.Args[2:]); err != nil {
+func invite(fs *flag.FlagSet, args []string) error {
+	tokenFile := fs.String("token-file", "", "Controller API token file")
+	port := fs.Int("port", 8080, "Local controller API port")
+	name := fs.String("name", "", "Node name (default management host)")
+	target := fs.String("target", "", "Management hostname or IP with optional SSH port")
+	file := fs.String("file", "", "JSON file containing an array of Name and Target entries")
+	out := fs.String("out", "", "Output path (default <node>.sh or goroce-nodes.zip)")
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	var nodes []nodeSpec
@@ -44,7 +47,7 @@ func invite(fs *flag.FlagSet) error {
 		if *name == "" {
 			*name, _, _ = strings.Cut(*target, ":")
 		}
-		nodes = []nodeSpec{{*name, *target}}
+		nodes = []nodeSpec{{Name: *name, Target: *target}}
 	}
 	suffix := ".zip"
 	defaultName := "goroce-nodes.zip"
@@ -74,6 +77,7 @@ func invite(fs *flag.FlagSet) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-GoRoCE-Client", "cli")
 	req.Header.Set("Content-Type", "application/json")
 	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {

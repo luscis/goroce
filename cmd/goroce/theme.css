@@ -432,3 +432,13 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .bondMembers label:has(:disabled) { opacity:.55 }
 .bondNote,.bondStatus { line-height:1.6 }
 .bondStatus:empty { display:none }
+.nodePlan td { vertical-align:middle; line-height:1.65 }
+.nodePlan p { color:var(--muted); font-size:13px }
+#planPortForm .planFields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:12px }
+#planPortForm input { width:100%; min-width:0 }
+#removePlanPort { margin-right:auto }
+#assets .conflictNote { color:#efbd75 }
+#planPortForm section { display:grid; gap:14px; min-width:0 }
+#planPortForm :is(th,td) { white-space:normal; overflow-wrap:anywhere; padding:8px; font-size:12px }
+#planPortForm th:first-child { width:20% }
+#planPortForm td strong { color:#efbd75 }

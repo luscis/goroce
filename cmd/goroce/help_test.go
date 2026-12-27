@@ -1,0 +1,63 @@
+package main
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode"
+)
+
+func TestCLIHelp(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GOROCE_TOKEN_FILE", filepath.Join(dir, "unused.token"))
+	output := func(args ...string) string {
+		t.Helper()
+		f, err := os.CreateTemp(dir, "help")
+		if err != nil {
+			t.Fatal(err)
+		}
+		prev := os.Stdout
+		os.Stdout = f
+		defer func() { os.Stdout = prev; f.Close() }()
+		if err := runCLI(args); err != nil && err != flag.ErrHelp {
+			t.Fatal(args, err)
+		}
+		b, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.IndexFunc(string(b), func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+			t.Fatalf("expected English help for %v: %s", args, b)
+		}
+		return string(b)
+	}
+	root := output()
+	if !strings.HasPrefix(root, "GoRoCE "+version) || !strings.Contains(root, "Examples") {
+		t.Fatal(root)
+	}
+	for _, alias := range []string{"help", "-h", "--help"} {
+		if output(alias) != root {
+			t.Fatal(alias)
+		}
+	}
+	for topic := range topics {
+		cmd := strings.Fields(topic)
+		if !strings.Contains(root, "  "+cmd[0]+" ") {
+			t.Fatalf("missing command %s", cmd[0])
+		}
+		got := output(append([]string{"help"}, cmd...)...)
+		if !strings.Contains(got, "goroce "+topic) || !strings.Contains(got, "Examples") || got != output(append(cmd, "--help")...) {
+			t.Fatalf("inconsistent help for %q: %s", topic, got)
+		}
+	}
+	if _, err := os.Stat(os.Getenv("GOROCE_TOKEN_FILE")); !os.IsNotExist(err) {
+		t.Fatal("help wrote a token")
+	}
+	for _, args := range [][]string{{"help", "unknown"}, {"help", "token", "reset", "-port", "9999"}, {"unknown"}} {
+		if runCLI(args) == nil {
+			t.Fatal("accepted", args)
+		}
+	}
+}

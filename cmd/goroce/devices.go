@@ -16,10 +16,15 @@ import (
 	"time"
 )
 
+//go:embed node_plan.js
+var nodePlanJS string
+
 //go:embed devices.js
 var devicesJS string
 
 type asset struct {
+	Revision             int64
+	Plan                 *nodePlan `json:",omitempty"`
 	ID                   int64
 	CredentialID         int64 `json:",omitempty"`
 	Name, Driver, Target string
@@ -57,6 +62,10 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS cancel_pending AFTER INSERT ON devices BEGIN
  DELETE FROM invitations WHERE name=NEW.name OR target=NEW.target;
  END;
+ CREATE TRIGGER IF NOT EXISTS revoke_on_edit AFTER UPDATE OF name,driver,target ON devices
+ WHEN OLD.name<>NEW.name OR OLD.driver<>NEW.driver OR OLD.target<>NEW.target BEGIN
+ DELETE FROM invitations WHERE name IN (OLD.name,NEW.name) OR target IN (OLD.target,NEW.target);
+ END;
  CREATE TRIGGER IF NOT EXISTS forget_policy AFTER DELETE ON devices BEGIN
  DELETE FROM port_policy WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target;
  DELETE FROM invitations WHERE name=OLD.name OR target=OLD.target;
@@ -64,8 +73,11 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS move_policy AFTER UPDATE OF name,driver,target ON devices BEGIN
  DELETE FROM port_policy WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND (NEW.driver<>OLD.driver OR NEW.target<>OLD.target);
  UPDATE port_policy SET device=NEW.name WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND device=OLD.name;
- END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema)
+ END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema)
 	if err != nil {
+		return nil, err
+	}
+	if err := ensureOperationSources(db); err != nil {
 		return nil, err
 	}
 	mux := http.NewServeMux()
@@ -85,6 +97,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	}
 	mux.HandleFunc("GET /devices.js", acl.require("", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		io.WriteString(w, nodePlanJS)
 		io.WriteString(w, devicesJS)
 	}))
 
@@ -119,9 +132,13 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("POST /api/v1/devices", record(db, "device.add", acl.require("devices", inv.save)))
 	mux.HandleFunc("PUT /api/v1/devices/{id}", record(db, "device.edit", acl.require("devices", inv.save)))
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", record(db, "device.delete", acl.require("devices", inv.remove)))
+	mux.HandleFunc("PUT /api/v1/devices/{id}/plan", record(db, "device.plan", acl.require("devices", inv.editNodePlan)))
 	mux.HandleFunc("POST /api/v1/devices/{id}/scan", record(db, "device.scan", acl.require("scan", inv.scan)))
 	// Exclude concurrent edits while an explicit hardware write is in progress.
-	var applyLock sync.RWMutex
+	applyLock := new(sync.RWMutex)
+	if inv.reg != nil {
+		applyLock = &inv.reg.applyLock
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil || (host != "127.0.0.1" && host != "localhost") {
@@ -160,7 +177,8 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	}), nil
 }
 func (i inventory) list(w http.ResponseWriter, r *http.Request) {
-	rows, e := i.db.Query("SELECT id,name,driver,target,snapshot,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id ORDER BY name")
+	rows, e := i.db.Query(`SELECT id,name,driver,target,snapshot,coalesce(credential,0),revision,p.body FROM devices
+ LEFT JOIN device_credentials c ON c.device=id LEFT JOIN node_plans p ON p.device=id ORDER BY name`)
 	if e != nil {
 		http.Error(w, "database unavailable", 500)
 		return
@@ -169,8 +187,10 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 	out := []asset{}
 	for rows.Next() {
 		var a asset
-		var b []byte
-		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID) != nil || len(b) > 0 && json.Unmarshal(b, &a.Snapshot) != nil {
+		var b, plan []byte
+		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan) != nil ||
+			len(b) > 0 && json.Unmarshal(b, &a.Snapshot) != nil ||
+			len(plan) > 0 && json.Unmarshal(plan, &a.Plan) != nil {
 			http.Error(w, "invalid asset", 500)
 			return
 		}
@@ -192,6 +212,16 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditEntry(r).Target = a.Name
+	if a.Plan != nil {
+		if r.Method != "POST" || !strings.HasPrefix(a.Driver, "linux-") {
+			http.Error(w, "仅新增服务器时可附带规划，修改已有规划请使用设备规划接口", 400)
+			return
+		}
+		if err := a.Plan.validate(); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+	}
 	bound := a.CredentialID != 0 || a.Credential != nil
 	if bound {
 		if !permitted(r, "credentials") {
@@ -223,9 +253,16 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.Driver == managed || previous == managed {
 		if previous != managed || a.Driver != managed || target != a.Target || bound {
-			http.Error(w, "旧版托管节点仅支持修改名称", 403)
+			http.Error(w, "托管节点仅支持修改名称", 403)
 			return
 		}
+	} else if a.Driver == enrolled {
+		addr, e := managementAddress(a.Target)
+		if e != nil || !nodeName.MatchString(a.Name) {
+			http.Error(w, "请填写有效节点名和管理地址", 400)
+			return
+		}
+		a.Target = addr
 	} else if bound {
 		if a.Credential != nil {
 			a.CredentialID, err = i.writeCredential(tx, 0, *a.Credential)
@@ -236,12 +273,23 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-	} else if strings.HasPrefix(a.Driver, "linux-") && !i.legacy && (!strings.HasPrefix(previous, "linux-") || old != 0 || a.Target != target) {
+	} else if strings.HasPrefix(a.Driver, "linux-") && !i.legacy && (previous == enrolled || !strings.HasPrefix(previous, "linux-") || old != 0 || a.Target != target) {
 		http.Error(w, "请选择 SSH 凭据", 403)
 		return
 	} else if _, err := i.open(a.Driver, a.Target); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
+	}
+	if a.Driver == enrolled || (bound && strings.HasPrefix(a.Driver, "linux-")) {
+		var conflict bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE driver LIKE 'linux-%' AND target=? AND id<>?)", a.Target, r.PathValue("id")).Scan(&conflict); err != nil {
+			http.Error(w, "数据库不可用", 500)
+			return
+		}
+		if conflict {
+			http.Error(w, "服务器管理地址已录入", 409)
+			return
+		}
 	}
 	var res sql.Result
 	var id int64
@@ -267,11 +315,17 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			_, err = tx.Exec("INSERT INTO device_credentials(device,credential) VALUES(?,?)", id, a.CredentialID)
 		}
 	}
+	if err == nil && a.Plan != nil {
+		err = a.Plan.store(tx, id)
+	}
 	if err != nil || tx.Commit() != nil {
-		http.Error(w, "无法保存设备凭据", 500)
+		http.Error(w, "无法保存设备凭据或规划", 500)
 		return
 	}
 	auditEntry(r).Target = a.Name + " #" + strconv.FormatInt(id, 10)
+	if a.Plan != nil {
+		auditEntry(r).Target += a.Plan.summary()
+	}
 	if old != 0 || bound {
 		auditEntry(r).Target += fmt.Sprintf(" · SSH #%d → #%d", old, a.CredentialID)
 		if a.Credential != nil {
@@ -316,6 +370,9 @@ func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, err
 	var credentialID int64
 	if i.db.QueryRow("SELECT driver,target,revision,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&mode, &target, &rev, &credentialID) != nil {
 		return nil, 404, fmt.Errorf("找不到设备")
+	}
+	if mode == enrolled {
+		return nil, 409, fmt.Errorf("请先在节点执行 Join 脚本，完成托管后自动扫描")
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()

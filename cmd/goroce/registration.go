@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -31,8 +33,9 @@ type invitation struct {
 	Expires                                                 time.Time
 }
 type registration struct {
-	info  invitation
-	slots chan struct{}
+	info      invitation
+	slots     chan struct{}
+	applyLock sync.RWMutex
 }
 
 func newRegistration(key ed25519.PrivateKey, addr string) (*registration, tls.Certificate, error) {
@@ -52,7 +55,7 @@ func newRegistration(key ed25519.PrivateKey, addr string) (*registration, tls.Ce
 		return nil, tls.Certificate{}, err
 	}
 	info := invitation{Controller: addr, Certificate: der, PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), Fingerprint: ssh.FingerprintSHA256(signer.PublicKey())}
-	return &registration{info, make(chan struct{}, 6)}, tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+	return &registration{info: info, slots: make(chan struct{}, 6)}, tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }
 
 type joinRequest struct {
@@ -99,6 +102,11 @@ func (i inventory) accept(w http.ResponseWriter, r *http.Request) {
 	input.HostKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host)))
 	check := r.URL.Path == "/api/v1/join/check"
 	if !check {
+		if !i.reg.applyLock.TryRLock() {
+			http.Error(w, "设备正在变更，请稍后重试", 409)
+			return
+		}
+		defer i.reg.applyLock.RUnlock()
 		select {
 		case i.reg.slots <- struct{}{}:
 			defer func() { <-i.reg.slots }()
@@ -152,12 +160,31 @@ func (i inventory) accept(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "节点上报信息或程序摘要不匹配，请重新运行脚本", 409)
 		return
 	}
-	res, err := tx.Exec("INSERT INTO devices(name,driver,target) VALUES(?,?,?)", name, managed, target)
+	id, err := joinCandidate(tx, name, target)
 	if err != nil {
 		http.Error(w, "设备名称或管理地址冲突", 409)
 		return
 	}
-	id, err := res.LastInsertId()
+	if id == 0 {
+		var res sql.Result
+		res, err = tx.Exec("INSERT INTO devices(name,driver,target) VALUES(?,?,?)", name, managed, target)
+		if err == nil {
+			id, err = res.LastInsertId()
+		}
+	} else {
+		// Move the QoS scope before the driver-change trigger removes the old one.
+		// The device update also consumes the invitation and invalidates in-flight scans.
+		_, err = tx.Exec(`UPDATE port_policy SET scope='asset/'||?||'/linux-managed/'||?
+   WHERE scope=(SELECT 'asset/'||id||'/'||driver||'/'||target FROM devices WHERE id=?)`, id, target, id)
+		if err == nil {
+			_, err = tx.Exec("DELETE FROM device_credentials WHERE device=?", id)
+		}
+		if err == nil {
+			_, err = tx.Exec(`UPDATE devices SET driver=?, revision=revision+1,
+    snapshot=CASE WHEN snapshot IS NOT NULL THEN json_set(snapshot,'$.BeforeJoin',json('true')) END WHERE id=?`, managed, id)
+		}
+	}
+	auditEntry(r).Target = fmt.Sprintf("%s #%d", name, id)
 	if err == nil {
 		_, err = tx.Exec("INSERT INTO managed_nodes(id,username,host_key) VALUES(?,?,?)", id, input.User, host.Marshal())
 	}
@@ -202,6 +229,23 @@ func (i inventory) startJoin(addr, path string) (*http.Server, inventory, error)
 var onboardScript string
 
 var nodeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)
+
+// Only an exact match can be promoted. A name/address collision across two
+// different devices is ambiguous, even if one of them would otherwise qualify.
+func joinCandidate(tx *sql.Tx, name, target string) (int64, error) {
+	var matches int
+	var id int64
+	err := tx.QueryRow(`SELECT count(*),coalesce(max(CASE WHEN name=? AND target=?
+     AND driver IN ('linux-enrolled','linux-inventory','linux-ssh') THEN id END),0)
+   FROM devices WHERE name=? OR (driver LIKE 'linux-%' AND target=?)`, name, target, name, target).Scan(&matches, &id)
+	if err != nil {
+		return 0, err
+	}
+	if matches > 1 || (matches == 1 && id == 0) {
+		return 0, fmt.Errorf("节点 %s 已托管或名称与管理地址冲突", name)
+	}
+	return id, nil
+}
 
 func (i inventory) scripts(w http.ResponseWriter, r *http.Request) {
 	if !permitted(r, "credentials") {
@@ -248,13 +292,9 @@ func (i inventory) scripts(w http.ResponseWriter, r *http.Request) {
 	filename := "goroce-nodes.zip"
 	for _, node := range batch {
 		v.Name, v.Target = node.Name, node.Target
-		var exists bool
-		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE name=? OR (driver LIKE 'linux-%' AND target=?))", v.Name, v.Target).Scan(&exists); err != nil {
-			fail()
-			return
-		}
-		if exists {
-			http.Error(w, "名称或管理地址已录入", 409)
+		id, err := joinCandidate(tx, v.Name, v.Target)
+		if err != nil || (node.ID != 0 && node.ID != id) {
+			http.Error(w, v.Name+" 已托管或设备信息不匹配，请刷新清单", 409)
 			return
 		}
 		var token [32]byte

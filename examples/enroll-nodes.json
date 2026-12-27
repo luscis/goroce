@@ -1,0 +1,16 @@
+[
+  {
+    "Name": "node-001",
+    "Target": "10.20.0.21",
+    "Plan": {
+      "Interfaces": [
+        {"Name": "enp1s0f0", "MAC": "02:00:00:00:00:01", "PCI": "0000:01:00.0", "RDMA": "mlx5_0"},
+        {"Name": "enp2s0f0", "RDMA": "mlx5_1"}
+      ],
+      "Connections": [
+        {"Local": "enp1s0f0", "Remote": "leaf-a0", "Port": "Eth1/1"},
+        {"Local": "enp2s0f0", "Remote": "leaf-b0", "Port": "Eth1/1"}
+      ]
+    }
+  }
+]

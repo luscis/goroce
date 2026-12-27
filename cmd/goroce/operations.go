@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,10 +15,58 @@ import (
 const operationSchema = `
 CREATE TABLE IF NOT EXISTS operations(
  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
- actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, status INTEGER NOT NULL);`
+ actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, status INTEGER NOT NULL,
+ source TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '');`
+
+// Databases created before source tracking keep their original rows.
+func ensureOperationSources(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, column := range []string{"source", "channel"} {
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('operations') WHERE name=?)", column).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err = tx.Exec("ALTER TABLE operations ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// The IP is the direct TCP peer. Client hints only label the channel and
+// never grant permissions or override the peer address.
+func operationSource(r *http.Request, action string) (string, string) {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	source := ""
+	if ip := net.ParseIP(host); ip != nil {
+		source = ip.String()
+	}
+	_, cookieErr := r.Cookie(browserCookie(r, "", 0).Name)
+	switch {
+	case action == "device.join":
+		return source, "node"
+	case (action == "session.login" && r.Header.Get("X-GoRoCE-Session") == "cookie") ||
+		(cookieErr == nil && r.Header.Get("Authorization") == ""):
+		return source, "web"
+	case r.Header.Get("X-GoRoCE-Client") == "cli":
+		return source, "cli"
+	default:
+		return source, "api"
+	}
+}
 
 type operation struct {
 	ID, At                int64
+	Source, Channel       string
 	Actor, Action, Target string
 	Status                int
 }
@@ -55,6 +104,7 @@ func (w *operationWriter) Write(b []byte) (int, error) {
 func record(db *sql.DB, action string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		op := operation{Actor: "anonymous", Action: action}
+		op.Source, op.Channel = operationSource(r, action)
 		if id, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err == nil && id > 0 {
 			op.Target = "#" + strconv.FormatInt(id, 10)
 		}
@@ -66,7 +116,7 @@ func record(db *sql.DB, action string, next http.HandlerFunc) http.HandlerFunc {
 			if action == "audit.read" && out.status == 200 {
 				return
 			}
-			if _, err := db.Exec("INSERT INTO operations(at,actor,action,target,status) VALUES(?,?,?,?,?)", time.Now().Unix(), op.Actor, op.Action, op.Target, out.status); err != nil {
+			if _, err := db.Exec("INSERT INTO operations(at,actor,action,target,status,source,channel) VALUES(?,?,?,?,?,?,?)", time.Now().Unix(), op.Actor, op.Action, op.Target, out.status, op.Source, op.Channel); err != nil {
 				log.Printf("failed to store operation %s: %v", op.Action, err)
 			}
 		}()
@@ -82,7 +132,7 @@ func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无效审计筛选条件", 400)
 		return
 	}
-	query := "SELECT id,at,actor,action,target,status FROM operations WHERE 1=1"
+	query := "SELECT id,at,actor,action,target,status,source,channel FROM operations WHERE 1=1"
 	args := []any{}
 	if q.Has("since") {
 		since, err := strconv.ParseInt(q.Get("since"), 10, 64)
@@ -107,7 +157,7 @@ func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 		query += " AND status NOT BETWEEN 200 AND 299"
 	}
 	if term != "" {
-		query += " AND instr(lower(actor||' '||action||' '||target),lower(?))>0"
+		query += " AND instr(lower(actor||' '||action||' '||target||' '||source||' '||channel),lower(?))>0"
 		args = append(args, term)
 	}
 	const pageSize = 25
@@ -128,7 +178,7 @@ func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		var op operation
-		if rows.Scan(&op.ID, &op.At, &op.Actor, &op.Action, &op.Target, &op.Status) != nil {
+		if rows.Scan(&op.ID, &op.At, &op.Actor, &op.Action, &op.Target, &op.Status, &op.Source, &op.Channel) != nil {
 			fail()
 			return
 		}

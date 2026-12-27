@@ -279,6 +279,10 @@ const account = (() => {
   // Translate controller validation messages only. Driver output and inventory
   // values may contain user-supplied text and should be preserved.
   const validationErrors = {
+    "服务器或扫描结果已更新，请刷新后重新核对": "The device or scan changed. Refresh and review again.",
+    "请逐个核对并确认要修订的网卡和接线": "Review and confirm each planned NIC and link separately.",
+    "规划网卡名称无效或重复，或 RDMA 设备名无效": "Invalid or duplicate NIC name, or invalid RDMA device.",
+    "请完整填写本端网卡、对端设备和端口，每个物理端口只能规划一条接线": "Specify both endpoints. A physical port can have only one planned link.",
     "预检失败，请核对 VLAN、物理网卡、mlx5 工具及权限":
       "Preflight failed. Check VLANs, physical NICs, mlx5 tools and permissions.",
     "下发失败，已回滚并核验原配置":
@@ -447,6 +451,7 @@ const account = (() => {
     "session.logout": tr("退出登录", "Sign out"),
     "session.verify": tr("验证设备令牌", "Verify device token"),
     "device.add": tr("录入设备", "Add device"),
+    "device.plan": tr("修订网卡与接线规划", "Update NIC and cabling plan"),
     "device.edit": tr("编辑设备", "Edit device"),
     "device.delete": tr("删除设备", "Delete device"),
     "device.revoke": tr("撤销节点脚本", "Revoke node script"),
@@ -493,6 +498,8 @@ const account = (() => {
     }[op.Actor] || op.Actor;
     return {
       actor: esc(actor),
+      source: esc(op.Source || tr("未记录", "Not recorded")),
+      channel: ({ web: "Web", cli: "CLI", api: "API", node: tr("节点注册", "Node") })[op.Channel] || "",
       action: esc(actions[op.Action] || op.Action),
       target: esc(op.Target || "—"),
       time: esc(when(op.At)),
@@ -502,11 +509,13 @@ const account = (() => {
 
   function showAuditDetail(op) {
     const detail = $("#auditDetail");
-    const { time, actor, action, target, result } = auditFields(op);
+    const { time, actor, source, channel, action, target, result } = auditFields(op);
     const fields = [
       [tr("时间", "Time"), time],
       ["UTC", esc(new Date(op.At * 1000).toISOString())],
       [tr("操作人", "Actor"), actor],
+      [tr("来源 IP", "Source IP"), source],
+      [tr("访问方式", "Channel"), channel || tr("未记录", "Not recorded")],
       [tr("操作", "Action"), action],
       [tr("操作标识", "Action code"), `<code>${esc(op.Action)}</code>`],
       [tr("对象", "Target"), target],
@@ -523,7 +532,7 @@ const account = (() => {
       "history",
       auditTitle,
       `<div id="auditPanel">
-    <form id="auditFilters"><input type="search" name="q" maxlength="80" placeholder="${tr("令牌名、设备名或编号", "Token, device or ID")}" aria-label="${tr("搜索", "Search")}">
+    <form id="auditFilters"><input type="search" name="q" maxlength="80" placeholder="${tr("令牌、设备、编号或来源 IP", "Token, device, ID or source IP")}" aria-label="${tr("搜索", "Search")}">
     <select name="period" aria-label="${tr("时间范围", "Time range")}">
     <option value="">${tr("全部时间", "All time")}</option>
     <option value="1">${tr("最近 1 小时", "Last hour")}</option>
@@ -568,15 +577,16 @@ const account = (() => {
         cursors = stack;
         $("#auditPanel [role=alert]").textContent = "";
         const columns = english
-          ? ["Time", "Actor", "Action", "Target", "Result"]
-          : ["时间", "操作人", "操作", "对象", "结果"];
+          ? ["Time", "Actor", "Source", "Action", "Target", "Result"]
+          : ["时间", "操作人", "来源", "操作", "对象", "结果"];
         $("#auditRows").innerHTML = Items.length
           ? `<table><thead><tr>${columns.map((c) => "<th>" + c + "</th>").join("")}</tr></thead><tbody>${Items.map(
               (op) => {
-                const { time, actor, action, target, result } = auditFields(op);
+                const { time, actor, source, channel, action, target, result } = auditFields(op);
                 return rowHTML([
                   time,
                   actor,
+                  channel ? `${source}<br><small>${channel}</small>` : source,
                   `<button type="button" class="auditAction" aria-haspopup="dialog" aria-label="${tr("查看详情", "View details")} #${op.ID} · ${action}">${action}${glyph("next")}</button>`,
                   target,
                   result,

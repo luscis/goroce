@@ -154,6 +154,11 @@ func TestLegacyManaged(t *testing.T) {
 }
 
 func TestScriptOnboarding(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { testScriptOnboarding(t, false) })
+	t.Run("enrolled", func(t *testing.T) { testScriptOnboarding(t, true) })
+}
+
+func testScriptOnboarding(t *testing.T, prepare bool) {
 	i, h := testController(t)
 	web := httptest.NewServer(h)
 	defer web.Close()
@@ -180,12 +185,38 @@ func TestScriptOnboarding(t *testing.T) {
 	if err := os.WriteFile(path, ssh.MarshalAuthorizedKey(host.PublicKey()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := issue("-name", "node-1", "-target", addr); err != nil {
+	manifest := filepath.Join(home, "nodes.json")
+	prepareNode := func() {
+		t.Helper()
+		if err := runCLI([]string{"enroll", "-port", strconv.Itoa(web.Listener.Addr().(*net.TCPAddr).Port), "-token-file", secret, "-file", manifest, "-scan"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if prepare {
+		data, _ := json.Marshal([]deviceInput{{Name: "node-1", Target: addr, Plan: &nodePlan{
+			Interfaces:  []plannedInterface{{Name: "enp1s0f0", RDMA: "mlx5_0"}},
+			Connections: []driver.Neighbor{{Local: "enp1s0f0", Remote: "planned-leaf", Port: "Eth1/4"}},
+		}}})
+		if err := os.WriteFile(manifest, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		prepareNode()
+		prepareNode()
+		var list []asset
+		scenarioCall(t, h, "GET", "devices", nil, &list)
+		if len(list) != 1 || list[0].Driver != enrolled || list[0].ID != 1 || list[0].Snapshot != nil || list[0].Plan == nil || len(list[0].Plan.Connections) != 1 {
+			t.Fatal("unexpected initial inventory", list)
+		}
+		qosCall(t, h, "POST", "devices/1/scan", scenarioToken, nil, 409, nil)
+		if err := issue("-file", manifest); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := issue("-name", "node-1", "-target", addr); err != nil {
 		t.Fatal(err)
 	}
 	script := filepath.Join(home, "node-1.sh")
 	contents, err := os.ReadFile(script)
-	if err != nil || bytes.Contains(contents, []byte(scenarioToken)) {
+	if err != nil || bytes.Contains(contents, []byte(scenarioToken)) || bytes.Contains(contents, []byte("planned-leaf")) {
 		t.Fatal("missing or unsafe script")
 	}
 	// Simulate the target OS only. Exercise the issued script, pinned HTTPS,
@@ -235,13 +266,39 @@ binding["SHA256"] = "bad"`, 1)
 	}
 	var devices []asset
 	scenarioCall(t, h, "GET", "devices", nil, &devices)
-	if len(devices) != 1 || devices[0].Snapshot == nil {
-		t.Fatal("missing initial scan")
+	if len(devices) != 1 || devices[0].ID != 1 || devices[0].Driver != managed || devices[0].Snapshot == nil ||
+		devices[0].Snapshot.BeforeJoin || len(devices[0].Snapshot.Neighbors) != 1 || len(devices[0].Snapshot.Interfaces) != 1 {
+		t.Fatal("missing initial scan or device identity")
+	}
+	if prepare {
+		prepareNode()
+		d := devices[0]
+		if d.Plan == nil || len(d.Plan.Connections) != 1 || d.Plan.Connections[0].Remote != "planned-leaf" || d.Snapshot.Neighbors[0].Remote != "leaf1" {
+			t.Fatal("plan and observations mixed during join")
+		}
+		d.Plan.Connections = d.Snapshot.Neighbors
+		change := planEdit{Revision: &d.Revision, Plan: d.Plan}
+		// prepareNode rescanned after the original read, invalidating even a confirmed edit.
+		change.ConfirmPort = "enp1s0f0"
+		qosCall(t, h, "PUT", "devices/1/plan", scenarioToken, change, 409, nil)
+		var latest []asset
+		scenarioCall(t, h, "GET", "devices", nil, &latest)
+		change.Revision = &latest[0].Revision
+		change.ConfirmPort = ""
+		qosCall(t, h, "PUT", "devices/1/plan", scenarioToken, change, 409, nil)
+		change.ConfirmPort = "enp1s0f0"
+		qosCall(t, h, "PUT", "devices/1/plan", scenarioToken, change, 204, nil)
+		qosCall(t, h, "PUT", "devices/1/plan", scenarioToken, change, 409, nil)
+		scenarioCall(t, h, "GET", "devices", nil, &devices)
+		if devices[0].Plan.Connections[0].Remote != "leaf1" || devices[0].Snapshot.Neighbors[0].Remote != "leaf1" {
+			t.Fatal("correction did not persist")
+		}
+		qosCall(t, h, "POST", "join-scripts", scenarioToken, []nodeSpec{{Name: "node-1", Target: addr}}, 409, nil)
 	}
 	scenarioCall(t, h, "POST", "devices/1/scan", nil, nil)
 	scenarioCall(t, h, "DELETE", "devices/1", nil, nil)
 	var count int
-	if err := i.db.QueryRow("SELECT (SELECT count(*) FROM node_installs)+(SELECT count(*) FROM join_reports)").Scan(&count); err != nil || count != 0 {
+	if err := i.db.QueryRow("SELECT (SELECT count(*) FROM node_installs)+(SELECT count(*) FROM join_reports)+(SELECT count(*) FROM node_plans)").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphaned node data", err)
 	}
 	batch := filepath.Join(home, "batch.json")
@@ -271,8 +328,7 @@ func TestInviteHelper(t *testing.T) {
 	if os.Getenv("GOROCE_INVITE_HELPER") != "1" {
 		return
 	}
-	os.Args = os.Args[2:]
-	if err := invite(flag.NewFlagSet("invite", flag.ContinueOnError)); err != nil {
+	if err := runCLI(flag.Args()); err != nil {
 		t.Fatal(err)
 	}
 }

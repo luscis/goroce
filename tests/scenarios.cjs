@@ -433,7 +433,7 @@ const cards = Number(n),
       await issued.locator("td").first().click();
       await loc("#auditDetail").waitFor();
       const detail = await page.innerText("#auditDetail");
-      for (const text of ["审计详情 #", "token.issue", "test-key", "201"])
+      for (const text of ["审计详情 #", "token.issue", "test-key", "201", "来源 IP", "127.0.0.1", "Web"])
         assert(detail.includes(text));
       assert(!detail.includes(process.env.SCENARIO_TOKEN));
       await page.keyboard.press("Escape");
@@ -572,6 +572,83 @@ const cards = Number(n),
       assert(raw.includes(keyText.trim()));
       assert(!raw.includes(process.env.SCENARIO_TOKEN));
       await page.click("#close");
+      // Enroll without SSH, then issue one script or a selection as a ZIP.
+      const prepared = [];
+      for (const name of ["worker-1", "worker-2"]) {
+        await page.click("#add");
+        assert.equal(await page.inputValue("#popup [name=Driver]"), "linux-enrolled");
+        assert(await loc("#testConnection").isHidden());
+        await page.fill("#popup [name=Name]", name);
+        await page.fill("#popup [name=Target]", name);
+        await page.click("#popup [type=submit]");
+        const row = loc("#assets tr").filter({ hasText: name });
+        await row.locator("[data-join]").waitFor();
+        assert.match(await row.innerText(), /已录入 · 待加入/);
+        prepared.push(await row.locator("[data-join]").getAttribute("data-join"));
+      }
+      await page.click(`[data-join="${prepared[0]}"]`);
+      assert.equal(await page.inputValue("[name=nodes]"), "worker-1 worker-1:22");
+      const single = page.waitForEvent("download");
+      await page.click("#popup [type=submit]");
+      assert.equal((await single).suggestedFilename(), "worker-1.sh");
+      await page.click("#close");
+      for (const id of prepared) await page.check(`[data-select="${id}"]`);
+      assert(await loc("#batch").isDisabled());
+      await page.click("#scripts");
+      const batch = page.waitForEvent("download");
+      await page.click("#popup [type=submit]");
+      assert.equal((await batch).suggestedFilename(), "goroce-nodes.zip");
+      await page.click("#close");
+      await page.click(`#assets a[href="/servers?id=${prepared[0]}"]`);
+      await loc(".detailNav [data-join]").waitFor();
+      assert.equal(await loc(".detailNav [data-scan]").count(), 0);
+      await page.click('.tabs a[href$="tab=planning"]');
+      await page.click("#newPlanPort");
+      await page.fill("#planPortForm [name=Name]", "enp1s0f0");
+      await page.fill("#planPortForm [name=Remote]", "planned-leaf");
+      await page.fill("#planPortForm [name=Port]", "Eth1/8");
+      await page.click("#planPortForm [type=submit]");
+      await loc(".nodePlan tbody").filter({ hasText: "待采集" }).waitFor();
+      const inventory = async () => (await page.request.get("/api/v1/devices")).json();
+      const current = async () => (await inventory()).find(d => d.ID === Number(prepared[0]));
+      assert.equal((await current()).Snapshot, null);
+      // Simulate a completed join for the comparison UI. Keep plan writes on the real API.
+      const sample = {
+        LLDP: "lldpcli", Time: new Date().toISOString(),
+        Interfaces: [{Name:"enp1s0f0", RDMA:{Device:"mlx5_0"}, PCI:"0000:01:00.0"}],
+        Neighbors: [],
+      };
+      await page.route("**/api/v1/devices", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const row = json.find(d => d.ID === Number(prepared[0]));
+        if (row) Object.assign(row, {Driver:"linux-managed",Snapshot:sample});
+        await route.fulfill({response, json});
+      });
+      await page.reload();
+      await loc(".nodePlan tbody").filter({ hasText: "未发现邻居" }).waitFor();
+      sample.Neighbors.push({Local:"enp1s0f0",Remote:"real-leaf",Port:"Eth1/5"});
+      await page.reload();
+      await loc(".nodePlan tbody").filter({ hasText: "接线不符" }).waitFor();
+      await page.click("[data-plan-port]");
+      await page.click("#copyObserved");
+      assert.equal(await page.inputValue("#planPortForm [name=Remote]"), "real-leaf");
+      assert.equal(await page.inputValue("#planPortForm [name=Port]"), "Eth1/5");
+      assert.equal((await current()).Plan.Connections[0].Remote, "planned-leaf");
+      await page.click("#planPortForm [type=submit]");
+      await loc("#confirmPlan").waitFor();
+      assert.match(await page.innerText(".confirmPlan"), /planned-leaf/);
+      assert.match(await page.innerText(".confirmPlan"), /real-leaf/);
+      await page.click("#backToPlan");
+      assert.equal((await current()).Plan.Connections[0].Remote, "planned-leaf");
+      await page.click("#planPortForm [type=submit]");
+      await page.click("#confirmPlan");
+      await loc(".nodePlan tbody").filter({ hasText: "一致" }).waitFor();
+      assert.equal((await current()).Plan.Interfaces[0].RDMA, "mlx5_0");
+      assert.equal((await current()).Plan.Connections[0].Remote, "real-leaf");
+      await page.unroute("**/api/v1/devices");
+      for (const id of prepared)
+        assert.equal((await page.request.delete("/api/v1/devices/" + id, {headers:{Origin:base}})).status(), 204);
       // The missing spine leaves the B-plane interfaces unverified.
       await go("/topology");
       await page.click(".discoveryIssues summary");

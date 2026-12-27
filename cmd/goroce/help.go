@@ -1,0 +1,153 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+)
+
+const overview = `GoRoCE %s · RoCE network automation and diagnostics
+
+Usage
+  goroce <command> [options]
+  goroce help [command]
+
+Controller
+  serve     Start the console and API for discovery or a planned fabric
+  check     Validate a topology YAML file and count devices and uplinks
+  token     Locate or reset the administrator token
+  invite    Issue one-time scripts for Linux nodes to register themselves
+  enroll    Prepare Linux nodes for join or add SSH devices from JSON
+  inspect   Read a local or remote device snapshot as JSON
+
+Linux node
+  join      Check local RoCE ports, lldpd and neighbors without registering
+  probe     Sample RDMA ports and counters
+  collect   Print a hardware, interface and neighbor snapshot as JSON
+
+Other
+  version   Show the GoRoCE version
+  help      Show command usage, options and examples
+
+Examples
+  goroce check -inventory examples/pilot.yaml
+  goroce serve -discover -db direct.db -port 8080
+  goroce token path -port 8080
+  goroce help serve
+
+Run goroce <command> --help for details.
+`
+
+type commandHelp struct {
+	usage, description, examples string
+}
+
+var topics = map[string]commandHelp{
+	"serve": {
+		"serve [-discover | -inventory FILE] [options]",
+		"Start the controller. The console listens only on 127.0.0.1.\nOmit both -discover and -inventory to load the last saved plan.",
+		`goroce serve -discover -db direct.db -port 8080
+  goroce serve -inventory examples/pilot.yaml -db plan.db
+  goroce serve -discover -db direct.db -join-addr 10.20.0.10:8443 -node-bin-dir ./node-binaries`,
+	},
+	"check": {
+		"check -inventory FILE",
+		"Validate the YAML plan and print the server, switch and uplink counts.",
+		"goroce check -inventory examples/pilot.yaml",
+	},
+	"token": {
+		"token <path|reset> [options]",
+		"path   Print the administrator token file path without revealing the token.\nreset  Write a new token. Restart the controller to invalidate the old token and sessions.",
+		"goroce token path -port 8080\n  goroce help token reset",
+	},
+	"token path": {
+		"token path [options]",
+		"Print the administrator token file path. GoRoCE checks -token-file, then\nGOROCE_TOKEN_FILE, then the current user’s configuration directory.",
+		"goroce token path -port 8080",
+	},
+	"token reset": {
+		"token reset [options]",
+		"Write a new administrator token. Use the same port or token file as serve.\nRestart the controller to invalidate the old administrator token and sessions.",
+		"goroce token reset -port 8080",
+	},
+	"invite": {
+		"invite (-target HOST[:PORT] [-name NAME] | -file FILE) [options]",
+		"Issue one single-use registration script per Linux node, valid for one hour.\nTransfer each script securely and run it as the collection user on that node.\nThe script downloads GoRoCE, runs join checks and completes registration.",
+		"goroce invite -name node-001 -target 10.20.0.21\n  goroce invite -file nodes.json -out nodes.zip",
+	},
+	"enroll": {
+		"enroll -file FILE [options]",
+		"Use a JSON array of Name and Target to prepare Linux nodes without SSH credentials.\nOptionally include Plan.Interfaces and Plan.Connections for comparison only.\nReview conflicting plans per port under Servers > Plan review.\nDownload Join scripts in Servers or run invite with the same file. Registration\ntriggers the first scan for RoCE ports and LLDP neighbors. For direct SSH access,\nspecify Driver and optionally CredentialID. Use -scan to scan connected devices.",
+		"goroce enroll -file examples/enroll-nodes.json\n  goroce invite -file examples/enroll-nodes.json\n  goroce enroll -file switches.json -scan -parallel 4",
+	},
+	"inspect": {
+		"inspect [-driver DRIVER] [-target TARGET]",
+		"Print device capabilities and a JSON snapshot without changing the inventory.",
+		"goroce inspect\n  goroce inspect -driver linux-inventory -target collector@node-001",
+	},
+	"join": {
+		"join [--install-lldpd]",
+		"Check lldpd and list RoCE ports and LLDP neighbors on this Linux node.\nRunning join alone does not register the node. For first-time registration,\nrun the script issued by goroce invite. Service changes require admin privileges.",
+		"goroce join\n  goroce join --install-lldpd",
+	},
+	"probe": {
+		"probe [-count N] [-interval DURATION]",
+		"Sample RDMA ports and counters on Linux. Each sample produces one JSON line.",
+		"goroce probe -count 30 -interval 1s",
+	},
+	"collect": {
+		"collect",
+		"Use Python 3 to print a single JSON snapshot of local Linux hardware,\ninterfaces, RDMA ports and LLDP neighbors.",
+		"goroce collect",
+	},
+	"version": {"version", "Print the GoRoCE version. Also available as goroce --version.", "goroce version"},
+}
+
+func helpArg(s string) bool {
+	return s == "help" || s == "-h" || s == "--help" || s == "-help"
+}
+
+func commandFlags(name string, args []string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	if len(args) > 0 && helpArg(args[0]) {
+		fs.SetOutput(os.Stdout)
+	}
+	fs.Usage = func() {
+		h := topics[name]
+		out := fs.Output()
+		fmt.Fprintf(out, "Usage  goroce %s\n\n%s\n", h.usage, h.description)
+		first := true
+		fs.VisitAll(func(f *flag.Flag) {
+			if first {
+				fmt.Fprintln(out, "\nOptions")
+				first = false
+			}
+			kind, usage := flag.UnquoteUsage(f)
+			option := "-" + f.Name
+			if kind != "" {
+				option += " " + kind
+			}
+			if f.DefValue != "" && f.DefValue != "false" {
+				usage += " (default " + f.DefValue + ")"
+			}
+			fmt.Fprintf(out, "  %-23s %s\n", option, usage)
+		})
+		fmt.Fprintf(out, "\nExamples\n  %s\n", h.examples)
+	}
+	return fs
+}
+
+// Resolve help to the same flag declarations as normal execution. Only known
+// topics can be dispatched, and arguments never pass through as operations.
+func showHelp(args []string) error {
+	if len(args) == 0 || (len(args) == 1 && helpArg(args[0])) {
+		fmt.Printf(overview, version)
+		return nil
+	}
+	name := strings.Join(args, " ")
+	if _, ok := topics[name]; !ok {
+		return fmt.Errorf("unknown help topic %q. Run goroce help", name)
+	}
+	return runCLI(append(strings.Fields(name), "--help"))
+}

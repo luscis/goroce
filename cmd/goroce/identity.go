@@ -20,7 +20,10 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const managed = "linux-managed"
+const (
+	enrolled = "linux-enrolled"
+	managed  = "linux-managed"
+)
 
 type controllerIdentity struct {
 	private ed25519.PrivateKey

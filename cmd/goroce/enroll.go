@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"sync"
@@ -14,13 +15,13 @@ import (
 )
 
 // enroll uses the same HTTP endpoints as the browser. Existing devices must match exactly.
-func enroll(fs *flag.FlagSet) error {
-	tokenFile := fs.String("token-file", "", "private device API bearer token file")
-	file := fs.String("file", "", "JSON array of Name, Driver, Target and optional CredentialID")
-	port := fs.Int("port", 8080, "local API port")
-	parallel := fs.Int("parallel", 6, "concurrent scans (1-6)")
-	scan := fs.Bool("scan", false, "scan after enrollment")
-	if err := fs.Parse(os.Args[2:]); err != nil {
+func enroll(fs *flag.FlagSet, args []string) error {
+	tokenFile := fs.String("token-file", "", "Controller API token file")
+	file := fs.String("file", "", "JSON device inventory file")
+	port := fs.Int("port", 8080, "Local controller API port")
+	parallel := fs.Int("parallel", 6, "Concurrent scans, from 1 to 6")
+	scan := fs.Bool("scan", false, "Scan SSH devices, skipping servers awaiting join")
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *parallel < 1 || *parallel > 6 {
@@ -35,8 +36,23 @@ func enroll(fs *flag.FlagSet) error {
 		return err
 	}
 	var wanted, existing []asset
-	if err = json.Unmarshal(data, &wanted); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err = dec.Decode(&wanted); err != nil {
 		return err
+	}
+	if dec.Decode(new(any)) != io.EOF || len(wanted) == 0 {
+		return fmt.Errorf("expected one non-empty JSON array")
+	}
+	for _, a := range wanted {
+		if a.Snapshot != nil {
+			return fmt.Errorf("%s: use Plan for expected NICs and connections. Snapshots come from scans", a.Name)
+		}
+		if a.Plan != nil {
+			if err := a.Plan.validate(); err != nil {
+				return fmt.Errorf("%s: %w", a.Name, err)
+			}
+		}
 	}
 	api := localAPI(*port, token)
 	request := func(method, path string, in, out any) error { return api(method, "/devices"+path, in, out) }
@@ -55,24 +71,45 @@ func enroll(fs *flag.FlagSet) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for _, a := range wanted {
-		if a.CredentialID > 0 {
+		if a.Driver == "" && a.CredentialID == 0 {
+			a.Driver = enrolled
+		}
+		if a.CredentialID > 0 || a.Driver == enrolled {
 			a.Target, err = managementAddress(a.Target)
 			if err != nil {
 				return err
 			}
 		}
 		if old, ok := names[a.Name]; ok {
+			if a.Driver == enrolled && old.Driver == managed && a.CredentialID == 0 {
+				a.Driver = managed
+			}
 			if old.Driver != a.Driver || old.Target != a.Target || (a.CredentialID != 0 && old.CredentialID != a.CredentialID) {
 				return fmt.Errorf("conflict: %s", a.Name)
 			}
 			a.ID = old.ID
+			if a.Plan != nil && (old.Plan == nil || !maps.Equal(old.Plan.ports(), a.Plan.ports())) {
+				if old.Plan != nil {
+					return fmt.Errorf("%s: plan conflict. Review and confirm each change in Servers > Plan review", a.Name)
+				}
+				if err = request("PUT", fmt.Sprintf("/%d/plan", a.ID), planEdit{Revision: &old.Revision, Plan: a.Plan}, nil); err != nil {
+					return fmt.Errorf("%s: %w", a.Name, err)
+				}
+				old.Plan = a.Plan
+				old.Revision++
+				names[a.Name] = old
+			}
 		} else {
 			var result struct{ ID int64 }
-			if err = request("POST", "", deviceInput{Name: a.Name, Driver: a.Driver, Target: a.Target, CredentialID: a.CredentialID}, &result); err != nil {
+			if err = request("POST", "", deviceInput{Plan: a.Plan, Name: a.Name, Driver: a.Driver, Target: a.Target, CredentialID: a.CredentialID}, &result); err != nil {
 				return fmt.Errorf("%s: %w", a.Name, err)
 			}
 			a.ID = result.ID
 			names[a.Name] = a
+		}
+		if a.Driver == enrolled {
+			fmt.Printf("%d %s · awaiting join (download the script in Servers or run goroce invite -name %s -target %s)\n", a.ID, a.Name, a.Name, a.Target)
+			continue
 		}
 		fmt.Printf("%d %s\n", a.ID, a.Name)
 		if !*scan {
@@ -111,6 +148,7 @@ func localAPI(port int, token string) func(string, string, any, any) error {
 		}
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-GoRoCE-Client", "cli")
 		resp, err := client.Do(r)
 		if err != nil {
 			return err
