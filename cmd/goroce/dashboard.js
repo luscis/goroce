@@ -109,6 +109,11 @@ const panelNote = (text) =>
   text ? `<small class="panelNote">${esc(text)}</small>` : "";
 const link = (name, target = "/topology") =>
   `<a href="${target}?device=${encodeURIComponent(name)}">${esc(name)}</a>`;
+const topologyRoles = {
+  node: { code: "H", name: "node" },
+  leaf: { code: "L", name: "Leaf" },
+  spine: { code: "S", name: "Spine" },
+};
 const badge = (plane) => `<span class="${plane}">${plane}</span>`;
 const railNames = (rs) =>
   [...rs]
@@ -489,8 +494,16 @@ function renderDashboard(signal) {
     );
   } else if (path === "/topology") {
     const names = [...switches, ...hosts].map((o) => o.Name);
-    content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option>${names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
+    const deviceOptions = names.map((name) => {
+      const role = topologyRoles[byName.get(name)?.Role ?? "node"];
+      return `<option value="${esc(name)}">${role.code} · ${esc(name)}</option>`;
+    }).join("");
+    const roleKey = Object.values(topologyRoles)
+      .map(({ code, name }) => `<span><b>${code}</b> = ${name}</span>`)
+      .join("");
+    content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option>${deviceOptions}</select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
  <div class="buttons" role="group" aria-label="${tr("拓扑视图", "Topology view")}"><button id="orientation">横向</button><button id="grouping" hidden>展开设备</button><button id="minus" aria-label="${tr("缩小", "Zoom out")}">${glyph("minus")}</button><output id="zoom"></output><button id="plus" aria-label="${tr("放大", "Zoom in")}">${glyph("add")}</button><button id="fit">${glyph("fit")}${tr("适应窗口", "Fit")}</button><button id="full">${glyph("full")}${tr("全屏", "Full screen")}</button></div></div>
+ <div class="roleKey"><strong>${tr("命名规范", "Device codes")}</strong>${roleKey}</div>
  <div id="viewport"><div id="detail"></div></div><div id="wires"></div></div>`;
     const select = $("#device"),
       canvas = $("#canvas"),
@@ -1045,7 +1058,8 @@ function cableMap(focus, rail, visible, expanded, vertical) {
       const list = layer(role, p),
         sp = role === "spine",
         y = sp ? sy : ly;
-      const text = (sp ? "Spine" : "Leaf") + " · " + list.length;
+      const { code, name } = topologyRoles[role];
+      const text = `${code} · ${name} · ${list.length}`;
       backdrop += vertical
         ? label(y, 60, text, "#afbbc9", 15)
         : label(56, y + 4, text, "#afbbc9");
@@ -1109,11 +1123,12 @@ function cableMap(focus, rail, visible, expanded, vertical) {
     }
   }
   const hostRows = groupRows(groups);
+  const hostLabel = topologyRoles.node.code + " · " + tr("服务器", "Servers");
   backdrop += vertical
     ? label(
         hostLayer,
         28,
-        tr("服务器 · ", "Servers · ") + hosts.length + tr(" 台", ""),
+        hostLabel + " · " + hosts.length + tr(" 台", ""),
         "#f1f5fa",
         18,
       ) +
@@ -1126,7 +1141,7 @@ function cableMap(focus, rail, visible, expanded, vertical) {
         "#afbbc9",
         15,
       )
-    : label(56, 240, tr("服务器", "Servers"), "#f1f5fa", 15) +
+    : label(56, 240, hostLabel, "#f1f5fa", 15) +
       label(56, 260, hosts.length + tr(" 台", ""), "#abc0d3");
   const hcaPositions = new Map();
   if (focusHost) {

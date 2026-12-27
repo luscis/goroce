@@ -769,7 +769,16 @@ const cards = Number(n),
     assert.notEqual(topologyIcon, discoveryIcon);
     assert.equal(await iconPath("h1"), topologyIcon);
     assert.equal(await iconPath("#reset"), topologyIcon);
+    assert.deepEqual(await loc("#canvas .roleKey span").allTextContents(), [
+      "H = node", "L = Leaf", "S = Spine",
+    ]);
+    for (const [name, code] of [["node-1", "H"], ["leaf-a0", "L"], ["spine-a", "S"]]) {
+      assert.equal(await loc(`#device option[value="${name}"]`).textContent(), `${code} · ${name}`);
+    }
     await page.click("#orientation");
+    const layers = await loc("#detail svg text").allTextContents();
+    for (const label of ["H · 服务器", "L · Leaf", "S · Spine"])
+      assert(layers.some((text) => text.startsWith(label)));
     const layout = await loc("#detail svg")
       .first()
       .evaluate((svg) => {
@@ -966,10 +975,11 @@ const cards = Number(n),
     await checkTitleIcons();
     assert.equal(await loc('.tabs a[href$="tab=ports"]').count(), 0);
     assert.match(await page.innerText(".detailpage .detailCard"), /enp1s0f0/);
-    assert.equal(await loc(".netRows fieldset").count(), cards);
+    const parents = scenario === "pair" ? cards * ports : cards;
+    assert.equal(await loc(".netRows fieldset").count(), parents);
     assert.equal(
       await loc(".netRows fieldset").first().getAttribute("data-nic"),
-      ports === 2 ? "bond0" : "enp1s0f0",
+      ports === 2 && scenario !== "pair" ? "bond0" : "enp1s0f0",
     );
     await loc(".addNet").first().click();
     await page.fill(".netLine [name=VLAN]", "4095");
@@ -981,7 +991,7 @@ const cards = Number(n),
     await page.fill(".netLine [name=MTU]", "9000");
     await page.selectOption(".netLine [name=Up]", "up");
     await page.fill(".netLine [name=Addresses]", "10.22.0.1/24, fd10::1/64");
-    for (let n = 1; n < cards; n++) {
+    for (let n = 1; n < parents; n++) {
       await loc(".addNet").nth(n).click();
       await loc(".netLine [name=VLAN]").nth(n).fill("120");
     }
@@ -999,37 +1009,63 @@ const cards = Number(n),
     while (await loc(".removeNet").count())
       await loc(".removeNet").first().click();
     assert.equal(await loc(".netLine").count(), 0);
-    if (scenario === "dual") {
-      await page.click("[data-create-bond]");
+    const createBond = loc("[data-create-bond]");
+    if (ports === 1) {
+      assert(await createBond.isDisabled());
+      assert.match(await loc(".bondRule").innerText(), /未发现双口网卡/);
+    } else if (scenario === "pair") {
+      await createBond.click();
       const editor = loc("#bondEditor");
+      const pairs = editor.locator("[name=Pair]");
+      assert.equal(await pairs.count(), 2);
+      assert.equal(await editor.evaluate((f) => f.checkValidity()), false);
       await editor.locator("[name=Mode]").selectOption("active-backup");
-      const members = editor.locator("[name=Member]");
-      await members.first().check();
-      await editor.locator("[type=submit]").click();
-      assert.match(await editor.innerText(), /至少选择两个/);
-      await members.nth(1).check();
-      await editor.locator("[name=Primary]").selectOption("enp2s0f0");
+      const primary = editor.locator("[name=Primary]");
+      for (const i of [1, 0]) {
+        await pairs.nth(i).check();
+        assert.equal(await editor.locator("[name=Pair]:checked").count(), 1);
+        assert.deepEqual(await primary.locator("option").allTextContents(),
+          [`enp${i+1}s0f0`, `enp${i+1}s0f1`]);
+      }
+      await primary.selectOption("enp1s0f1");
       await editor.locator("[name=MIIMon]").fill("250");
       await editor.locator("[type=submit]").click();
-      assert.equal(await loc(".netRows fieldset").count(), 1);
-      await page.click('[data-nic="bond0"] .addNet');
-      await page.fill(".netLine [name=VLAN]", "120");
-      await page.fill(".netLine [name=Addresses]", "10.22.0.1/24");
+      assert.equal(await loc(".netRows fieldset").count(), 3);
+      await createBond.click();
+      assert.equal(await pairs.count(), 1);
+      assert(await pairs.first().isChecked());
+      assert.match(await editor.locator(".bondMembers").innerText(), /enp2s0f0.*enp2s0f1/s);
+      await editor.locator("[type=submit]").click();
+      assert(await createBond.isDisabled());
+      for (const name of ["bond0", "bond1"]) {
+        const group = loc(`[data-nic="${name}"]`);
+        await group.locator(".addNet").click();
+        await group.locator("[name=VLAN]").fill("120");
+      }
+      await page.fill('[data-nic="bond0"] [name=Addresses]', "10.22.0.1/24");
       await page.click("form.network [type=submit]");
       await loc("form.network [role=status]").filter({hasText:"已保存"}).waitFor();
       await page.reload({waitUntil:"domcontentloaded"});
-      await page.click("[data-edit-bond]");
-      assert.equal(await editor.locator("[name=Primary]").inputValue(), "enp2s0f0");
+      const first = loc(".bondItem").filter({hasText:"bond0"});
+      await first.locator("[data-edit-bond]").click();
+      assert.equal(await pairs.count(), 1);
+      assert.equal(await primary.inputValue(), "enp1s0f1");
       assert.equal(await editor.locator("[name=MIIMon]").inputValue(), "250");
       await editor.locator("[name=Mode]").selectOption("802.3ad");
       await editor.locator("[name=Hash]").selectOption("layer2+3");
       await editor.locator("[type=submit]").click();
-      assert.match(await loc(".bondBox").innerText(), /layer2\+3/);
-      assert.equal(await page.inputValue(".netLine [name=Addresses]"), "10.22.0.1/24");
+      assert.match(await first.innerText(), /layer2\+3/);
+      assert.equal(await page.inputValue('[data-nic="bond0"] [name=Addresses]'), "10.22.0.1/24");
       page.once("dialog", (d) => d.accept());
-      await page.click("[data-remove-bond]");
-      assert.equal(await loc(".netRows fieldset").count(), 2);
-      assert.equal(await loc(".netLine").count(), 0);
+      await first.locator("[data-remove-bond]").click();
+      await loc('[data-nic="enp1s0f1"]').waitFor();
+      assert.equal(await loc(".netRows fieldset").count(), 3);
+      assert.equal(await loc(".netLine").count(), 1);
+      assert(await createBond.isEnabled());
+    } else {
+      assert(await createBond.isDisabled());
+      assert.match(await loc(".bondRule").innerText(), /没有空闲/);
+      assert.equal(await loc("[data-edit-bond]:enabled").count(), cards);
     }
     await go("/switches");
     const leaf = loc("#assets tbody tr").filter({ hasText: "leaf-a0" }).first();

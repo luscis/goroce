@@ -117,7 +117,30 @@ def verify(name, state):
             require(cur.get("link") == name and cur["linkinfo"]["info_data"]["id"] == row["VLAN"])
 
 
+def check_pair(target):
+    if not target:
+        return
+    ports = members(target)
+    require(len(ports) == len(target["Bond"]["Members"]) == 2)
+    cards = {}
+    for nic in NET.iterdir():
+        dev = nic / "device"
+        if not dev.exists() or (dev / "physfn").exists():
+            continue
+        pci = dev.resolve(strict=True).name
+        if not re.fullmatch(r"(?:[0-9a-f]{4}:)?[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", pci, re.I):
+            continue
+        try:
+            serial = (dev / "serial").read_text().strip()
+        except OSError:
+            serial = ""
+        card = serial or pci.rsplit(".", 1)[0].lower()
+        cards.setdefault(card, set()).add(nic.name)
+    require(ports in cards.values())
+
+
 def preflight(req, name, old, target, ids):
+    check_pair(target)
     rows = links()
     owned = set(layers(old))
     devices = members(old) | members(target)

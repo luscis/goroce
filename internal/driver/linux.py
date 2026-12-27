@@ -102,6 +102,8 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         Counters=counters,
     )
     row["Card"] = read(dev / "serial") or pci.rsplit(".", 1)[0]
+    if (dev / "physfn").exists():
+        row["VirtualFunction"] = True
     master = net / "master"
     if (master / "bonding").exists():
         bond = master / "bonding"

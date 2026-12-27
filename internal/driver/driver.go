@@ -64,6 +64,7 @@ type Interface struct {
 	Name, State                       string
 	MAC, PCI, PCIID                   string
 	Card, Bond, BondMode, MemberState string
+	VirtualFunction                   bool `json:",omitempty"`
 	Counters                          map[string]*uint64
 	RDMA                              *probe.Port `json:",omitempty"`
 }

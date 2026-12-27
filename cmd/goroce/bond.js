@@ -181,12 +181,27 @@ function mountBonds(form, ctx, links, onChange) {
     if (!b.Remove || observed.has(b.Name)) goals.push(b);
     onChange(net);
   }
-  function edit(b) {
+  function availablePairs(b) {
     const taken = new Set(
       [...all().values()]
         .filter((x) => !x.Remove && x.Name !== b?.Name)
         .flatMap((x) => x.Members),
     );
+    for (const nic of interfaces)
+      if (nic.Bond && nic.Bond !== b?.Name) taken.add(nic.Name);
+    return (d.BondPairs || []).filter(({ Members }) =>
+      Members.every((name) => !taken.has(name)),
+    );
+  }
+  function edit(b) {
+    const pairs = availablePairs(b);
+    const options = pairs.map(({ Card, Members }, j) => {
+      const checked = b
+        ? Members.every((name) => b.Members.includes(name))
+        : pairs.length === 1;
+      return `<label><input type="radio" name="Pair" value="${j}" required ${checked ? "checked" : ""}>
+        <span>${esc(Card)}<small>${Members.map((name) => esc(name) + " → " + esc(peerLabel(name))).join("<br>")}</small></span></label>`;
+    });
     let n = 0;
     while (
       all().has("bond" + n) ||
@@ -199,7 +214,8 @@ function mountBonds(form, ctx, links, onChange) {
       `<form id="bondEditor">
   <div class="bondPair"><label>${tr("名称", "Name")}<input name="BondName" maxlength="15" required value="${esc(b?.Name || "bond" + n)}" ${b ? "readonly" : ""}></label>
   <label>${tr("聚合模式", "Mode")}<select name="Mode"><option value="802.3ad">802.3ad · LACP</option><option value="active-backup">${tr("主备", "Active-backup")} · active-backup</option></select></label></div>
-  <div class="bondMembers">${interfaces.map((i, j) => `<label><input type="checkbox" name="Member" value="${j}" ${b?.Members?.includes(i.Name) ? "checked" : ""} ${taken.has(i.Name) || (i.Bond && i.Bond !== b?.Name) ? "disabled" : ""}><span>${esc(i.Name)} <small>${esc(i.Card || i.PCI || "")} ${esc(i.Bond || "")}</small></span><small>${esc(peerLabel(i.Name))}</small></label>`).join("")}</div>
+  <small>${tr("选择一张双口网卡，两个物理口将一起加入 Bond。", "Select a dual-port NIC to bond both of its physical ports.")}</small>
+  <div class="bondMembers">${options.join("")}</div>
   <div class="bondPair"><label>${tr("哈希策略", "Hash policy")}<select name="Hash">${["layer3+4", "layer2+3", "layer2", "encap2+3", "encap3+4"].map((k) => `<option>${k}</option>`).join("")}</select></label><label>${tr("LACP 速率", "LACP rate")}<select name="Rate"><option value="fast">Fast · 1 s</option><option value="slow">Slow · 30 s</option></select></label></div>
   <div class="bondPair"><label>${tr("主端口", "Primary port")}<select name="Primary"></select></label><label>${tr("链路检测间隔 (ms)", "Link monitoring (ms)")}<input type="number" min="1" max="60000" required name="MIIMon" value="${Number(b?.MIIMon) || 100}"></label></div>
   <small class="bondNote"></small><div role="alert" class="failure"></div>
@@ -210,10 +226,7 @@ function mountBonds(form, ctx, links, onChange) {
     for (const k of ["Mode", "Hash", "Rate"])
       if (b?.[k] && [...f[k].options].some((o) => o.value === b[k]))
         f[k].value = b[k];
-    const selected = () =>
-      [...editor.querySelectorAll("[name=Member]:checked")].map(
-        (el) => interfaces[+el.value].Name,
-      );
+    const selected = () => pairs[editor.querySelector("[name=Pair]:checked")?.value]?.Members || [];
     function sync() {
       const lacp = f.Mode.value === "802.3ad",
         primary = f.Primary.value || b?.Primary;
@@ -226,8 +239,8 @@ function mountBonds(form, ctx, links, onChange) {
       );
       editor.querySelector(".bondNote").textContent = lacp
         ? tr(
-            "选择同一聚合组的两个或更多物理口。交换机需启用 LACP 并放通相同的 VLAN。",
-            "Select at least two ports in the same LACP group with matching VLANs.",
+            "交换机两口需启用 LACP，加入同一聚合组并放通相同 VLAN。",
+            "Enable LACP on both switch ports in the same group with matching VLANs.",
           )
         : tr(
             "交换机两口保持独立，关闭 LACP，放通相同 VLAN。核对 MTU、无损策略和 MAC 迁移。",
@@ -250,9 +263,9 @@ function mountBonds(form, ctx, links, onChange) {
         interfaces.some((i) => i.Name === name)
       )
         return error(tr("名称无效或已占用", "Invalid or duplicate name"));
-      if (members.length < 2)
+      if (members.length !== 2)
         return error(
-          tr("至少选择两个物理接口", "Select at least two physical ports"),
+          tr("请选择一张双口网卡", "Select one dual-port NIC"),
         );
       if (net.some((l) => members.includes(l.Interface)))
         return error(
@@ -289,7 +302,18 @@ function mountBonds(form, ctx, links, onChange) {
   }
   function render() {
     box.innerHTML = `<div class="row"><b>Bond · ${tr("链路聚合", "Link aggregation")}</b><button type="button" data-create-bond ${allowed ? "" : "disabled"}>${glyph("add")}${tr("创建 Bond", "Create bond")}</button></div><div class="bondItems"></div>`;
-    box.querySelector("[data-create-bond]").onclick = () => edit(null);
+    const create = box.querySelector("[data-create-bond]");
+    const available = availablePairs().length;
+    create.disabled = !allowed || !available;
+    create.onclick = () => edit(null);
+    const rule = document.createElement("small");
+    rule.className = "bondRule";
+    rule.textContent = !d.BondPairs?.length
+      ? tr("未发现双口网卡。仅支持同一张双口网卡的两个物理口聚合。", "No dual-port NIC found. Both ports must belong to one dual-port NIC.")
+      : !available
+        ? tr("没有空闲的双口网卡。可编辑或解除已有聚合。", "No free dual-port NIC. Edit or remove an existing bond.")
+        : tr("仅支持同一张双口网卡的两个物理口聚合。", "Use both ports of a single dual-port NIC.");
+    box.querySelector(".bondItems").before(rule);
     const hint = document.createElement("small");
     hint.textContent = canRun
       ? tr(
@@ -325,7 +349,7 @@ function mountBonds(form, ctx, links, onChange) {
         item.querySelector(".buttons").append(el);
       };
       if (!b.Remove) {
-        button(tr("编辑", "Edit"), "editBond", () => edit(b));
+        button(tr("编辑", "Edit"), "editBond", () => edit(b), allowed && availablePairs(b).length > 0);
         button(tr("解除聚合", "Remove bond"), "removeBond", () => {
           if (
             confirm(

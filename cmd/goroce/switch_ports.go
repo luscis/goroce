@@ -227,6 +227,10 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+		if err := checkServerPairs(tx, id, cur.Ports, req.Ports); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
 		cur.Revision++
 		raw, _ := json.Marshal(cur)
 		if _, err = tx.Exec("INSERT OR REPLACE INTO switch_ports(asset,body) VALUES(?,?)", id, raw); err != nil || tx.Commit() != nil {

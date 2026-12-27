@@ -302,6 +302,8 @@ const account = (() => {
     "无效的 SSH 用户名": "Invalid SSH username.",
     凭据名称已存在或无法保存: "Duplicate credential name or storage error.",
     "请选择 SSH 私钥凭据": "Choose an SSH private key credential.",
+    "Bond 只能使用同一张双口网卡的两个物理口": "A bond must use both physical ports of one dual-port NIC.",
+    "链路检测间隔为 1–60000 ms": "Link monitoring interval must be 1–60000 ms.",
     "生成 SSH 私钥时不能指定其他认证方式或密钥内容":
       "Generate an SSH key without specifying another method or key material.",
     凭据正被设备使用或已删除: "Credential in use or already deleted.",

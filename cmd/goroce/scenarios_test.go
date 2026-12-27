@@ -40,7 +40,7 @@ type scenario struct {
 }
 
 func (s scenario) ports() int {
-	if s.bond != "" {
+	if s.bond != "" || s.name == "pair" {
 		return 2
 	}
 	return 1
@@ -87,7 +87,7 @@ func (s scenario) fixtures() map[string]*fixtureDevice {
 					}
 				}
 				host.Interfaces = append(host.Interfaces, nic)
-				if f == 0 {
+				if f == 0 || s.bond == "" {
 					parent := nic.Name
 					if nic.Bond != "" {
 						parent = nic.Bond
@@ -141,7 +141,7 @@ func scenarioPlan(t *testing.T, h http.Handler) fabric.Plan {
 }
 
 func TestFabricScenarios(t *testing.T) {
-	for _, s := range []scenario{{"dual", 2, ""}, {"eight", 8, ""}, {"lacp", 2, "802.3ad"}, {"standby", 2, "active-backup"}} {
+	for _, s := range []scenario{{"dual", 2, ""}, {"eight", 8, ""}, {"pair", 2, ""}, {"lacp", 2, "802.3ad"}, {"standby", 2, "active-backup"}} {
 		t.Run(s.name, func(t *testing.T) {
 			db, err := sql.Open("sqlite", ":memory:")
 			if err != nil {
@@ -195,6 +195,9 @@ func TestFabricScenarios(t *testing.T) {
 				t.Fatal(len(assets))
 			}
 			for _, d := range assets {
+				if d.Driver == "linux-inventory" && len(d.BondPairs) != s.cards*(s.ports()-1) {
+					t.Fatalf("%s unexpected dual-port cards: %+v", d.Name, d.BondPairs)
+				}
 				if d.Snapshot == nil || d.Driver == "linux-inventory" && (d.Snapshot.Hardware == nil || d.Snapshot.Hardware.CPUs != 16) {
 					t.Fatal("snapshot", d.Name)
 				}

@@ -125,8 +125,15 @@ def change_bond(obj):
         bonds.pop(key, None)
     else:
         members = bond["Members"]
-        if (len(set(members)) != len(members) or len(members) < 2 or
+        if (len(set(members)) != 2 or len(members) != 2 or
                 not set(members) <= links.keys() or not 1 <= bond["MIIMon"] <= 60000):
+            return False
+        slots = {}
+        for port, nic in cfg.get("nics", {}).items():
+            pci = nic.get("PCI", "")
+            if re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", pci, re.I):
+                slots.setdefault(pci.rsplit(".", 1)[0].lower(), set()).add(port)
+        if set(members) not in slots.values():
             return False
         if bond["Mode"] == "active-backup":
             if bond["Primary"] not in members:

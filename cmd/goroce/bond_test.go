@@ -17,16 +17,18 @@ import (
 func TestBondTargets(t *testing.T) {
 	i, h := testController(t)
 	snap := scenario{name: "dual", cards: 2}.fixtures()["node-1"].snap
+	snap.Interfaces[1].Name = "enp1s0f1"
+	snap.Interfaces[1].PCI = "0000:01:00.1"
 	raw, _ := json.Marshal(snap)
 	if _, err := i.db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES('node-1','linux-inventory','node-1',?)", raw); err != nil {
 		t.Fatal(err)
 	}
-	b := driver.Bond{Name: "bond0", Mode: "active-backup", Members: []string{"enp1s0f0", "enp2s0f0"}, Primary: "enp2s0f0", MIIMon: 100}
+	b := driver.Bond{Name: "bond0", Mode: "active-backup", Members: []string{"enp1s0f0", "enp1s0f1"}, Primary: "enp1s0f1", MIIMon: 100}
 	url := "?id=1&name=node-1"
 	data := networkPolicy{Bonds: []driver.Bond{b}, Links: []driver.Network{{Interface: b.Name, VLAN: 120}}}
 	for _, bad := range []func(*driver.Bond){
 		func(x *driver.Bond) { x.Name = "enp1s0f0" }, func(x *driver.Bond) { x.Name = "../etc" },
-		func(x *driver.Bond) { x.Members = []string{"enp2s0f0", "enp2s0f0"} },
+		func(x *driver.Bond) { x.Members = []string{"enp1s0f1", "enp1s0f1"} },
 		func(x *driver.Bond) { x.Members = []string{"enp1s0f0", "unknown"} },
 		func(x *driver.Bond) { x.Primary = "other" }, func(x *driver.Bond) { x.MIIMon = 0 },
 		func(x *driver.Bond) { x.Mode = "802.3ad" }, func(x *driver.Bond) { x.Remove = true },
@@ -47,7 +49,7 @@ func TestBondTargets(t *testing.T) {
 	data.Links[0].VLAN = 0
 	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 400, nil)
 	data.Bonds = []driver.Bond{}
-	data.Links = []driver.Network{{Interface: "enp1s0f0", VLAN: 120}, {Interface: "enp2s0f0", VLAN: 121}}
+	data.Links = []driver.Network{{Interface: "enp1s0f0", VLAN: 120}, {Interface: "enp1s0f1", VLAN: 121}}
 	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 200, nil)
 	var token accessKey
 	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "net", "Days": 1, "Permissions": []string{"network"}}, 201, &token)
@@ -104,7 +106,7 @@ func TestBondLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(driver.Snapshot{BondLab: true, LLDP: "simulated", Interfaces: []driver.Interface{{Name: "eth0"}, {Name: "eth1"}}})
+	raw, _ := json.Marshal(driver.Snapshot{BondLab: true, LLDP: "simulated", Interfaces: []driver.Interface{{Name: "eth0", Card: "card0"}, {Name: "eth1", Card: "card0"}}})
 	if _, err = db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES(?,'linux-inventory','sim',?)", node, raw); err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +130,14 @@ func TestBondLab(t *testing.T) {
 	}
 	act("apply", "op", 409)
 	act("approve", "review", 200)
+	// If a rescan splits a pair across cards, approval cannot authorize it.
+	if _, err = db.Exec("UPDATE devices SET snapshot=json_set(snapshot,'$.Interfaces[1].Card','other') WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	act("apply", "op", 409)
+	if _, err = db.Exec("UPDATE devices SET snapshot=? WHERE id=1", raw); err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 	modes.VLANs = "20"
 	mu.Unlock()
@@ -147,4 +157,99 @@ func TestBondLab(t *testing.T) {
 		t.Error("rollback mismatch", state)
 	}
 	mu.Unlock()
+}
+
+func TestBondPhysicalPairs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		nics []driver.Interface
+		want bool
+	}{
+		{"serial", []driver.Interface{{Name: "p0", Card: "A"}, {Name: "p1", Card: "A"}}, true},
+		{"pci", []driver.Interface{{Name: "p0", PCI: "0000:41:00.0"}, {Name: "p1", PCI: "0000:41:00.1"}}, true},
+		{"different slots", []driver.Interface{{Name: "p0", PCI: "0000:41:00.0"}, {Name: "p1", PCI: "0000:42:00.0"}}, false},
+		{"different serials", []driver.Interface{{Name: "p0", Card: "A", PCI: "0000:41:00.0"}, {Name: "p1", Card: "B", PCI: "0000:41:00.1"}}, false},
+		{"unknown", []driver.Interface{{Name: "p0"}, {Name: "p1"}}, false},
+		{"virtual function", []driver.Interface{{Name: "p0", Card: "A"}, {Name: "p1", Card: "A", VirtualFunction: true}}, false},
+		{"four port", []driver.Interface{{Name: "p0", Card: "A"}, {Name: "p1", Card: "A"}, {Name: "p2", Card: "A", Bond: "bond1"}, {Name: "p3", Card: "A", State: "down"}}, false},
+		{"unavailable peer", []driver.Interface{{Name: "p0", Card: "A"}, {Name: "p1", Card: "A", Bond: "bond1"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, b := range []driver.Bond{
+				{Name: "bond0", Mode: "active-backup", Members: []string{"p1", "p0"}, MIIMon: 100, Primary: "p0"},
+				{Name: "bond0", Mode: "802.3ad", Members: []string{"p0", "p1"}, MIIMon: 100, Hash: "layer3+4", Rate: "fast"},
+			} {
+				d := policyDevice{nics: tc.nics}
+				if err := d.bondParents([]driver.Bond{b}); (err == nil) != tc.want {
+					t.Fatalf("mode %s, want valid=%t, got %v", b.Mode, tc.want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestBondPairAPI(t *testing.T) {
+	i, h := testController(t)
+	snap := scenario{name: "pair", cards: 2}.fixtures()["node-1"].snap
+	raw, _ := json.Marshal(snap)
+	if _, err := i.db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES('node-1','linux-inventory','node-1',?)", raw); err != nil {
+		t.Fatal(err)
+	}
+	const url = "?id=1&name=node-1"
+	const a, b, c, d = "enp1s0f0", "enp1s0f1", "enp2s0f0", "enp2s0f1"
+	one := driver.Bond{Name: "bond0", Mode: "active-backup", Members: []string{a, b}, MIIMon: 100, Primary: a}
+	two := driver.Bond{Name: "bond1", Mode: "802.3ad", Members: []string{c, d}, MIIMon: 100, Hash: "layer3+4", Rate: "fast"}
+	for _, members := range [][]string{{a}, {a, a}, {a, c}, {a, b, c}, {a, b, c, d}} {
+		for _, invalid := range []driver.Bond{one, two} {
+			invalid.Members = members
+			qosCall(t, h, "PUT", "network"+url, scenarioToken, networkPolicy{Bonds: []driver.Bond{invalid}, Links: []driver.Network{}}, 400, nil)
+		}
+	}
+	p := networkPolicy{Bonds: []driver.Bond{one, two}, Links: []driver.Network{}}
+	qosCall(t, h, "PUT", "network"+url, scenarioToken, p, 200, &p)
+	if p.Revision != 1 || len(p.Bonds) != 2 {
+		t.Fatal(p)
+	}
+	// A new scan moved the second port to another slot.
+	snap.Interfaces[1].PCI = "0000:03:00.0"
+	snap.BondLab = true
+	raw, _ = json.Marshal(snap)
+	if _, err := i.db.Exec("UPDATE devices SET snapshot=?", raw); err != nil {
+		t.Fatal(err)
+	}
+	qosCall(t, h, "POST", "network/bond"+url, scenarioToken, map[string]any{"Action": "apply", "Confirm": true, "Bond": "bond0", "Revision": 1}, 409, nil)
+	qosCall(t, h, "PUT", "network"+url, scenarioToken, p, 400, nil)
+	p.Bonds[0] = driver.Bond{Name: "bond0", Remove: true}
+	qosCall(t, h, "PUT", "network"+url, scenarioToken, p, 200, nil)
+}
+
+func TestSwitchServerBondPair(t *testing.T) {
+	i, h := testController(t)
+	fixtures := scenario{name: "pair", cards: 2}.fixtures()
+	sw := fixtures["leaf-a0"].snap
+	setPeers := func(second string) {
+		sw.Neighbors = []driver.Neighbor{
+			{Local: "Eth1/1", Remote: "node-1", Port: "enp1s0f0"},
+			{Local: "Eth1/2", Remote: "node-1", Port: second},
+		}
+		raw, _ := json.Marshal(sw)
+		if _, err := i.db.Exec("UPDATE devices SET snapshot=? WHERE id=1", raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"leaf-a0", "node-1"} {
+		f := fixtures[name]
+		raw, _ := json.Marshal(f.snap)
+		if _, err := i.db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES(?,?,?,?)", name, f.mode, name, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const path = "devices/1/ports?name=leaf-a0"
+	input := map[string]any{"Ports": []string{"Eth1/1", "Eth1/2"}, "Settings": switchPort{LACP: "active", Group: 10}}
+	setPeers("enp2s0f1")
+	qosCall(t, h, "PUT", path, scenarioToken, input, 400, nil)
+	setPeers("enp1s0f0")
+	qosCall(t, h, "PUT", path, scenarioToken, input, 400, nil)
+	setPeers("enp1s0f1")
+	qosCall(t, h, "PUT", path, scenarioToken, input, 200, nil)
 }

@@ -58,6 +58,9 @@ func (m *monitor) switchTarget(c change) (portMap, error) {
 	if err != nil || target.Revision != c.PolicyRevision {
 		return nil, fmt.Errorf("交换机端口目标已更新，请重新生成变更")
 	}
+	if err := checkServerPairs(tx, id, target.Ports, keys(c.SwitchBefore)); err != nil {
+		return nil, err
+	}
 	out := portMap{}
 	for p, base := range c.SwitchBefore {
 		v, ok := target.Ports[p]

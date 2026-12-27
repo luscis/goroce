@@ -259,6 +259,10 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .cardPort small { color:var(--secondary);font-size:12px }
 #canvas { border-color:var(--edge);border-radius:12px }
 #canvas .tools { background:var(--panel);border-color:var(--edge);border-radius:12px 12px 0 0 }
+#canvas .roleKey { display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;padding:10px 2px 0;color:var(--secondary);font-size:12px }
+.roleKey strong { font-weight:500 }
+.roleKey span { white-space:nowrap }
+.roleKey b { display:inline-block;min-width:20px;text-align:center;border-radius:4px;background:var(--selected);color:var(--blue);font:600 12px/20px var(--mono) }
 #detail svg:not(.icon) { background:#060709 }
 #detail small { font-size:12px }
 .meters a { background:#22262b }
@@ -426,7 +430,8 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .bondLinks { line-height:1.8; font-size:13px }
 .bondPair { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px }
 .bondMembers { max-height:240px; overflow:auto; border:1px solid var(--edge); border-radius:8px }
-#body .bondMembers label { display:grid; align-items:center; grid-template-columns:auto 1fr auto; padding:10px }
+#body .bondMembers label { display:grid; align-items:center; grid-template-columns:auto 1fr; gap:12px; padding:10px; cursor:pointer }
+.bondMembers small,.bondRule {display:block;line-height:1.6;overflow-wrap:anywhere}
 #body .bondMembers input { width:16px; min-width:16px; height:16px; padding:0 }
 .bondMembers label:has(:checked) { background:var(--inset) }
 .bondMembers label:has(:disabled) { opacity:.55 }

@@ -29,6 +29,7 @@ type asset struct {
 	CredentialID         int64 `json:",omitempty"`
 	Name, Driver, Target string
 	Snapshot             *driver.Snapshot
+	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
 	login loginConfig
@@ -193,6 +194,9 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 			len(plan) > 0 && json.Unmarshal(plan, &a.Plan) != nil {
 			http.Error(w, "invalid asset", 500)
 			return
+		}
+		if a.Snapshot != nil && strings.HasPrefix(a.Driver, "linux-") {
+			a.BondPairs = bondPairs(a.Snapshot.Interfaces)
 		}
 		out = append(out, a)
 	}

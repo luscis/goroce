@@ -7,6 +7,49 @@ import (
 	"testing"
 )
 
+func TestBondPhysicalPreflight(t *testing.T) {
+	// Recheck the live PCI layout independently of the saved inventory.
+	program := bondScript + `
+import tempfile
+tmp = tempfile.TemporaryDirectory()
+NET = pathlib.Path(tmp.name) / "net"
+def port(name, pci):
+    device = NET.parent / pci
+    device.mkdir()
+    (NET / name).mkdir(parents=True)
+    (NET / name / "device").symlink_to(device)
+    return device
+def rejected(*names):
+    try:
+        check_pair({"Bond": {"Members": names}})
+    except ValueError:
+        return
+    raise AssertionError(names)
+first = port("p0", "0000:41:00.0")
+second = port("p1", "0000:41:00.1")
+port("p2", "0000:81:00.0")
+target = {"Bond":{"Members":["p0","p1"]}}
+check_pair(target)
+check_pair(None)
+rejected("p0", "p2")
+rejected("p0", "p0")
+rejected("p0", "p1", "p2")
+extra = port("p3", "0000:41:00.2")
+rejected("p0", "p1")
+(extra / "physfn").symlink_to(first)
+check_pair(target)
+rejected("p0", "p3")
+(first / "serial").write_text("cardA")
+(second / "serial").write_text("cardB")
+rejected("p0", "p1")
+(second / "serial").write_text("cardA")
+check_pair(target)
+`
+	if out, err := exec.Command("python3", "-c", program).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
 func TestBondDriver(t *testing.T) {
 	// Execute the embedded driver with a temporary state directory and a fake
 	// NetworkManager. No test operation opens or modifies a host interface.

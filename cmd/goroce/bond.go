@@ -17,6 +17,105 @@ import (
 var bondJS string
 
 var bondName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,14}$`)
+var bondPCI = regexp.MustCompile(`(?i)^((?:[0-9a-f]{4}:)?[0-9a-f]{2}:[0-9a-f]{2})\.[0-7]$`)
+
+type bondPair struct {
+	Card    string
+	Members [2]string
+}
+
+// Count every physical port before filtering occupied or inactive ones.
+// Two free ports on a four-port card do not make it a dual-port card.
+func bondPairs(nics []driver.Interface) []bondPair {
+	cards := map[string][]string{}
+	for _, nic := range nics {
+		if nic.VirtualFunction {
+			continue
+		}
+		card := strings.TrimSpace(nic.Card)
+		if card == "" {
+			pci := nic.PCI
+			if pci == "" && nic.RDMA != nil {
+				pci = nic.RDMA.PCI
+			}
+			if match := bondPCI.FindStringSubmatch(pci); match != nil {
+				card = strings.ToLower(match[1])
+			}
+		}
+		if card != "" {
+			cards[card] = append(cards[card], nic.Name)
+		}
+	}
+	var pairs []bondPair
+	for _, card := range keys(cards) {
+		names := cards[card]
+		if len(names) == 2 && names[0] != "" && names[1] != "" && names[0] != names[1] {
+			pairs = append(pairs, bondPair{card, [2]string{names[0], names[1]}})
+		}
+	}
+	return pairs
+}
+
+// Only server-facing groups have a NIC constraint. Switch uplinks retain
+// their own group rules.
+func checkServerPairs(tx *sql.Tx, switchID int64, ports portMap, changed []string) error {
+	groups := map[int]bool{}
+	for _, name := range changed {
+		if group := ports[name].Group; group > 0 {
+			groups[group] = true
+		}
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	var raw []byte
+	var sw driver.Snapshot
+	if tx.QueryRow("SELECT snapshot FROM devices WHERE id=?", switchID).Scan(&raw) != nil || json.Unmarshal(raw, &sw) != nil {
+		return fmt.Errorf("请重新扫描交换机")
+	}
+	peers := map[string]driver.Neighbor{}
+	for _, n := range sw.Neighbors {
+		if !groups[ports[n.Local].Group] {
+			continue
+		}
+		if prev, ok := peers[n.Local]; ok && prev != n {
+			return fmt.Errorf("%s LLDP 接线冲突", n.Local)
+		}
+		peers[n.Local] = n
+	}
+	for group := range groups {
+		var peer string
+		var members []string
+		for port, cfg := range ports {
+			if cfg.Group != group {
+				continue
+			}
+			n := peers[port]
+			if n.Remote != "" {
+				if peer != "" && peer != n.Remote {
+					return fmt.Errorf("聚合成员须接入同一对端")
+				}
+				peer = n.Remote
+			}
+			members = append(members, n.Port)
+		}
+		var node driver.Snapshot
+		err := tx.QueryRow("SELECT snapshot FROM devices WHERE name=? AND driver LIKE 'linux-%'", peer).Scan(&raw)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil || json.Unmarshal(raw, &node) != nil {
+			return fmt.Errorf("请先扫描服务器 %s", peer)
+		}
+		if !slices.ContainsFunc(bondPairs(node.Interfaces), func(p bondPair) bool {
+			return len(members) == 2 && members[0] != members[1] &&
+				slices.Contains(p.Members[:], members[0]) && slices.Contains(p.Members[:], members[1])
+		}) {
+			return fmt.Errorf("聚合组 %d 必须连接到 %s 同一张双口网卡的两个物理口", group, peer)
+		}
+	}
+	return nil
+}
 
 func validBond(b driver.Bond) error {
 	if !bondName.MatchString(b.Name) || b.Name == "lo" || b.Name == "all" || b.Name == "default" {
@@ -28,8 +127,11 @@ func validBond(b driver.Bond) error {
 		}
 		return nil
 	}
-	if len(b.Members) < 2 || b.MIIMon < 1 || b.MIIMon > 60000 {
-		return fmt.Errorf("Bond 至少需要两个物理口，链路检测间隔为 1–60000 ms")
+	if len(b.Members) != 2 || b.Members[0] == b.Members[1] {
+		return fmt.Errorf("Bond 只能使用同一张双口网卡的两个物理口")
+	}
+	if b.MIIMon < 1 || b.MIIMon > 60000 {
+		return fmt.Errorf("链路检测间隔为 1–60000 ms")
 	}
 	switch b.Mode {
 	case "802.3ad":
@@ -56,6 +158,11 @@ func (d *policyDevice) bondParents(bonds []driver.Bond) error {
 		return fmt.Errorf("请先扫描已接入服务器")
 	}
 	physical := map[string]driver.Interface{}
+	partners := map[string]string{}
+	for _, pair := range bondPairs(d.nics) {
+		a, b := pair.Members[0], pair.Members[1]
+		partners[a], partners[b] = b, a
+	}
 	owners := map[string]string{}
 	changed := map[string]bool{}
 	for _, n := range d.nics {
@@ -75,6 +182,9 @@ func (d *policyDevice) bondParents(bonds []driver.Bond) error {
 				return fmt.Errorf("%s 不存在、重复或已加入其他 Bond", name)
 			}
 			owners[name] = b.Name
+		}
+		if !b.Remove && partners[b.Members[0]] != b.Members[1] {
+			return fmt.Errorf("Bond 只能使用同一张双口网卡的两个物理口")
 		}
 	}
 	d.network = map[string]bool{}
