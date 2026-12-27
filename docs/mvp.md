@@ -26,7 +26,7 @@
 
 ### 3.1 部署清单
 
-[节点上线与交换机注册](device-onboarding.md) 给出控制器签发文件、节点主动加入、SSH 回连和交换机扫描的 CLI 与 Dashboard 操作。
+[节点上线与交换机注册](device-onboarding.md) 给出控制器签发脚本、节点主动加入、SSH 回连和交换机扫描的 CLI 与 Dashboard 操作。
 
 [实施清单 · 将 167 的 48 台仿真设备录入本机 8080](deployment-checklist.md) 包含服务器和交换机分批直连、LLDP 推导、Bond 核对及恢复。
 

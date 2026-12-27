@@ -354,12 +354,18 @@ footer{padding:10px 0 0}
 <header>
 <div class="brand"><img src="/logo.svg" alt="GoRoCE"><span>GoRoCE</span><button id="toggle" aria-label="收起导航" aria-expanded="true" aria-controls="navigation">‹</button></div>
 <nav id="navigation"><a href="/"><span>仪表盘</span></a><a href="/switches"><span>交换机</span></a><a href="/servers"><span>服务器</span></a><a href="/topology"><span>拓扑</span></a><a href="/performance"><span>实时性能</span></a></nav>
-<footer><button id="settings" popovertarget="settingsMenu" aria-label="设置"><svg class="icon" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h2m4 0h12M9 4h4v4H9zM14 10h4v4h-4zM5 16h4v4H5z"/></svg><span>{{if .Discovered}}接线发现{{else}}{{.Name}}{{end}}<small>{{if .Discovered}}实网发现{{else}}本地规划清单{{end}}</small></span><svg class="caret" viewBox="0 0 16 16"><path d="M3 10 8 5l5 5"/></svg></button></footer>
+<footer>
+<button id="settings" popovertarget="settingsMenu" aria-label="设置" aria-describedby="navUser">
+<svg class="userAvatar" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></svg>
+<span id="navUser"><bdi>{{.User.Name}}</bdi><small></small></span>
+<svg class="caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10 8 5l5 5"/></svg>
+</button>
+</footer>
 </header>
 <div id="settingsMenu" popover></div>
 <dialog id="preferences" aria-labelledby="prefTitle"></dialog>
 <main>
-<div class="top"><div><h1></h1><p id="pageDesc"></p></div><div class="actions"><small>{{if .Discovered}}接线发现{{else}}{{.Name}}{{end}} · {{if .Discovered}}实网推导{{else}}规划视图{{end}}</small><div class="buttons" role="group" aria-label="页面操作"><button id="json">JSON</button><button id="reload">刷新</button></div></div></div>
+<div class="top"><div><h1></h1><p id="pageDesc"></p></div><div class="actions"><small>{{if .Discovered}}接线发现{{else}}{{.Name}}{{end}} · {{if .Discovered}}实网推导{{else}}规划视图{{end}}</small><div class="buttons" role="group" aria-label="页面操作"><button id="reload">刷新</button></div></div></div>
 <p class="failure" role="alert" id="navigationError"></p>
 <section><div id="stats"></div>{{if .Lab}}<div id="live" class="panel"></div>{{end}}<div id="assets"></div><div id="content"></div></section>
 </main>
@@ -367,8 +373,10 @@ footer{padding:10px 0 0}
 <script src="/capacity.js"></script>
 <dialog id="popup"><div class="row"><h2 id="caption"></h2><div class="buttons"><button id="copy">复制 JSON</button><button id="close">关闭</button></div></div><div id="body"></div></dialog>
 <script src="/dashboard.js"></script>
+<script src="/switch_ports.js"></script>
 <script src="/network.js"></script>
 <script src="/qos.js"></script>
+<script src="/credentials.js"></script>
 <script src="/access.js"></script>
 <script src="/devices.js"></script>
 {{if .Lab}}<script src="/live.js"></script>{{end}}

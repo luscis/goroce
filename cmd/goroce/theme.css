@@ -60,8 +60,16 @@ nav a.active .icon { color:#80afff }
 nav em, nav a.active em { background:transparent;color:var(--muted);font-size:12px;font-weight:500;min-width:0 }
 nav a.active em { color:#94bfff }
 footer { border-color:var(--edge) }
-#settings .icon { width:18px; height:18px; color:var(--secondary) }
-#settings small { color:var(--muted) }
+#settings { gap:10px;border-radius:8px }
+#settings .userAvatar {
+  flex:none;width:32px;height:32px;padding:6px;border-radius:50%;
+  background:#222428;border:1px solid #36383c;color:#dedede;
+  fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;
+}
+#navUser bdi { display:block;overflow:hidden;text-overflow:ellipsis;color:var(--heading);font-weight:600 }
+#navUser small { color:var(--muted);line-height:1.45 }
+#settings .caret { flex:none;color:var(--secondary) }
+#settingsMenu { max-height:calc(100dvh - 100px);overflow:auto }
 main { border:0;background:transparent;border-radius:0;overflow:visible }
 .top { border:0;background:none;padding:0 0 22px }
 .top h1 { font-size:23px;line-height:1.35;letter-spacing:-.025em;font-weight:650;gap:10px;overflow-wrap:anywhere }
@@ -74,6 +82,7 @@ main { border:0;background:transparent;border-radius:0;overflow:visible }
 section { padding:0 }
 @media(min-width:831px){
   header { padding-top:23px }
+  #navigation { overflow-y:auto }
   .brand { padding-bottom:28px }
   #toggle { top:25px }
   nav a { min-height:42px;margin:4px 0 }
@@ -134,7 +143,9 @@ summary::marker { color:#7d8796;font-size:11px }
 summary>.icon,#live summary>.icon { color:#95a5ba }
 .discoveryIssues { background:#17140f;border-color:#392e1e;padding:12px 16px }
 .discoveryIssues summary,.discoveryIssues summary>.icon { color:var(--warning);font-size:13px }
-.discoveryIssues p { color:#c5bac0;padding-top:6px }
+.discoveryIssues td:last-child { white-space:normal;min-width:180px;overflow-wrap:anywhere }
+:is(.discoveryIssues,#neighborReports) .inventorySearch { margin:14px 0 }
+:is(.discoveryIssues,#neighborReports) [role=status] { font-variant-numeric:tabular-nums }
 
 /* Tables and data controls */
 table { font-size:13px;color:var(--text) }
@@ -268,6 +279,20 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .wire { background:var(--inset);border-color:var(--edge) }
 
 /* Editing and dialogs */
+#auditRows tbody tr { cursor:pointer }
+#auditRows .auditAction {
+  padding:0;min-height:0;background:none;border:0;text-align:left;gap:4px;
+  color:var(--blue);white-space:normal;overflow-wrap:anywhere
+}
+#auditRows .auditAction .actionIcon { width:13px;height:13px;flex:none }
+#auditRows tr:hover .auditAction { text-decoration:underline;text-underline-offset:3px }
+#auditDetail { width:min(480px,92vw);max-height:85dvh }
+#prefBody #auditDetail dl {
+  margin:0;padding:20px;border:0;grid-template-columns:auto minmax(0,1fr);
+  gap:14px 24px;font-size:13px;overflow-wrap:anywhere
+}
+#auditDetail code { font-family:var(--mono);font-size:12px }
+
 .qos,.netRows fieldset,.qos fieldset,.keyItem { border-color:var(--edge);background:var(--inset) }
 .qos { padding:0;background:none;border:0 }
 .qos .row:first-child { border-bottom:1px solid var(--edge);padding-bottom:14px }
@@ -366,3 +391,24 @@ html { scrollbar-gutter:stable }
 .detailCard tbody tr[aria-current=true] td:first-child { box-shadow:inset 3px 0 var(--accent) }
 .detailCard .peerLink { white-space:nowrap }
 .cardPort .peerLink { overflow-wrap:anywhere }
+
+.authFields,.credentialFields {display:grid;gap:12px;min-width:0}
+.credentialFields:empty,.authHint:empty,#body [role=status]:empty {display:none}
+dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radius:7px;color:var(--heading);background:var(--inset);border:1px solid var(--control);font:13px/1.5 var(--mono)}
+#credentialPanel pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
+#credentialPanel .keyItem {min-width:0}
+#body form .actions {flex-wrap:wrap}
+
+.switchPorts { flex-wrap:wrap; gap:10px; padding:12px 18px }
+.switchPorts .buttons { flex-wrap:wrap }
+.switchPorts + gr-pages td:has([data-pick-port]) { width:48px; text-align:center }
+.switchPorts + gr-pages tr:has([data-pick-port]:checked) td { background:var(--inset) }
+[data-port-value] { line-height:1.6; max-width:220px; white-space:normal; overflow-wrap:anywhere }
+[data-port-value] small { display:block }
+.portTarget { color:var(--accent) }
+.portMatch { color:#70d7ab }
+.portNames,.portDiff { padding:12px; border-radius:6px; background:var(--inset); overflow-wrap:anywhere; line-height:1.7 }
+.portDiff { margin:12px 0 }
+.portPair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+#portEditor [hidden] { display:none }
+#portEditor .danger { margin-right:auto }

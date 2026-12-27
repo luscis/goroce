@@ -43,3 +43,5 @@ npm --prefix tests test
 `go test ./cmd/goroce -run TestLoginAndOperations` 验证会话登录、注销、撤销、权限变更即时生效、审计过滤与游标分页、敏感信息不出现在审计结果中。浏览器覆盖登录后刷新、中英文审计入口与时间筛选、设备搜索与批量选择、服务器和交换机网络接口间的双向跳转、旧 LLDP 链接和端口高亮。
 
 `go test ./cmd/goroce -run 'TestBrowserAccess|TestLocalTokenReset'` 核对匿名访问拦截、浏览器登录与退出、跨站写入拒绝、独立 API 认证和临时文件下的管理员令牌重置。浏览器场景从「实时性能」深链接进入登录页，登录后验证端口指标、告警、设备诊断及退出后的 API 拒绝。
+
+运行 `go test -count=1 ./... -run 'TestScriptOnboarding|TestLegacyManaged|TestCredentialLifecycle|TestLosslessVLAN|TestApplyNIC'` 可单独验证节点脚本、凭据和无损配置。脚本测试使用临时 HOME、回环 HTTPS 和测试 SSH 服务，覆盖单次使用、批量 ZIP、撤销和自动扫描。网卡测试使用临时 sysfs 及命令模拟，覆盖 VLAN、Bond、DSCP、PFC、NP/RP、ToS、重复执行和回滚，不修改本机网络。

@@ -1,6 +1,7 @@
 # Read-only Linux inventory over SSH, using only the Python standard library.
 import json
 import pathlib
+import re
 import subprocess
 
 
@@ -34,6 +35,11 @@ def qos(net):
     for field in pfc.split():
         if field in ("3:on", "3:off"):
             config["PFC"] = field == "3:on"
+    if "PFC" not in config:
+        text = command("mlnx_qos", "-i", net.name)
+        enabled = re.search(r"^\s*enabled\s+((?:[01][ \t]+){7}[01])\s*$", text, re.M)
+        if enabled:
+            config["PFC"] = enabled.group(1).split()[3] == "1"
     return config or None
 
 
@@ -120,8 +126,12 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
             names = set(read(f) for f in (port / "gid_attrs/ndevs").glob("*"))
             # A disconnected RoCE port can have an empty GID table.
             names.discard("")
-            if names and net.name not in names:
-                continue
+            # A VLAN-only GID can name an upper device instead of the physical NIC.
+            parent = row.get("Bond", net.name)
+            if names and not names.intersection((net.name, parent)):
+                if not any((pathlib.Path("/sys/class/net") / n / ("lower_" + parent)).exists()
+                           for n in names):
+                    continue
             if not names:
                 dev_port = number(read(net / "dev_port"))
                 if dev_port is None or str(dev_port + 1) != port.name:
@@ -163,33 +173,52 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
     if "RDMA" in row:
         row["QoS"] = qos(net)
     interfaces.append(row)
-neighbors = []
-status = "unavailable"
-raw = command("lldpcli", "-f", "json0", "show", "neighbors")
-if raw:
-    for dev in json.loads(raw)["lldp"].get("interface", []):
-        for port in dev.get("port", []):
-            peer = dev["chassis"][0]
-            neighbors.append(
-                dict(
-                    Local=dev["name"],
-                    Remote=peer.get("name") or peer["id"]["value"],
-                    Port=port["id"]["value"],
-                )
-            )
-    status = "lldpcli"
-else:
-    raw = command("env", "LC_ALL=C", "networkctl", "lldp", "--no-pager", "--no-legend")
-    if raw.strip():
-        for line in raw.splitlines():
-            f = line.split()
-            if len(f) >= 5:
-                neighbors.append(
-                    dict(Local=f[0], Remote=f[2] if f[2] != "-" else f[1], Port=f[4])
-                )
-        status = "networkctl"
-    elif "0 neighbors listed" in command(
-        "env", "LC_ALL=C", "networkctl", "lldp", "--no-pager"
-    ):
-        status = "networkctl"
+
+
+def lldp_neighbors():
+    # Non-interactive SSH sessions may omit /usr/sbin from PATH.
+    raw = command("/usr/sbin/lldpcli", "-f", "json0", "show", "neighbors")
+    if not raw:
+        return [], "unavailable"
+
+    # json0 wraps elements (including id and name) in arrays, even for one
+    # neighbor. Attributes such as the local interface name are scalars.
+    def items(value):
+        if isinstance(value, dict):
+            return [value]
+        return value if isinstance(value, list) else []
+
+    def value(field):
+        if isinstance(field, str):
+            return field.strip()
+        for obj in items(field):
+            if isinstance(obj, dict) and isinstance(obj.get("value"), str):
+                return obj["value"].strip()
+        return ""
+
+    try:
+        roots = items(json.loads(raw).get("lldp"))
+    except (ValueError, AttributeError):
+        return [], "unavailable"
+    if not roots or not all(isinstance(root, dict) for root in roots):
+        return [], "unavailable"
+    neighbors = []
+    for root in roots:
+        for dev in items(root.get("interface")):
+            if not isinstance(dev, dict):
+                continue
+            local = value(dev.get("name"))
+            peers = items(dev.get("chassis"))
+            if not local or not peers or not isinstance(peers[0], dict):
+                continue
+            peer = peers[0]
+            remote = value(peer.get("name")) or value(peer.get("id"))
+            for port in items(dev.get("port")):
+                name = value(port.get("id")) if isinstance(port, dict) else ""
+                if remote and name:
+                    neighbors.append(dict(Local=local, Remote=remote, Port=name))
+    return neighbors, "lldpcli"
+
+
+neighbors, status = lldp_neighbors()
 print(json.dumps(dict(Interfaces=interfaces, Networks=networks(interfaces), Neighbors=neighbors, LLDP=status, Hardware=hardware())))

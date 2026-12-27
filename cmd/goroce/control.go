@@ -6,14 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/luscis/goroce/internal/driver"
 )
 
 type change struct {
+	SwitchID                         int64       `json:",omitempty"`
+	SwitchBefore, SwitchAfter        portMap     `json:",omitempty"`
 	PolicyRevision                   int64       `json:",omitempty"`
 	QoSBefore                        *driver.QoS `json:",omitempty"`
 	QoSAfter                         *driver.QoS `json:",omitempty"`
@@ -24,6 +28,12 @@ type change struct {
 
 // Match only the configuration covered by approval, never live counters.
 func (c change) matches(r reading, after bool) bool {
+	if c.SwitchAfter != nil {
+		if after {
+			return maps.Equal(r.batch, c.SwitchAfter)
+		}
+		return maps.Equal(r.batch, c.SwitchBefore)
+	}
 	queue, policy := c.Before, c.QoSBefore
 	if after {
 		queue, policy = c.After, c.QoSAfter
@@ -73,16 +83,19 @@ func (m *monitor) read(ctx context.Context, n, p string) (reading, error) {
 }
 func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		Ports                     []string
+		SwitchID, Revision        int64
 		QoS                       *driver.QoS
 		Action, Name, Port, Fault string
 		ID                        int64
 		Drained, Disconnect       bool
 	}
 	op := auditEntry(r)
-	preview := r.URL.Path == "/api/v1/lab/preview"
+	portPreview := r.URL.Path == "/api/v1/lab/ports/preview"
+	preview := portPreview || r.URL.Path == "/api/v1/lab/preview"
 	actor := ""
 	if preview {
-		// The inventory router verifies qos permission. Never accept a role
+		// The inventory router verifies the relevant configuration permission. Never accept a role
 		// token on this endpoint or grant a preview caller a lab role.
 		if _, ok := r.Context().Value(identityKey{}).(identity); ok {
 			actor = op.Actor
@@ -107,6 +120,16 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 	}
 	if preview && input.Action != "plan" {
 		http.Error(w, "preview only", 403)
+		return
+	}
+	if portPreview {
+		if len(input.Ports) == 0 || input.SwitchID <= 0 || input.Revision <= 0 || input.QoS != nil || input.Port != "" {
+			http.Error(w, "请先选择已保存的交换机端口", 400)
+			return
+		}
+		input.Port = input.Ports[0]
+	} else if input.Ports != nil || input.SwitchID != 0 || input.Revision != 0 {
+		http.Error(w, "invalid request", 400)
 		return
 	}
 	switch input.Action {
@@ -159,42 +182,51 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(c)
 			return
 		}
-		row, e := m.read(ctx, c.Name, c.Port)
-		if e != nil {
-			fail(e)
-			return
-		}
-		c.Before = row.Queue
-		if input.QoS != nil {
-			if err := input.QoS.Validate(x.IsSwitch); err != nil {
+		if portPreview {
+			c.SwitchID, c.PolicyRevision = input.SwitchID, input.Revision
+			op.Target = c.Name + " / " + strings.Join(input.Ports, ", ")
+			if err := m.planPorts(ctx, &c, input.Ports); err != nil {
 				fail(err)
 				return
 			}
-			if row.Queue != 3 {
-				fail("请先恢复 DSCP 26 → 队列 3")
+		} else {
+			row, e := m.readChange(ctx, c)
+			if e != nil {
+				fail(e)
 				return
 			}
-			if row.QoS == nil || row.QoS.Validate(x.IsSwitch) != nil || row.QoS.PFC == nil {
-				fail("仿真端口未提供完整的无损参数基线，无法生成变更")
-				return
+			c.Before = row.Queue
+			if input.QoS != nil {
+				if err := input.QoS.Validate(x.IsSwitch); err != nil {
+					fail(err)
+					return
+				}
+				if row.Queue != 3 {
+					fail("请先恢复 DSCP 26 → 队列 3")
+					return
+				}
+				if row.QoS == nil || row.QoS.Validate(x.IsSwitch) != nil || row.QoS.PFC == nil {
+					fail("仿真端口未提供完整的无损参数基线，无法生成变更")
+					return
+				}
+				target, rev, err := m.checkedTarget(c.Name, c.Port, x.IsSwitch)
+				if err != nil {
+					fail(err)
+					return
+				}
+				if !reflect.DeepEqual(input.QoS, target) {
+					fail("无损参数须与整机已保存的目标一致")
+					return
+				}
+				c.PolicyRevision = rev
+				c.QoSBefore, c.QoSAfter = row.QoS, target
+				if c.QoSAfter.PFC == nil {
+					c.QoSAfter.PFC = row.QoS.PFC
+				}
 			}
-			target, rev, err := m.checkedTarget(c.Name, c.Port, x.IsSwitch)
-			if err != nil {
-				fail(err)
-				return
+			if c.matches(row, true) {
+				c.State = "no-op"
 			}
-			if !reflect.DeepEqual(input.QoS, target) {
-				fail("无损参数须与整机已保存的目标一致")
-				return
-			}
-			c.PolicyRevision = rev
-			c.QoSBefore, c.QoSAfter = row.QoS, target
-			if c.QoSAfter.PFC == nil {
-				c.QoSAfter.PFC = row.QoS.PFC
-			}
-		}
-		if c.matches(row, true) {
-			c.State = "no-op"
 		}
 	} else {
 		var b []byte
@@ -206,6 +238,16 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 		if x, ok := m.expected[c.Name][c.Port]; !ok || x.Plane != "A" || c.Plane != x.Plane || c.QoSAfter != nil && c.QoSAfter.Validate(x.IsSwitch) != nil {
 			fail("port or plane changed")
 			return
+		}
+		if c.SwitchAfter != nil {
+			op.Target = fmt.Sprintf("#%d · %s / %s", c.ID, c.Name, strings.Join(keys(c.SwitchAfter), ", "))
+			if input.Action == "apply" || input.Action == "approve" {
+				target, err := m.switchTarget(c)
+				if err != nil || !maps.Equal(target, c.SwitchAfter) {
+					fail("端口配置已更新，请重新生成变更")
+					return
+				}
+			}
 		}
 		if c.QoSAfter != nil && (input.Action == "apply" || input.Action == "approve") {
 			target, rev, err := m.checkedTarget(c.Name, c.Port, m.expected[c.Name][c.Port].IsSwitch)
@@ -238,7 +280,7 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 				fail("invalid transition")
 				return
 			}
-			row, e := m.read(ctx, c.Name, c.Port)
+			row, e := m.readChange(ctx, c)
 			if e != nil {
 				fail(e)
 				return
@@ -271,7 +313,12 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				body := map[string]any{"port": c.Port, "disconnect": input.Disconnect}
-				if target != nil {
+				if c.SwitchAfter != nil {
+					body["expected_ports"], body["ports"] = c.SwitchBefore, c.SwitchAfter
+					if undo {
+						body["expected_ports"], body["ports"] = c.SwitchAfter, c.SwitchBefore
+					}
+				} else if target != nil {
 					body["expected_qos"], body["qos"] = before, target
 					body["expected"] = 3
 				} else if undo {
@@ -286,7 +333,7 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 				if writeErr != nil {
 					c.Detail = "write response lost; read back without retry"
 				}
-				actual, e := m.read(ctx, c.Name, c.Port)
+				actual, e := m.readChange(ctx, c)
 				if e == nil && c.matches(actual, !undo) {
 					c.State = state
 				}

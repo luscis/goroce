@@ -38,7 +38,7 @@ function mountLive(data, signal) {
 ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "Bidirectional paths")}${panelNote(tr("比较两台主机之间的正向与反向路径。", "Compare forward and reverse paths between hosts."))}</summary><div class="actions"><select aria-label="${tr("源主机", "Source host")}" id="source">${options}</select><button id="reverse">${glyph("reverse")}${tr("交换方向", "Reverse")}</button><select aria-label="${tr("目标主机", "Destination host")}" id="dest">${options}</select></div><div id="routes"></div></details>` : ""}
 <details ${device ? "open" : ""}><summary>${icon("chart")}${tr("端口性能与接线", "Port metrics and cabling")}${panelNote(tr("查看端口速率、拥塞计数与对端接线。", "Inspect rates, congestion and port connections."))}</summary><div id="metrics"></div></details>
 <details id="history"><summary>${icon("bell")}${tr("告警与事件", "Alerts and events")}${panelNote(tr("按时间追踪全网最近 100 条告警、状态变化和恢复记录。", "Review the latest 100 fabric events, including alerts and recovery."))}</summary><div id="log"></div></details>
-<details id="ops"><summary>${icon("tune")}${tr("无损参数变更 · 仿真 A 平面", "Lossless changes \u00b7 Simulated plane A")}${panelNote(tr("预览、审批或回滚仿真环境中的队列变更。", "Preview, approve or roll back simulated changes."))}</summary><p>${tr("DSCP 26 应映射到队列 3。请从设备详情的「无损参数」页生成变更，由独立审批人审核。执行和回滚前需人工确认 A 平面已排空。", "DSCP 26 maps to queue 3. Propose changes from Lossless settings. An independent reviewer must approve them. Confirm plane A is drained before applying or rolling back.")}</p>
+<details id="ops"><summary>${icon("tune")}${tr("端口与无损变更 · 仿真 A 平面", "Port and lossless changes · Simulated plane A")}${panelNote(tr("预览、审批或回滚仿真端口变更。", "Preview, approve or roll back simulated changes."))}</summary><p>${tr("DSCP 26 应映射到队列 3。请从「网络接口」或「无损参数」页生成变更，由独立审批人审核。执行和回滚前需人工确认 A 平面已排空。", "DSCP 26 maps to queue 3. Propose changes from Interfaces or Lossless settings. An independent reviewer must approve them. Confirm plane A is drained before applying or rolling back.")}</p>
 <form id="control" class="actions"><select id="subject" aria-label="${tr("端口", "Port")}"></select><button>${glyph("preview")}${tr("预览队列修复", "Preview queue repair")}</button></form><p id="previewStatus" role="status"></p><div id="proposals"></div><details><summary>${icon("history")}${tr("审计记录", "Audit log")}${panelNote(tr("追踪变更的操作者、审批人和执行结果。", "Trace each change, reviewer and outcome."))}</summary><div id="audit"></div></details></details>`;
   if (global) {
     panel.querySelector("h2").innerHTML =
@@ -371,8 +371,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         )
         .map((c) => [
           c.ID,
-          esc(c.Name + " " + c.Port),
-          c.QoSAfter
+          esc(c.SwitchAfter ? c.Name : c.Name + " " + c.Port),
+          c.SwitchAfter
+            ? switchChangeText(c)
+            : c.QoSAfter
             ? esc(qosText(c.QoSBefore, c.QoSBefore.NP != null)) +
               "<br>→ " +
               esc(qosText(c.QoSAfter, c.QoSAfter.NP != null, true))

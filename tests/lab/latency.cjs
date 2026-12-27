@@ -34,7 +34,8 @@ for f in sys.stdin:
     await p.goto("http://127.0.0.1:8082/performance");
     await p.fill("#token", require("node:fs").readFileSync(file, "utf8").trim());
     await p.click("#loginForm [type=submit]");
-    await p.waitForSelector('#health:text("256 / 256")');
+    // Both the original lab and the dual-port LACP lab must be fully sampled.
+    await p.locator("#health").filter({ hasText: /\b(256|258) \/ \1\b/ }).waitFor();
     await inject("normal");
     for (const [fault, msg] of [
       ["queue_drops", "无损队列丢弃"],

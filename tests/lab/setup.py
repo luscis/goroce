@@ -1,4 +1,4 @@
-"""Generate a two-plane, 1:1 lab. Run on the Docker host from a private directory."""
+"""Generate a two-plane lab with a dual-port LACP example. Run on the Docker host from a private directory."""
 
 from pathlib import Path
 import json, secrets, subprocess, os
@@ -27,6 +27,8 @@ switches = []
 hosts = []
 links = []
 ports = {}
+nics = {}
+switch_ports = {}
 devices = []
 services = {}
 known = []
@@ -48,6 +50,8 @@ for plane in "ab":
 
 
 def cable(a, p, b, q):
+    if p in ports[a] or q in ports[b]:
+        raise ValueError(f"duplicate link: {a}/{p} to {b}/{q}")
     ports[a][p] = [b, q]
     ports[b][q] = [a, p]
 
@@ -56,20 +60,28 @@ for i in range(32):
     name = f"node-{i+1:03}"
     ports[name] = {}
     rows = []
+    nics[name] = {}
     for r, plane in enumerate("ab"):
         leaf = f"leaf-{plane}{i//8}"
-        dev = ["enp65s0f0", "enp129s0f0"][r]
-        rows.append(
-            dict(
-                card=f"hca-{r}",
-                rail=str(r),
-                netdev=dev,
-                port=1,
-                leaf=leaf,
-                leafport=i % 8 + 1,
-            )
-        )
-        cable(name, dev, leaf, f"Eth1/{i%8+1}")
+        bus = (65, 129)[r]
+        # Both functions of the first HCA terminate on the same Leaf.
+        lacp = name == "node-004" and r == 0
+        for fn in range(2 if lacp else 1):
+            dev = f"enp{bus}s0f{fn}"
+            port = 9 if fn else i % 8 + 1
+            row = dict(card=f"hca-{r}", rail=str(r), netdev=dev, port=fn + 1,
+                       leaf=leaf, leafport=port)
+            nic = dict(PCI=f"0000:{bus:02x}:00.{fn}")
+            if lacp:
+                switch_ports.setdefault(leaf, {})[f"Eth1/{port}"] = dict(
+                    LLDP="on", LACP="active", Group=10, Mode="trunk", VLANs="120"
+                )
+                row.update(bond="bond0", bondmode="802.3ad", memberstate="active")
+                nic.update(Bond=row["bond"], BondMode=row["bondmode"],
+                           MemberState=row["memberstate"])
+            nics[name][dev] = nic
+            rows.append(row)
+            cable(name, dev, leaf, f"Eth1/{port}")
     hosts.append(dict(name=name, connections=rows))
 for plane in "ab":
     for i in range(4):
@@ -104,7 +116,8 @@ for i, (name, neighbors) in enumerate(ports.items()):
     write(
         base / "node.json",
         dict(
-            name=name, neighbors=neighbors, server=server, client=client, secret=secret
+            name=name, neighbors=neighbors, server=server, client=client, secret=secret,
+            nics=nics.get(name, {}), switch_ports=switch_ports.get(name, {})
         ),
     )
     services[name] = dict(

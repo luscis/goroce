@@ -64,6 +64,32 @@ def change(undo):
     print(result, flush=True)
 
 
+def verify_lacp(devices, metrics):
+    snapshots = {d["Name"]: d["Snapshot"] for d in devices}
+    node = snapshots["node-004"]
+    leaf = snapshots["leaf-a0"]
+    members = [n for n in node["Interfaces"] if n["Bond"] == "bond0"]
+    assert len(members) == 2
+    assert {n["Card"] for n in members} == {"0000:41:00"}
+    assert {n["PCI"] for n in members} == {"0000:41:00.0", "0000:41:00.1"}
+    assert all(n["BondMode"] == "802.3ad" and n["MemberState"] == "active"
+               for n in members)
+    assert {n["Card"] for n in node["Interfaces"]} == {"0000:41:00", "0000:81:00"}
+    assert [(n["Interface"], n["VLAN"]) for n in node["Networks"]] == [("bond0", 120)]
+    for fn, port in enumerate(("Eth1/4", "Eth1/9")):
+        dev = f"enp65s0f{fn}"
+        assert any(n["Name"] == dev and n["PCI"].endswith(f".{fn}") for n in members)
+        assert dict(Local=dev, Remote="leaf-a0", Port=port) in node["Neighbors"]
+        assert dict(Local=port, Remote="node-004", Port=dev) in leaf["Neighbors"]
+        for name, local, peer, remote in (
+            ("node-004", dev, "leaf-a0", port),
+            ("leaf-a0", port, "node-004", dev),
+        ):
+            rows = [r for r in metrics[name] if r["Port"] == local]
+            assert len(rows) == 1 and rows[0]["Valid"]
+            assert (rows[0]["Peer"], rows[0]["Remote"]) == (peer, remote)
+
+
 if __name__ == "__main__":
     devices = get("devices")
     assert len(devices) == 48 and all(d["Snapshot"] for d in devices)
@@ -80,7 +106,8 @@ if __name__ == "__main__":
     before = queues_b(snap)
     assert len(before) == 128
     call("plan", code=409, Name="leaf-b0", Port="Eth1/1")
-    assert sum(map(len, snap.values())) == 256
+    assert sum(map(len, snap.values())) == 258
+    verify_lacp(devices, snap)
     assert all(
         x["Expected"] == x["Peer"] + " " + x["Remote"] for v in snap.values() for x in v
     )

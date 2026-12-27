@@ -33,7 +33,11 @@ func (d device) hardware(ctx context.Context) *Hardware {
 
 func (d device) inventory(ctx context.Context) (Snapshot, error) {
 	s := Snapshot{Target: d.target, Time: time.Now().UTC()}
-	data, err := d.ssh(ctx, d.target, pythonCommand(linuxHardware+"\n"+linuxInventory))
+	command := pythonCommand(linuxHardware + "\n" + linuxInventory)
+	if d.mode == "linux-managed" {
+		command = `"$HOME/.local/bin/goroce" collect`
+	}
+	data, err := d.ssh(ctx, d.target, command)
 	if err != nil {
 		return s, fmt.Errorf("linux SSH inventory: %w", err)
 	}

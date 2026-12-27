@@ -112,7 +112,7 @@ func (d device) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return snap, err
 	}
-	if d.mode == "linux-inventory" {
+	if d.mode == "linux-inventory" || d.mode == "linux-managed" {
 		return d.inventory(ctx)
 	}
 	if d.mode == "sonic-ssh" {

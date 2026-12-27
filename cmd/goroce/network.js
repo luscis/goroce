@@ -21,7 +21,7 @@ function mountNetwork(root, { id, name, request, interfaces, observed }) {
   root.insertAdjacentHTML(
     "beforeend",
     `<form class="network panel">
- <div class="row"><h2>${icon("hca")}${tr("网卡、VLAN 与 IP 地址", "NICs, VLANs and IP addresses")}${panelNote(tr("直接在网卡或 Bond 上配置地址可留空 VLAN。每个 VLAN 单独一行，多个地址用逗号分隔，需包含前缀长度。", "Leave VLAN blank for an untagged NIC or Bond. Use one row per VLAN and separate addresses with commas. Include a prefix length for each address."))}</h2><small class="netCounts"></small></div>
+ <div class="row"><h2>${icon("hca")}${tr("网卡、VLAN 与 IP 地址", "NICs, VLANs and IP addresses")}${panelNote(tr("无损网卡或 Bond 必须使用 VLAN，普通接口可留空。每个 VLAN 单独一行，多个地址用逗号分隔，需包含前缀长度。", "Lossless NICs and bonds require a VLAN. Other NICs can be untagged. Use one row per VLAN and separate addresses with commas. Include a prefix length for each address."))}</h2><small class="netCounts"></small></div>
  <div class="netRows"></div>
  <div class="row netSave"><div class="buttons"><button type="submit" class="add" disabled>${glyph("save")}${tr("保存网络目标", "Save network settings")}</button><button type="button" class="reread">${glyph("reload")}${tr("重新读取", "Reload")}</button></div><small role="status">${tr("读取中…", "Loading…")}</small></div>
  <small>${tr("仅保存到本地，不下发设备。留空的状态和 MTU 保持不变。移除只清除已保存的目标。", "Settings are saved locally. Blank status and MTU fields keep their current values. Removing a row only deletes the saved target.")}</small></form>

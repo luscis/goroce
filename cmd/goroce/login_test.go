@@ -58,7 +58,7 @@ func TestBrowserAccess(t *testing.T) {
 			t.Fatal("login redirect missing")
 		}
 	}
-	for _, route := range []string{"devices", "topology", "performance", "performance/stream", "changes", "events", "audit", "operations", "network", "qos", "tokens", "join-status", "session"} {
+	for _, route := range []string{"devices", "devices/1/ports", "topology", "performance", "performance/stream", "changes", "events", "audit", "operations", "network", "qos", "tokens", "credentials", "session"} {
 		call("GET", "/api/v1/"+route, "", "", nil, 401)
 	}
 	call("HEAD", "/api/v1/devices", "", "", nil, 401)

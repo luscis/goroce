@@ -240,7 +240,7 @@ M0–M3 可分批换卡完成三组测试。两代分别验收端口发现、PFC
 
 ![节点主动加入与交换机注册](images/device-onboarding.svg)
 
-控制器将管理 API 与节点注册 HTTPS 入口分开监听。管理员使用 Bearer 令牌调用 `POST /api/v1/invitations`，为指定管理地址签发 10 分钟有效的一次性文件。节点调用 `POST /api/v1/join/check` 核对绑定，再写入受限控制器公钥，调用 `POST /api/v1/join` 提交登录账户和 SSH 主机公钥。SQLite 在同一事务中消费邀请并创建设备，库中仅保存邀请凭据摘要。控制器随后主动 SSH 回连，采集失败保留设备供重试。Dashboard 通过本机 `GET /api/v1/join-status` 查询登记与首次采集状态。
+控制器将管理 API 与节点注册 HTTPS 入口分开监听。管理员使用 Bearer 令牌调用 `POST /api/v1/join-scripts`，为指定管理地址签发 1 小时有效的单次注册脚本。节点调用 `POST /api/v1/join/check` 上报主机、系统、架构及 SSH 身份并核对绑定。随后通过 `GET /api/v1/join/binary` 拉取对应的 Linux 构建，校验 SHA-256，运行本地 lldpd 和 RoCE 邻居检查，安装程序并写入受限控制器公钥。最后调用 `POST /api/v1/join` 确认上报信息与安装摘要。SQLite 在同一事务中消费邀请并创建设备，库中仅保存邀请凭据摘要。控制器随后主动 SSH 回连，采集失败保留设备供重试。Dashboard 通过 `GET /api/v1/join-scripts` 查看待加入节点，通过设备列表核对首次采集状态。
 
 交换机通过控制器 `POST /api/v1/devices` 录入，控制器使用设备驱动和预置凭据发起采集。已登记的设备统一通过 `POST /api/v1/devices/{id}/scan` 重扫。详见[节点上线与交换机注册操作手册](device-onboarding.md)。
 

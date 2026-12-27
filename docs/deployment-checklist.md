@@ -6,8 +6,8 @@
 
 | 操作 | Dashboard | CLI 与执行位置 |
 |---|---|---|
-| 1. 签发 | 服务器 → 签发注册文件 → 填管理地址和名称 → 下载注册文件 | 在控制器执行 `./goroce invite -name node-001 -target 10.20.0.21 -out node-001.join` |
-| 2. 加入 | 等待节点加入 → 查看节点 | 在节点采集账户执行 `goroce join -file ./node-001.join`。控制器反向 SSH 采集 |
+| 1. 签发 | 服务器 → 签发节点脚本 → 填管理地址和名称 → 下载脚本 | 在控制器执行 `./goroce invite -name node-001 -target 10.20.0.21` |
+| 2. 加入 | 待加入 → 刷新 → 查看节点 | 在节点采集账户执行 `sh ./node-001.sh`。核对下载校验、lldpd 状态及 RoCE 邻居，确认控制器 SSH 采集成功 |
 | 3. 交换机注册 | 交换机 → 新增交换机 → 填名称、Driver、接入目标 → 保存并扫描 | 在控制器执行 `./goroce enroll -file switches.json -scan -parallel 2` |
 | 4. 验收 | 设备详情 → 网络接口中的接线发现 → 拓扑 → 重新计算 | 在控制器读取 `/api/v1/devices` 和 `/api/v1/topology` |
 
@@ -84,7 +84,7 @@ pbcopy < "$HOME/Library/Application Support/GoRoCE/8080.token"
 
 ## 3. 逐台录入仿真服务器
 
-- 新 Linux 节点通过[注册文件主动加入](device-onboarding.md#2-linux-节点上线)。以下流程只用于没有 join 命令的旧模拟器。临时控制面启动时显式指定 `-allow-legacy-ssh`，首批直录完成后移除开关并重启。日常扫描原有设备无需打开。
+- 新 Linux 节点通过[节点脚本主动加入](device-onboarding.md#2-linux-节点上线)。以下流程只用于使用预置 SSH 别名的旧模拟器。临时控制面启动时显式指定 `-allow-legacy-ssh`，首批直录完成后移除开关并重启。日常扫描原有设备无需打开。
 - [x] 仿真节点 node-001 的 Driver 为 linux-inventory，目标 sim-node-001 由 ssh_config 映射至 127.0.0.1 的 27017 端口。用下方 CLI 或 API 登记后打开[服务器](http://127.0.0.1:8080/servers)。
 - [x] 从「更多 → 接口」核对 enp65s0f0、enp129s0f0、PCI、RDMA 端口、Bond 及成员状态。查看 LLDP 邻居，记录交换机名称和远端接口。此时不手填 Plane 或 Rail。
 - [x] 接入其余服务器。只有服务器快照时，交换机互联尚未确认，拓扑显示待确认。

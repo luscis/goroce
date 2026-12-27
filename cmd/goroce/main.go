@@ -15,11 +15,16 @@ import (
 	_ "modernc.org/sqlite"
 	"net/http"
 	"os"
+	"os/exec"
 	"runtime"
+	"strconv"
 	"time"
 )
 
 const version = "1.0.1-beta"
+
+//go:embed join_check.py
+var joinCheck string
 
 //go:embed index.html
 var index string
@@ -173,7 +178,23 @@ func run() error {
 	case "invite":
 		return invite(fs)
 	case "join":
-		return joinNode(fs)
+		install := fs.Bool("install-lldpd", false, "install and enable lldpd during local RoCE and neighbor checks")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("usage: goroce join [--install-lldpd]")
+		}
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("join checks require a Linux node")
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command("python3", "-I", "-u", "-c", joinCheck, exe, strconv.FormatBool(*install))
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		return cmd.Run()
 	case "collect":
 		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 		defer cancel()
@@ -241,7 +262,8 @@ func run() error {
 		}
 		db := fs.String("db", "goroce.db", "SQLite database")
 		tokenFile := fs.String("token-file", "", "private device API bearer token file")
-		joinAddr := fs.String("join-addr", "127.0.0.1:0", "management IP:port for node registration over HTTPS")
+		joinAddr := fs.String("join-addr", "127.0.0.1:0", "HTTPS address for node scripts")
+		binDir := fs.String("node-bin-dir", "", "directory of goroce-linux-{amd64,arm64} binaries (default: running Linux executable)")
 		keyPath := fs.String("controller-key", "", "controller identity file (default <db>.controller-key)")
 		legacy := fs.Bool("allow-legacy-ssh", false, "allow direct Linux SSH enrollment for legacy simulators")
 		auto := fs.Bool("discover", false, "derive topology from enrolled SSH snapshots")
@@ -284,23 +306,33 @@ func run() error {
 			}
 		}
 		var ui http.Handler = serveView(p, *lab != "", source)
-		if *lab != "" {
-			ui, err = startLab(*lab, store, p, ui)
-			if err != nil {
-				return err
-			}
-		}
 		if *keyPath == "" {
 			*keyPath = *db + ".controller-key"
 		}
-		inv := inventory{db: store, open: driver.Open, legacy: *legacy,
+		bins, err := nodeBinaries(*binDir)
+		if err != nil {
+			return err
+		}
+		if len(bins) == 0 {
+			log.Print("No Linux node binary available. Set -node-bin-dir for script onboarding.")
+		}
+		inv := inventory{db: store, open: driver.Open, legacy: *legacy, bins: bins,
 			login: loginConfig{Port: *port, OS: runtime.GOOS, Custom: *tokenFile != "" || os.Getenv("GOROCE_TOKEN_FILE") != ""}}
 		joinSrv, inv, err := inv.startJoin(*joinAddr, *keyPath)
 		if err != nil {
 			return err
 		}
 		defer joinSrv.Close()
-		log.Printf("Node registration https://%s · %s", inv.reg.info.Controller, inv.reg.info.Fingerprint)
+		log.Printf("Node registration https://%s", inv.reg.info.Controller)
+		if _, err = store.Exec(credentialSchema); err != nil {
+			return err
+		}
+		if *lab != "" {
+			ui, err = startLab(*lab, inv, p, ui)
+			if err != nil {
+				return err
+			}
+		}
 		api, err := inv.handler(ui, token)
 		if err != nil {
 			return err

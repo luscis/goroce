@@ -56,6 +56,9 @@ func TestQoSTargets(t *testing.T) {
 	}
 	host := "qos?plan=" + url.QueryEscape(plan.Name) + "&name=node-001&port=enp65s0f0"
 	sw := "qos?plan=" + url.QueryEscape(plan.Name) + "&name=leaf-a0&port=Eth1%2F1"
+	for _, node := range []string{"node-001", "node-002"} {
+		qosCall(t, handler, "PUT", "network?plan="+url.QueryEscape(plan.Name)+"&name="+node, scenarioToken, networkPolicy{Links: []driver.Network{{Interface: "enp65s0f0", VLAN: 120}, {Interface: "enp129s0f0", VLAN: 121}}}, 200, nil)
+	}
 	on, off := true, false
 	nic := policy{QoS: &driver.QoS{NP: &on, RP: &off}}
 	marking := policy{QoS: &driver.QoS{Marking: &on, MinKiB: 32, MaxKiB: 128, Probability: 25, PFC: &off}}

@@ -1,127 +1,132 @@
 # GoRoCE 节点上线与交换机注册
 
-首次实施建议先接一台 Linux 节点、一台直连 Leaf 和一台相邻 Spine。确认 HCA、端口和 LLDP 接线后再扩大批次。本文对应 `serve -discover` 的实际发现视图。已有 167 Docker 环境见[仿真实施清单](deployment-checklist.md)。
+| 接入方式 | 适用场景 | 操作 |
+|---|---|---|
+| SSH 直连 | 已有统一采集账号和主机信任 | 在「设置 → 凭据管理」保存凭据，在「服务器 → 新增服务器」选择已有凭据，测试并扫描 |
+| 节点主动加入 | 需要批量分发或逐机绑定主机公钥 | 在「服务器 → 签发节点脚本」或控制器 CLI 生成脚本，在对应节点执行一次 |
+| 交换机 | SONiC、FakeNOS | 在「交换机 → 新增交换机」中选择驱动、凭据和端口，测试并扫描 |
 
-| 对象 | 管理员在控制器操作 | 设备侧操作 | 完成标志 |
-|---|---|---|---|
-| Linux 节点 | 在「服务器」签发文件，或执行 `goroce invite` | 用采集账户执行一次 `goroce join -file ./node-001.join` | 控制器 SSH 回连成功，服务器列表出现「已接管 · SSH」及采集时间 |
-| 交换机 | 在「交换机」新增并扫描，或执行 `goroce enroll -file switches.json -scan` | 预先启用管理 SSH、只读账号和所需的 LLDP 功能 | 列表出现采集时间，详情能看到接口和可用的邻居数据 |
-
-同一设备在 Dashboard 和 CLI 中任选一种方式办理。签发文件只创建邀请，节点执行加入后才进入资产清单。交换机由控制器登记和采集，设备上无需部署 GoRoCE。
-
-![节点向控制器注册，控制器向节点和交换机发起 SSH 采集](images/device-onboarding.svg)
+![节点主动加入、控制器 SSH 采集与交换机接入](images/device-onboarding.svg)
 
 ## 1. 控制器准备
 
-### 管理网和进程
-
-示例控制器地址为 `10.20.0.10`，节点为 `10.20.0.21`，Leaf 为 `10.20.0.31`。换成实际管理地址。控制器需要能直接解析并访问节点的 SSH 地址。节点注册不读取控制器的 SSH 别名、跳板机或代理配置。
-
-| 发起方 → 目的端 | 示例地址 | 用途 |
-|---|---|---|
-| 运维人员 → 控制器本机 | `127.0.0.1:8080` | Dashboard、管理 API 和 CLI |
-| 节点 → 控制器管理口 | `10.20.0.10:8443` | HTTPS 校验文件和提交注册，只在加入时使用 |
-| 控制器 → 节点 | `10.20.0.21:22` | SSH 首次采集、后续扫描 |
-| 控制器 → 交换机 | `10.20.0.31:22` | SSH 读取接口和驱动支持的数据 |
-
-**在控制器上**，从仓库根目录构建。下方第二个二进制用于 Linux x86-64 节点，ARM64 节点将 GOARCH 改为 arm64 并相应调整文件名。
+在控制器管理 IP 为 `10.20.0.10` 的示例中执行下列命令。请替换为本机实际地址。
 
 ```sh
 umask 077
 go build -o ./goroce ./cmd/goroce
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ./goroce-linux-amd64 ./cmd/goroce
 ./goroce serve -discover -db direct.db -port 8080 -join-addr 10.20.0.10:8443
 ```
 
-- `-join-addr` 填控制器本机已配置的具体管理 IP 和端口。只向节点管理网开放。省略时注册服务监听回环地址的动态端口，适合本机测试。远端使用时可按签发窗口给出的 SSH 转发命令建立隧道。控制器到节点的回程仍需可达。
-- 保持服务运行，命令行管理另开终端。使用同一工作目录、数据库和密钥重启。若控制器重启，尚未使用的文件需重新签发。不要同时运行两个服务占用同一端口。
-- 已部署服务直接核对启动参数。使用 FakeNOS 时先按[交换机准备](#交换机准备)设置服务进程环境。
+[管理页面](http://127.0.0.1:8080/login)仅监听回环地址。远程管理可使用 `ssh -NT -L 8080:127.0.0.1:8080 admin@10.20.0.10`。用同一账户读取[管理员令牌](../README.md#设备管理令牌)。控制器需能直连目标 SSH 端口。主动加入还需要节点能访问控制器的 HTTPS 注册入口，示例使用 8443，仅对管理网开放。不指定 `-join-addr` 时使用回环动态端口，仅供本机测试或 SSH 隧道。
 
-### 控制面认证
+**节点程序准备**。Linux amd64 或 arm64 控制器默认分发自身程序，适合同架构节点。macOS 控制器或混合架构部署可在源码目录按需交叉编译。下面的启动命令替代上面的 `serve` 命令。
 
-打开 [登录页](http://127.0.0.1:8080/login)，选择「获取初始令牌」查看控制器本机命令。输入管理员令牌或授权令牌后再进入「服务器」或「交换机」。读取设备、拓扑、实时性能也需要认证。可从左下角设置退出。丢失令牌时按[管理员恢复步骤](../README.md#设备管理令牌)操作。远程运维可在工作站运行 `ssh -NT -L 8080:127.0.0.1:8080 admin@10.20.0.10` 后访问同一网址。
+```sh
+mkdir -p node-binaries
+for arch in amd64 arm64; do
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags='-s -w' \
+    -o "node-binaries/goroce-linux-$arch" ./cmd/goroce || exit 1
+done
+./goroce serve -discover -db direct.db -port 8080 -join-addr 10.20.0.10:8443 \
+  -node-bin-dir ./node-binaries
+```
 
-| 文件 | 存放与用途 |
-|---|---|
-| 管理令牌 | 首次启动自动生成。Linux 默认 `~/.config/GoRoCE/8080.token`，macOS 默认 `~/Library/Application Support/GoRoCE/8080.token`。CLI 按端口自动读取。若自定义 `-token-file`，serve、invite、enroll 使用同一路径 |
-| 控制器私钥 | 默认 `direct.db.controller-key`，可用 `-controller-key` 指定。权限 0600，与数据库一起受控备份。丢失后新密钥不能接管原节点 |
-| 单节点注册文件 | 包含注册地址、TLS 证书、控制器 SSH 公钥、指纹、设备名、管理目标和一次性凭据。按敏感文件交付，禁止提交仓库或粘贴到工单。管理令牌和控制器私钥始终留在控制器 |
+指定目录后只分发该目录的构建。控制器启动时检查 Go 程序路径及目标系统、架构并载入内存。目录仅允许可信发布人员写入。发布新构建需重启并重新签发脚本。已注册节点不会被自动升级。
+
+控制器私钥默认位于 `direct.db.controller-key`，可通过 `-controller-key` 指定，权限 0600。请将数据库和对应私钥分别受控备份。密码与上传的无口令 SSH 私钥使用控制器密钥派生的密钥加密保存。页面仅显示凭据编号、名称、用户名、类型和引用数量。更换或丢失控制器密钥会导致旧凭据无法解密，节点也不会信任新的控制器公钥。
 
 ## 2. Linux 节点上线
 
-### 2.1 准备节点
+使用专用低权限采集账户，例如 `collector`。准备 Python 3、iproute2、RDMA 驱动及 SSH。Linux 节点统一通过 `lldpd` 发现邻居。`linux-inventory` 直连无需安装 GoRoCE。主动加入由注册脚本下载并安装。旧版固定命令授权仍依赖原节点上的 `goroce collect`。
 
-选用可通过 SSH 公钥登录的低权限采集账户，例如 `collector`。确保 sshd 提供 Ed25519 主机密钥、支持 authorized_keys 的 restrict 和强制命令，且采集账户能读网卡信息。建议先核实节点时钟、Python 3、RDMA 驱动和 LLDP 服务。
+### 2.1 已有 SSH 信任时直接接入
 
-在控制器上通过已验证的管理通道交付 Linux 二进制。下列 scp 示例假定已有运维登录权限，也可由节点管理员通过软件分发系统安装。
-
-```sh
-scp ./goroce-linux-amd64 admin@10.20.0.21:~/
-```
-
-在节点上由管理员安装到固定位置。
+1. 在「设置 → 凭据管理」新增凭据。选择控制器密钥、密码或无口令 SSH 私钥，填写采集账号。可在设备表单中同时创建并绑定凭据。
+2. 选择控制器密钥时，下载 `goroce-controller.pub` 并核对指纹，或复制页面生成的导入命令，在节点以采集账号执行。使用下载文件时，先安全传到采集用户的主目录，执行以下命令。
 
 ```sh
-sudo install -m 0755 ./goroce-linux-amd64 /usr/local/bin/goroce
-python3 --version
-ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-/usr/local/bin/goroce collect
+set -eu
+umask 077
+ssh-keygen -lf "$HOME/goroce-controller.pub"
+mkdir -p "$HOME/.ssh"
+touch "$HOME/.ssh/authorized_keys"
+chmod 700 "$HOME/.ssh"
+chmod 600 "$HOME/.ssh/authorized_keys"
+pub=$(cat "$HOME/goroce-controller.pub")
+grep -Fq -- "$pub" "$HOME/.ssh/authorized_keys" ||
+  printf '\nrestrict %s GoRoCE-controller\n' "$pub" >> "$HOME/.ssh/authorized_keys"
 ```
 
-`collect` 只在本机输出采集 JSON，可检查 Interfaces、RDMA、Neighbors 和 LLDP。邻居为空时先确认本机 lldpcli 或 networkctl 能读取 LLDP 信息。
+3. 在控制器侧通过可信渠道核验设备 SSH 主机公钥，录入服务账户的 `~/.ssh/known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 指定的文件。非默认端口使用 `[地址]:端口`。直连凭据使用实际主机名或 IP，端口单独填写。测试连接仅采集，不保存资产。
+4. 在「新增服务器」选择 `linux-inventory` 和已有凭据，填写名称及地址，测试通过后保存并扫描。批量方式使用 `./goroce enroll -file servers.json -scan`，清单示例为 `[{"Name":"node-001","Driver":"linux-inventory","Target":"10.20.0.21:22","CredentialID":1}]`。编号以凭据管理页面为准。
 
-### 2.2 签发一份注册文件
+### 2.2 主动加入与批量分发
 
-**Dashboard 路径**。控制器打开[服务器](http://127.0.0.1:8080/servers) →「签发注册文件」→ 填写下表 →「下载注册文件」。保留「等待节点加入」窗口，可复制命令并展开「控制器公钥与指纹」。
-
-| 表单 | 示例 | 说明 |
-|---|---|---|
-| 节点管理地址 | `10.20.0.21` | 默认端口 22。自定义端口写 `10.20.0.21:2222`。登录用户名由节点运行 join 的账户确定 |
-| 设备名称 | `node-001` | 留空默认取管理地址。建议与 LLDP 系统名一致，便于匹配接线 |
-
-**CLI 路径**。在控制器上执行以下等效命令。输出文件必须是新路径。
+在服务器页选择「签发节点脚本」，每行填写节点名和管理地址，以空格分隔。也可在控制器另开终端执行下面的命令。两种方式任选其一。
 
 ```sh
-./goroce invite -port 8080 -name node-001 -target 10.20.0.21 -out node-001.join
+umask 077
+./goroce invite -name node-001 -target 10.20.0.21
+scp ./node-001.sh collector@10.20.0.21:~/
+
+cat > nodes.json <<'NODES'
+[{"Name":"node-002","Target":"10.20.0.22"},{"Name":"node-003","Target":"10.20.0.23:2222"}]
+NODES
+./goroce invite -file nodes.json
+unzip goroce-nodes.zip -d node-scripts
 ```
 
-每份文件绑定一个名称和管理地址，有效期 10 分钟，只能成功登记一次。再次签发同名或同目标文件会撤销旧邀请。下载和命令行生成二选一。浏览器下载时以实际保存的文件名为准。
+单台默认输出 `节点名.sh`，多台输出 `goroce-nodes.zip`，每台节点只接收自己的脚本。使用 `-out` 可改变输出路径，已有文件不会被覆盖。脚本含一次性注册凭据，签发后 1 小时内有效。不要提交到仓库、粘贴到工单或用 shell 跟踪模式运行。重签相同名称或地址会作废旧凭据。未用的脚本可在「签发节点脚本 → 待加入」撤销。控制器重启导致注册证书或地址变化时请重新签发。
 
-### 2.3 交付并主动加入
-
-通过可信渠道把注册文件送到对应节点。以下在持有注册文件的机器上执行，浏览器下载时先切换到下载目录。
+在目标节点以实际采集账号执行。默认读取 `/etc/ssh/ssh_host_ed25519_key.pub`，自定义路径可作为第一个参数传入。
 
 ```sh
-chmod 600 node-001.join
-scp ./node-001.join collector@10.20.0.21:~/
+sh ./node-001.sh
 ```
 
-在节点上以 **collector** 登录，核对控制器启动日志或签发窗口中的指纹。不要用 sudo 执行 join，否则授权会落到 root 账户。可用以下命令查看文件里的指纹并执行加入。
+脚本使用内嵌证书校验 HTTPS 入口，先上报主机名、发行版、版本、CPU 架构、采集账号和 SSH 主机公钥。节点私钥留在本机。核对邀请绑定后，从控制器下载匹配的程序，校验长度和 SHA-256，执行版本及 `join` 检查。检查通过后原子替换当前用户的 `~/.local/bin/goroce`，导入控制器公钥，最后提交注册确认。控制器核销邀请并通过 SSH 执行 `"$HOME/.local/bin/goroce" collect`。在「设置 → 凭据管理 → 主动加入的节点」核对上报的系统和身份信息。
+
+**LLDP 与 RoCE 检查**。默认只检查 lldpd 的安装、运行、开机启用和当前账户的读取状态，未安装或暂未收到邻居仍可登记。需要在首次注册时同时安装和启用服务，可用 `sh ./node-001.sh --install-lldpd` 替代上述命令。CentOS Stream 9 使用 dnf，Debian 使用 apt-get。安装或启用服务需要管理员权限，普通采集账号尝试 `sudo -n`。也可由管理员提前安装并执行 `systemctl enable --now lldpd`。发现 lldpad 服务或套接字活跃时跳过服务变更，先核实 DCBX 管理方。保留系统现有接口范围和通告配置。
+
+已安装的节点可随时重新检查，无需再次使用邀请。
 
 ```sh
-python3 -c 'import json; print(json.load(open("node-001.join"))["Fingerprint"])'
-goroce join -file ./node-001.join
+~/.local/bin/goroce join
+# 可选，补装和启用 lldpd 后再检查
+~/.local/bin/goroce join --install-lldpd
 ```
 
-如果 sshd 使用其他位置的 Ed25519 主机公钥，在 join 命令后追加 `-host-key /实际路径/ssh_host_ed25519_key.pub`。只提供公钥。完成登记后清理节点、下载目录和中转目录里的注册文件。
+示例输出如下。只列出 RDMA 链路层为 Ethernet 的物理网口，按本地接口显示邻居，Bond 成员分别列出。
 
-**执行后发生什么**
+```text
+lldpd: installed active enabled
+lldpcli: readable
+RoCE interfaces
+NETDEV  RDMA/PORT  STATE  MAC  BOND  LLDP NEIGHBOR / PORT
+enp65s0f0  mlx5_0/1  up  02:00:00:00:01:01  -  leaf-a0 / Eth1/1
+enp129s0f0  mlx5_1/1  down  02:00:00:00:01:02  -  no neighbor
+```
 
-1. 节点通过文件中的证书验证控制器，预检邀请及目标绑定。节点将控制器公钥追加到当前账户的 `~/.ssh/authorized_keys`，标记为 `GoRoCE-managed`。这条授权仅允许执行固定路径的 `goroce collect`。
-2. 节点提交 SSH 用户和主机公钥。控制器一次性消费邀请，保存设备 ID 和主机公钥，使用 `linux-managed` 驱动发起 SSH 回连。节点无需常驻注册进程，也无需持有管理令牌。
-3. 控制器核验 SSH 主机公钥并读取 HCA、网口、Bond、LLDP 和硬件快照。当前管理范围为首次自动采集和后续按需扫描。注册不会自动修改 PFC、ECN 或 Bond，也不会开启秒级监控。
+`no neighbor` 表示读取成功但该口未发现对端。服务刚启动时等一个交换机通告周期再检查。`LLDP unavailable` 表示数据源不可用，以同一采集账号运行 `/usr/sbin/lldpcli -f json0 show neighbors` 检查套接字权限和输出。重新检查只显示本机结果，更新控制器快照请在设备页重扫。
 
-### 2.4 验收与重扫
+看到 `Registered` 和 `Scan OK` 后清理脚本及中转副本。下载或校验失败时不会核销邀请，可在有效期内重试。若登记成功但扫描失败，修复 SSH 和程序路径后直接重扫，勿重复使用脚本。
 
-- **节点终端**应显示设备 ID 和「控制器 SSH 回连成功，首次采集完成」。
-- **Dashboard** 在等待窗口点「查看节点」，或进入「服务器」→ 点击设备名 →「概览」的 HCA 卡片或「网络接口」。核对 enp 接口、PCI、HCA、RDMA 端口、Bond 模式和交换机端口。
-- **已登记 · 待回连** 表示控制面尚未得到第一份快照。检查 SSH 回程和采集账户，随后点「更多 → 扫描」。已经登记的设备无需再运行 join。
+`restrict` 限制 SSH 转发和终端分配，仍允许以采集账户运行命令。请限制账户权限和控制器密钥访问。在已有统一公钥分发体系的环境中可使用 2.1 的方式，省去节点注册入口。
+
+### 2.3 日常运维和网卡变更
+
+- 在服务器详情核对最近成功采集时间、HCA、Bond 成员和对端端口。改线后复扫两端，重新计算拓扑。扫描失败保留上次成功快照。
+- 在凭据管理查看引用数量。修改共享凭据会影响所有关联设备的后续连接。分批轮换时先创建新凭据，逐台编辑、测试连接并复扫，确认旧凭据引用为零后再删除。主动加入的主机密钥变更时，先通过独立渠道核验新身份，再下线旧记录并重新签发。
+- 每个启用无损的物理口或 Bond 主接口必须有 VLAN 1–4094。网络目标仅保存到控制器，实际 VLAN 需提前在节点配置并启用。若没有保存网络目标，控制器使用扫描到的 VLAN。
+- 在「无损参数」选择优先级 3、ECN NP/RP 和 PFC，保存后排空流量，确认设备及接口，再选择「下发网卡配置」。需同时具有 `qos` 和 `apply` 权限。仅支持已绑定凭据的 `linux-inventory` 和支持远程命令的主动加入节点。节点账户需具备实际配置权限及 `mlnx_qos`、`cma_roce_tos`、iproute2 和 mlx5 sysfs 支持。控制器不会自动提权。
+- 控制器逐卡核对 PCI、驱动、Bond 和实际 VLAN。启用时设为 DSCP 信任，按目标配置优先级 3 的 NP/RP，开启 ECN 时设置 CNP DSCP 48 和 ToS 106。显式修改 PFC 时仅修改优先级 3，保留其他优先级。写后核验，失败尝试逆序恢复。若连接中断或结果未知，应先重扫并人工核对。运行时参数重启后需重新验证。尚未进行真机验收。
 
 ## 3. 交换机注册
 
 ### 交换机准备
 
-在控制器服务账户下选择对应驱动，先用 `inspect` 验证只读访问。此命令只输出快照，不写入清单。
+推荐在「新增交换机」选择已有凭据或新建密码、私钥或控制器密钥凭据，填管理 IP 和 SSH 端口后点击「测试连接」。直连主机信任要求见 2.1。下列示例适用于选择「控制器现有 SSH 配置 / 环境变量」的设备。在控制器服务账户下选择对应驱动，先用 `inspect` 验证只读访问。此命令只输出快照，不写入清单。
 
 | 驱动 | 接入目标 | 当前可验收范围 |
 |---|---|---|
@@ -221,8 +226,13 @@ controller_request "$api/topology" | python3 -m json.tool
 |---|---|
 | 401 或文件已失效 | Dashboard 重新验证对应端口的管理令牌。节点侧先查设备是否已登记，未登记才重新签发 |
 | 节点连接超时或证书不匹配 | 核对注册入口、管理路由、时钟、控制器指纹及是否重启。保持证书验证开启 |
-| 已登记但 SSH 回连失败 | 核对回程端口、采集用户、sshd 实际主机公钥、authorized_keys、二进制路径及 Python 3。先在节点以采集用户执行 `goroce collect`，再由控制器重扫 |
+| 已登记但 SSH 回连失败 | 核对回程端口、采集用户、sshd 实际主机公钥、authorized_keys、Python 3 和主机公钥路径。旧版固定命令节点还需检查 goroce 路径 |
 | 交换机保存后采集失败 | 用同一服务账号和环境运行 inspect，检查主机密钥、只读命令权限、SSH 别名或模拟隧道。修复后重扫原记录 |
 | 设备名称或目标冲突 | 先查现有资产。已托管节点只允许修改名称。更换管理地址或主机密钥需核实设备身份，旧记录下线后重新加入 |
 
-**下线**。在服务器或交换机列表点「更多 → 删除」并确认，移除控制器的设备记录及快照。Linux 节点还需由采集账户核对并移除 `~/.ssh/authorized_keys` 中对应的 `GoRoCE-managed` 行，保留其他授权。若加入中途被中断且决定放弃接入，也应检查该行。交换机侧按运维流程回收专用凭据。
+### 下线和重新加入
+
+1. 确认业务已迁移并排空，记录已保存的配置和接线。未登记的节点在「签发节点脚本」中撤销待加入项。
+2. 在节点用采集账号核对控制器公钥指纹，备份 `~/.ssh/authorized_keys`，仅移除与该控制器公钥匹配的 `GoRoCE-controller` 或旧版 `GoRoCE-managed` 授权。若使用共享账号密码或其他密钥，按实际授权范围撤销访问。保留独立运维通道。
+3. 在「服务器 → 更多 → 删除」核对设备名并确认。删除清单、快照、本机网络与无损目标、凭据关联和主机绑定。保留审计记录和共享凭据。删除不会清理节点授权或回滚已执行的网卡配置。
+4. 复扫对端并重新计算拓扑。重新加入时核验节点身份，使用新的脚本或选择已有凭据。交换机同样需在设备侧回收相应访问权限。

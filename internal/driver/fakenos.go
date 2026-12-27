@@ -67,12 +67,12 @@ type NXSession struct {
 
 func (n *NXSession) Close() error { return n.conn.Close() }
 
-func OpenNXSession(ctx context.Context, addr string) (*NXSession, error) {
-	d, err := openFakeNOS(addr)
-	if err != nil {
-		return nil, err
+func OpenNXSession(ctx context.Context, d Driver) (*NXSession, error) {
+	f, ok := d.(fakeNOS)
+	if !ok {
+		return nil, fmt.Errorf("expected FakeNOS driver")
 	}
-	return d.(fakeNOS).connect(ctx)
+	return f.connect(ctx)
 }
 func (n *NXSession) LabTelemetry(deadline time.Time) ([]byte, error) {
 	if err := n.conn.SetDeadline(deadline); err != nil {

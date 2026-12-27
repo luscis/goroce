@@ -20,44 +20,52 @@ func Collect(ctx context.Context, out io.Writer) error {
 
 // Managed uses the host key bound at enrollment and never tries ambient
 // SSH credentials, agent forwarding, or the controller's ssh_config.
-func Managed(target, address, user string, host ssh.PublicKey, controller ssh.Signer) Driver {
-	return device{"linux-inventory", target, func(ctx context.Context, _, _ string) ([]byte, error) {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
-		if err != nil {
-			return nil, err
-		}
-		defer conn.Close()
-		stop := context.AfterFunc(ctx, func() { conn.Close() })
-		defer stop()
-		c, ch, req, err := ssh.NewClientConn(conn, address, &ssh.ClientConfig{
+func Managed(target, address, user string, host ssh.PublicKey, controller ssh.Signer, installed bool) Driver {
+	mode := "linux-inventory"
+	if installed {
+		mode = "linux-managed"
+	}
+	return device{mode, target, func(ctx context.Context, _, command string) ([]byte, error) {
+		return runCommand(ctx, address, &ssh.ClientConfig{
 			User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(controller)},
 			HostKeyCallback: ssh.FixedHostKey(host),
-		})
-		if err != nil {
-			return nil, err
-		}
-		client := ssh.NewClient(c, ch, req)
-		defer client.Close()
-		session, err := client.NewSession()
-		if err != nil {
-			return nil, err
-		}
-		defer session.Close()
-		stdout, err := session.StdoutPipe()
-		if err != nil {
-			return nil, err
-		}
-		if err = session.Start("goroce collect"); err != nil {
-			return nil, err
-		}
-		const limit = 8 << 20
-		b, err := io.ReadAll(io.LimitReader(stdout, limit+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(b) > limit {
-			return nil, fmt.Errorf("inventory exceeds 8 MiB")
-		}
-		return b, session.Wait()
+		}, command)
 	}}
+}
+
+func runCommand(ctx context.Context, address string, config *ssh.ClientConfig, command string) ([]byte, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	c, ch, req, err := ssh.NewClientConn(conn, address, config)
+	if err != nil {
+		return nil, err
+	}
+	client := ssh.NewClient(c, ch, req)
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	stdout, err := session.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err = session.Start(command); err != nil {
+		return nil, err
+	}
+	const limit = 8 << 20
+	b, err := io.ReadAll(io.LimitReader(stdout, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > limit {
+		return nil, fmt.Errorf("SSH output exceeds 8 MiB")
+	}
+	return b, session.Wait()
 }

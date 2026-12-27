@@ -11,10 +11,17 @@ const account = (() => {
   const globe = svg(
     "M2 12h20M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 2q-9 10 0 20 9-10 0-20",
   );
-  trigger.title = tr("设置", "Settings");
-  trigger.setAttribute("aria-label", trigger.title);
+  const user = currentUser;
+  const admin = user.Permissions.includes("admin");
+  const role = admin
+    ? tr("管理员", "Administrator")
+    : tr("授权用户", "Delegated user");
+  const settings = tr("设置", "Settings");
+  $("#navUser small").textContent = role;
+  trigger.title = [user.Name, role, settings].join(" · ");
+  trigger.setAttribute("aria-label", settings);
   menu.innerHTML = `<button id="openLogin"></button><button id="language">${globe}${tr("语言", "Language")}<strong>${tr("English", "Simplified Chinese")}</strong></button>
- <button id="openAccess">${glyph("key")}${title}</button><button id="openAudit">${glyph("history")}${auditTitle}</button><button id="about">${info}${about}</button>`;
+ <button id="openAccess">${glyph("key")}${title}</button><button id="openCredentials">${glyph("key")}${credentials.title}</button><button id="openAudit">${glyph("history")}${auditTitle}</button><button id="about">${info}${about}</button>`;
   $("#language").onclick = () => {
     if (
       [...document.querySelectorAll(".network,.qos")].some(
@@ -76,12 +83,17 @@ const account = (() => {
     );
   };
   const scopes = {
-    devices: tr(
-      "设备录入、编辑、删除及签发邀请",
-      "Manage inventory and invitations",
+    devices: tr("设备录入、编辑和删除", "Manage inventory"),
+    apply: tr(
+      "下发真实网卡 ECN / PFC（需无损参数权限）",
+      "Apply NIC ECN / PFC (requires lossless settings permission)",
+    ),
+    credentials: tr(
+      "管理和使用 SSH 凭据、签发节点脚本",
+      "Manage and use SSH credentials, issue node scripts",
     ),
     scan: tr("扫描设备", "Scan devices"),
-    network: tr("保存网卡、VLAN 和地址", "Save NIC, VLAN and IP settings"),
+    network: tr("保存网卡、交换机端口、VLAN 和地址", "Save NIC, switch port, VLAN and IP settings"),
     qos: tr(
       "保存无损参数与预览仿真变更",
       "Save lossless settings and preview lab changes",
@@ -202,7 +214,7 @@ const account = (() => {
       now = Date.now() / 1000;
     $("#prefBody").innerHTML =
       `<div class="row"><button class="add" id="newKey">${glyph("add")}${tr("新建令牌", "New token")}</button><button id="refreshKeys">${glyph("reload")}${tr("刷新", "Refresh")}</button></div>
-  <p>${tr("本机只读浏览无需令牌。设备管理令牌不能执行或审批仿真变更。", "Local viewing is public. Device tokens cannot apply or approve lab changes.")}</p><div role="alert"></div>
+  <p>${tr("只读浏览也需登录。设备管理令牌不能执行或审批仿真变更。", "Read-only access also requires sign-in. Device tokens cannot apply or approve lab changes.")}</p><div role="alert"></div>
   <div class="keyList">${
     keys
       .map((k) => {
@@ -241,8 +253,9 @@ const account = (() => {
           });
       };
   }
-  const user = currentUser;
-  $("#openAccess").hidden = !user.Permissions.includes("admin");
+  $("#openCredentials").hidden = !credentials.allowed;
+  $("#openCredentials").onclick = () => credentials.manage(open);
+  $("#openAccess").hidden = !admin;
   $("#openAccess").onclick = () => {
     open("key", title, '<div role="alert"></div>');
     run(list);
@@ -266,6 +279,32 @@ const account = (() => {
   // Translate controller validation messages only. Driver output and inventory
   // values may contain user-supplied text and should be preserved.
   const validationErrors = {
+    "预检失败，请核对 VLAN、物理网卡、mlx5 工具及权限":
+      "Preflight failed. Check VLANs, physical NICs, mlx5 tools and permissions.",
+    "下发失败，已回滚并核验原配置":
+      "Apply failed. Previous settings restored and verified.",
+    "无法确认下发结果，请重扫并核对网卡配置":
+      "Result unknown. Rescan and verify the NIC settings.",
+    "请保存优先级 3 的最新网卡策略":
+      "Save the latest priority 3 settings first.",
+    "设备正在变更，请稍后重试": "Device changes in progress. Retry later.",
+    "请选择 SSH 凭据": "Select SSH credentials.",
+    "凭据不可用，请检查凭据和控制器密钥":
+      "Check the credential and the controller key.",
+    "SSH 主机密钥未受信任，请核对 known_hosts":
+      "Check the SSH host key in known_hosts.",
+    "请提供有效的密码或无口令 SSH 私钥":
+      "Enter a valid password or unencrypted SSH private key.",
+    "无效的 SSH 用户名": "Invalid SSH username.",
+    凭据名称已存在或无法保存: "Duplicate credential name or storage error.",
+    凭据正被设备使用或已删除: "Credential in use or already deleted.",
+    "请填写有效的管理地址和 SSH 端口":
+      "Enter a valid management address and SSH port.",
+    "连接或采集失败，请检查地址、SSH 认证和只读命令权限":
+      "Check the address, SSH authentication and read permissions.",
+    名称或管理地址已录入: "Name or management address already in use.",
+    节点名称或管理地址无效或重复: "Invalid or duplicate node name or address.",
+    设备名称或接入目标冲突: "Device name or target already in use.",
     令牌没有此操作的权限:
       "This token does not have permission for this action.",
     无法验证令牌: "Could not verify the token.",
@@ -329,6 +368,10 @@ const account = (() => {
     if (Object.hasOwn(validationErrors, message))
       return validationErrors[message];
     return message
+      .replace(
+        "无损网卡必须使用 VLAN 1–4094",
+        "Lossless NICs require a VLAN from 1 to 4094",
+      )
       .replace(
         / 的 VLAN 重复，请合并到同一条配置$/,
         " has duplicate VLAN entries. Merge them into a single row.",
@@ -403,10 +446,18 @@ const account = (() => {
     "device.add": tr("录入设备", "Add device"),
     "device.edit": tr("编辑设备", "Edit device"),
     "device.delete": tr("删除设备", "Delete device"),
+    "device.revoke": tr("撤销节点脚本", "Revoke node script"),
+    "device.test": tr("测试连接", "Test connection"),
+    "credential.list": tr("查看凭据列表", "List credentials"),
+    "credential.create": tr("新建凭据", "Create credential"),
+    "credential.update": tr("更新凭据", "Update credential"),
+    "credential.delete": tr("删除凭据", "Delete credential"),
     "device.scan": tr("扫描设备", "Scan device"),
-    "device.invite": tr("签发邀请", "Issue invitation"),
+    "device.invite": tr("签发节点脚本", "Issue node scripts"),
     "device.join": tr("节点注册", "Register node"),
+    "config.ports": tr("配置交换机端口", "Configure switch ports"),
     "config.network": tr("保存网络配置", "Save network"),
+    "config.apply": tr("下发网卡 ECN / PFC", "Apply NIC ECN / PFC"),
     "config.qos": tr(
       "保存无损参数与预览仿真变更",
       "Save lossless settings and preview lab changes",
@@ -424,6 +475,42 @@ const account = (() => {
     "lab.reconcile": tr("核对变更", "Reconcile change"),
     "audit.read": tr("查看审计记录", "View audit records"),
   };
+  function auditFields(op) {
+    const ok = op.Status >= 200 && op.Status < 300;
+    const actor = {
+      admin: tr("本机管理员", "Administrator"),
+      anonymous: tr("未认证", "Unauthenticated"),
+      invitation: tr("注册邀请", "Invitation"),
+      operator: tr("操作人", "Operator"),
+      reviewer: tr("审批人", "Reviewer"),
+    }[op.Actor] || op.Actor;
+    return {
+      actor: esc(actor),
+      action: esc(actions[op.Action] || op.Action),
+      target: esc(op.Target || "—"),
+      time: esc(when(op.At)),
+      result: `<span class="${ok ? "validKey" : "failure"}">${ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
+    };
+  }
+
+  function showAuditDetail(op) {
+    const detail = $("#auditDetail");
+    const { time, actor, action, target, result } = auditFields(op);
+    const fields = [
+      [tr("时间", "Time"), time],
+      ["UTC", esc(new Date(op.At * 1000).toISOString())],
+      [tr("操作人", "Actor"), actor],
+      [tr("操作", "Action"), action],
+      [tr("操作标识", "Action code"), `<code>${esc(op.Action)}</code>`],
+      [tr("对象", "Target"), target],
+      [tr("结果 / HTTP", "Result / HTTP"), result],
+    ];
+    detail.innerHTML = `<div class="row prefTop"><h2 id="auditDetailTitle">${icon("history")}${tr("审计详情", "Audit details")} #${op.ID}</h2><button type="button" aria-label="${tr("关闭", "Close")}">${glyph("close")}</button></div>
+      <dl>${fields.map(([key, value]) => `<dt>${key}</dt><dd>${value}</dd>`).join("")}</dl>`;
+    detail.querySelector("button").onclick = () => detail.close();
+    detail.showModal();
+  }
+
   function showAudit() {
     open(
       "history",
@@ -438,10 +525,11 @@ const account = (() => {
     <option value="720">${tr("最近 30 天", "Last 30 days")}</option></select>
     <select name="group" aria-label="${tr("操作分类", "Category")}"><option value="">${tr("全部操作", "All actions")}</option>
     <option value="session">${tr("认证", "Authentication")}</option><option value="token">${tr("令牌管理", "Token management")}</option>
-    <option value="device">${tr("设备管理", "Devices")}</option><option value="config">${tr("参数配置", "Configuration")}</option><option value="lab">${tr("仿真变更", "Lab changes")}</option><option value="audit">${tr("审计访问", "Audit access")}</option></select>
+    <option value="credential">${tr("凭据管理", "Credentials")}</option><option value="device">${tr("设备管理", "Devices")}</option><option value="config">${tr("参数配置", "Configuration")}</option><option value="lab">${tr("仿真变更", "Lab changes")}</option><option value="audit">${tr("审计访问", "Audit access")}</option></select>
     <select name="result" aria-label="${tr("结果", "Result")}"><option value="">${tr("全部结果", "All results")}</option><option value="ok">${tr("成功", "Success")}</option><option value="failed">${tr("失败", "Failure")}</option></select>
     <button class="add" type="submit">${glyph("reload")}${tr("查询", "Search")}</button></form>
     <div role="alert"></div><div id="auditRows"></div>
+    <dialog id="auditDetail" aria-labelledby="auditDetailTitle"></dialog>
     <div class="actions"><button id="newer" disabled>${tr("上一页", "Previous")}</button><small id="auditPage"></small><button id="older" disabled>${tr("下一页", "Next")}</button></div></div>`,
     );
     const filters = $("#auditFilters");
@@ -478,25 +566,22 @@ const account = (() => {
         $("#auditRows").innerHTML = Items.length
           ? `<table><thead><tr>${columns.map((c) => "<th>" + c + "</th>").join("")}</tr></thead><tbody>${Items.map(
               (op) => {
-                const ok = op.Status >= 200 && op.Status < 300;
-                const actor =
-                  {
-                    admin: tr("本机管理员", "Administrator"),
-                    anonymous: tr("未认证", "Unauthenticated"),
-                    invitation: tr("注册邀请", "Invitation"),
-                    operator: tr("操作人", "Operator"),
-                    reviewer: tr("审批人", "Reviewer"),
-                  }[op.Actor] || op.Actor;
+                const { time, actor, action, target, result } = auditFields(op);
                 return rowHTML([
-                  esc(when(op.At)),
-                  esc(actor),
-                  esc(actions[op.Action] || op.Action),
-                  esc(op.Target || "—"),
-                  `<span class="${ok ? "validKey" : "failure"}">${ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
+                  time,
+                  actor,
+                  `<button type="button" class="auditAction" aria-haspopup="dialog" aria-label="${tr("查看详情", "View details")} #${op.ID} · ${action}">${action}${glyph("next")}</button>`,
+                  target,
+                  result,
                 ]);
               },
             ).join("")}</tbody></table>`
           : `<p>${tr("暂无匹配的审计记录", "No matching audit records")}</p>`;
+        $("#auditRows").onclick = (event) => {
+          const row = event.target.closest("tbody tr");
+          if (row && (event.target.closest("button") || !window.getSelection()?.toString()))
+            showAuditDetail(Items[row.sectionRowIndex]);
+        };
         $("#auditPage").textContent = tr(
           "第 " + stack.length + " 页",
           "Page " + stack.length,

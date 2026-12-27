@@ -21,7 +21,10 @@ function qosText(q, server, desired = false) {
 }
 
 // One profile per device. Switch RDMA/ECN and PFC scopes are independent.
-function mountQoS(root, { id, name, server, interfaces, request }) {
+function mountQoS(
+  root,
+  { id, name, server, interfaces, request, writable = false },
+) {
   if (!interfaces.length) {
     root.textContent = server
       ? tr(
@@ -34,6 +37,13 @@ function mountQoS(root, { id, name, server, interfaces, request }) {
         );
     return;
   }
+  const canApply =
+    writable &&
+    currentUser.Permissions.some(
+      (p) =>
+        p === "admin" ||
+        (p === "apply" && currentUser.Permissions.includes("qos")),
+    );
   const prefix = interfaces[0].Name.match(
     /^(?:Eth(?:ernet)?\d+\/|Ethernet)/,
   )?.[0];
@@ -89,13 +99,16 @@ function mountQoS(root, { id, name, server, interfaces, request }) {
  <small>${tr("仅对勾选的端口执行 PFC 动作。其余端口保持原配置。回读与仿真仅支持优先级 3。", "Only selected ports change their PFC settings. Readback and simulation support priority 3 only.")}</small></div>`
  }</fieldset>
  <div class="row"><div class="actions"><button class="add" type="submit">${glyph("save")}${tr("保存无损参数", "Save lossless settings")}</button>
+ ${canApply ? `<button type="button" class="applyNIC" disabled>${glyph("tune")}${tr("下发网卡配置", "Apply NIC settings")}</button>` : ""}
  <button type="button" class="preview" hidden>${glyph("preview")}${tr("生成仿真变更", "Preview simulated changes")}</button>
  <button type="button" class="refresh">${glyph("reload")}${tr("重新读取", "Reload")}</button></div>
  <small role="status"></small></div>
+ ${server ? `<small>${tr("启用无损需为每个 RoCE 接口或 Bond 主接口配置 VLAN 1–4094。下发前须在节点启用对应 VLAN。", "Each RoCE NIC or bond requires VLAN 1–4094. Enable the VLAN on the node before applying.")}</small>` : ""}
  <small class="scope"></small></form>
  <details class="panel qosObserved" ${server ? "open" : ""}><summary>${icon("reconcile")}${tr("接口回读与目标核对", "Observed and saved settings")} · ${interfaces.length}${tr(" 个接口", " interfaces")}${panelNote(tr("逐口对比设备回读值与已保存的无损参数。", "Compare observed and desired lossless settings on each port."))}</summary><div></div></details>`;
   const form = root.querySelector("form"),
     fields = form.elements;
+  const apply = form.querySelector(".applyNIC");
   const submit = form.querySelector('[type="submit"]'),
     preview = form.querySelector(".preview");
   const show = (selector, text) => {
@@ -209,20 +222,25 @@ function mountQoS(root, { id, name, server, interfaces, request }) {
       changes.length;
     show(
       ".scope",
-      !id
+      writable
         ? tr(
-            "规划无损参数仅保存到本地，不下发设备。",
-            "Planned settings are saved locally and are not applied to devices.",
+            "仅下发优先级 3。启用时使用 DSCP 信任，ECN 配置 CNP DSCP 48、RoCE ToS 106。保存后需单独确认下发。",
+            "Apply supports priority 3 with DSCP trust, CNP DSCP 48 and RoCE ToS 106. Apply separately after saving.",
           )
-        : changes.length
+        : !id
           ? tr(
-              "仅为有差异且支持回读的 A 平面仿真端口生成变更，逐口审批、排空后执行。",
-              "Changes are available for simulated plane A ports with readback and detected differences. Approve each port and drain the plane before applying.",
+              "规划无损参数仅保存到本地，不下发设备。",
+              "Planned settings are saved locally and are not applied to devices.",
             )
-          : tr(
-              "保存无损参数不会直接下发设备。只有支持配置回读的 A 平面仿真端口可生成变更。",
-              "Saving settings leaves devices unchanged. Only simulated plane A ports with readback support change previews.",
-            ),
+          : changes.length
+            ? tr(
+                "仅为有差异且支持回读的 A 平面仿真端口生成变更，逐口审批、排空后执行。",
+                "Changes are available for simulated plane A ports with readback and detected differences. Approve each port and drain the plane before applying.",
+              )
+            : tr(
+                "保存无损参数不会直接下发设备。只有支持配置回读的 A 平面仿真端口可生成变更。",
+                "Saving settings leaves devices unchanged. Only simulated plane A ports with readback support change previews.",
+              ),
     );
   }
   function update() {
@@ -283,6 +301,9 @@ function mountQoS(root, { id, name, server, interfaces, request }) {
       );
       show(".picked", `${tr("已选", "Selected")} ${n} / ${interfaces.length}`);
     }
+    if (apply)
+      apply.disabled =
+        !saved || priority !== 3 || !!form.dataset.dirty || !revision;
     preview.disabled =
       !saved ||
       priority !== savedPriority ||
@@ -436,6 +457,58 @@ function mountQoS(root, { id, name, server, interfaces, request }) {
       if (run === seq) submit.disabled = false;
     }
   };
+  if (apply)
+    apply.onclick = async () => {
+      if (
+        apply.disabled ||
+        !confirm(
+          name +
+            " · v" +
+            revision +
+            " · " +
+            qosText(saved, true, true) +
+            "\n" +
+            interfaces.map((i) => i.Name).join(", ") +
+            "\n" +
+            tr(
+              "确认已排空业务并下发到以上物理接口？",
+              "Confirm the listed NICs are drained and apply these settings?",
+            ),
+        )
+      )
+        return;
+      form.inert = true;
+      status(
+        tr(
+          "正在核对 VLAN、下发并回读…",
+          "Checking VLANs, applying and verifying…",
+        ),
+      );
+      try {
+        const result = await request(
+          endpoint.replace("/qos?", "/qos/apply?"),
+          "POST",
+          { Revision: revision, Confirm: true },
+        );
+        if (result.Refreshed) {
+          const devices = await request("/api/v1/devices");
+          const fresh =
+            devices.find((d) => d.ID === id)?.Snapshot?.Interfaces || [];
+          for (const nic of interfaces)
+            nic.QoS = fresh.find((i) => i.Name === nic.Name)?.QoS;
+          render();
+        }
+        status(
+          tr("已回读核验 · 修改项 ", "Verified · Changes ") +
+            result.Changed +
+            (result.Refreshed ? "" : tr(" · 请重扫", " · Rescan needed")),
+        );
+      } catch (err) {
+        status(err.message);
+      } finally {
+        form.inert = false;
+      }
+    };
   preview.onclick = async () => {
     if (changes.length && saved && !preview.disabled) {
       const target = new URL(location.href);

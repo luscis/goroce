@@ -16,7 +16,7 @@ import (
 // enroll uses the same HTTP endpoints as the browser. Existing devices must match exactly.
 func enroll(fs *flag.FlagSet) error {
 	tokenFile := fs.String("token-file", "", "private device API bearer token file")
-	file := fs.String("file", "", "JSON array of Name, Driver, Target")
+	file := fs.String("file", "", "JSON array of Name, Driver, Target and optional CredentialID")
 	port := fs.Int("port", 8080, "local API port")
 	parallel := fs.Int("parallel", 6, "concurrent scans (1-6)")
 	scan := fs.Bool("scan", false, "scan after enrollment")
@@ -55,14 +55,20 @@ func enroll(fs *flag.FlagSet) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for _, a := range wanted {
+		if a.CredentialID > 0 {
+			a.Target, err = managementAddress(a.Target)
+			if err != nil {
+				return err
+			}
+		}
 		if old, ok := names[a.Name]; ok {
-			if old.Driver != a.Driver || old.Target != a.Target {
+			if old.Driver != a.Driver || old.Target != a.Target || (a.CredentialID != 0 && old.CredentialID != a.CredentialID) {
 				return fmt.Errorf("conflict: %s", a.Name)
 			}
 			a.ID = old.ID
 		} else {
 			var result struct{ ID int64 }
-			if err = request("POST", "", map[string]string{"Name": a.Name, "Driver": a.Driver, "Target": a.Target}, &result); err != nil {
+			if err = request("POST", "", deviceInput{Name: a.Name, Driver: a.Driver, Target: a.Target, CredentialID: a.CredentialID}, &result); err != nil {
 				return fmt.Errorf("%s: %w", a.Name, err)
 			}
 			a.ID = result.ID
@@ -120,38 +126,4 @@ func localAPI(port int, token string) func(string, string, any, any) error {
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 
-}
-
-func invite(fs *flag.FlagSet) error {
-	tokenFile := fs.String("token-file", "", "private device API bearer token file")
-	port := fs.Int("port", 8080, "local API port")
-	name := fs.String("name", "", "node name (defaults to target)")
-	target := fs.String("target", "", "management hostname or IP with optional SSH port")
-	out := fs.String("out", "node.join", "new private registration file")
-	if err := fs.Parse(os.Args[2:]); err != nil {
-		return err
-	}
-	token, err := deviceToken(*tokenFile, *port, false)
-	if err != nil {
-		return err
-	}
-	file, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	var v invitation
-	err = localAPI(*port, token)("POST", "/invitations", map[string]string{"Name": *name, "Target": *target}, &v)
-	if err == nil {
-		err = json.NewEncoder(file).Encode(v)
-	}
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		os.Remove(*out)
-		return err
-	}
-	fmt.Printf("%s · %s · %s · 有效至 %s\n", v.Name, *out, v.Fingerprint, v.Expires.Local().Format(time.RFC3339))
-	return nil
 }

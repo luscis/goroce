@@ -20,9 +20,9 @@
   <g transform="translate(59 120)">
     <text class="h">控制器</text><text y="32">Dashboard  /  CLI</text>
     <path stroke="#334961" d="M0 55H264M0 205H264"/>
-    <text class="blue" y="90">服务器 → 签发注册文件</text>
+    <text class="blue" y="90">服务器 → 签发节点脚本</text>
     <text y="123">goroce invite</text>
-    <text y="160">一台一份 · 10 分钟内有效</text>
+    <text y="160">一台一份 · 1 小时内有效</text>
     <text class="green" y="243">交换机 → 新增交换机</text>
     <text y="276">goroce enroll -scan</text>
     <text y="310">设备名、驱动、接入目标</text>
@@ -30,7 +30,7 @@
   <g text-anchor="middle">
     <text x="560" y="112" class="blue">节点主动加入 · HTTPS 8443</text>
     <path d="M759 132H361" stroke="#5ed5ff" stroke-width="3" marker-end="url(#incoming)"/>
-    <text x="560" y="161">提交一次性凭据和节点主机公钥</text>
+    <text x="560" y="161">上报系统及 SSH 身份 · 拉取并校验程序</text>
     <text x="560" y="217" class="green">控制器回连 · SSH 22</text>
     <path class="send" d="M361 237H759"/>
     <text x="560" y="266">首次自动采集，之后按需重扫</text>
@@ -40,11 +40,11 @@
   </g>
   <g transform="translate(795 120)">
     <text class="h">Linux 节点</text>
-    <text class="blue" y="38">goroce join -file node.join</text>
-    <text y="78">仅授权固定采集命令</text>
-    <text y="114">HCA · Bond · LLDP</text>
+    <text class="blue" y="38">sh ./node-001.sh</text>
+    <text y="78">运行 join · 检查 lldpd</text>
+    <text y="114">RoCE 网口 · LLDP 邻居</text>
     <text class="h" y="232">交换机</text>
     <text y="273">SONiC  /  FakeNOS</text>
-    <text y="310">预置只读 SSH 访问</text>
+    <text y="310">SSH 凭据 · 测试连接</text>
   </g>
 </svg>

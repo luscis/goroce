@@ -19,6 +19,8 @@ import (
 )
 
 type reading struct {
+	Switch             *switchPort `json:",omitempty"`
+	batch, allPorts    portMap
 	QoS                *driver.QoS `json:",omitempty"`
 	Port, Peer, Remote string
 	Queue, Depth       int
@@ -159,7 +161,7 @@ func advance(old metric, r reading, now time.Time) metric {
 	}
 	return x
 }
-func (m *monitor) poll(name string, target string) {
+func (m *monitor) poll(name string, target string, inv inventory) {
 	var session *driver.NXSession
 	read := func() sample {
 		if target == "" {
@@ -170,7 +172,15 @@ func (m *monitor) poll(name string, target string) {
 		if session == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			session, _ = driver.OpenNXSession(ctx, target)
+			var credentialID int64
+			if err := m.db.QueryRow("SELECT coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE name=? AND target=? AND driver='fakenos'", name, target).Scan(&credentialID); err != nil {
+				return sample{}
+			}
+			d, err := inv.openDevice("fakenos", target, credentialID)
+			if err != nil {
+				return sample{}
+			}
+			session, _ = driver.OpenNXSession(ctx, d)
 			if session == nil {
 				return sample{}
 			}
@@ -220,7 +230,8 @@ func (m *monitor) record(name string, s sample, now time.Time) {
 	m.mu.Unlock()
 }
 
-func startLab(dir string, db *sql.DB, plan fabric.Plan, next http.Handler) (http.Handler, error) {
+func startLab(dir string, inv inventory, plan fabric.Plan, next http.Handler) (http.Handler, error) {
+	db := inv.db
 	m := &monitor{db: db, expected: map[string]map[string]metric{}, latest: map[string][]metric{}, keys: map[string]string{}, client: http.Client{Timeout: 800 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	b, err := os.ReadFile(filepath.Join(dir, "endpoints.json"))
 	if err != nil {
@@ -262,7 +273,7 @@ func startLab(dir string, db *sql.DB, plan fabric.Plan, next http.Handler) (http
 	}
 	names := keys(m.latest)
 	for i, name := range names {
-		time.AfterFunc(time.Duration(i)*time.Second/time.Duration(len(names)), func() { m.poll(name, targets[name]) })
+		time.AfterFunc(time.Duration(i)*time.Second/time.Duration(len(names)), func() { m.poll(name, targets[name], inv) })
 	}
 	return mux, nil
 }
@@ -339,6 +350,7 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 		})
 	}
 	mux.HandleFunc("POST /api/v1/lab/preview", m.control)
+	mux.HandleFunc("POST /api/v1/lab/ports/preview", m.control)
 	mux.HandleFunc("POST /api/v1/lab", m.control)
 	return mux, nil
 }

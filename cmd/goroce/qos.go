@@ -40,10 +40,12 @@ type policyDevice struct {
 	sw          bool
 	ports       map[string]bool
 	network     map[string]bool
+	parents     map[string]bool
+	observed    []driver.Network
 }
 
 func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, error) {
-	d := policyDevice{name: name, ports: map[string]bool{}, network: map[string]bool{}}
+	d := policyDevice{name: name, parents: map[string]bool{}, ports: map[string]bool{}, network: map[string]bool{}}
 	missing := fmt.Errorf("设备不存在或未发现可配置接口，请刷新后重试")
 	var blob []byte
 	if id > 0 && planName == "" {
@@ -54,6 +56,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 		}
 		d.scope = fmt.Sprintf("asset/%d/%s/%s", id, mode, target)
 		d.sw = !strings.HasPrefix(mode, "linux")
+		d.observed = snap.Networks
 		for _, nic := range snap.Interfaces {
 			if !d.sw {
 				name := nic.Name
@@ -61,6 +64,9 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 					name = nic.Bond
 				}
 				d.network[name] = true
+				if nic.RDMA != nil {
+					d.parents[name] = true
+				}
 			}
 			if d.sw || nic.RDMA != nil {
 				d.ports[nic.Name] = true
@@ -96,6 +102,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 					port = c.Bond
 				}
 				d.network[port] = true
+				d.parents[port] = true
 			}
 			break
 		}
@@ -286,6 +293,12 @@ func (i inventory) qos(w http.ResponseWriter, r *http.Request) {
 	} else if next.EnabledPorts != nil || next.PFCPorts != nil || next.PFCPriority != nil {
 		http.Error(w, "服务器全部 RoCE 网卡共用无损参数，不支持单卡例外", 400)
 		return
+	}
+	if !d.sw && next.lossless() {
+		if _, e := d.vlans(tx, id, nil); e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
 	}
 	next.Revision++
 	data, _ := json.Marshal(next)

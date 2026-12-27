@@ -188,7 +188,21 @@
           "netdev": "enp65s0f0",
           "port": 1,
           "leaf": "leaf-a0",
-          "leafport": 4
+          "leafport": 4,
+          "bond": "bond0",
+          "bondmode": "802.3ad",
+          "memberstate": "active"
+        },
+        {
+          "card": "hca-0",
+          "rail": "0",
+          "netdev": "enp65s0f1",
+          "port": 2,
+          "leaf": "leaf-a0",
+          "leafport": 9,
+          "bond": "bond0",
+          "bondmode": "802.3ad",
+          "memberstate": "active"
         },
         {
           "card": "hca-1",

@@ -70,6 +70,8 @@ const cards = Number(n),
     }
     await go("/performance");
     await signIn();
+    assert.equal(await loc(".top #json").count(), 0);
+    await loc(".top #reload").waitFor();
     await loc("#metrics table").first().waitFor();
     assert((await loc(".liveSearch svg").first().boundingBox()).width <= 20);
     await page.fill("#metricsSearch", "NODE-1 enp1s0f0");
@@ -258,6 +260,10 @@ const cards = Number(n),
       await page.fill("[name=Name]", name);
       await page.selectOption("[name=Driver]", driver);
       await page.fill("[name=Target]", name);
+      await page.click("#testConnection");
+      await loc("#popup [role=status]")
+        .filter({ hasText: "连接成功" })
+        .waitFor();
       const scanned = page.waitForResponse((r) => r.url().endsWith("/scan"));
       await page.click("#popup [type=submit]");
       const snap = await (await scanned).json();
@@ -279,6 +285,8 @@ const cards = Number(n),
       await loc("#assets .strip").waitFor();
       await checkTitleIcons();
       assert(await loc("#settingsMenu").isHidden());
+      assert.equal(await loc("#navUser bdi").innerText(), "admin");
+      assert.equal(await loc("#navUser small").innerText(), "管理员");
       await page.click("#toggle");
       for (const item of ["#about", "#openAccess"]) {
         await page.click("#settings");
@@ -408,16 +416,32 @@ const cards = Number(n),
       await page.fill("#auditFilters [name=q]", "test-key");
       const search = page.waitForRequest((request) => {
         const url = new URL(request.url());
-        return url.pathname === "/api/v1/operations" && url.searchParams.get("q") === "test-key";
+        return (
+          url.pathname === "/api/v1/operations" &&
+          url.searchParams.get("q") === "test-key"
+        );
       });
       await page.click("#auditFilters [type=submit]");
-      const since = Number(new URL((await search).url()).searchParams.get("since"));
+      const since = Number(
+        new URL((await search).url()).searchParams.get("since"),
+      );
       assert(Math.abs(Date.now() / 1000 - since - 86400) < 10);
-      await loc("#auditRows tr")
+      const issued = loc("#auditRows tbody tr")
         .filter({ hasText: "签发令牌" })
         .filter({ hasText: "test-key" })
-        .first()
-        .waitFor();
+        .first();
+      await issued.locator("td").first().click();
+      await loc("#auditDetail").waitFor();
+      const detail = await page.innerText("#auditDetail");
+      for (const text of ["审计详情 #", "token.issue", "test-key", "201"])
+        assert(detail.includes(text));
+      assert(!detail.includes(process.env.SCENARIO_TOKEN));
+      await page.keyboard.press("Escape");
+      await loc("#auditDetail").waitFor({ state: "hidden" });
+      assert.equal(await loc("#auditFilters [name=q]").inputValue(), "test-key");
+      await issued.locator(".auditAction").press("Enter");
+      await page.click("#auditDetail button");
+      assert(await issued.isVisible());
       assert(
         !(await page.innerText("#auditRows")).includes(
           process.env.SCENARIO_TOKEN,
@@ -458,24 +482,65 @@ const cards = Number(n),
       await loc(".network h2").waitFor();
       assert(await livePanel.evaluate((el) => el.isConnected));
       await page.click('nav a[href="/servers"]');
+      await page.click("#settings");
+      await page.click("#openCredentials");
+      await loc("#newCredential").waitFor();
+      assert.doesNotMatch(
+        await page.innerText("#credentialPanel"),
+        /在节点以采集账号执行|known_hosts/,
+      );
+      assert(await loc("#copyInstall").isVisible());
+      assert(await loc("#installCommand").isHidden());
+      const pub = page.waitForEvent("download");
+      await page.click("[download='goroce-controller.pub']");
+      let keyText = "";
+      for await (const chunk of await (await pub).createReadStream())
+        keyText += chunk;
+      assert.match(keyText, /^ssh-ed25519 /);
+      await page.click("#newCredential");
+      await page.fill("#credentialForm [name=Profile]", "lab-controller");
+      await page.fill("#credentialForm [name=User]", "collector");
+      await page.click("#credentialForm [type=submit]");
+      await loc("[data-change]").first().waitFor();
+      await page.click("#dismiss");
       await page.click("#add");
-      await page.fill("[name=Target]", "node-3");
+      await page.selectOption("#popup [name=Kind]", "saved");
+      await loc("#popup [name=CredentialID] option")
+        .filter({ hasText: "lab-controller" })
+        .waitFor({ state: "attached" });
+      await page.click("#cancel");
+      await page.click("#scripts");
+      await page.fill("[name=nodes]", "node-3 node-3");
       const download = page.waitForEvent("download");
       await page.click("#popup [type=submit]");
       const file = await download;
-      assert.equal(file.suggestedFilename(), "node-3.join");
+      assert.equal(file.suggestedFilename(), "node-3.sh");
       let raw = "";
       for await (const chunk of await file.createReadStream()) raw += chunk;
-      const v = JSON.parse(raw);
-      assert.equal(v.Target, "node-3:22");
-      assert.match(v.PublicKey, /^ssh-ed25519 /);
+      assert(raw.startsWith("#!/usr/bin/env bash"));
+      assert(raw.includes(keyText.trim()));
       assert(!raw.includes(process.env.SCENARIO_TOKEN));
-      await loc("#joinState").waitFor();
-      await checkTitleIcons();
-      const text = await page.innerText("#popup");
-      assert(text.includes("goroce join -file ./node-3.join"));
-      assert(!text.includes(v.Token));
       await page.click("#close");
+      // The missing spine leaves the B-plane interfaces unverified.
+      await go("/topology");
+      await page.click(".discoveryIssues summary");
+      const review = loc(".discoveryIssues input[type=search]");
+      await review.fill("NODE-1 enp2s0f0");
+      assert.equal(await loc(".discoveryIssues tbody tr").count(), 1);
+      assert.match(await page.innerText(".discoveryIssues tbody"), /缺少可确认/);
+      assert.match(
+        await loc(".discoveryIssues tbody a").first().getAttribute("href"),
+        /port=enp2s0f0/,
+      );
+      await page.click("#neighborReports summary");
+      await page.fill("#neighborReports input[type=search]", "leaf-b0 未匹配");
+      assert((await loc("#neighborReports tbody tr").count()) > 0);
+      assert.equal(await review.inputValue(), "NODE-1 enp2s0f0");
+      await review.fill("no-such-device");
+      assert.equal(await loc(".discoveryIssues tbody tr").count(), 0);
+      assert.match(await page.innerText(".discoveryIssues [role=status]"), /没有匹配/);
+      await review.fill("");
+      assert((await loc(".discoveryIssues tbody tr").count()) > 1);
       await add("/switches", "spine-b", "fakenos");
     }
     await go("/topology");
@@ -487,6 +552,17 @@ const cards = Number(n),
     assert.match(await page.innerText("#wires"), /物理链路/);
     await page.click("#neighborReports summary");
     await loc("#neighborReports table").waitFor();
+    const rawSearch = loc("#neighborReports input[type=search]");
+    const rawCount = await loc("#neighborReports tbody tr").count();
+    if (scenario === "eight")
+      await page.click('#neighborReports [data-page="1"]');
+    await rawSearch.fill("NODE-1 leaf-a0 enp1s0f0 已匹配");
+    assert.equal(await loc("#neighborReports tbody tr").count(), 2);
+    assert.match(await page.innerText("#neighborReports tbody"), /Eth1\/1/);
+    await rawSearch.fill("missing-peer");
+    assert.equal(await loc("#neighborReports tbody tr").count(), 0);
+    await rawSearch.fill("");
+    assert.equal(await loc("#neighborReports tbody tr").count(), rawCount);
     await page.click("#neighborReports summary");
     const diagram = await loc("#detail svg").first().boundingBox();
     assert(diagram.y + diagram.height <= page.viewportSize().height);
@@ -705,6 +781,31 @@ const cards = Number(n),
       await selectedNeighbor.innerText(),
       /Eth1\/1.*node-1.*enp1s0f0/,
     );
+    if (scenario === "lacp") {
+      const checks = loc("[data-pick-port]");
+      await checks.nth(0).check();
+      await checks.nth(1).check();
+      await page.click("[data-configure]");
+      const editor = loc("#portEditor");
+      await editor.locator("[name=LLDP]").selectOption("on");
+      await editor.locator("[name=LACP]").selectOption("active");
+      await editor.locator("[name=Group]").fill("10");
+      await editor.locator("[name=Mode]").selectOption("trunk");
+      await editor.locator("[name=VLANs]").fill("130-132,120");
+      await editor.locator("[type=submit]").click();
+      await editor.waitFor({ state: "hidden" });
+      await loc(".detailCard tbody tr").first().locator(".portTarget").first().waitFor();
+      await go(oldSwitch.pathname + oldSwitch.search);
+      await loc("[data-edit-port]:enabled").first().waitFor();
+      for (const i of [0, 1]) {
+        const row = loc(".detailCard tbody tr").nth(i);
+        assert.match(await row.innerText(), /开启.*Active · Po10.*Trunk · 120,130-132/s);
+      }
+      assert.equal(await loc(".detailCard tbody tr").nth(2).locator(".portTarget").count(), 0);
+      await selectedNeighbor.locator("[data-edit-port]").click();
+      assert.equal(await editor.locator("[name=Group]").inputValue(), "10");
+      await editor.locator("[data-cancel]").click();
+    }
     await selectedNeighbor.locator(".peerLink").click();
     await loc("h1").filter({ hasText: "node-1" }).waitFor();
     assert.match(await selectedNeighbor.innerText(), /enp1s0f0/);
@@ -732,6 +833,10 @@ const cards = Number(n),
     await page.fill(".netLine [name=MTU]", "9000");
     await page.selectOption(".netLine [name=Up]", "up");
     await page.fill(".netLine [name=Addresses]", "10.22.0.1/24, fd10::1/64");
+    for (let n = 1; n < cards; n++) {
+      await loc(".addNet").nth(n).click();
+      await loc(".netLine [name=VLAN]").nth(n).fill("120");
+    }
     await page.click("form.network [type=submit]");
     await loc("form.network [role=status]")
       .getByText("已保存", { exact: false })
@@ -743,7 +848,8 @@ const cards = Number(n),
       await page.inputValue(".netLine [name=Addresses]"),
       "10.22.0.1/24, fd10::1/64",
     );
-    await loc(".removeNet").click();
+    while (await loc(".removeNet").count())
+      await loc(".removeNet").first().click();
     assert.equal(await loc(".netLine").count(), 0);
     await go("/switches");
     const leaf = loc("#assets tbody tr").filter({ hasText: "leaf-a0" }).first();

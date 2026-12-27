@@ -49,8 +49,6 @@ function glyph(key) {
   return `<svg class="actionIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPaths[key]}"/></svg>`;
 }
 const fabricTitle = () => (discovered ? tr("接线发现", "LLDP") : plan.Name);
-if (discovered)
-  document.querySelector("#settings span").firstChild.nodeValue = fabricTitle();
 if (english) {
   document.documentElement.lang = "en";
   document
@@ -65,9 +63,6 @@ if (english) {
           "Live performance",
         ][i]),
     );
-  document.querySelector("#settings small").textContent = discovered
-    ? "LLDP discovery"
-    : "Local plan";
   document.querySelector(".top small").textContent =
     fabricTitle() + " · " + (discovered ? "Discovered" : "Planned");
   document.querySelector("#reload").textContent = "Refresh";
@@ -78,7 +73,6 @@ if (english) {
   document.querySelector("#copy").textContent = "Copy JSON";
 }
 for (const [id, key] of Object.entries({
-  json: "json",
   reload: "reload",
   toggle: "back",
 })) {
@@ -445,32 +439,6 @@ function renderDashboard(signal) {
     return;
   }
   const focusName = new URLSearchParams(location.search).get("device") || "";
-  if (discovered && plan.Issues?.length) {
-    const descriptions = {
-      " 未扫描": " has not been scanned",
-      " 缺少可确认的 LLDP 接线": " has no verified LLDP link",
-      " 缺少物理卡标识": " has no physical card ID",
-      " 跨平面，需核对聚合域及轨道":
-        " spans planes. Check the aggregation domain and rail.",
-      " 尚未确认交换机互联": " has no verified switch link",
-    };
-    function describe(issue) {
-      if (!english)
-        return issue.replace(
-          / 缺少可确认的 LLDP 接线$/,
-          " 缺少可确认的接线发现记录",
-        );
-      const suffix = Object.keys(descriptions).find((k) => issue.endsWith(k));
-      return suffix
-        ? issue.slice(0, -suffix.length) + descriptions[suffix]
-        : issue;
-    }
-    $("#content").insertAdjacentHTML(
-      "beforebegin",
-      `<details class="panel discoveryIssues"><summary>${icon("alert")}${tr("待确认", "Needs review")} · ${plan.Issues.length}${panelNote(tr("核对尚未扫描的设备和缺少邻居证据的接线。", "Review unscanned devices and unverified links."))}</summary><gr-pages><div>${plan.Issues.map((x) => "<p>" + esc(describe(x)) + "</p>").join("")}</div></gr-pages></details>`,
-    );
-  }
-
   if (path === "/") {
     content.classList.add("resources");
     content.innerHTML =

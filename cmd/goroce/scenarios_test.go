@@ -87,6 +87,13 @@ func (s scenario) fixtures() map[string]*fixtureDevice {
 					}
 				}
 				host.Interfaces = append(host.Interfaces, nic)
+				if f == 0 {
+					parent := nic.Name
+					if nic.Bond != "" {
+						parent = nic.Bond
+					}
+					host.Networks = append(host.Networks, driver.Network{Interface: parent, VLAN: 120})
+				}
 				port := 1 + n*s.ports() + f
 				connect(leaf, host, port, nic.Name)
 				// The standby link is only advertised on the switch side.
@@ -236,10 +243,12 @@ func TestFabricScenarios(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			inv.bins = testNodeBinaries()
 			joinServer, inv, err := inv.startJoin("127.0.0.1:0", t.TempDir()+"/controller-key")
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			defer joinServer.Close()
 			ui, err := inv.handler(routes, scenarioToken)
 			if err != nil {
@@ -248,7 +257,7 @@ func TestFabricScenarios(t *testing.T) {
 			exerciseAlerts(t, m, ui, s)
 			if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
 				if s.name == "dual" {
-					// The UI re-adds spine-b and issues an invitation for node-3.
+					// The UI re-adds spine-b.
 					scenarioCall(t, ui, "DELETE", fmt.Sprintf("devices/%d", ids["spine-b"]), nil, nil)
 				}
 				server := httptest.NewServer(ui)

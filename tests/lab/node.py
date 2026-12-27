@@ -1,14 +1,20 @@
 """Isolated lab endpoint. No received command is executed on the host."""
 
-import hmac, json, socket, threading, time
+import hmac, json, socket, sys, threading, time
 from pathlib import Path
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import paramiko
 
-cfg = json.loads(Path("/node/node.json").read_text())
+# A directory argument runs a standalone simulator on loopback outside Docker.
+local = len(sys.argv) > 1
+root = Path(sys.argv[1]) if local else Path("/node")
+cfg = json.loads((root / "node.json").read_text())
+address = "127.0.0.1" if local else "0.0.0.0"
+ssh_port = cfg["ssh_port"] if local else 2222
+http_port = cfg["http_port"] if local else 8080
 name, links = cfg["name"], cfg["neighbors"]
-key = paramiko.RSAKey.from_private_key_file("/node/key")
-state = Path("/node/state.json")
+key = paramiko.RSAKey.from_private_key_file(str(root / "key"))
+state = root / "state.json"
 settings = json.loads(state.read_text()) if state.exists() else {}
 start = time.monotonic()
 counters = {
@@ -46,6 +52,44 @@ def valid_qos(q):
             and 1 <= q.get("Probability", 0) <= 100)
 
 
+def current_port(port):
+    default = dict(LLDP="on", LACP="off", Group=0, Mode="access", VLANs="1")
+    initial = cfg.get("switch_ports", {}).get(port, default)
+    return settings.get(port, {}).get("switch", initial)
+
+
+def valid_ports(ports):
+    groups = {}
+    for port, v in ports.items():
+        if not isinstance(v, dict) or set(v) != {"LLDP", "LACP", "Mode", "Group", "VLANs"}:
+            return False
+        if v["LLDP"] not in ("on", "off") or v["Mode"] not in ("access", "trunk"):
+            return False
+        g = v["Group"]
+        if type(g) is not int or not 0 <= g <= 4096:
+            return False
+        if g:
+            if v["LACP"] not in ("active", "passive"):
+                return False
+            groups.setdefault(g, []).append((links[port][0], v["LACP"], v["Mode"], v["VLANs"]))
+        elif v["LACP"] != "off":
+            return False
+        tags = v["VLANs"]
+        if not isinstance(tags, str) or len(tags) > 512:
+            return False
+        if v["Mode"] == "access" and not tags.isdecimal():
+            return False
+        last = 0
+        for item in tags.split(","):
+            pair = item.split("-")
+            if len(pair) > 2 or not all(t.isdecimal() for t in pair):
+                return False
+            if not last < int(pair[0]) <= int(pair[-1]) <= 4094:
+                return False
+            last = int(pair[-1])
+    return all(len(group) >= 2 and len(set(group)) == 1 for group in groups.values())
+
+
 def sample():
     global start
     with lock:
@@ -77,6 +121,7 @@ def sample():
                     remote=remote,
                     queue=q,
                     QoS=current_qos(conf),
+                    Switch=None if cfg["server"] else current_port(port),
                     depth=96 if busy else 0,
                     p99_us=85 if busy or q != 3 else 12,
                     counters=c.copy(),
@@ -109,12 +154,24 @@ class API(BaseHTTPRequestHandler):
         ):
             return self.send_error(403)
         obj = json.loads(
-            self.rfile.read(min(int(self.headers["Content-Length"]), 4096))
+            self.rfile.read(min(int(self.headers["Content-Length"]), 128 * 1024))
         )
         p = obj["port"]
         if p not in links:
             return self.send_error(400)
         with lock:
+            if "ports" in obj:
+                after = obj["ports"]
+                if (cfg["server"] or not isinstance(after, dict) or p not in after
+                        or not after.keys() <= links.keys()
+                        or obj.keys() - {"port", "ports", "expected_ports", "disconnect"}):
+                    return self.send_error(400)
+                if obj.get("expected_ports") != {k: current_port(k) for k in after}:
+                    return self.send_error(409)
+                if not valid_ports({k: current_port(k) for k in links} | after):
+                    return self.send_error(409)
+                for k, value in after.items():
+                    settings.setdefault(k, {})["switch"] = value
             conf = settings.setdefault(p, {})
             if "qos" in obj:
                 if "queue" in obj or "fault" in obj or not valid_qos(obj["qos"]):
@@ -147,9 +204,14 @@ class API(BaseHTTPRequestHandler):
 def inventory():
     ports = []
     neighbors = []
+    networks = {}
     for i, row in enumerate(sample()):
         dev = row["port"]
-        pci = f"0000:{65+64*i:02x}:00.0"
+        nic = cfg.get("nics", {}).get(dev, {})
+        pci = nic.get("PCI", f"0000:{65+64*i:02x}:00.0")
+        if "Bond" in nic:
+            bond = nic["Bond"]
+            networks[bond] = dict(Interface=bond, VLAN=120, MTU=9000, Up=True)
         chip = "0x15b3:0x1013" if int(name[-3:]) % 2 else "0x15b3:0x1017"
         rd = dict(
             Device=f"mlx5_{i}",
@@ -164,6 +226,10 @@ def inventory():
             dict(
                 Name=dev,
                 State="up",
+                Card=pci.rsplit(".", 1)[0],
+                Bond=nic.get("Bond", ""),
+                BondMode=nic.get("BondMode", ""),
+                MemberState=nic.get("MemberState", ""),
                 PCI=pci,
                 PCIID=chip,
                 RDMA=rd,
@@ -172,7 +238,8 @@ def inventory():
             )
         )
         neighbors.append(dict(Local=dev, Remote=row["peer"], Port=row["remote"]))
-    return json.dumps(dict(Interfaces=ports, Neighbors=neighbors, LLDP="simulated"))
+    return json.dumps(dict(Interfaces=ports, Neighbors=neighbors, LLDP="simulated",
+                           Networks=list(networks.values())))
 
 
 class SSH(paramiko.ServerInterface):
@@ -214,10 +281,10 @@ def serve(sock):
 
 
 threading.Thread(
-    target=HTTPServer(("0.0.0.0", 8080), API).serve_forever, daemon=True
+    target=HTTPServer((address, http_port), API).serve_forever, daemon=True
 ).start()
 if cfg["server"]:
-    with socket.create_server(("0.0.0.0", 2222)) as listener:
+    with socket.create_server((address, ssh_port)) as listener:
         while True:
             threading.Thread(
                 target=serve, args=(listener.accept()[0],), daemon=True
@@ -231,10 +298,10 @@ else:
                 username="pilot",
                 password=cfg["secret"],
                 server={
-                    "configuration": dict(address="0.0.0.0", ssh_key_file="/node/key")
+                    "configuration": dict(address=address, ssh_key_file=str(root / "key"))
                 },
             ),
-            "hosts": {name: dict(port=2222, platform="cisco_nxos")},
+            "hosts": {name: dict(port=ssh_port, platform="cisco_nxos")},
         }
     )
     net.start()
@@ -246,11 +313,14 @@ else:
             f'{p:<11}{"connected" if p in links else "notconnect":<13}1 full 100G'
         )
     cmds["show interface status"]["output"] = "\n".join(status)
-    cmds["show lldp neighbors"]["output"] = (
-        "Device ID Local Port TTL Port ID\n"
-        + "\n".join(f"{peer} {p} 120 {r}" for p, (peer, r) in links.items())
-        + f"\nTotal entries displayed: {len(links)}"
-    )
+    def lldp(*args, **kwargs):
+        with lock:
+            rows = [f"{peer} {p} 120 {r}" for p, (peer, r) in links.items()
+                    if current_port(p)["LLDP"] == "on"]
+        return ("Device ID Local Port TTL Port ID\n" + "\n".join(rows)
+                + f"\nTotal entries displayed: {len(rows)}")
+
+    cmds["show lldp neighbors"]["output"] = lldp
     cmds["show interface counters"] = {
         **cmds["show interface status"],
         "output": lambda *a, **kw: json.dumps(

@@ -37,11 +37,6 @@ function mountDevices(initial, signal) {
       "<pre>" + esc(JSON.stringify(obj, null, 2)) + "</pre>",
     );
   }
-  $("#json").onclick = () =>
-    showJSON(tr("拓扑 JSON · ", "Topology JSON \u00b7 ") + fabricTitle(), {
-      source: discovered ? "discovered" : "planned",
-      fabric: plan,
-    });
   signal.addEventListener(
     "abort",
     () => {
@@ -69,105 +64,109 @@ function mountDevices(initial, signal) {
       '<p class="failure">' + esc(e.message) + "</p>",
     );
   }
-  function invite() {
+  function scripts() {
     popup(
       "key",
-      tr("节点主动加入", "Register a node"),
+      tr("批量签发节点脚本", "Issue node scripts"),
       `<form>
-    <label>${tr("节点管理地址", "Node address")}<input name="Target" required placeholder="${tr("10.0.0.21 或 node01:22", "10.0.0.21 or node01:22")}" maxlength="255"></label>
-    <label>${tr("设备名称（可选）", "Device name (optional)")}<input name="Name" maxlength="100" placeholder="${tr("默认使用管理地址", "Defaults to the management address")}"></label>
-    <small>${tr("每份注册文件仅限一台节点，10 分钟内有效。重新签发会使同名或同地址的旧文件失效。", "Each file is valid for one node for 10 minutes. Reissuing invalidates files for the same name or address.")}</small>
-    <p class="failure"></p>
-    <div class="actions"><button type="button" id="cancel">${glyph("close")}${tr("取消", "Cancel")}</button>
-    <button class="add" type="submit">${glyph("key")}${tr("下载注册文件", "Download registration file")}</button></div></form>`,
+    <small class="joinAddr"></small>
+    <label>${tr("每行填写节点名和管理地址，用空格分隔", "One node name and address per line, separated by a space")}
+    <textarea name="nodes" rows="6" required spellcheck="false" placeholder="node-001 10.20.0.21&#10;node-002 10.20.0.22:2222"></textarea></label>
+    <small>${tr("每台节点一个 .sh 文件，多台打包为 ZIP。脚本包含控制器公钥及一次性凭据，1 小时内有效。请通过可信渠道分发。", "One .sh per node, zipped for multiple nodes. Each contains the controller public key and a one-hour, single-use token. Distribute securely.")}</small>
+    <small>${tr("在节点以采集账号执行 sh 节点名.sh。脚本上报系统和 SSH 身份，从控制器下载并校验 GoRoCE，安装到 ~/.local/bin，列出 RoCE 网卡和 LLDP 邻居，并导入控制器公钥。", "Run sh NODE.sh as the collection user. It reports OS and SSH identity, downloads and verifies GoRoCE from the controller, installs it in ~/.local/bin, lists RoCE ports and LLDP peers, and adds the controller key.")}</small>
+    <small>${tr("默认仅检查 lldpd。加 --install-lldpd 可安装并启用服务，需要管理员权限。", "Checks lldpd by default. Add --install-lldpd to install and enable it with administrator privileges.")}</small>
+    <p role="status"></p><p class="failure"></p><button class="add" type="submit">${tr("生成并下载", "Generate and download")}</button><div class="pending"></div></form>`,
     );
     const form = body.querySelector("form");
-    $("#cancel").onclick = () => modal.close();
+    async function pending() {
+      try {
+        const { Address, Items, Architectures } = await request("/api/v1/join-scripts");
+        form.querySelector(".joinAddr").textContent =
+          Address +
+          " · " +
+          (Address.startsWith("127.") || Address.startsWith("[::1]")
+            ? tr(
+                "仅本机可达，远端请配置 -join-addr",
+                "Loopback only. Set -join-addr for remote nodes.",
+              )
+            : tr("注册入口", "Registration endpoint"));
+        form.querySelector(".joinAddr").textContent += " · " + (Architectures.length
+          ? "Linux " + Architectures.join(" / ")
+          : tr("控制器缺少节点程序，请配置 -node-bin-dir", "No node binary. Set -node-bin-dir."));
+        const box = form.querySelector(".pending");
+        box.innerHTML =
+          `<div class="row"><strong>${tr("待加入", "Pending")} · ${Items.length}</strong><button type="button" id="refreshPending">${tr("刷新", "Refresh")}</button></div>` +
+          Items.map(
+            (n) =>
+              `<div class="row"><span>${esc(n.Name)} · ${esc(n.Target)}<small>${tr("到期 ", "Expires ")}${new Date(n.Expires * 1000).toLocaleString(uiLocale)}</small></span><button type="button" class="danger" data-cancel-script="${esc(n.Name)}">${tr("撤销", "Revoke")}</button></div>`,
+          ).join("");
+        box.querySelector("#refreshPending").onclick = async () => {
+          await pending();
+          await load();
+        };
+        for (const b of box.querySelectorAll("[data-cancel-script]"))
+          b.onclick = async () => {
+            if (!confirm(tr("撤销节点脚本？", "Revoke this node script?")))
+              return;
+            try {
+              await request(
+                "/api/v1/join-scripts/" +
+                  encodeURIComponent(b.dataset.cancelScript),
+                "DELETE",
+              );
+              await pending();
+            } catch (err) {
+              form.querySelector(".failure").textContent = err.message;
+            }
+          };
+      } catch (err) {
+        form.querySelector(".failure").textContent = err.message;
+      }
+    }
+    pending();
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const button = form.querySelector("[type=submit]");
-      button.disabled = true;
+      const batch = form.elements.nodes.value
+        .trim()
+        .split(/\n+/)
+        .map((line) => {
+          const [Name, ...rest] = line.trim().split(/\s+/);
+          return { Name, Target: rest.join(" ") };
+        });
+      const btn = form.querySelector("button");
+      btn.disabled = true;
+      form.querySelector(".failure").textContent = "";
       try {
-        const v = await request(
-          "/api/v1/invitations",
-          "POST",
-          Object.fromEntries(new FormData(form)),
-        );
-        if (!form.isConnected || !modal.open) return;
-        const link = document.createElement("a");
-        const file =
-          (v.Name.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 60) || "node") +
-          ".join";
-        link.download = file;
-        link.href = URL.createObjectURL(
-          new Blob([JSON.stringify(v)], { type: "application/octet-stream" }),
-        );
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-        const cmd = "goroce join -file ./" + file;
-        const port = v.Controller.split(":").pop();
-        const loopback = /^(127\.|\[::1\])/.test(v.Controller);
-        popup(
-          "scan",
-          tr("等待节点加入", "Waiting for the node to join"),
-          `<p>${esc(v.Name)} · ${esc(v.Target)}</p>
-        <small>${tr("通过可信渠道将文件传到节点，以采集账户执行下方命令。文件有效至", "Transfer the file securely to the node and run the command as the collector. Expires at")} ${esc(new Date(v.Expires).toLocaleTimeString(uiLocale))}</small>
-        <pre>${esc(cmd)}</pre><div class="actions"><button id="copyJoin">${glyph("copy")}${tr("复制命令", "Copy command")}</button></div>
-        <small>${tr("注册入口", "Registration endpoint")} · ${esc(v.Controller)}</small>
-        ${loopback ? `<p>${tr("当前仅本机可达。远端节点需先通过 SSH 转发注册端口，或为控制器配置 -join-addr 后重新签发。", "Only local connections are allowed. Forward the registration port over SSH or configure -join-addr and issue a new file.")}</p><pre>ssh -NT -L ${port}:127.0.0.1:${port} user@${tr("控制器", "controller")}</pre>` : ""}
-        <details><summary>${icon("key")}${tr("控制器公钥与指纹", "Controller public key and fingerprint")}${panelNote(tr("在节点授权前核对控制器身份。", "Verify the controller before granting node access."))}</summary><pre>${esc(v.PublicKey)}\n${esc(v.Fingerprint)}</pre></details>
-        <p id="joinState" role="status">${tr("等待注册 · 加入后自动回连 SSH 并采集 HCA 信息并执行接线发现。", "Waiting for registration. The controller will connect over SSH to discover HCAs and LLDP neighbors.")}</p>`,
-        );
-        $("#copyJoin").onclick = async (e) => {
-          const b = e.currentTarget;
-          try {
-            await navigator.clipboard.writeText(cmd);
-            b.textContent = tr("已复制", "Copied");
-          } catch {
-            b.textContent = tr("请手动复制", "Copy manually");
-          }
-        };
-        const state = $("#joinState");
-        const query = new URLSearchParams({ name: v.Name, target: v.Target });
-        const wait = async () => {
-          if (!modal.open || !state.isConnected) return;
-          try {
-            const status = await request("/api/v1/join-status?" + query);
-            if (!modal.open || !state.isConnected) return;
-            if (status.ID) {
-              state.innerHTML =
-                (status.Ready
-                  ? tr(
-                      "已接管，首次采集成功",
-                      "Connected. First scan complete.",
-                    )
-                  : tr(
-                      "已登记，等待 SSH 回连。若采集失败请检查节点后重试扫描。",
-                      "Registered. Waiting for SSH. If the scan fails, check the node and retry.",
-                    )) +
-                ` <a href="/servers?id=${status.ID}">${tr("查看节点", "View node")}</a>`;
-              if (status.Ready || !state.dataset.seen) await load();
-              state.dataset.seen = "yes";
-              if (status.Ready) return;
-            }
-          } catch {
-            state.textContent = tr(
-              "正在重新连接控制器…",
-              "Reconnecting to the controller…",
-            );
-          }
-          if (Date.now() < Date.parse(v.Expires)) setTimeout(wait, 3000);
-          else if (!state.dataset.seen)
-            state.textContent = tr(
-              "注册文件已过期，请重新签发。",
-              "Registration file expired. Issue a new file.",
-            );
-        };
-        setTimeout(wait, 2000);
+        const r = await account.request("/api/v1/join-scripts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(batch),
+        });
+        if (!r.ok) throw Error(await account.errorText(r));
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(await r.blob());
+        a.download =
+          batch.length === 1 ? batch[0].Name + ".sh" : "goroce-nodes.zip";
+        a.click();
+        await pending();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        const addr = r.headers.get("X-GoRoCE-Join");
+        form.querySelector("[role=status]").textContent =
+          addr +
+          " · " +
+          (addr?.startsWith("127.") || addr?.startsWith("[::1]")
+            ? tr(
+                "仅本机可达。远程节点需配置 -join-addr 后重新签发。",
+                "Loopback only. Set -join-addr and reissue for remote nodes.",
+              )
+            : tr(
+                "请确认节点可以访问此注册地址。",
+                "Verify access to this registration endpoint from the nodes.",
+              ));
       } catch (err) {
         form.querySelector(".failure").textContent = err.message;
       } finally {
-        button.disabled = false;
+        btn.disabled = false;
       }
     };
   }
@@ -188,14 +187,57 @@ function mountDevices(initial, signal) {
     .map((m) => `<option ${m === d.Driver ? "selected" : ""}>${m}</option>`)
     .join("")}</select></label>
   <label>${tr("接入目标", "Management target")}<input required name="Target" ${joined ? "readonly" : ""} value="${esc(d.Target || "")}" placeholder="${tr("SSH 别名或 user@host，FakeNOS 使用 host:port", "SSH alias or user@host, host:port for FakeNOS")}"></label>
-  <p id="hint"></p><p class="failure"></p><div class="actions"><button type="button" id="cancel">${glyph("close")}${tr("取消", "Cancel")}</button><button class="add" type="submit">${glyph("save")}${tr("保存并扫描", "Save and scan")}</button></div></form>`,
+  ${joined ? "" : '<div class="authFields"></div>'}
+  <p id="hint"></p><div role="status"></div><p class="failure"></p><div class="actions"><button type="button" id="cancel">${glyph("close")}${tr("取消", "Cancel")}</button>${joined ? "" : `<button type="button" id="testConnection">${tr("测试连接", "Test connection")}</button>`}<button class="add" type="submit">${glyph("save")}${tr("保存并扫描", "Save and scan")}</button></div></form>`,
     );
     const form = body.querySelector("form");
+    const data = joined
+      ? () => Object.fromEntries(new FormData(form))
+      : credentials.bind(form, d, isServer);
+    modal.addEventListener(
+      "close",
+      () => {
+        form.reset();
+        form.remove();
+      },
+      { once: true },
+    );
+    if (d.CredentialID && !credentials.allowed) {
+      form.innerHTML = `<p class="failure">${tr("编辑此设备需要凭据管理权限。", "Editing this device requires credentials permission.")}</p>`;
+      return;
+    }
+    if (!joined) {
+      const out = form.querySelector("[role=status]");
+      form.oninput = () => {
+        out.textContent = "";
+        form.querySelector(".failure").textContent = "";
+      };
+      $("#testConnection").onclick = async () => {
+        if (!form.reportValidity()) return;
+        form.inert = true;
+        form.querySelector(".failure").textContent = "";
+        out.textContent = tr(
+          "正在验证 SSH 及采集权限…",
+          "Checking SSH access and collection permissions…",
+        );
+        try {
+          const result = await request(api + "/test", "POST", data());
+          out.textContent =
+            tr("连接成功 · 接口数 ", "Connected · Interfaces ") +
+            result.Interfaces;
+        } catch (e) {
+          out.textContent = "";
+          form.querySelector(".failure").textContent = e.message;
+        } finally {
+          form.inert = false;
+        }
+      };
+    }
     const hint = () =>
       ($("#hint").textContent = {
         "linux-managed": tr(
-          "由节点主动加入，管理地址和 SSH 主机公钥已绑定。更换节点请删除后重新签发。",
-          "Registration binds the node address and SSH host key. To replace the node, remove it and issue a new file.",
+          "管理地址和 SSH 主机公钥已绑定。更换节点请先下线旧设备。",
+          "The management address and SSH host key are pinned. Retire this node before replacing it.",
         ),
         "linux-inventory": tr(
           "通过 SSH 和 Python 3 采集 CPU、内存、磁盘、网卡、RDMA 与接线发现信息。使用本机已信任的 SSH 主机。",
@@ -210,8 +252,8 @@ function mountDevices(initial, signal) {
           "Read SONiC interface counters. LLDP discovery is unavailable.",
         ),
         fakenos: tr(
-          "FakeNOS cisco_nxos 模拟器。认证与主机密钥由服务端环境变量提供。",
-          "FakeNOS cisco_nxos simulator. The controller environment provides credentials and host keys.",
+          "FakeNOS cisco_nxos 模拟器。可选择凭据或使用服务端环境变量。",
+          "FakeNOS cisco_nxos simulator. Select credentials or use the controller environment.",
         ),
       }[form.elements.Driver.value]);
     form.elements.Driver.onchange = hint;
@@ -225,7 +267,7 @@ function mountDevices(initial, signal) {
         const saved = await request(
           api + (d.ID ? "/" + d.ID : ""),
           d.ID ? "PUT" : "POST",
-          Object.fromEntries(new FormData(form)),
+          data(),
         );
         modal.close();
         await load();
@@ -252,6 +294,83 @@ function mountDevices(initial, signal) {
     const path = peer.Driver.startsWith("linux-") ? "/servers" : "/switches";
     return `<a class="peerLink" href="${path}?${esc(query.toString())}" title="${esc([name, port].filter(Boolean).join(" · "))}">${esc(label)}</a>`;
   }
+  // Search the complete snapshot, but only mount the current page of rows.
+  function discoveryList(panel, label, placeholder, columns, buildRows) {
+    panel.addEventListener("toggle", () => {
+      if (!panel.open || panel.querySelector("gr-pages")) return;
+      panel.insertAdjacentHTML(
+        "beforeend",
+        `<div class="inventorySearch"><input type="search" autocomplete="off" aria-label="${label}" placeholder="${placeholder}"><small role="status"></small></div>` +
+          table(columns, []),
+      );
+      const search = panel.querySelector("input"),
+        status = panel.querySelector("[role=status]");
+      const rows = buildRows().map(({ fields, cells, state }) => ({
+        text: fields.join(" ").toLowerCase(),
+        state: state?.toLowerCase(),
+        cells,
+      }));
+      function filter() {
+        const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const hits = rows.filter((r) =>
+          terms.every((term) =>
+            // The English status "Matched" is also a substring of "Unmatched".
+            r.state && term === "matched"
+              ? r.state === term
+              : r.text.includes(term) || r.state?.includes(term),
+          ),
+        );
+        status.textContent = hits.length
+          ? `${hits.length} / ${rows.length}`
+          : tr("没有匹配的记录", "No matching records") + ` · 0 / ${rows.length}`;
+        liveTable(panel, columns, hits.map((r) => r.cells), true);
+      }
+      search.oninput = filter;
+      filter();
+    });
+  }
+
+  function showReview() {
+    const panel = document.createElement("details");
+    panel.className = "panel discoveryIssues";
+    panel.innerHTML = `<summary>${icon("alert")}${tr("待确认", "Needs review")} · ${plan.Issues.length}${panelNote(tr("核对尚未扫描的设备和缺少邻居证据的接线。", "Review unscanned devices and unverified links."))}</summary>`;
+    $("#content").before(panel);
+    const reasons = {
+      "未扫描": tr("未扫描", "Not scanned"),
+      "缺少可确认的 LLDP 接线": tr("缺少可确认的接线发现记录", "No verified LLDP link"),
+      "缺少物理卡标识": tr("缺少物理卡标识", "Missing physical card ID"),
+      "跨平面，需核对聚合域及轨道": tr("跨平面，需核对聚合域及轨道", "Spans planes. Check the aggregation domain and rail."),
+      "尚未确认交换机互联": tr("尚未确认交换机互联", "No verified switch link"),
+    };
+    discoveryList(
+      panel,
+      tr("搜索待确认项", "Search items for review"),
+      tr("搜索设备、地址、接口、物理卡或原因", "Search device, address, port, card or reason"),
+      english
+        ? ["Device", "Management address", "Port / card", "Reason"]
+        : ["设备", "管理地址", "接口 / 物理卡", "待确认原因"],
+      () => plan.Issues.map((issue) => {
+        const key = Object.keys(reasons).find((k) => issue.endsWith(" " + k));
+        const reason = key ? reasons[key] : issue;
+        const subject = key ? issue.slice(0, -key.length - 1) : "";
+        const split = subject.lastIndexOf(" / ");
+        const name = split < 0 ? subject : subject.slice(0, split);
+        const item = split < 0 ? "" : subject.slice(split + 3);
+        const device = neighborIndex.get(name);
+        const port = item && device?.Snapshot?.Interfaces?.some((i) => i.Name === item);
+        return {
+          fields: [issue, device?.Target, reason],
+          cells: [
+            device ? peerLink(name, port ? item : null) : esc(name || "—"),
+            esc(device?.Target || "—"),
+            port ? peerLink(name, item, item) : esc(item || "—"),
+            esc(reason),
+          ],
+        };
+      }),
+    );
+  }
+
   // Index by physical port so two members of the same bond retain distinct peers.
   function portNeighbors(s) {
     const reports = new Map();
@@ -275,14 +394,15 @@ function mountDevices(initial, signal) {
         ? tr("未发现邻居", "No neighbor")
         : tr("接线发现不可用", "LLDP unavailable"));
   }
-  function interfaceTable(s) {
+  function interfaceTable(s, configure = false) {
     const peers = portNeighbors(s);
     return table(
       [
+        ...(configure ? [tr("选择", "Select")] : []),
         tr("接口", "Interface"),
         tr("状态", "Status"),
         tr("接线发现 · 对端设备 / 端口", "LLDP peer / port"),
-        "MAC",
+        ...(configure ? ["LLDP", "LACP", "VLAN", "MAC", tr("操作", "Actions")] : ["MAC"]),
         ...(isServer
           ? [
               "PCI",
@@ -294,10 +414,17 @@ function mountDevices(initial, signal) {
           : []),
       ],
       (s.Interfaces || []).map((i) => [
+        ...(configure
+          ? [`<input type="checkbox" data-pick-port aria-label="${tr("选择", "Select")} ${esc(i.Name)}">`]
+          : []),
         esc(i.Name),
         esc(i.State || tr("未知", "Unknown")),
         peers(i.Name),
+        ...(configure ? Array(3).fill('<div data-port-value>—</div>') : []),
         esc(i.MAC || "—"),
+        ...(configure
+          ? [`<button data-edit-port disabled>${glyph("edit")}${tr("配置", "Configure")}</button>`]
+          : []),
         ...(isServer
           ? [
               esc(i.PCI || "—"),
@@ -439,8 +566,8 @@ function mountDevices(initial, signal) {
           "Check each physical port, its HCA, bond membership and LLDP peer.",
         )
       : tr(
-          "核对交换机端口状态与对端接线。",
-          "Check switch port status and LLDP peers.",
+          "核对端口接线，单独或批量配置 LLDP、LACP 和 VLAN。",
+          "Check peers and configure LLDP, LACP and VLANs on selected ports.",
         ),
     info: tr(
       "查看管理目标、采集驱动和最近一次成功扫描。",
@@ -516,7 +643,6 @@ function mountDevices(initial, signal) {
               ));
     document.title = d.Name + " · GoRoCE";
     $(".top small").textContent = tr("设备 ID　", "Device ID ") + d.ID;
-    $("#json").onclick = () => showJSON(d.Name, d);
     const rdma = ports.filter((i) => i.RDMA);
     const up = ports.filter((i) => capacity.state(i.State) === "used").length;
     const metrics = [
@@ -613,7 +739,7 @@ function mountDevices(initial, signal) {
         "<p>扫描设备后查看详情</p>",
         "<p>Scan the device to view details.</p>",
       );
-    else if (interfacesTab) html = interfaceTable(s);
+    else if (interfacesTab) html = interfaceTable(s, !isServer);
     else if (tab === "diag")
       html = `<div class="row"><label>${tr("接口", "Interface")} <select id="iface">${ports.map((i, j) => `<option value="${j}" ${i === rdma[0] ? "selected" : ""}>${esc(i.Name)}</option>`).join("")}</select></label><small>${tr("最近快照", "Last snapshot")} · ${esc(new Date(s.Time).toLocaleString(uiLocale))}</small></div><div id="result"></div>`;
     if (interfacesTab)
@@ -640,6 +766,8 @@ function mountDevices(initial, signal) {
       ) +
       `<div class="detailpage ${tab === "qos" ? "panel qosCard" : ""}">${html}</div>`;
     capacity.bindPorts(assets);
+    if (tab === "ports" && !isServer && ports.length)
+      mountSwitchPorts(assets.querySelector(".detailCard"), d, request, popup, modal, !!live);
     if (interfacesTab) highlightInterface(ports, params.get("port"));
     if (tab === "performance" && live && !html) {
       assets.querySelector(".detailpage").append(live);
@@ -667,6 +795,11 @@ function mountDevices(initial, signal) {
         id: d.ID,
         name: d.Name,
         server: isServer,
+        writable:
+          d.Driver === "linux-managed" ||
+          (d.Driver === "linux-inventory" &&
+            !!d.CredentialID &&
+            s.LLDP !== "simulated"),
         request,
         interfaces: (isServer ? rdma : ports).map((i) => ({
           ...i,
@@ -865,41 +998,32 @@ function mountDevices(initial, signal) {
         `Latest reports from all devices, one per direction. ${reports.length - outside} match the topology, ${outside} unmatched.`,
       );
       raw.innerHTML = `<summary>${icon("lldp")}${tr("接线发现 · 原始邻居记录", "Raw LLDP reports")} · ${reports.length}${panelNote(note)}</summary>`;
-      raw.addEventListener("toggle", () => {
-        if (!raw.open || raw.querySelector("gr-pages")) return;
-        raw.insertAdjacentHTML(
-          "beforeend",
-          table(
-            english
-              ? [
-                  "Device",
-                  "Local port",
-                  "Neighbor",
-                  "Remote port",
-                  "Topology",
-                  "Last scan",
-                ]
-              : [
-                  "设备",
-                  "本端接口",
-                  "邻居",
-                  "远端接口",
-                  "拓扑核对",
-                  "最近扫描",
-                ],
-            reports
-              .sort((a, b) => Number(a.matched) - Number(b.matched))
-              .map(({ d, n, matched }) => [
+      discoveryList(
+        raw,
+        tr("搜索原始邻居记录", "Search raw LLDP reports"),
+        tr("搜索设备、接口、邻居或匹配状态", "Search device, port, neighbor or status"),
+        english
+          ? ["Device", "Local port", "Neighbor", "Remote port", "Topology", "Last scan"]
+          : ["设备", "本端接口", "邻居", "远端接口", "拓扑核对", "最近扫描"],
+        () => reports
+          .sort((a, b) => Number(a.matched) - Number(b.matched))
+          .map(({ d, n, matched }) => {
+            const state = matched ? tr("已匹配", "Matched") : tr("未匹配", "Unmatched");
+            const time = new Date(d.Snapshot.Time).toLocaleString(uiLocale);
+            return {
+              fields: [d.Name, d.Target, n.Local, n.Remote, neighborIndex.get(n.Remote)?.Target, n.Port, time],
+              state,
+              cells: [
                 peerLink(d.Name, n.Local),
                 peerLink(d.Name, n.Local, n.Local),
                 peerLink(n.Remote, n.Port),
                 peerLink(n.Remote, n.Port, n.Port),
-                matched ? tr("已匹配", "Matched") : tr("未匹配", "Unmatched"),
-                esc(new Date(d.Snapshot.Time).toLocaleString(uiLocale)),
-              ]),
-          ),
-        );
-      });
+                state,
+                esc(time),
+              ],
+            };
+          }),
+      );
       $("#content").append(raw);
       if (discovered)
         $("#recompute").onclick = () =>
@@ -1021,7 +1145,7 @@ function mountDevices(initial, signal) {
     const priorSearch = $("#deviceSearch")?.value ?? params.get("q") ?? "";
     const priorPage = assets.querySelector("gr-pages")?.page ?? 0;
     assets.innerHTML =
-      `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("签发节点注册文件，查看已接入服务器的 HCA 和采集状态。", "Issue registration files and review server HCAs and scan status.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons"><button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button><button id="add" class="add">${glyph("add")}${isServer ? tr("签发注册文件", "Issue registration file") : tr("新增交换机", "Add switch")}</button></div></div></div>
+      `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("使用 SSH 凭据直接接入或批量签发节点脚本。", "Connect over SSH or issue onboarding scripts.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons"><button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button>${isServer && credentials.allowed ? `<button id="scripts">${glyph("key")}${tr("签发节点脚本", "Issue scripts")}</button>` : ""}<button id="add" class="add">${glyph("add")}${isServer ? tr("新增服务器", "Add server") : tr("新增交换机", "Add switch")}</button></div></div></div>
       <div class="inventorySearch"><input id="deviceSearch" type="search" autocomplete="off" aria-label="${isServer ? tr("搜索服务器", "Search servers") : tr("搜索交换机", "Search switches")}" placeholder="${tr("搜索名称、管理地址、接口或对端", "Search name, address, interface or peer")}"><small id="searchSummary" role="status"></small></div>` +
       (list.length
         ? table(
@@ -1184,7 +1308,9 @@ function mountDevices(initial, signal) {
     };
     if (priorSearch) filter();
     enrolled?.show(priorPage);
-    $("#add").onclick = isServer ? invite : () => edit();
+    $("#add").onclick = () => edit();
+    if ($("#scripts")) $("#scripts").onclick = scripts;
+    if (isServer && !credentials.allowed) $("#add").disabled = true;
   }
   assets.onclick = async (e) => {
     const b = e.target.dataset;
@@ -1227,10 +1353,10 @@ function mountDevices(initial, signal) {
         tr("从接入清单删除 ", "Remove ") +
           d.Name +
           tr(" 及采集快照？", " and its snapshots from inventory? ") +
-          (d.Driver === "linux-managed"
+          (isServer
             ? tr(
-                "请同时在节点移除带 GoRoCE-managed 标记的公钥授权。",
-                "Remove the authorized key marked GoRoCE-managed from the node as well.",
+                "将解除凭据关联并删除网络和无损目标，保留审计和共享凭据。请先排空业务，并在节点撤销该控制器的 SSH 授权。不会修改节点现有网络配置。",
+                "Drain workloads and revoke this controller’s SSH access on the node. This removes the credential binding and saved network and QoS targets. Shared credentials, audit history and live settings remain.",
               )
             : tr(
                 "设备配置不会改变。",
@@ -1252,6 +1378,7 @@ function mountDevices(initial, signal) {
   };
   devices = initial;
   render();
+  if (discovered && plan.Issues?.length) showReview();
   return () => {
     params = new URLSearchParams(location.search);
     render();
