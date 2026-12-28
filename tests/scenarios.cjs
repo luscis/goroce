@@ -142,7 +142,31 @@ const cards = Number(n),
         assert.equal(await loc("#log tbody tr").count(), count);
         assert.equal(new URL(page.url()).searchParams.get("environment") || "", env);
       };
+      // Switch snapshots can exist without a fabric or assigned plane.
+      await mockView(view => {
+        const sw = view.Devices.find(d => d.Name === "node-2");
+        sw.Snapshot.Interfaces = ["up", "connected", "down", "unreported"]
+          .map((State, i) => ({Name: "eth" + i, State}));
+        view.Devices.push(
+          {...sw, ID: 3, Name: "offline", Sync: {Failed: true},
+            Snapshot: {Interfaces: [{Name: "eth0", State: "down"}]}},
+          {...sw, ID: 4, Name: "pending", Snapshot: null},
+        );
+      }, {times: 1});
       await go("/");
+      const usage = loc(".switchPortOverview");
+      await usage.locator("summary").click();
+      assert.match(await usage.innerText(), /2 \/ 3 台交换机/);
+      assert.deepEqual(await usage.locator(".portLegend b").allTextContents(), ["2", "2", "1"]);
+      assert.match(await usage.locator(".portTotals").innerText(), /端口总数 5 · 使用率 40%/);
+      const rows = usage.locator("tbody tr");
+      assert.equal(await rows.count(), 3);
+      assert.match(await rows.first().innerText(), /NODE-2.*50%/s);
+      assert.match(await rows.nth(1).innerText(), /最近扫描失败/);
+      assert.match(await rows.last().innerText(), /无端口数据.*—/s);
+      await page.setViewportSize({width: 390, height: 844});
+      assert(await usage.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await page.setViewportSize({width: 1366, height: 900});
       const chart = loc("#traffic");
       const hca = chart.locator('[data-traffic="Servers"]');
       const switches = chart.locator('[data-traffic="Switches"]');
@@ -180,6 +204,14 @@ const cards = Number(n),
       await switches.locator("path.TX").waitFor({state:"attached"});
       assert.equal(await hca.locator("path.TX").count(), 0);
       assert.match(await hca.innerText(), /当前范围没有这类端口/);
+      assert.deepEqual(await usage.locator(".portLegend b").allTextContents(), ["0", "0", "1"]);
+      await usage.locator("summary").click();
+      await rows.locator("a").click();
+      await loc('.tabs [aria-current][href*="tab=ports"]').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("environment"), "label:B");
+      await go("/?environment=" + encodeURIComponent("label:甲 & A"));
+      await usage.filter({hasText: "当前环境暂无交换机"}).waitFor();
+      assert.equal(await usage.locator(".portTotals").count(), 0);
       await go("/performance");
       await check("", 2, "NODE-1");
       await page.click("#environment");
@@ -1545,7 +1577,7 @@ const cards = Number(n),
     await impact.locator(".portDetails > summary").waitFor();
     assert.equal(await impact.locator("details[open]").count(), 0);
     assert.match(
-      await impact.locator(".alertRates ~ .alertTrend + .windowTitle").innerText(),
+      await impact.locator(".alertRates ~ .alertTrend + .flowEvidence > .windowTitle").innerText(),
       /可能的上游路径/,
     );
     assert.equal(await impact.locator(".portTraffic tbody tr").count(), 2 * ports + 1);

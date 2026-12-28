@@ -236,7 +236,9 @@ The controller aggregates the latest valid byte rates every two seconds. Gaps in
 
 On the dashboard, expand **Needs review** to search by device, interface or reason. **View congestion alerts** opens active and historical congestion events in the selected scope. Expand **Devices needing attention** to open devices awaiting enrollment or a successful scan.
 
-The overview includes unassigned devices and additional verified LLDP links. Port allocation covers links assigned to planes. Each uplink uses two switch ports. Filter the usage ranking by plane and select a switch to inspect its cabling. For traffic rates, open **Live performance**.
+**Switch port usage** uses the last successful scan of each switch in the selected environment, including switches without a plane. Usage is the number of ports with a link up divided by all reported ports. Down ports count as free but may still be cabled. Unknown states appear separately. Switches without port data do not affect the totals. Expand **View by switch** to compare usage, check for failed scans and open a switch’s ports. In a planned fabric with no enrolled switches, the panel uses planned cabling.
+
+The overview includes unassigned devices and additional verified LLDP links. **Ports by plane** and **Ports used by fabric links** cover links assigned to planes. Each uplink uses two switch ports. Filter the ranking by plane and select a switch to inspect its cabling. For traffic rates, open **Live performance**.
 
 Choose an environment next to the GoRoCE logo. The dashboard, server list, switch list and topology retain the selection. Choose **All environments** to reset it. The selector moves to the toolbar in full screen and keeps the last selection on exit. Live performance and the congestion badge follow the selected environment.
 

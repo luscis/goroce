@@ -275,8 +275,8 @@ function renderHeading(deviceCount, scope) {
   );
   $("#pageDesc").textContent = {
     "/": tr(
-      "查看流量趋势、设备接入状态和各平面的端口使用情况。",
-      "Traffic trends, connected devices and port usage by plane.",
+      "查看流量趋势、设备接入状态、交换机端口使用情况和各平面接线。",
+      "Traffic trends, connected devices, switch port usage and cabling by plane.",
     ),
     "/servers": tr(
       "管理服务器接入，发现 HCA、网络接口和直连交换机，查看端口性能。",
@@ -609,6 +609,51 @@ function topologyNodes(devices) {
   return { isolated, names: [...names], assets, observed, extra, linked };
 }
 
+// Keep scan totals independent of plane assignment and planned cabling.
+function switchPortOverview(devices) {
+  const planned = !devices.length && !discovered && switches.length > 0;
+  const rows = (planned ? switches : devices).map(d => {
+    const { total, used, free, unknown } = planned
+      ? capacity.plannedSwitch(d, connections.get(d.Name))
+      : capacity.observed(d.Snapshot, false);
+    return total ? { d, total, used, free, unknown, ratio: used / total } : { d, ratio: -1 };
+  });
+  const reported = rows.filter(r => r.total);
+  const sum = key => reported.reduce((n, r) => n + r[key], 0);
+  const total = sum("total");
+  const percent = (used, count) => count ? Number((100 * used / count).toFixed(1)) + "%" : "—";
+  const note = !rows.length ? tr("当前环境暂无交换机。", "No switches in this environment.") : planned
+    ? tr("按规划接线统计，尚无接入的交换机。", "Based on planned cabling. No switches enrolled.")
+    : tr(`最近成功扫描 · ${reported.length} / ${rows.length} 台交换机有端口数据，链路在线计为已使用。`,
+         `Last successful scan · ${reported.length} of ${rows.length} switches reported ports. Link up counts as used.`);
+  const labels = [tr("已使用", "Used"), tr("空闲", "Free"), tr("未知", "Unknown")];
+  const counts = [sum("used"), sum("free"), sum("unknown")];
+  const detail = rows.sort((a,b) => b.ratio - a.ratio || a.d.Name.localeCompare(b.d.Name))
+    .map(({d, total, used, free, unknown}) => {
+      const target = planned ? "plan=" + encodeURIComponent(d.Name) : "id=" + d.ID + (total ? "&amp;tab=ports" : "");
+      const status = d.Sync?.Failed
+        ? tr("最近扫描失败", "Last scan failed")
+        : !total ? tr("无端口数据", "No port data") : "";
+      return [
+        `<a href="/switches?${target}">${deviceHTML(d.Name)}</a>${status ? `<small>${status}</small>` : ""}`,
+        total || "—", used ?? "—", free ?? "—", unknown ?? "—", percent(used, total),
+      ];
+    });
+  return `<div class="panel switchPortOverview">
+    <div class="row"><h2>${icon("ports")}${tr("交换机端口使用情况", "Switch port usage")}${panelNote(note)}</h2>
+      <a href="/switches">${tr("查看交换机", "View switches")} ↗</a></div>
+    ${!rows.length ? "" : total ? `<div class="row">
+      <div class="portLegend">${counts.map((n,i) => `<span>${labels[i]} <b>${n}</b></span>`).join("")}</div>
+      <div class="portTotals">${tr("端口总数", "Total ports")} <b>${total}</b> · ${tr("使用率", "Usage")} <strong>${percent(counts[0], total)}</strong></div>
+    </div>
+    <div class="portBar" aria-hidden="true">${counts.map(n => `<i style="flex:${n}"></i>`).join("")}</div>`
+      : `<small>${tr("暂无端口数据，请扫描交换机。", "Scan switches to collect port data.")}</small>`}
+    ${rows.length ? `<details><summary>${icon("list")}${tr("按交换机查看", "View by switch")} · ${rows.length}</summary>
+      ${table([tr("交换机", "Switch"), tr("端口总数", "Total ports"), ...labels, tr("使用率", "Usage")], detail)}
+    </details>` : ""}
+  </div>`;
+}
+
 // Capacity is based on classified fabric links. Additional reciprocal LLDP
 // links count in the overview but may have no plane or known port capacity.
 function renderResources(content) {
@@ -639,7 +684,7 @@ function renderResources(content) {
     <a href="/topology">${tr("查看拓扑接线", "View topology links")} ↗</a></div>
     <div class="panel"><h2>${icon("ports")}${tr("平面端口分配", "Ports by plane")}
       ${panelNote(tr("仅统计已划分平面的接线，每条上联占用两个端口。", "Only links assigned to a plane are counted. Each uplink uses two ports."))}</h2>${allocation}</div>
-    <div class="panel"><div class="row"><h2>${icon("chart")}${tr("交换机端口占用", "Switch port usage")}
+    <div class="panel"><div class="row"><h2>${icon("chart")}${tr("交换机接线占用", "Ports used by fabric links")}
       ${panelNote(tr("按占用率从高到低排列，选择交换机查看接线。", "Highest usage first. Select a switch to view its links."))}</h2>
       ${planes.length > 1 ? `<select id="usagePlane" aria-label="${tr("筛选平面", "Filter by plane")}">
         <option value="">${tr("全部平面", "All planes")}</option>

@@ -1126,7 +1126,8 @@ function mountDevices(initial, signal, groups) {
     const env = params.get("environment");
     const visible = env ? devices.filter(d => d.EnvironmentID === env) : devices;
     if (path === "/") {
-      const servers = visible.filter(d => d.Driver.startsWith("linux")).length;
+      const enrolledSwitches = visible.filter(d => !d.Driver.startsWith("linux"));
+      const servers = visible.length - enrolledSwitches.length;
       const reports = visible.reduce((n,d) => n + (d.Snapshot?.Neighbors?.length || 0), 0);
       const pending = visible.filter(d => d.Sync?.Failed || waiting(d) || !d.Snapshot || d.Snapshot.BeforeJoin);
       const total = visible.length, ready = total - pending.length;
@@ -1144,7 +1145,7 @@ function mountDevices(initial, signal, groups) {
           <div>${pending.map(d => `<a href="${d.Driver.startsWith("linux") ? "/servers" : "/switches"}?id=${d.ID}">
             ${deviceHTML(d.Name)}${d.Sync?.Failed ? tr("采集失败", "Scan failed") : waiting(d) ? tr("待加入", "Awaiting join") : d.Snapshot?.BeforeJoin ? tr("待回连", "Awaiting SSH") : tr("未扫描", "Not scanned")} ↗</a>`).join("")}</div>
         </details>` : ""}
-      </div>`;
+      </div>${switchPortOverview(enrolledSwitches)}`;
       return;
     }
     if (path === "/topology") {
