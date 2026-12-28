@@ -161,18 +161,19 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 		}
 		sub.Hosts = append(sub.Hosts, host)
 	}
-	groups := map[string]*monitor{}
-	for id, plan := range plans {
-		group := newMonitor(m.db)
-		group.configure(*plan)
-		groups[id] = group
-	}
 	graph := indexLLDP(view.Devices)
 	peers := map[endpoint]endpoint{}
 	for local, peer := range graph.neighbors {
 		if !graph.conflict[local] && !graph.conflict[peer] && ids[local.name] == ids[peer.name] && graph.neighbors[peer] == local {
 			peers[local] = peer
 		}
+	}
+	m.addObservedPaths(plans, ids, devices, peers)
+	groups := map[string]*monitor{}
+	for id, plan := range plans {
+		group := newMonitor(m.db)
+		group.configure(*plan)
+		groups[id] = group
 	}
 	next := map[string][]metric{}
 	byName := map[string]*monitor{}
@@ -241,6 +242,52 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 	m.mu.Lock()
 	m.latest = next
 	m.mu.Unlock()
+}
+
+// A controller can serve a planned lab and independently enrolled hardware.
+// Use only reciprocal, globally unambiguous neighbors in the same environment.
+// A device already in the plan keeps its original wiring, even on unused ports.
+func (m *monitor) addObservedPaths(plans map[string]*fabric.Plan, ids map[string]string, devices map[string]asset, peers map[endpoint]endpoint) {
+	unplanned := map[string]bool{}
+	for name, d := range devices {
+		if d.Snapshot != nil && d.ConnectionStatus != "pending" && m.endpoints[name] == 0 {
+			unplanned[name] = true
+		}
+	}
+	for _, plan := range plans {
+		for _, sw := range plan.Switches {
+			delete(unplanned, sw.Name)
+		}
+		for _, h := range plan.Hosts {
+			delete(unplanned, h.Name)
+		}
+	}
+	links := map[string]map[endpoint]endpoint{}
+	for local, peer := range peers {
+		if !unplanned[local.name] || !unplanned[peer.name] {
+			continue
+		}
+		id := ids[local.name]
+		if links[id] == nil {
+			links[id] = map[endpoint]endpoint{}
+		}
+		links[id][local] = peer
+	}
+	members := map[string][]asset{}
+	for _, name := range keys(unplanned) {
+		id := ids[name]
+		members[id] = append(members[id], devices[name])
+	}
+	for id, neighbors := range links {
+		p := inferGraph(members[id], lldpGraph{neighbors: neighbors}, true)
+		for i := range p.Switches {
+			p.Switches[i].Plane = "LLDP-" + p.Switches[i].Plane
+		}
+		plan := plans[id]
+		plan.Switches = append(plan.Switches, p.Switches...)
+		plan.Hosts = append(plan.Hosts, p.Hosts...)
+		plan.Uplinks = append(plan.Uplinks, p.Uplinks...)
+	}
 }
 
 func (m *monitor) recordLab(name string, s sample, now time.Time) {

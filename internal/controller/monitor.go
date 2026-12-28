@@ -242,21 +242,43 @@ func (m *monitor) record(name string, s sample, now time.Time) {
 
 func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 	var batch map[string][]metric
+	trace := func(s *congestionSnapshot, i int) {
+		if batch == nil {
+			m.mu.RLock()
+			batch = maps.Clone(m.latest)
+			m.mu.RUnlock()
+			batch[name] = next
+		}
+		m.paths.trace(s, batch, name, i)
+	}
 	// Freeze only after every subscribed port has advanced to this batch.
 	for i := range next {
 		x, p := &next[i], prev[i]
+		if x.Snapshot != nil && x.Snapshot.PostPending {
+			if completed := x.completeTrend(); completed != nil {
+				if completed.Buckets[4].Seconds > 0 {
+					// Rebuild once from the same two intervals on every port.
+					// Published traces may still be in use by SSE readers.
+					completed.Devices = nil
+					trace(completed, i)
+				}
+				x.Snapshot = completed
+				data, err := json.Marshal(completed)
+				if err == nil && x.EventID != 0 {
+					_, err = m.db.Exec(`UPDATE events SET data=json_set(CAST(data AS TEXT), '$.Snapshot', json(?))
+						WHERE id=? AND json_extract(CAST(data AS TEXT), '$.Snapshot.PostPending')=1`, string(data), x.EventID)
+				}
+				if err != nil {
+					fmt.Println(err)
+				}
+			}
+		}
 		if !x.Congested {
 			x.Impact, x.Snapshot, x.EventID = nil, nil, 0
 		} else if x.Impact == nil && m.paths != nil {
 			x.Impact = m.paths.impact(endpoint{name, p.Port})
 			x.Snapshot = x.freeze()
-			if batch == nil {
-				m.mu.RLock()
-				batch = maps.Clone(m.latest)
-				m.mu.RUnlock()
-				batch[name] = next
-			}
-			m.paths.trace(x.Snapshot, batch, name, i)
+			trace(x.Snapshot, i)
 			m.paths.resolveNICs(x.Snapshot, x.Plane, "snapshot")
 		}
 		changed := x.Status != p.Status || x.PFC || x.Congested != p.Congested

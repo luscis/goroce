@@ -26,7 +26,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	legacy := fs.Bool("allow-legacy-ssh", false, "Allow direct Linux SSH enrollment for legacy simulators")
 	auto := fs.Bool("discover", false, "Infer topology from enrolled device snapshots")
 	syncInterval := fs.Duration("sync-interval", 5*time.Minute, "Full device refresh interval (0 disables background scans and diagnostics)")
-	diagnosticInterval := fs.Duration("diagnostic-interval", 2*time.Second, "Minimum background diagnostic interval (Onyx at least 8s)")
+	diagnosticInterval := fs.Duration("diagnostic-interval", 2*time.Second, "Background diagnostic interval (minimum 2s)")
 	syncParallel := fs.Int("sync-parallel", 6, "Maximum concurrent background device reads (1–32)")
 	lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
 	port := fs.Int("port", 8080, "Local console and API port")

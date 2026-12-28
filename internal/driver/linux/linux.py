@@ -223,8 +223,16 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
                 counters[key] = None
             for line in stats.splitlines():
                 key, _, value = line.strip().partition(":")
-                if key.startswith(("rx_prio3_", "tx_prio3_")):
+                if key.startswith(("rx_prio3_", "tx_prio3_")) or key in (
+                    "rx_bytes_phy", "tx_bytes_phy", "rx_packets_phy", "tx_packets_phy"
+                ):
                     counters[key] = number(value.strip())
+    # RoCE can bypass Linux netdev accounting. Use the port totals, never
+    # add them to netdev or per-priority counters for the same traffic.
+    for key in ("rx_bytes", "tx_bytes", "rx_packets", "tx_packets"):
+        physical = counters.get(key + "_phy")
+        if physical is not None:
+            counters[key] = physical
     if "RDMA" in row and not interfaces_only:
         row["QoS"] = qos(net)
     interfaces.append(row)

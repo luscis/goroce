@@ -71,7 +71,7 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 func (i inventory) diagnosticTiming(mode string) (time.Duration, time.Duration) {
 	period, timeout := 2*time.Second, 5*time.Second
 	if mode == "onyx-ssh" {
-		period, timeout = 8*time.Second, 10*time.Second
+		timeout = 10 * time.Second
 	}
 	if i.syncer != nil {
 		period = max(period, i.syncer.diagnosticInterval)

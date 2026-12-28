@@ -1,5 +1,5 @@
 function diagnosticPeriod(device) {
-  return device.DiagnosticIntervalMS || (device.Driver === "onyx-ssh" ? 8000 : 2000);
+  return device.DiagnosticIntervalMS || 2000;
 }
 
 function diagnosticCharts(interfaceRates) {
@@ -54,7 +54,8 @@ function diagnosticCharts(interfaceRates) {
   }
 
   function update(card, nic, time, seconds, selectedKeys) {
-    const identity = JSON.stringify([nic.PCI, nic.RDMA?.Device, nic.RDMA?.Port]);
+    const sources = ["rx_bytes", "tx_bytes", "rx_packets", "tx_packets"].map(key => nic.Counters?.[key + "_phy"] != null);
+    const identity = JSON.stringify([nic.PCI, nic.RDMA?.Device, nic.RDMA?.Port, ...sources]);
     if (!seconds || card.identity !== identity) {
       card.identity = identity;
       card.history = [];

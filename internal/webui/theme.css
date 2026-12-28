@@ -612,6 +612,8 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .snapshot .windowTitle small { margin-left:auto }
 .snapshot .buckets { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:12px }
 .snapshot .rx { color:var(--blue) }
+.snapshot .afterAlert { border-left:2px solid var(--control);padding-left:8px }
+.snapshot .afterAlert small { display:block;color:var(--heading) }
 .snapshot .tx { color:var(--plane-a) }
 .snapshot .rate,.snapshot .share { position:relative;display:block;text-align:right;font-size:12px;padding:2px 6px;margin-top:3px }
 .snapshot .share { min-width:78px;color:var(--blue) }

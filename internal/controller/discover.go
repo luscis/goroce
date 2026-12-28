@@ -55,10 +55,13 @@ func keys[V any](m map[string]V) []string {
 
 // infer builds a candidate two-tier topology. Only switch-to-switch links join planes.
 func infer(list []asset) fabric.Plan {
+	return inferGraph(list, indexLLDP(list), false)
+}
+
+func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 	p := fabric.Plan{Name: "LLDP", Switches: []fabric.Switch{}, Hosts: []fabric.Host{}, Uplinks: []fabric.Uplink{}}
 	sw := map[string]int{}
 	profiles := map[string]string{}
-	g := indexLLDP(list)
 	neighbors, conflict := g.neighbors, g.conflict
 	for _, a := range list {
 		if a.Snapshot == nil {
@@ -77,7 +80,15 @@ func infer(list []asset) fabric.Plan {
 	}
 	adj := map[string][]string{}
 	for a, b := range neighbors {
-		if conflict[a] || conflict[b] || neighbors[b] != a || sw[a.name] == 0 || sw[b.name] == 0 || portNumber(a.port) < 1 || portNumber(b.port) < 1 {
+		if conflict[a] || conflict[b] || neighbors[b] != a || sw[a.name] == 0 || portNumber(a.port) < 1 {
+			continue
+		}
+		if sw[b.name] == 0 || portNumber(b.port) < 1 {
+			// A standalone Leaf can forward between local NICs. Never
+			// join two switch components through their shared host.
+			if allowStandalone && sw[b.name] == 0 && adj[a.name] == nil {
+				adj[a.name] = []string{}
+			}
 			continue
 		}
 		adj[a.name] = append(adj[a.name], b.name)
@@ -211,7 +222,7 @@ func infer(list []asset) fabric.Plan {
 		core[name] = len(down) >= 2
 	}
 	for _, name := range keys(sw) {
-		if planes[name] == "" {
+		if planes[name] == "" || len(adj[name]) == 0 && !leaf[name] {
 			p.Issues = append(p.Issues, name+" 尚未确认交换机互联")
 			continue
 		}

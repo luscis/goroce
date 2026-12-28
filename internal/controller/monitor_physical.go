@@ -71,7 +71,9 @@ func observePort(old metric, nic diagnosticInterface, now time.Time, period time
 	delta := func(key string) (uint64, bool) {
 		a, ok := old.Counters[key]
 		b, has := x.Counters[key]
-		if !consecutive || !ok || !has || b < a {
+		_, wasPhysical := old.Counters[key+"_phy"]
+		_, isPhysical := x.Counters[key+"_phy"]
+		if !consecutive || !ok || !has || b < a || wasPhysical != isPhysical {
 			return 0, false
 		}
 		return b - a, true

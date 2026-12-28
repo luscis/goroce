@@ -283,17 +283,25 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     };
     const end = new Date(s.AnalysisSeconds ? s.AnalysisAt : s.At);
     const stamp = (t) => new Date(t).toLocaleTimeString(uiLocale, {hour12:false, hour:"2-digit", minute:"2-digit", second:"2-digit", fractionalSecondDigits:3});
-    const timing = tr("共同分析窗口", "Common window") + " " + stamp(+end-duration*1000) + " – " + stamp(end) + " · " + +duration.toFixed(3) + " s";
+    const paired = s.Observation && s.BucketSeconds === 2 && duration === 4 &&
+      Date.parse(s.AnalysisAt) === Date.parse(s.At) + 2000;
+    const lastInterval = paired || (s.Observation && s.BucketSeconds === 2 && duration === 2);
+    const change = (p, key) => p?.Valid && p.Buckets?.length === 2
+      ? speed(p.Buckets[0][key]) + " → " + speed(p.Buckets[1][key]) : "—";
+    const timing = (lastInterval ? tr("推断窗口", "Inference window") : tr("共同分析窗口", "Common window")) + " " + stamp(+end-duration*1000) + " – " + stamp(end) + " · " + +duration.toFixed(3) + " s";
     const intro = tr(
-      "逐秒比较入口 RX 和出口 TX，优先展示没有其他出口发送的重叠时段较长的入口，再比较总重叠时长。同分按端口排列，编号不代表概率。",
-      "Inputs with longer overlaps without competing exits appear first, then longer total overlaps and port order. Numbers do not indicate probability.",
+      "按时间段比较入口 RX 和出口 TX，优先展示没有其他出口发送的重叠时段较长的入口，再比较总重叠时长。实机同分时优先显示与出口同向变化的入口，再比较接收量。编号不代表概率。",
+      "Inputs with longer overlaps without competing exits appear first, then longer total overlaps. On physical ports, matching trends and higher RX break ties. Numbers do not indicate probability.",
     );
     function device(name, output, rows, options, prefix) {
       const valid = rows.filter((p) => p.Valid);
       const totals = (key) => rate(valid.reduce((sum, p) => sum + p[key], 0));
       const ports = new Map(rows.map((p) => [p.Port, p]));
+      // All ports share the same duration, so byte totals rank mean rates.
       const sorted = [...rows].sort((a, b) =>
         Number(b.Port === output) - Number(a.Port === output) ||
+        Number(b.Valid) - Number(a.Valid) ||
+        b.RXBytes - a.RXBytes || b.TXBytes - a.TXBytes ||
         a.Port.localeCompare(b.Port, "en", {numeric: true}));
       const tag = prefix ? tr("出口", "Exit") : tr("告警", "Alert");
       const candidates = new Set(options.map((o) => o.Port));
@@ -302,11 +310,14 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         return candidates.has(port) ? `<strong class="inputTag">${tr("候选", "Candidate")}</strong> ` : "";
       }
       const traffic = scrollTable(
-        [tr("本端口", "Local port"), tr("采样对端", "Sampled peer"), tr("平均接收 RX", "Mean RX"), tr("平均发送 TX", "Mean TX"), tr("采样状态", "Evidence")],
+        [tr("本端口", "Local port"), tr("采样对端", "Sampled peer"), tr("平均接收 RX ↓", "Mean RX ↓"), tr("平均发送 TX", "Mean TX"),
+          ...(paired ? [tr("RX 前 → 后", "RX before → after"), tr("TX 前 → 后", "TX before → after")] : []),
+          tr("采样状态", "Evidence")],
         sorted.map((p) => [
           portTag(p.Port) + topologyPort(name, p.Port, p.Port),
           endpointHTML(p.Peer, p.Remote),
           series(p, "RX"), series(p, "TX"),
+          ...(paired ? [change(p, "RX"), change(p, "TX")] : []),
           !p.Valid ? tr("窗口不完整", "Incomplete") : !p.Matched ? tr("接线待核对", "Check peer") : p.Drops ? tr("有丢包", "Drops") : tr("完整", "Complete"),
         ]),
       );
@@ -321,9 +332,16 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       const count = prefix ? options.length : s.CandidateCount || options.length;
       let content = `<div class="windowTitle"><strong>${tr("可能的上游路径", "Possible upstream paths")} · ${count}</strong>
         ${count > 1 ? `<small>${tr("编号不代表概率", "Numbers do not indicate probability")}</small>` : ""}</div>`;
+      if (lastInterval && !prefix)
+        content += `<small>${paired
+          ? tr("对比触发前后各 2 秒的入口 RX 和出口 TX。", "Compare input RX and exit TX over the 2 s before and after the trigger.")
+          : tr("仅有触发前 2 秒的数据，当前为初判。", "Preliminary analysis from the 2 s before the trigger.")}</small>`;
       if (!options.length) {
-        const reason = !ports.get(output)?.Matched ? tr("出口的计数或对端信息不完整。", "Incomplete counters or peer evidence at the exit.")
-          : !ports.get(output).TXBytes ? tr("出口在窗口内没有发送流量。", "No traffic was transmitted at this exit.")
+        const exit = ports.get(output);
+        const reason = !exit?.Valid ? tr("出口计数未覆盖分析窗口。", "Exit counters do not cover the analysis window.")
+          : !exit.Peer || !exit.Remote ? tr("快照缺少出口对端信息。", "The snapshot lacks exit peer details.")
+          : !exit.Matched ? tr("采样期间未能确认出口接线与监控拓扑一致。", "The exit link could not be verified against the monitoring topology throughout the window.")
+          : !exit.TXBytes ? tr("出口在窗口内没有发送流量。", "No traffic was transmitted at this exit.")
           : tr("未找到接线匹配且与出口同期收发的入口。", "No verified input had RX activity in the same intervals as the exit's TX.");
         return content + `<p>${reason}</p>` + counters;
       }
@@ -339,6 +357,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           ? tr("证据不足", "Insufficient evidence")
           : o.Range.Min > 0 ? tr("模型支持有贡献", "Positive lower bound")
           : tr("可能无贡献", "Zero contribution possible");
+        const trend = {
+          rising: tr("同步增长", "Both rising"), falling: tr("同步下降", "Both falling"),
+          flat: tr("至少一侧持平", "At least one side unchanged"), opposite: tr("变化方向相反", "Opposite directions"),
+        }[o.Trend];
         const overlap = +o.Overlap.toFixed(2);
         const evidence = tr(`入口平均 RX ${rate(p.RXBytes)}，收发重叠 ${overlap} 秒。`,
           `Mean input RX ${rate(p.RXBytes)}. Overlap ${overlap} s.`);
@@ -359,7 +381,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           ? `<details class="upstream" data-branch="${number}"><summary>${tr("展开上游", "Inspect upstream")} · ${tr(`${o.Upstream?.length || 0} 个候选入口`, `${o.Upstream?.length || 0} candidate inputs`)}</summary></details>` : "";
         return `<div class="ingressOption">
           <details class="evidence"><summary><strong>${tr("可能性", "Possibility")} ${number}</strong>
-            ${link}<span class="traceSupport">${support}</span></summary>
+            ${link}<span class="traceSupport">${trend ? trend + " · " : ""}${support}</span></summary>
+            ${paired ? `<small>${tr("入口 RX", "Input RX")} ${change(p, "RX")} · ${tr("出口 TX", "Exit TX")} ${change(ports.get(output), "TX")}</small>` : ""}
             <small>${evidence} ${caveat} ${other}</small>
             <small>${[peer,bounds].filter(Boolean).join(" · ")}</small>${stop}
           </details>${upstream}</div>`;
@@ -371,7 +394,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     }
     // Build only the expanded device tables. A parallel uplink can lead to
     // the same frozen switch via several independent branches.
-    dialog.addEventListener("toggle", (event) => {
+    if (dialog.branchToggle) dialog.removeEventListener("toggle", dialog.branchToggle, true);
+    dialog.branchToggle = (event) => {
       const el = event.target;
       if (!el.open || !el.dataset.branch || el.childElementCount > 1) return;
       let rows = s.Ports, options = s.Options, peer;
@@ -382,24 +406,46 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         options = o.Upstream || [];
       }
       el.insertAdjacentHTML("beforeend", device(peer.Peer, peer.Remote, rows, options, el.dataset.branch + "."));
-    }, true);
+    };
+    dialog.addEventListener("toggle", dialog.branchToggle, true);
     const note = tr("→ 表示流量方向，⇢ 表示推测转发。最多追溯三级交换机，到物理网卡停止。条件范围假设单播、无丢包且缓存总量不变，各分支不可相加。", "→ shows traffic direction and ⇢ indicates inferred forwarding. Trace up to three switches, stopping at a NIC. Bounds assume unicast, no loss and unchanged buffering. Do not add branch ranges.");
     const flow = device(x.Name, x.Port, s.Ports, s.Options || [], "");
     return flow + (x.IsSwitch && s.Options?.length
       ? `<details class="modelNotes"><summary>${tr("推断方法与限制", "Inference assumptions")}</summary><p>${intro}</p><p>${note}</p></details>` : "");
   }
-  function trafficView(x, id, dialog) {
-    const s = x.Snapshot;
-    if (!s) return `<p>${tr("此事件没有流量快照。", "No traffic snapshot for this event.")}</p>`;
-    const volume = (n) => n >= 1e9 ? num(n / 1e9) + " GB" : num(n / 1e6) + " MB";
+  const volume = (n) => n >= 1e9 ? num(n / 1e9) + " GB" : num(n / 1e6) + " MB";
+  function trafficTrend(s) {
+    const physical = s.BucketSeconds === 2;
     const duration = +s.Seconds.toFixed(2);
     const peak = Math.max(1, ...s.Buckets.flatMap((b) => [b.TX, b.RX]));
     const bar = (v, kind) =>
       `<div class="rate ${kind}"><i style="width:${100 * v / peak}%"></i>${num(v)}</div>`;
     const chart = s.Buckets.map((b, i) => {
-      const label = i === 0 ? duration : s.Buckets.length - i;
-      return `<div class="bucket"><small>−${label} s</small>${bar(b.RX,"rx")}${bar(b.TX,"tx")}</div>`;
+      const post = physical && i === 4;
+      const label = physical ? ["−8 … −6", "−6 … −4", "−4 … −2", "−2 … 0", "0 … +2"][i]
+        : "−" + (i === 0 ? duration : s.Buckets.length - i);
+      const pending = post && s.PostPending && Date.now() - Date.parse(s.At) < 10000;
+      const values = physical && !b.Seconds
+        ? `<small>${pending ? tr("采样中", "Pending") : "—"}</small>`
+        : bar(b.RX,"rx") + bar(b.TX,"tx");
+      return `<div class="bucket${post ? " afterAlert" : ""}"><small>${label} s</small>${values}</div>`;
     }).join("");
+    const title = physical ? tr("流量趋势 · 触发前 8 秒 / 触发后 2 秒", "Traffic · 8 s before / 2 s after trigger")
+      : tr(`告警前 ${duration} 秒流量趋势`, `Traffic in the ${duration} s before the alert`);
+    const legend = physical ? tr(`每 2 秒平均速率（Gbps）· 已覆盖 ${duration} 秒`, `2 s mean rates (Gbps) · ${duration} s covered`)
+      : tr("逐秒速率（Gbps）", "Rate per interval (Gbps)");
+    return `<summary>${title}</summary>
+      ${s.LegacySpeed ? `<small>${tr("链路速率按原仿真规格估算", "Link speed estimated from the legacy lab model")}</small>` : ""}
+      <div class="windowTitle">
+      <span class="rx">${tr("接收总量", "Total received")} (RX) ${volume(s.RXBytes)}</span>
+      <span class="tx">${tr("发送总量", "Total sent")} (TX) ${volume(s.TXBytes)}</span>
+      <small>${legend}</small></div>
+      <div class="buckets">${chart}</div>`;
+  }
+  let refreshTrend;
+  function trafficView(x, id, dialog) {
+    const s = x.Snapshot;
+    if (!s) return `<p>${tr("此事件没有流量快照。", "No traffic snapshot for this event.")}</p>`;
     const ranked = s.Ranking || [];
     const covered = ranked.reduce((sum, p) => sum + p.Bytes, 0);
     const percent = (n) => s.TXBytes ? 100 * n / s.TXBytes : 0;
@@ -422,15 +468,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         "连续 3 次采样 ECN ≥ 10% 且队列深度 > 0，告警不代表链路已满载。",
         "Three samples with ECN ≥ 10% and queue depth > 0. This does not establish saturation.",
       )}</span><span>${s.LinkGbps > 0 ? s.LinkGbps + " Gbps · " : ""}P99 ${x.Physical ? "—" : s.P99 + " μs"}</span></div>
-      <details class="alertTrend" ${s.Observation && !s.Observation.Bytes ? "hidden" : ""}><summary>${tr(`告警前 ${duration} 秒流量趋势`, `Traffic in the ${duration} s before the alert`)}</summary>
-      ${s.LegacySpeed ? `<small>${tr("链路速率按原仿真规格估算", "Link speed estimated from the legacy lab model")}</small>` : ""}
-      <div class="windowTitle">
-      <span class="rx">${tr("接收总量", "Total received")} (RX) ${volume(s.RXBytes)}</span>
-      <span class="tx">${tr("发送总量", "Total sent")} (TX) ${volume(s.TXBytes)}</span>
-      <small>${tr("逐秒速率（Gbps）", "Rate per interval (Gbps)")}</small></div>
-      <div class="buckets">${chart}</div>
-      </details>
-      ${deviceFlow(x, s, id, dialog)}
+      <details class="alertTrend" ${s.Observation && !s.Observation.Bytes ? "hidden" : ""}>${trafficTrend(s)}</details>
+      <div class="flowEvidence">${deviceFlow(x, s, id, dialog)}</div>
       ${ranked.length ? `<details class="simPaths"><summary>${tr("模拟器逐路径计数", "Simulator path counters")} · ${ranked.length}</summary>
       <small>${tr("仅供对照，未用于推测入口。模拟计数覆盖", "For comparison only. Excluded from ingress analysis. Coverage")} ${num(percent(covered))}%</small>
       ${ranking}
@@ -506,7 +545,22 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       restore();
     };
     dialog.querySelector(".snapshotClose").onclick = () => dialog.close();
+    if (x.Snapshot?.PostPending) {
+      refreshTrend = () => {
+        const current = snapshot[x.Name]?.find(p => p.Port === x.Port && p.EventID === x.EventID)?.Snapshot;
+        const next = current || x.Snapshot;
+        if (next.PostPending && Date.now() - Date.parse(next.At) < 10000) return;
+        dialog.querySelector(".alertTrend").innerHTML = trafficTrend(next);
+        const flow = dialog.querySelector(".flowEvidence");
+        const expanded = flow.querySelector(".portDetails")?.open;
+        flow.innerHTML = deviceFlow(x, next, id, dialog);
+        if (expanded && flow.querySelector(".portDetails")) flow.querySelector(".portDetails").open = true;
+        refreshTrend = null;
+      };
+      refreshTrend();
+    }
     dialog.onclose = () => {
+      refreshTrend = null;
       if (document.fullscreenElement === view) document.exitFullscreen();
       dialog.remove();
     };
@@ -1049,6 +1103,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     const batch = JSON.parse(e.data);
     if (!Object.keys(batch).length && Object.keys(snapshot).length) return;
     Object.assign(snapshot, batch);
+    refreshTrend?.();
     render();
   };
   function stale() {

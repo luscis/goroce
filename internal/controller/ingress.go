@@ -17,6 +17,8 @@ type portTraffic struct {
 }
 
 type ingressOption struct {
+	Trend                string `json:",omitempty"`
+	rx                   uint64
 	Port                 string
 	Overlap, Uncontested float64
 	OtherExits           int
@@ -90,10 +92,19 @@ func (idx *pathIndex) trace(s *congestionSnapshot, batch map[string][]metric, na
 	out := endpoint{name, x.Port}
 	a := traceAnalysis{idx: idx, s: s, batch: batch, root: name, flows: map[string]*transferMatrix{}}
 	s.AnalysisAt = s.At
-	if x.IsSwitch {
+	if x.IsSwitch && s.Observation == nil {
 		s.AnalysisAt = a.commonEnd(out)
 	}
 	s.AnalysisSeconds = (time.Duration(s.Seconds*1e9+0.5) - s.At.Sub(s.AnalysisAt)).Seconds()
+	// Anchor physical forwarding evidence to the trigger. A lagging NIC
+	// cannot shift the switch interval or pull earlier traffic into it.
+	if s.Observation != nil {
+		s.AnalysisSeconds = min(s.Seconds, s.BucketSeconds)
+		if !s.PostPending && len(s.Buckets) == 5 && s.Buckets[4].Seconds > 0 {
+			s.AnalysisAt = s.At.Add(physicalBucket)
+			s.AnalysisSeconds = 2 * s.BucketSeconds
+		}
+	}
 	s.Ports = a.capture(name)
 	if !x.IsSwitch {
 		return
@@ -134,8 +145,9 @@ func (a *traceAnalysis) capture(name string) []portTraffic {
 					p.Matched = p.Matched && h[j].matched && h[j-1].matched
 				}
 			}
-			w := x.window(end, seconds, false)
+			w := x.window(end, seconds, s.BucketSeconds, false)
 			p.RXBytes, p.TXBytes, p.Buckets = w.RXBytes, w.TXBytes, w.Buckets
+
 		}
 		rows = append(rows, p)
 	}
@@ -167,7 +179,7 @@ func findPort(rows []portTraffic, port string) *portTraffic {
 }
 
 // The time mask follows the entire branch. Pairwise overlaps in disjoint
-// seconds do not constitute an end-to-end observation.
+// intervals do not constitute an end-to-end observation.
 func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downstream *byteRange) []ingressOption {
 	rows := a.device(out.name)
 	hot := findPort(rows, out.port)
@@ -191,6 +203,23 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 			continue
 		}
 		option := ingressOption{Port: in.Port}
+		if a.s.Observation != nil {
+			option.rx = in.RXBytes
+			if len(in.Buckets) == 2 {
+				rx := cmp.Compare(in.Buckets[1].RX, in.Buckets[0].RX)
+				tx := cmp.Compare(hot.Buckets[1].TX, hot.Buckets[0].TX)
+				switch {
+				case rx*tx < 0:
+					option.Trend = "opposite"
+				case rx*tx == 0:
+					option.Trend = "flat"
+				case rx > 0:
+					option.Trend = "rising"
+				default:
+					option.Trend = "falling"
+				}
+			}
+		}
 		var mask, competing uint8
 		for k, b := range in.Buckets {
 			if b.RX > 0 && hot.Buckets[k].TX > 0 {
@@ -236,8 +265,18 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		a.follow(&option, src, in, visited, mask)
 		options = append(options, option)
 	}
+	agreement := func(o ingressOption) int {
+		switch o.Trend {
+		case "rising", "falling":
+			return 1
+		case "opposite":
+			return -1
+		}
+		return 0
+	}
 	slices.SortFunc(options, func(a, b ingressOption) int {
 		return cmp.Or(cmp.Compare(b.Uncontested, a.Uncontested), cmp.Compare(b.Overlap, a.Overlap),
+			cmp.Compare(agreement(b), agreement(a)), cmp.Compare(b.rx, a.rx),
 			cmp.Compare(portNumber(a.Port), portNumber(b.Port)), cmp.Compare(a.Port, b.Port))
 	})
 	return options

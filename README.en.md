@@ -36,7 +36,7 @@ Stop the demo and start discovery with a separate database. Use `-discover` to i
 2. Under **Servers** and **Switches**, choose the drivers listed below, test the connections, and scan the devices. Assign a shared environment label to group devices.
 3. In **Topology → Cable discovery**, check the devices and ports at both ends. After recabling, rescan both ends, recompute the topology, and compare it with the plan manually.
 
-The controller continues [collecting data in the background](docs/usage.en.md#device-cache-and-background-collection) after you close the console. By default, it runs a full scan every five minutes and keeps the last successful snapshot if a scan fails. It samples port diagnostics about every two seconds, or every eight seconds for Onyx.
+The controller continues [collecting data in the background](docs/usage.en.md#device-cache-and-background-collection) after you close the console. By default, it runs a full scan every five minutes and keeps the last successful snapshot if a scan fails. It samples port diagnostics about every two seconds, including on Onyx switches.
 
 Use `-sync-interval` for full scans, `-diagnostic-interval` for diagnostic sampling, and `-sync-parallel` to limit concurrent reads (six devices by default). Set `-sync-interval 0` to disable background collection and read diagnostics and QoS on demand.
 
@@ -94,7 +94,7 @@ just the two node programs. See the [release guide](docs/release.md).
 ## Lab validation
 
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.
-- **Congestion alerts.** Review up to five seconds of device-wide RX and TX before an alert. Compare activity at other exits and explore possible sources across up to three switch tiers, stopping at physical NICs.
+- **Congestion alerts.** Review physical port traffic in five two-second intervals, four before the alert and one after. Compare activity at other exits and explore possible sources across up to three switch tiers, stopping at physical NICs.
 
 [Test scenarios and results (Chinese)](tests/README.md#拓扑计算与拥塞告警)
 
