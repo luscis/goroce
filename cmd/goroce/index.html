@@ -347,8 +347,18 @@ footer{padding:10px 0 0}
 .inventorySearch{display:flex;align-items:center;gap:12px;margin:16px 0 8px;flex-wrap:wrap}
 .inventorySearch input{width:min(100%,410px);min-width:0}
 #searchSummary,#plannedCount{font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:no-preference){
+  html.signedIn body{animation:signInFade 250ms ease-out}
+  @keyframes signInFade{from{opacity:.35}to{opacity:1}}
+}
 </style>
 <link rel="stylesheet" href="/theme.css">
+<script>
+if (sessionStorage.getItem("goroce.signedIn")) {
+  sessionStorage.removeItem("goroce.signedIn");
+  document.documentElement.classList.add("signedIn");
+}
+</script>
 <header>
 <div class="brand"><img src="/logo.svg" alt="GoRoCE"><span>GoRoCE</span><button id="toggle" aria-label="收起导航" aria-expanded="true" aria-controls="navigation">‹</button></div>
 <nav id="navigation"><a href="/"><span>仪表盘</span></a><a href="/switches"><span>交换机</span></a><a href="/servers"><span>服务器</span></a><a href="/topology"><span>拓扑</span></a><a href="/performance"><span>实时性能</span></a></nav>

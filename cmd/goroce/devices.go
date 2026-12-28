@@ -146,6 +146,8 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.Handle("/", acl.require("", next.ServeHTTP))
 	mux.HandleFunc("GET /login", inv.login.page)
 	mux.Handle("GET /logo.svg", next)
+	mux.Handle("GET /goroce.svg", next)
+	mux.Handle("GET /goroce-mark.svg", next)
 	mux.HandleFunc("POST /api/v1/lab/preview", record(db, "lab.plan", acl.require("qos", next.ServeHTTP)))
 	mux.HandleFunc("POST /api/v1/lab", record(db, "lab.control", next.ServeHTTP))
 	inv.credentialRoutes(mux, acl)

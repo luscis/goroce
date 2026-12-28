@@ -73,6 +73,35 @@ const cards = Number(n),
       await loc("#loginForm").waitFor();
       assert.equal(await loc("#navigation").count(), 0);
       if (scenario === "dual") {
+        const brand = loc('header img[src="/goroce.svg#login"]');
+        const left = await brand.boundingBox();
+        const right = await loc("#loginForm").boundingBox();
+        assert(left.x + left.width <= right.x, "login form should be on the right");
+        const art = await browser.newPage({ baseURL: base });
+        try {
+          await art.goto("/goroce.svg#login");
+          const playback = await art.evaluate(() => {
+            const animations = document.getAnimations();
+            const hop = animations.find(a => a.animationName === "hop");
+            hop.pause();
+            const centers = [0, 350, 700, 1050, 1400].map(time => {
+              hop.currentTime = time;
+              const box = document.querySelector(".cube").getBoundingClientRect();
+              return box.x + box.width / 2;
+            });
+            const end = Math.max(...animations.map(a => a.effect.getComputedTiming().endTime));
+            return { centers, end };
+          });
+          const [start, leftX, middle, rightX, finish] = playback.centers;
+          assert(leftX < start && rightX > start);
+          assert.equal(start, middle);
+          assert.equal(start, finish);
+          assert.equal(playback.end, 10000);
+          await art.emulateMedia({ reducedMotion: "reduce" });
+          assert.equal(await art.evaluate(() => document.getAnimations().length), 0);
+        } finally {
+          await art.close();
+        }
         const help = loc("details").first();
         await help.locator("summary").click();
         const mac = await page.evaluate(
@@ -87,6 +116,8 @@ const cards = Number(n),
       await page.fill("#token", process.env.SCENARIO_TOKEN);
       await page.click("#loginForm [type=submit]");
       await loc("#navigation").waitFor();
+      assert.equal(await loc('#startup, img[src^="/goroce"]').count(), 0);
+      assert(await page.evaluate(() => document.documentElement.classList.contains("signedIn")));
       assert.equal(
         await page.evaluate(() => document.cookie.includes("goroce_session")),
         false,

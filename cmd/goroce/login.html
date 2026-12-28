@@ -7,10 +7,17 @@
 <style>
 :root{color-scheme:dark;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#edf2fa;background:#050608}
 *{box-sizing:border-box}
-body{margin:0;min-height:100svh;display:grid;place-items:center;padding:28px 16px;background:radial-gradient(ellipse at 50% 25%,#101a29,transparent 56%),#050608}
+body{margin:0;min-height:100svh;display:grid;place-items:center;padding:28px 5vw;background:radial-gradient(ellipse at 32% 48%,#101a29,transparent 56%),#050608}
 body:before{content:"";position:fixed;inset:0;pointer-events:none;background-image:radial-gradient(#42516a 0.8px,transparent 1px);background-size:24px 24px;mask-image:linear-gradient(#0007,transparent 85%)}
-main{width:min(432px,100%);min-width:0;position:relative}
-header{display:flex;align-items:center;justify-content:center;gap:10px;font-size:25px;font-weight:650;letter-spacing:-.7px;margin-bottom:26px}
+main{width:min(1280px,100%);min-width:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(368px,34vw,432px);gap:clamp(16px,3vw,48px);align-items:center}
+header img{display:block;width:100%;height:auto;mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent),linear-gradient(transparent,#000 14%,#000 90%,transparent);mask-composite:intersect}
+.loginPanel{min-width:0}
+@media(max-width:860px){
+  body{padding-inline:16px;background:radial-gradient(ellipse at 50% 25%,#101a29,transparent 56%),#050608}
+  main{grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px}
+  header{width:min(100vw,680px,70svh)}
+  .loginPanel{width:min(432px,100%)}
+}
 section{border:1px solid #2a303b;border-radius:17px;background:#101317;box-shadow:0 24px 80px #0006,inset 0 1px #ffffff06;overflow:hidden}
 form{padding:30px 32px 26px}
 h1{font-size:21px;margin:0 0 5px;letter-spacing:.2px;font-weight:600}
@@ -45,7 +52,8 @@ footer svg{width:14px}
 @media(max-width:480px){form{padding:24px 20px}details{padding:0 20px}}
 </style>
 <main>
-<header><img src="/logo.svg" width="38" height="38" alt="">GoRoCE</header>
+<header><img src="/goroce.svg#login" width="1280" height="560" alt="GoRoCE" fetchpriority="high"></header>
+<div class="loginPanel">
 <section>
 <form id="loginForm" method="post">
 <h1 data-en="Sign in to the console">登录控制台</h1>
@@ -83,6 +91,7 @@ footer svg{width:14px}
 </details>
 </section>
 <footer><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg><span id="host"></span> · <span data-en="Up to 8 hours">会话最长 8 小时</span></footer>
+</div>
 </main>
 <script>
 const $=s=>document.querySelector(s),en=localStorage.getItem("goroce.language")==="en",tr=(zh,eng)=>en?eng:zh;
@@ -131,6 +140,7 @@ $("#loginForm").onsubmit=async e=>{
    const res=await fetch("/api/v1/session",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+token,"X-GoRoCE-Session":"cookie"}});
    if(!res.ok)throw Error(res.status===401?tr("令牌无效、已过期或已撤销，请检查控制面端口。","Invalid, expired or revoked token. Check the controller port."):tr("登录失败，请稍后重试。","Sign-in failed. Try again."));
    sessionStorage.removeItem("goroce.session");
+   sessionStorage.setItem("goroce.signedIn","1");
    location.replace({{.Next}});
  }catch(err){
    error.textContent=err instanceof TypeError?tr("无法连接控制面，请重试。","Cannot reach the controller. Try again."):err.message;

@@ -70,7 +70,17 @@ func TestBrowserAccess(t *testing.T) {
 	}
 	call("HEAD", "/api/v1/devices", "", "", nil, 401)
 	call("GET", "/dashboard.js", "", "", nil, 401)
+	for _, path := range []string{"/goroce.svg", "/goroce-mark.svg"} {
+		image := call("GET", path, "", "", nil, 200)
+		if !strings.HasPrefix(image.Header().Get("Content-Type"), "image/svg+xml") ||
+			!strings.Contains(image.Body.String(), "@keyframes") || !strings.Contains(image.Body.String(), "prefers-reduced-motion") {
+			t.Fatalf("missing animated brand asset %s", path)
+		}
+	}
 	login := call("GET", "/login?next=https%3A%2F%2Foutside.example%2F", "", "", nil, 200).Body.String()
+	if !strings.Contains(login, `src="/goroce.svg#login"`) {
+		t.Fatal("login animation missing")
+	}
 	if strings.Contains(login, "outside.example") || strings.Contains(login, "sender-01") || !strings.Contains(login, "8080.token") || !strings.Contains(login, "pbcopy") || !strings.Contains(login, "token reset -token-file") {
 		t.Fatal("unexpected login content")
 	}
@@ -83,7 +93,10 @@ func TestBrowserAccess(t *testing.T) {
 		t.Fatal("invalid browser session")
 	}
 	c := cookies[0]
-	call("GET", "/performance", "", "", c, 200)
+	console := call("GET", "/performance", "", "", c, 200).Body.String()
+	if strings.Contains(console, `id="startup"`) || strings.Contains(console, `src="/goroce`) {
+		t.Fatal("logged-in console must skip the brand animation")
+	}
 	call("GET", "/api/v1/devices", "Bearer wrong", "", c, 401)
 	call("GET", "/api/v1/topology", "", "", c, 200)
 	call("POST", "/api/v1/devices/auth", "", "", c, 403)

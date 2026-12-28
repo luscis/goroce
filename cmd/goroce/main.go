@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/luscis/goroce/docs/images"
 	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
 	"github.com/luscis/goroce/internal/probe"
@@ -118,6 +119,9 @@ func consoleView(p fabric.Plan, lab bool, db *sql.DB, monitoring bool) http.Hand
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Write([]byte(logo))
 	})
+	brand := http.FileServerFS(images.Brand)
+	m.Handle("GET /goroce.svg", brand)
+	m.Handle("GET /goroce-mark.svg", brand)
 	m.HandleFunc("GET /api/v1/topology", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		p, e := current()

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="256" height="256" viewBox="-128 -128 256 256" role="img" aria-labelledby="title">
+  <title id="title">GoRoCE</title>
+  <defs>
+    <linearGradient id="porcelain" x2=".88" y2="1">
+      <stop stop-color="#d1e6f8"/><stop offset=".45" stop-color="#accbe4"/><stop offset="1" stop-color="#80abc7"/>
+    </linearGradient>
+    <linearGradient id="shade" x2="0" y2="1">
+      <stop stop-color="#b2c6e7"/><stop offset="1" stop-color="#6a81ab"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".8" y2="1">
+      <stop stop-color="#344d62"/><stop offset=".54" stop-color="#142335"/><stop offset="1" stop-color="#19203c"/>
+    </linearGradient>
+    <linearGradient id="twin">
+      <stop stop-color="#42edba"/><stop offset=".23" stop-color="#9bffe1"/><stop offset=".5" stop-color="#ebffff"/>
+      <stop offset=".78" stop-color="#d9c3ff"/><stop offset="1" stop-color="#a07bff"/>
+    </linearGradient>
+    <linearGradient id="inside">
+      <stop stop-color="#1a685c"/><stop offset=".47" stop-color="#152b39"/><stop offset=".53" stop-color="#151d31"/><stop offset="1" stop-color="#503983"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1=".5" x2="1" y2=".5">
+      <stop stop-color="#204050"/><stop offset=".49" stop-color="#101929"/>
+      <stop offset=".5" stop-color="#0a101d"/><stop offset="1" stop-color="#201c38"/>
+    </linearGradient>
+    <g id="deck">
+      <path d="M-96 0 0-54 96 0 0 54Z" fill="url(#inside)"/>
+      <path d="M-87-4 0 45 87-4" fill="none" stroke="url(#twin)" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M-96 0 0 54 96 0V33L0 87-96 33Z" fill="url(#porcelain)"/>
+      <path d="M0 54 96 0V33L0 87Z" fill="url(#shade)"/>
+      <path d="M-82 20 0 66 82 20V41L0 87-82 41Z" fill="url(#side)"/>
+      <path d="M-96 0 0 54 96 0" fill="none" stroke="url(#twin)" stroke-width="2.5"/>
+    </g>
+    <g id="core" stroke-linejoin="round">
+      <g class="lower">
+        <path d="M-96 12 0 66 96 12V58L0 112-96 58Z" fill="url(#porcelain)"/>
+        <path d="M0 66 96 12V58L0 112Z" fill="url(#shade)"/>
+        <use xlink:href="#deck" y="12"/>
+      </g>
+      <use xlink:href="#deck" y="-21"/>
+      <g class="upper">
+        <path fill="url(#porcelain)" d="M-96-54 0-108 96-54V-21L0 33-96-21Z"/>
+        <path fill="url(#shade)" d="M0 0 96-54V-21L0 33Z"/>
+        <path fill="url(#side)" d="M-82-31 0 15 82-31V-13L0 33-82-13Z"/>
+        <path fill="url(#porcelain)" stroke="#92b1da" stroke-width="1.4" d="M-96-54 0-108 96-54 0 0Z"/>
+        <path fill="url(#glass)" d="M-68-54 0-92 68-54 0-16Z"/>
+        <path fill="none" stroke="url(#twin)" stroke-opacity=".64" stroke-width="1.5" d="M-68-54 0-16 68-54"/>
+        <path class="rim" fill="none" stroke="url(#twin)" stroke-width="3" d="M-96-54 0 0 96-54"/>
+        <path class="glint" fill="none" stroke="#f4ffff" stroke-width="2" pathLength="300" d="M-68-54 0-92 68-54 0-16Z"/>
+      </g>
+    </g>
+  </defs>
+  <style>
+    .upper { animation:lift 4s cubic-bezier(.45,0,.27,1) infinite }
+    .lower { animation:settle 4s cubic-bezier(.45,0,.27,1) infinite }
+    .glint { stroke-dasharray:27 273; animation:trace 4s linear infinite }
+    @keyframes trace { to { stroke-dashoffset:-300 } }
+    .rim { animation:shine 4s ease-in-out infinite }
+    @keyframes lift { 0%,14%,84%,100% {transform:translateY(0)} 43%,53% {transform:translateY(-20px)} }
+    @keyframes settle { 0%,14%,84%,100% {transform:translateY(0)} 43%,53% {transform:translateY(18px)} }
+    @keyframes shine { 0%,100% {opacity:.08} 46% {opacity:1} }
+    @media (prefers-reduced-motion:reduce) { .upper,.lower,.rim,.glint {animation:none} .glint {opacity:0} }
+  </style>
+  <use xlink:href="#core" transform="scale(.945)"/>
+</svg>
