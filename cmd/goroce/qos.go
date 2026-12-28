@@ -32,9 +32,30 @@ var qosJS = qosCommandsJS + "\n" + qosFormJS
 // The current simulator and collectors only cover priority 3.
 const labPriority = 3
 
+type qosReading struct {
+	Revision int64
+	Time     time.Time
+	Cached   bool `json:",omitempty"`
+	Ports    map[string]*driver.QoS
+	Onyx     map[string]*driver.OnyxQoS `json:",omitempty"`
+	NXOS     map[string]*driver.NXQoS   `json:",omitempty"`
+}
+
 // Read the device without replacing the inventory snapshot or the saved policy.
 func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
-	a, d, code, err := i.openScan(r.PathValue("id"))
+	id := r.PathValue("id")
+	refresh := r.URL.Query().Get("refresh") == "1"
+	if i.syncer != nil && refresh {
+		i.syncer.gate.RLock()
+		defer i.syncer.gate.RUnlock()
+		key, _ := strconv.ParseInt(id, 10, 64)
+		release := i.syncer.claim(r.Context(), key, true)
+		if release == nil {
+			return
+		}
+		defer release()
+	}
+	a, code, err := i.scanAsset(id)
 	if err != nil {
 		http.Error(w, err.Error(), code)
 		return
@@ -42,6 +63,32 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 	sw := a.Driver == "onyx-ssh" || a.Driver == "nxos-ssh"
 	if !sw && a.Driver != managed && a.Driver != "linux-inventory" {
 		http.Error(w, "当前驱动不支持无损参数回读", http.StatusBadRequest)
+		return
+	}
+	if i.syncer != nil && !refresh {
+		var raw, override []byte
+		var snap driver.Snapshot
+		var q qosReading
+		err = i.db.QueryRow(`SELECT d.snapshot,s.qos FROM devices d LEFT JOIN device_sync s ON s.device=d.id
+ WHERE d.id=? AND d.revision=?`, a.ID, a.Revision).Scan(&raw, &override)
+		if err != nil {
+			http.Error(w, "Device changed", 409)
+			return
+		}
+		if json.Unmarshal(override, &q) != nil || q.Revision != a.Revision {
+			if json.Unmarshal(raw, &snap) != nil || snap.BeforeJoin || snap.Time.IsZero() {
+				http.Error(w, "Waiting for first scan", 503)
+				return
+			}
+			q = qosFrom(snap, a.Revision, sw)
+		}
+		q.Cached = true
+		json.NewEncoder(w).Encode(q)
+		return
+	}
+	d, err := i.scanDriver(a)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -57,6 +104,23 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, connectionError(err).Error(), http.StatusBadGateway)
 		return
 	}
+	s.Time = time.Now().UTC()
+	q := qosFrom(s, a.Revision, sw)
+	if i.syncer != nil {
+		raw, err := json.Marshal(q)
+		if err == nil {
+			_, err = i.db.Exec(`UPDATE device_sync SET qos=? WHERE device=? AND EXISTS
+ (SELECT 1 FROM devices WHERE id=? AND revision=?)`, raw, a.ID, a.ID, a.Revision)
+		}
+		if err != nil {
+			http.Error(w, "Could not cache QoS", 500)
+			return
+		}
+	}
+	json.NewEncoder(w).Encode(q)
+}
+
+func qosFrom(s driver.Snapshot, revision int64, sw bool) qosReading {
 	ports := make(map[string]*driver.QoS)
 	details := map[string]*driver.OnyxQoS{}
 	nx := map[string]*driver.NXQoS{}
@@ -71,13 +135,7 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 			ports[nic.Name] = nic.QoS
 		}
 	}
-	json.NewEncoder(w).Encode(struct {
-		Revision int64
-		Time     time.Time
-		Ports    map[string]*driver.QoS
-		Onyx     map[string]*driver.OnyxQoS `json:",omitempty"`
-		NXOS     map[string]*driver.NXQoS   `json:",omitempty"`
-	}{a.Revision, time.Now().UTC(), ports, details, nx})
+	return qosReading{Revision: revision, Time: s.Time, Ports: ports, Onyx: details, NXOS: nx}
 }
 
 type policy struct {

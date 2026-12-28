@@ -60,14 +60,14 @@ This example models 256 servers with two independent HCAs each. Each plane has 8
 ## Read-only drivers
 
 ```sh
-./goroce inspect -driver linux-local
+./goroce inspect -driver linux-inventory -target node-001
 ./goroce inspect -driver linux-ssh -target node-001
 ./goroce inspect -driver sonic-ssh -target leaf-a01
 ./goroce inspect -driver onyx-ssh -target onyx-leaf
 ./goroce inspect -driver nxos-ssh -target nexus-leaf
 ```
 
-Use host aliases from the local OpenSSH configuration as targets. Verify host keys in advance and configure non-interactive authentication for a read-only account. Remote Linux hosts need `goroce` on their `PATH`. The SONiC driver runs `show interfaces counters` and parses physical port data by column.
+`inspect` requires both `-driver` and `-target`. The examples use host aliases from the local OpenSSH configuration. Verify host keys in advance and configure non-interactive authentication for a read-only account. The `linux-inventory` driver uses Python 3 without installing GoRoCE on the node. The `linux-ssh` driver requires `goroce` on the remote host's `PATH`. The SONiC driver runs `show interfaces counters` and parses physical port data by column.
 
 The CLI reports driver capabilities and port snapshots in a common format. Each SSH inspection collects one snapshot. The drivers have been tested with simulated output. Validation on physical devices is pending. The console displays enrolled devices and their snapshots separately from the planned inventory.
 
@@ -91,6 +91,22 @@ In **Settings → Credentials → Add credential**, choose **SSH private key**. 
 
 The enrollment API supports `GET/POST /api/v1/devices`, `PUT/DELETE /api/v1/devices/{id}`, and `POST /api/v1/devices/{id}/scan`. CLI reads and writes send `Authorization: Bearer <token>`. The device fields are `Name`, `Driver`, `Target` and optional `CredentialID`. Use this API only for trusted, single-user local testing. Scans run with the service account's SSH privileges. Do not expose the API through an external proxy.
 
+### Device cache and background collection
+
+The controller refreshes devices even when the console is closed. It scans previously scanned devices, joined nodes and targets enrolled with `scan` permission. Pending nodes wait for Join. Run a manual scan to enable collection for older unscanned targets or targets added or changed without scan permission.
+
+- Every 5 minutes a full scan saves hardware, interfaces, networks, LLDP, counters and supported QoS settings to SQLite. Failure preserves the last good snapshot. Reload the list or overview to see new data. In `GET /api/v1/devices`, `Snapshot.Time` records the successful reading. `Sync.Attempted` and `Sync.Failed` describe the last full scan attempt.
+- The controller caches the latest diagnostic sample in memory every 2 seconds, or every 8 seconds for Onyx. `GET /api/v1/devices/{id}/diagnostics` flags old samples as `Stale` after a failure or a prolonged delay. After restart the full snapshot supplies counters until the next sample.
+- `GET /api/v1/devices/{id}/qos` returns cached observations with `Cached: true`. **Reload** or `?refresh=1` reads the device and caches the result separately until the next successful full scan. Both diagnostic and QoS endpoints require `scan` permission. Collection leaves saved targets and lab performance monitoring unchanged.
+
+The default limit is six concurrent background reads. Set `-sync-parallel` to a value from 1 to 32. Actual intervals depend on response times, concurrency and retry backoff. For larger installations, increase the diagnostic interval as needed.
+
+```sh
+goroce serve -discover -sync-interval 10m -diagnostic-interval 30s -sync-parallel 4
+```
+
+Use `-sync-interval 0` to disable background collection and restore on-demand diagnostic and QoS reads.
+
 ### Test locally with FakeNOS
 
 Build the Go binary first, then run the following commands from the repository root. Standalone demo mode requires local ports 8080 and 26401 to be available.
@@ -110,7 +126,7 @@ Run `./goroce serve -inventory examples/multirail.yaml -db rails.db -port 8081`,
 
 ### Console settings
 
-Open the menu in the lower-left corner to switch between Simplified Chinese and English. The browser remembers your choice for each instance. The menu stays accessible when the sidebar is collapsed. **About GoRoCE** shows the instance address, data source, server and switch counts, rails and planes, build environment, and license.
+Open the settings menu at the lower left (upper right on narrow screens) to switch between Simplified Chinese and English. The browser remembers your choice for each instance. The menu stays accessible when the sidebar is collapsed. **About GoRoCE** shows the instance address, data source, server and switch counts, rails and planes, build environment, and license.
 
 ### Device management tokens
 
@@ -174,7 +190,9 @@ Sessions last up to 8 hours. A session ends when the token expires or is revoked
 
 **Live performance** summarizes ports, congestion alerts, events, and simulated changes across the fabric. Instances with collection disabled show the collection status. On a server or switch details page, the **Live performance** tab subscribes only to the live data needed for that view.
 
-Open **Diagnostics** on a server or switch to see every reported interface, its link state and LLDP neighbors. Down interfaces are collapsed by default and return to the main list when their links recover. With `scan` permission, the page samples every 2 seconds. The first sample sets a baseline. Each subsequent sample shows the change since the previous one. Charts retain 30 intervals and show received and transmitted bytes when available. Expand **Counters** for individual totals, deltas and trends. A dash indicates a missing or reset counter. Sampling pauses in the background and resumes with a fresh baseline. Live reads leave the saved scan intact. Users without scan permission see the saved scan only.
+Open **Diagnostics** on a server or switch to see every reported interface, its link state and LLDP neighbors. Down interfaces are collapsed by default and return to the main list when their links recover. With `scan` permission, the page polls at the device sampling interval. The first sample sets a baseline. Each subsequent sample shows the change since the previous one. Charts retain 30 intervals and show received and transmitted bytes when available. Expand **Counters** for individual totals, deltas and trends. A dash indicates a missing or reset counter. Hiding the tab pauses browser polling. Background collection continues. Returning to the tab starts a fresh baseline. Live reads leave the saved scan intact. Users without scan permission see the saved scan only.
+
+For devices outside the current simulation, **Live performance** on the device page uses the diagnostics API. Users with `scan` permission see interface rates and 30 intervals of history. The first sample sets a baseline. Rates use the counter difference and actual elapsed time. Missing, reset or stale counters show a dash. RDMA interfaces appear first, with priority 3 traffic, PFC, CNP, ECN and retransmissions where reported. Device samples do not generate fabric-wide congestion events.
 
 With collection enabled, the **Live performance** menu badge counts ports with unresolved congestion across the fabric. Each port counts once. Missing samples keep existing alerts open. A positive count appears in red. Hover over the badge to check sample coverage. A dash means the count is unavailable or there are no valid samples and no open alerts.
 
@@ -188,7 +206,13 @@ The console displays device names in uppercase and preserves interface names, as
 
 Search ports by device, interface, peer, plane, or status. Search the 100 most recent fabric-wide events by device, interface, time, or alert type. Device pages show only matches for that device. Separate keywords with spaces.
 
-Choose an environment next to the GoRoCE logo. The dashboard, server list, switch list and topology retain the selection. Choose **All environments** to reset it. The pencil edits the label for the entire group. The selector moves to the toolbar in full screen and keeps the last selection on exit. Live performance requires a scope that covers the monitored fabric. The congestion badge always counts the entire fabric.
+On the dashboard, expand **Needs review** to search by device, interface or reason. **View fabric alerts** opens active and historical congestion events across all environments. Expand **Devices needing attention** to open devices awaiting enrollment or a successful scan.
+
+The overview includes unassigned devices and additional verified LLDP links. Port allocation covers links assigned to planes. Each uplink uses two switch ports. Filter the usage ranking by plane and select a switch to inspect its cabling. For traffic rates, open **Live performance**.
+
+Choose an environment next to the GoRoCE logo. The dashboard, server list, switch list and topology retain the selection. Choose **All environments** to reset it. The selector moves to the toolbar in full screen and keeps the last selection on exit. Live performance requires a scope that covers the monitored fabric. The congestion badge always counts the entire fabric.
+
+With device management permission, select **Add environment** in the dropdown, enter a unique name of up to 48 characters and save. The new environment becomes active and is prefilled on new device forms. It persists even when empty. Use the pencil in the dropdown to edit the entire group. Save a blank name to remove the environment and restore automatic grouping for its members.
 
 Assign the same environment label to servers and switches before cabling, either in the device form or by selecting multiple devices and choosing **Environment label**. Unwired members appear under **Awaiting wiring**. A blank label enables automatic grouping. Unlabelled devices inherit a single neighboring environment. Multiple neighboring labels require review.
 
@@ -259,7 +283,7 @@ Each lossless NIC or bond requires an active VLAN (1–4094). Provision VLANs on
 
 Open **Lossless settings** on a switch or server's details page to configure device-wide RDMA priority, ECN, and optional PFC. Compare each interface's LLDP peer and observed settings with the saved configuration.
 
-With `scan` permission, opening **Lossless settings** on a managed or Linux inventory node or clicking **Reload** reads priority 3 NP, RP and PFC directly from the node. The page shows the read time and saved target separately. Check the per-interface readings for mixed or missing values. Reading settings leaves the saved target and device configuration unchanged.
+With `scan` permission, **Lossless settings** on a managed or Linux inventory node shows cached priority 3 NP, RP and PFC. Click **Reload** to read the node before applying changes. The page shows the read time and saved target separately. Check the per-interface readings for mixed or missing values. Reading settings leaves the saved target and device configuration unchanged.
 
 RDMA user priority (UP) ranges from 0 to 7 and defaults to 3. Selecting a priority leaves PFC, DSCP, and hardware queue mappings unchanged. Collection and simulation currently use a baseline of DSCP 26, priority 3, and queue 3. GoRoCE saves other priorities but reports their comparison status as unknown.
 
@@ -269,7 +293,7 @@ RDMA user priority (UP) ranges from 0 to 7 and defaults to 3. Selecting a priori
 
 **Equivalent commands.** Choose device readback, current form or verification commands, then select a port or all ports. Editing switches the preview to the current form. Onyx uses observed TC mappings. Check NX-OS policy bindings before merging commands. SONiC shows CONFIG_DB fragments. Plans and FakeNOS use NX-OS examples. Copying does not execute commands or save a target.
 
-**Onyx.** With `scan` permission, opening the tab or clicking **Reload** reads priority 3 from the switch. ECN and PFC have independent selections based on observed ports. The port table shows trust mode, TC, thresholds and PFC admin and operational states. Relative thresholds retain their percent units. Onyx may report equal thresholds and omit probability. Local targets still require Kmin below Kmax and an explicit probability. **Load saved target** restores the local configuration in the form.
+**Onyx.** With `scan` permission, the tab shows cached priority 3 settings. Click **Reload** to read the switch. ECN and PFC have independent selections based on observed ports. The port table shows trust mode, TC, thresholds and PFC admin and operational states. Relative thresholds retain their percent units. Onyx may report equal thresholds and omit probability. Local targets still require Kmin below Kmax and an explicit probability. **Load saved target** restores the local configuration in the form.
 
 **Switches.** Configure ECN marking, Kmin and Kmax in KiB, and marking probability (1–100%) for the switch. Select priorities and ports separately for RDMA/ECN and PFC. The desired configuration disables ECN marking on ports excluded from RDMA/ECN and preserves existing PFC settings on ports excluded from PFC. Copying the current RDMA port selection to PFC is a one-time action. You can edit either selection independently afterward.
 

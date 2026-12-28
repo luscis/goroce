@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"database/sql"
@@ -27,6 +28,8 @@ var diagnosticsJS string
 var devicesJS string
 
 type asset struct {
+	DiagnosticIntervalMS int64               `json:",omitempty"`
+	Sync                 *syncStatus         `json:",omitempty"`
 	Environment          string              `json:",omitempty"`
 	EnvironmentID        string              `json:",omitempty"`
 	LLDPPeers            map[string]lldpPeer `json:",omitempty"`
@@ -42,6 +45,7 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
+	syncer          *deviceSync
 	planned         *fabric.Plan
 	diagnosticsPool *diagnosticPool
 	login           loginConfig
@@ -98,7 +102,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS move_policy AFTER UPDATE OF name,driver,target ON devices BEGIN
  DELETE FROM port_policy WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND (NEW.driver<>OLD.driver OR NEW.target<>OLD.target);
  UPDATE port_policy SET device=NEW.name WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND device=OLD.name;
- END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema)
+ END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +120,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("POST /api/v1/lab", record(db, "lab.control", next.ServeHTTP))
 	inv.credentialRoutes(mux, acl)
 	mux.HandleFunc("GET /api/v1/topology/labels", acl.require("", inv.environmentLabels))
+	mux.HandleFunc("POST /api/v1/topology/labels", record(db, "device.environment", acl.require("devices", inv.environmentLabels)))
 	mux.HandleFunc("PUT /api/v1/topology/labels", record(db, "device.environment", acl.require("devices", inv.environmentLabels)))
 	if inv.reg != nil {
 		mux.HandleFunc("GET /api/v1/join-scripts", acl.require("devices", inv.pending))
@@ -156,6 +161,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("GET /api/v1/qos", acl.require("", inv.qos))
 	mux.HandleFunc("GET /api/v1/devices/{id}/qos", acl.require("scan", inv.readDeviceQoS))
 	mux.HandleFunc("PUT /api/v1/qos", record(db, "config.qos", acl.require("qos", inv.qos)))
+	mux.HandleFunc("GET /api/v1/navigation", acl.require("", inv.list))
 	mux.HandleFunc("GET /api/v1/devices", acl.require("", inv.list))
 	mux.HandleFunc("POST /api/v1/devices/auth", record(db, "session.verify", acl.require("", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
 	mux.HandleFunc("POST /api/v1/devices", record(db, "device.add", acl.require("devices", inv.save)))
@@ -209,6 +215,10 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 					return
 				}
 				defer applyLock.Unlock()
+				if inv.syncer != nil {
+					inv.syncer.gate.Lock()
+					defer inv.syncer.gate.Unlock()
+				}
 			} else {
 				if !applyLock.TryRLock() {
 					http.Error(w, "设备正在变更，请稍后重试", 409)
@@ -221,17 +231,41 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	}), nil
 }
 func (i inventory) list(w http.ResponseWriter, r *http.Request) {
-	out, _, err := i.readEnvironments(i.db)
+	view, err := i.readEnvironments(i.db)
 	if err != nil {
 		http.Error(w, "read failed", 500)
 		return
 	}
-	json.NewEncoder(w).Encode(out)
+	if i.syncer != nil {
+		for k := range view.Devices {
+			period, _ := i.diagnosticTiming(view.Devices[k].Driver)
+			view.Devices[k].DiagnosticIntervalMS = period.Milliseconds()
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.URL.Path == "/api/v1/devices" {
+		json.NewEncoder(w).Encode(view.Devices)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Vary", "Accept-Encoding")
+	var dst io.Writer = w
+	for _, coding := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		if strings.EqualFold(strings.TrimSpace(coding), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+			defer z.Close()
+			dst = z
+			break
+		}
+	}
+	json.NewEncoder(dst).Encode(view)
 }
 
 func readAssets(db inventoryQuery) ([]asset, error) {
 	rows, e := db.Query(`SELECT d.id,d.name,d.driver,d.target,d.snapshot,coalesce(c.credential,0),d.revision,p.body,
- coalesce(n.hostname,'') FROM devices d
+ coalesce(n.hostname,''),coalesce(s.attempted,0),coalesce(s.failed,0) FROM devices d
+ LEFT JOIN device_sync s ON s.device=d.id
  LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_plans p ON p.device=d.id
  LEFT JOIN node_installs n ON n.id=d.id ORDER BY d.name`)
 	if e != nil {
@@ -239,12 +273,30 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 	}
 	defer rows.Close()
 	out := []asset{}
+	type payload struct{ snapshot, plan []byte }
+	var payloads []payload
 	for rows.Next() {
 		var a asset
 		var b, plan []byte
-		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname) != nil ||
-			len(b) > 0 && json.Unmarshal(b, &a.Snapshot) != nil ||
-			len(plan) > 0 && json.Unmarshal(plan, &a.Plan) != nil {
+		var attempted int64
+		var failed bool
+		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname, &attempted, &failed) != nil {
+			return nil, fmt.Errorf("invalid asset")
+		}
+		if attempted > 0 {
+			a.Sync = &syncStatus{Attempted: time.UnixMilli(attempted).UTC(), Failed: failed}
+		}
+		out = append(out, a)
+		payloads = append(payloads, payload{b, plan})
+	}
+	if rows.Err() != nil {
+		return nil, rows.Err()
+	}
+	// Exhaust rows and release the single SQLite connection before decoding.
+	for k, raw := range payloads {
+		a := &out[k]
+		if len(raw.snapshot) > 0 && json.Unmarshal(raw.snapshot, &a.Snapshot) != nil ||
+			len(raw.plan) > 0 && json.Unmarshal(raw.plan, &a.Plan) != nil {
 			return nil, fmt.Errorf("invalid asset")
 		}
 		if host := snapshotHostname(a.Snapshot); host != "" {
@@ -257,10 +309,6 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 		if a.Snapshot != nil && strings.HasPrefix(a.Driver, "linux-") {
 			a.BondPairs = bondPairs(a.Snapshot.Interfaces)
 		}
-		out = append(out, a)
-	}
-	if rows.Err() != nil {
-		return nil, rows.Err()
 	}
 	annotateLLDP(out)
 	return out, nil
@@ -271,7 +319,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Name = strings.TrimSpace(a.Name)
-	if len(a.Name) > 253 || a.Driver == "linux-local" {
+	if len(a.Name) > 253 {
 		http.Error(w, "invalid device", 400)
 		return
 	}
@@ -402,6 +450,9 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			_, err = tx.Exec("INSERT INTO device_credentials(device,credential) VALUES(?,?)", id, a.CredentialID)
 		}
 	}
+	if err == nil && (previous != a.Driver || target != a.Target || old != a.CredentialID) {
+		err = setSyncTarget(tx, id, a.Driver != enrolled && permitted(r, "scan"))
+	}
 	if err == nil && a.Environment != nil {
 		label := strings.TrimSpace(*a.Environment)
 		if !validEnvironment(label) {
@@ -447,6 +498,9 @@ func (i inventory) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	if id, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err == nil && id > 0 {
 		i.diagnosticsPool.invalidate(id, 0)
+		if i.syncer != nil {
+			i.syncer.samples.Delete(id)
+		}
 	}
 	w.WriteHeader(204)
 }
@@ -463,58 +517,104 @@ func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Write(b)
 }
-func (i inventory) openScan(id string) (asset, driver.Driver, int, error) {
+func (i inventory) scanAsset(id string) (asset, int, error) {
 	var a asset
 	if i.db.QueryRow("SELECT id,driver,target,revision,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&a.ID, &a.Driver, &a.Target, &a.Revision, &a.CredentialID) != nil {
-		return a, nil, 404, fmt.Errorf("找不到设备")
+		return a, 404, fmt.Errorf("找不到设备")
 	}
 	if a.Driver == enrolled {
-		return a, nil, 409, fmt.Errorf("请先在节点执行 Join 脚本，完成托管后自动扫描")
+		return a, 409, fmt.Errorf("请先在节点执行 Join 脚本，完成托管后自动扫描")
 	}
-	var d driver.Driver
-	var e error
+	return a, 200, nil
+}
+
+func (i inventory) scanDriver(a asset) (driver.Driver, error) {
 	if a.Driver == managed {
-		d, e = i.openManaged(id, a.Target)
-	} else {
-		d, e = i.openDevice(a.Driver, a.Target, a.CredentialID)
+		return i.openManaged(strconv.FormatInt(a.ID, 10), a.Target)
 	}
-	if e != nil {
-		return a, nil, 400, e
-	}
-	return a, d, 200, nil
+	return i.openDevice(a.Driver, a.Target, a.CredentialID)
 }
 
 func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, error) {
-	a, d, code, err := i.openScan(id)
+	if i.syncer != nil {
+		key, _ := strconv.ParseInt(id, 10, 64)
+		release := i.syncer.claim(parent, key, true)
+		if release == nil {
+			return nil, 408, parent.Err()
+		}
+		defer release()
+	}
+	a, code, err := i.scanAsset(id)
 	if err != nil {
 		return nil, code, err
 	}
+	return i.collectSnapshot(parent, a, false)
+}
+
+func (i inventory) collectSnapshot(parent context.Context, a asset, background bool) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	s, e := d.Snapshot(ctx)
+	d, e := i.scanDriver(a)
+	var s driver.Snapshot
+	if e == nil {
+		s, e = d.Snapshot(ctx)
+	}
 	if e != nil {
+		if parent.Err() == nil {
+			_, err := i.db.Exec(`INSERT INTO device_sync(device,attempted,failed)
+ SELECT id,?,1 FROM devices WHERE id=? AND revision=?
+ ON CONFLICT(device) DO UPDATE SET attempted=excluded.attempted,failed=1,enabled=1`, time.Now().UnixMilli(), a.ID, a.Revision)
+			if err != nil {
+				return nil, 500, fmt.Errorf("save sync status failed")
+			}
+		}
+		if d == nil {
+			return nil, 400, e
+		}
 		if a.CredentialID != 0 {
 			return nil, 502, connectionError(e)
 		}
 		return nil, 502, fmt.Errorf("采集失败，已保留上次快照 · %w", e)
 	}
+	if s.Time.IsZero() {
+		s.Time = time.Now().UTC()
+	}
 	b, e := json.Marshal(s)
 	if e != nil {
 		return nil, 500, fmt.Errorf("invalid snapshot")
 	}
-	var res sql.Result
-	if host := snapshotHostname(&s); usableHostname(host) {
-		res, e = i.db.Exec(`UPDATE devices SET snapshot=?,revision=revision+1,
- name=CASE WHEN name=? AND NOT EXISTS(SELECT 1 FROM devices WHERE name=? COLLATE NOCASE AND id<>?)
- THEN ? ELSE name END WHERE id=? AND revision=?`, string(b), pendingLabel(a.Target), host, id, host, id, a.Revision)
-	} else {
-		res, e = i.db.Exec("UPDATE devices SET snapshot=?,revision=revision+1 WHERE id=? AND revision=?", string(b), id, a.Revision)
+	tx, e := i.db.BeginTx(parent, nil)
+	if e != nil {
+		return nil, 500, fmt.Errorf("save failed")
 	}
+	defer tx.Rollback()
+	increment := 1
+	if background {
+		var previous []byte
+		if err := tx.QueryRow("SELECT snapshot FROM devices WHERE id=? AND revision=?", a.ID, a.Revision).Scan(&previous); err != nil {
+			return nil, 409, fmt.Errorf("device changed during scan")
+		}
+		if sameInventory(previous, b) {
+			increment = 0
+		}
+	}
+	host := snapshotHostname(&s)
+	res, e := tx.Exec(`UPDATE devices SET snapshot=?,revision=revision+?,
+ name=CASE WHEN ? AND name=? AND NOT EXISTS(SELECT 1 FROM devices WHERE name=? COLLATE NOCASE AND id<>?)
+ THEN ? ELSE name END WHERE id=? AND revision=?`, string(b), increment, usableHostname(host), pendingLabel(a.Target), host, a.ID, host, a.ID, a.Revision)
 	if e != nil {
 		return nil, 500, fmt.Errorf("save failed")
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, 409, fmt.Errorf("device changed during scan")
+	}
+	_, e = tx.Exec("INSERT OR REPLACE INTO device_sync(device,attempted) VALUES(?,?)", a.ID, time.Now().UnixMilli())
+	if e != nil || tx.Commit() != nil {
+		return nil, 500, fmt.Errorf("save sync status failed")
+	}
+	if i.syncer != nil {
+		s.Time = time.Now().UTC()
+		i.syncer.samples.Store(a.ID, diagnosticFrom(s, a.Revision+int64(increment)))
 	}
 	return b, 200, nil
 }

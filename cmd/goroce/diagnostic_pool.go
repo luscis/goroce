@@ -8,8 +8,10 @@ import (
 	"github.com/luscis/goroce/internal/driver"
 )
 
-// Each controller owns one demand-driven sampler per device. A browser
-// disconnect cancels only its wait, never another browser's read.
+// A shared sampler per device serves scheduled or on-demand reads. Limit
+// retained sessions independently of concurrent reads on large inventories.
+const maxRetainedSamplers = 128
+
 type diagnosticPool struct {
 	mu      sync.Mutex
 	entries map[int64]*diagnosticEntry
@@ -18,6 +20,7 @@ type diagnosticPool struct {
 }
 
 type diagnosticEntry struct {
+	retain               bool
 	revision, credential int64
 	expiry               *time.Timer
 	life                 context.Context
@@ -81,7 +84,7 @@ func (p *diagnosticPool) sample(ctx context.Context, a asset, d driver.Driver, p
 	}
 	if e == nil || e.revision != a.Revision || e.credential != a.CredentialID {
 		p.drop(a.ID)
-		e = &diagnosticEntry{revision: a.Revision, credential: a.CredentialID}
+		e = &diagnosticEntry{revision: a.Revision, credential: a.CredentialID, retain: len(p.entries) < maxRetainedSamplers}
 		p.entries[a.ID] = e
 	} else {
 		e.expiry.Stop()
@@ -135,9 +138,11 @@ func (p *diagnosticPool) collect(e *diagnosticEntry, d driver.Driver, next time.
 	s.Time = time.Now().UTC()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err != nil {
+	if err != nil || !e.retain {
 		e.cancel()
 		e.read = nil
+	}
+	if err != nil {
 		e.backoff = min(30*time.Second, max(time.Second, e.backoff*2))
 		next = time.Now().Add(e.backoff)
 	} else {

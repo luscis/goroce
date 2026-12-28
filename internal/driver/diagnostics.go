@@ -34,9 +34,7 @@ func OpenInterfaceSampler(ctx context.Context, d Driver) (func() (Snapshot, erro
 		context.AfterFunc(ctx, func() { session.Close() })
 		return func() (Snapshot, error) { return dev.readSession(session) }, nil
 	case device:
-		if dev.mode != "linux-local" {
-			return dev.openSampler(ctx)
-		}
+		return dev.openSampler(ctx)
 	}
 	return func() (Snapshot, error) { return SampleInterfaces(ctx, d) }, nil
 }

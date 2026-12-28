@@ -8,9 +8,9 @@ GoRoCE is a self-hosted RoCE network automation and diagnostics platform for dat
 
 ## When to use GoRoCE
 
-- **Bring a cluster online.** Review the planned topology by rail and plane. After enrolling devices, use the discovered topology to check where each NIC connects and identify links that need an on-site check.
-- **Investigate performance issues.** Use congestion alerts, port metrics, and peer information to narrow down which links to inspect first.
-- **Verify changes.** Compare intended lossless settings with device readings. Rehearse approval, execution, and rollback in the lab, then review the audit log to see who made each change.
+- **Bring a cluster online.** Group servers and switches by environment and review plans by rail and plane. The topology shows links confirmed by LLDP at both ends, even in a fabric without a spine.
+- **Investigate performance issues.** Follow a NIC to its switch port and check changes in traffic, drops, and errors. In the lab, trace congestion alerts to affected paths and possible upstream sources.
+- **Verify changes.** Plan bonds, VLANs, MTUs, and IP addresses. Compare ECN and PFC targets with device readings. Rehearse approval, execution, and rollback in the lab and review the audit log.
 
 ## Explore a dual-plane fabric
 
@@ -18,10 +18,56 @@ The sample runs without physical network equipment. With Go 1.23 or later instal
 
 ```sh
 go build -o ./goroce ./cmd/goroce
+./goroce check -inventory examples/pilot.yaml
 ./goroce serve -inventory examples/pilot.yaml -db goroce-demo.db
 ```
 
 Open the [local console](http://127.0.0.1:8080/login) and follow **Get your initial token** to sign in. In **Topology**, select `sender-01` to see how its two NICs connect to planes A and B.
+
+## Connect devices and discover the topology
+
+Stop the demo and start discovery with a separate database. Use `-discover` to infer the topology from device snapshots. It cannot be combined with `-inventory`, which loads a plan.
+
+```sh
+./goroce serve -discover -db goroce-discovery.db
+```
+
+1. Add SSH credentials in **Settings → Credentials**. Verify and save the devices' SSH host keys on the controller.
+2. Under **Servers** and **Switches**, choose the drivers listed below, test the connections, and scan the devices. Assign a shared environment label to group devices.
+3. In **Topology → Cable discovery**, check the devices and ports at both ends. After recabling, rescan both ends, recompute the topology, and compare it with the plan manually.
+
+The controller continues [collecting data in the background](docs/usage.en.md#device-cache-and-background-collection) after you close the console. By default, it runs a full scan every five minutes and keeps the last successful snapshot if a scan fails. It samples port diagnostics about every two seconds, or every eight seconds for Onyx.
+
+Use `-sync-interval` for full scans, `-diagnostic-interval` for diagnostic sampling, and `-sync-parallel` to limit concurrent reads (six devices by default). Set `-sync-interval 0` to disable background collection and read diagnostics and QoS on demand.
+
+## Supported drivers
+
+### Linux servers
+
+| Driver | When to use it | Data and requirements |
+| --- | --- | --- |
+| `linux-inventory` | Direct SSH access without installing GoRoCE | Uses Python 3 and iproute2 to collect hardware, NICs, RDMA, bonds, VLANs, addresses, and lossless settings. LLDP discovery requires `lldpd` |
+| `linux-ssh` | GoRoCE already installed on the host | Runs `goroce probe` for RDMA ports and counters. Python 3 provides additional hardware details |
+
+Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) for batch enrollment. A pending node starts as `linux-enrolled` and becomes `linux-managed` after registration. The controller connects back over SSH, scans the node automatically, and can issue upgrade scripts for managed nodes. Both identifiers are managed by the controller and unavailable to `inspect`. Remote Join requires an HTTPS registration address reachable from the nodes and a matching certificate.
+
+### Switches
+
+| Driver | Platform | LLDP | Ports and lossless settings |
+| --- | --- | --- | --- |
+| `onyx-ssh` | NVIDIA Onyx 3.10 | Yes | State, speed, counters, PFC for priority 3, and ECN for the mapped traffic class. Requires `enable` access |
+| `nxos-ssh` | Cisco Nexus 93180YC-FX3 in standalone NX-OS mode | Yes | State, speed, counters, PFC for CoS 3, and egress ECN for QoS group 3. Requires JSON output and access to QoS policies |
+| `sonic-ssh` | SONiC | No | State and counters. With access to QoS tables, reads priority 3 PFC and the green WRED curve for queue 3 |
+| `fakenos` | FakeNOS `cisco_nxos` simulator | Yes | Check port state and cabling and rehearse changes in the [integration lab](tests/lab/README.md) |
+
+### Inspect one device
+
+Use `inspect` to print a single snapshot without enrolling the device. Replace the example OpenSSH aliases with hosts configured for non-interactive login and verified host keys. FakeNOS takes a `host:port` target. See [local FakeNOS setup](docs/usage.en.md#test-locally-with-fakenos) for credentials.
+
+```sh
+./goroce inspect -driver linux-inventory -target node-001
+./goroce inspect -driver onyx-ssh -target leaf-a0
+```
 
 ## Build Linux releases
 
@@ -42,13 +88,14 @@ just the two node programs. See the [release guide](docs/release.md).
 ## Lab validation
 
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.
-- **Congestion alerts.** Compare up to five seconds of device-wide RX and TX before an alert. Compare activity at other exits and explore possible sources up to three switches upstream, stopping at physical NICs.
+- **Congestion alerts.** Review up to five seconds of device-wide RX and TX before an alert. Compare activity at other exits and explore possible sources across up to three switch tiers, stopping at physical NICs.
 
 [Test scenarios and results (Chinese)](tests/README.md#拓扑计算与拥塞告警)
 
 ## Current release · 1.0.1-beta
 
-The initial hardware targets are NVIDIA/Mellanox ConnectX-4 and ConnectX-5. Hardware validation is pending. Comparing planned and discovered topologies is a manual step. Access to physical switches is read-only. Applying NIC settings requires separate authorization and confirmation.
+- **Switches.** Access to physical switches is read-only. Under **Lossless settings → Equivalent commands**, preview per-port Onyx and NX-OS commands or SONiC configuration fragments. The controller never executes them. The NX-OS driver has passed simulated SSH tests and awaits hardware validation.
+- **Linux NICs.** The initial targets are NVIDIA/Mellanox ConnectX-4 and ConnectX-5. Hardware validation is pending. Applying [lossless settings](docs/usage.en.md#lossless-settings) or [bond configurations](docs/bonds.md) requires a `linux-inventory` node with bound credentials or a `linux-managed` node that allows remote commands. Obtain separate authorization, drain traffic, and confirm before applying changes.
 
 ## Documentation
 

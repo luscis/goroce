@@ -1,4 +1,4 @@
-function mountDevices(initial, signal) {
+function mountDevices(initial, signal, groups) {
   const modal = $("#popup"),
     body = $("#body"),
     copy = $("#copy"),
@@ -269,6 +269,7 @@ function mountDevices(initial, signal) {
   function edit(device) {
     const d = device || {};
     const joined = d.Driver === "linux-managed";
+    const label = device ? d.Environment : groups.find(g => g.ID === params.get("environment"))?.Label;
     popup(
       device ? "edit" : "add",
       device
@@ -287,7 +288,7 @@ function mountDevices(initial, signal) {
     <small id="labelHint"></small>
   </div>
   ${d.Hostname ? `<small>${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
-  ${environmentField(d.Environment,devices)}
+  ${environmentField(label, groups)}
   <label>Driver<select name="Driver">${choices
     .filter((m) => {
       if (joined || waiting(d)) return m === d.Driver;
@@ -484,8 +485,6 @@ function mountDevices(initial, signal) {
     if (!issues.length) return;
     const panel = document.createElement("details");
     panel.className = "panel discoveryIssues";
-    panel.innerHTML = `<summary>${icon("alert")}${tr("待确认", "Needs review")} · ${issues.length}${panelNote(tr("核对尚未扫描的设备和缺少邻居证据的接线。", "Review unscanned devices and unverified links."))}</summary>`;
-    $("#content").before(panel);
     const reasons = {
       "未扫描": tr("未扫描", "Not scanned"),
       "缺少可确认的 LLDP 接线": tr("缺少可确认的接线发现记录", "No verified LLDP link"),
@@ -493,6 +492,18 @@ function mountDevices(initial, signal) {
       "跨平面，需核对聚合域及轨道": tr("跨平面，需核对聚合域及轨道", "Spans planes. Check the aggregation domain and rail."),
       "尚未确认交换机互联": tr("尚未确认交换机互联", "No verified switch link"),
     };
+    const reasonKey = issue => Object.keys(reasons).find(k => issue.endsWith(" " + k));
+    let note = tr("核对尚未扫描的设备和缺少邻居证据的接线。", "Review unscanned devices and unverified links.");
+    if (path === "/") {
+      const counts = new Map();
+      for (const issue of issues) {
+        const reason = reasons[reasonKey(issue)] || tr("其他", "Other");
+        counts.set(reason, (counts.get(reason) || 0) + 1);
+      }
+      note = [...counts].sort((a,b) => b[1] - a[1]).map(([reason,n]) => reason + " × " + n).join("　·　");
+    }
+    panel.innerHTML = `<summary>${icon("alert")}${tr("待确认", "Needs review")} · ${issues.length}${panelNote(note)}</summary>`;
+    $(path === "/" ? "#stats" : "#content").before(panel);
     discoveryList(
       panel,
       tr("搜索待确认项", "Search items for review"),
@@ -501,7 +512,7 @@ function mountDevices(initial, signal) {
         ? ["Device", "Management address", "Port / card", "Reason"]
         : ["设备", "管理地址", "接口 / 物理卡", "待确认原因"],
       () => issues.map((issue) => {
-        const key = Object.keys(reasons).find((k) => issue.endsWith(" " + k));
+        const key = reasonKey(issue);
         const reason = key ? reasons[key] : issue;
         const subject = key ? issue.slice(0, -key.length - 1) : "";
         const split = subject.lastIndexOf(" / ");
@@ -753,10 +764,6 @@ function mountDevices(initial, signal) {
       "查看管理目标、采集驱动和最近一次成功扫描。",
       "Review the management target, driver and last successful scan.",
     ),
-    diag: tr(
-      "每 2 秒采样一次，折线显示最近 30 个周期的增量。展开计数器查看累计值和增量明细。",
-      "Sampled every 2 seconds. Lines show changes over the last 30 intervals. Expand counters for totals and deltas.",
-    ),
   };
   const card = (symbol, title, html, note = "", description = cardNotes[symbol]) =>
     `<div class="panel detailCard"><div class="row"><h2>${icon(symbol)}${title}${panelNote(description)}</h2><small>${note}</small></div>${html}</div>`;
@@ -790,6 +797,8 @@ function mountDevices(initial, signal) {
         : "ports"
       : params.get("tab");
     const tab = Object.hasOwn(tabs, requested) ? requested : "overview";
+    const interfaceRates = tab === "performance" &&
+      (!live || (!hosts.some(h => h.Name === d.Name) && !byName.has(d.Name)));
     const url = (key) => path + "?id=" + d.ID + "&tab=" + key;
     $("h1").innerHTML =
       `<a href="${path}">← ${active.title}</a> ${icon(path === "/servers" ? 2 : 1)} ${esc(deviceLabel(d.Name))}`;
@@ -800,7 +809,9 @@ function mountDevices(initial, signal) {
       " · " +
       d.Target +
       " · " +
-      (tab === "performance"
+      (interfaceRates
+        ? tr("根据设备接口计数器计算收发速率。", "Traffic rates from device interface counters.")
+        : tab === "performance"
         ? tr(
             "查看当前设备的端口采样、接线和告警。",
             "Port telemetry, cabling and alerts for this device.",
@@ -884,27 +895,14 @@ function mountDevices(initial, signal) {
                 ? new Date(s.Time).toLocaleString(uiLocale)
                 : tr("尚未采集", "Not yet scanned"),
             ],
+            ...(d.Sync?.Failed ? [[tr("最近采集失败", "Last scan failed"), new Date(d.Sync.Attempted).toLocaleString(uiLocale)]] : []),
             [tr("接线发现", "LLDP"), s?.LLDP || tr("不可用", "Unavailable")],
           ]
             .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`)
             .join("")}</dl>`,
         );
     const interfacesTab = tab === "ports" || tab === "network";
-    if (tab === "performance") {
-      if (
-        !live ||
-        (!hosts.some((h) => h.Name === d.Name) && !byName.has(d.Name))
-      ) {
-        html = card(
-          "chart",
-          performanceTab,
-          tr(
-            "当前设备尚未启用性能采集。",
-            "Telemetry is unavailable for this device.",
-          ),
-        );
-      }
-    } else if (!s && tab !== "overview" && tab !== "planning")
+    if (!s && !["overview", "planning", "performance"].includes(tab))
       html = tr(
         "<p>扫描设备后查看详情</p>",
         "<p>Scan the device to view details.</p>",
@@ -917,14 +915,20 @@ function mountDevices(initial, signal) {
         html,
         tr(ports.length + " 个接口", "Interfaces: " + ports.length),
       );
-    else if (tab === "diag")
+    else if (tab === "diag" || interfaceRates)
       html = card(
-        "diag",
-        tr("接口诊断", "Interface diagnostics"),
+        interfaceRates ? "chart" : "diag",
+        interfaceRates ? performanceTab : tr("接口诊断", "Interface diagnostics"),
         '<p id="diagStatus" role="status"></p><div class="diagGrid"></div>',
         '<span id="diagTime"></span>',
-        d.Driver === "nxos-ssh" ? tr("每 2 秒读取端口和计数器，邻居来自最近一次扫描。", "Ports and counters are sampled every 2 seconds. Neighbors come from the latest scan.") :
-        d.Driver === "onyx-ssh" ? tr("每 8 秒读取端口计数，显示最近 30 个周期的增量。邻居来自最近一次扫描。", "Port counters are sampled every 8 seconds for 30 intervals. Neighbors are from the last scan.") : undefined,
+        interfaceRates ? tr(
+          `每 ${diagnosticPeriod(d) / 1000} 秒采样，按实际间隔计算速率。显示最近 30 个周期，累计值见「诊断」。`,
+          `Sampled every ${diagnosticPeriod(d) / 1000} s. Rates use elapsed time over the last 30 intervals. See Diagnostics for totals.`,
+        ) : tr(`采样周期 ${diagnosticPeriod(d) / 1000} 秒，折线显示最近 30 个周期的增量。`,
+           `Sampling interval ${diagnosticPeriod(d) / 1000} s. Lines show changes over the last 30 intervals.`) +
+          (["nxos-ssh", "onyx-ssh"].includes(d.Driver)
+            ? tr("邻居来自最近一次扫描。", " Neighbors come from the latest scan.")
+            : tr("展开计数器查看累计值和增量明细。", " Expand counters for totals and deltas.")),
       );
     assets.innerHTML =
       detailNav(
@@ -980,9 +984,9 @@ function mountDevices(initial, signal) {
         })),
       });
     }
-    if (tab === "diag") {
+    if (tab === "diag" || interfaceRates) {
       subscription = new AbortController();
-      mountDiagnostics(assets, d, portNeighbors, subscription.signal);
+      mountDiagnostics(assets, d, portNeighbors, subscription.signal, interfaceRates);
     }
   }
   function bindSelection(list) {
@@ -1005,10 +1009,10 @@ function mountDevices(initial, signal) {
       const tag = $("#tagDevices");
       if (tag) {
         tag.disabled = !n;
-        tag.onclick = () => editEnvironment({
+        tag.onclick = () => editDeviceEnvironments({
           Members: picked.map(d=>d.Name), Devices: picked.map(d=>d.ID),
           Label: picked.every(d=>d.Environment===picked[0]?.Environment) ? picked[0]?.Environment || "" : "",
-        }, signal, devices);
+        }, signal, groups);
       }
       $("#batch").disabled = !n || picked.some(waiting);
       const issue = $("#scripts");
@@ -1083,11 +1087,11 @@ function mountDevices(initial, signal) {
       )}<button class="danger" data-delete="${d.ID}">${glyph("delete")}${tr("删除", "Delete")}</button></div>`;
   }
   async function load() {
-    const fresh = await request(api);
+    const {Devices: fresh, Environments: labels} = await request("/api/v1/navigation");
     if (signal.aborted) return;
     // A full navigation here would abort the scan that follows enrollment.
     if (fresh.length !== devices.length || fresh.some((d,i) => d.EnvironmentID !== devices[i]?.EnvironmentID || d.Name !== devices[i]?.Name)) {
-      const groups = await request("/api/v1/topology/labels");
+      groups = labels;
       const selected = groups.find(g => g.ID === params.get("environment"));
       if (!selected && params.has("environment")) {
         params.delete("environment");
@@ -1095,7 +1099,7 @@ function mountDevices(initial, signal) {
         url.searchParams.delete("environment");
         history.replaceState(history.state, "", url);
       }
-      mountEnvironment(groups, selected, fresh, signal);
+      mountEnvironment(groups, selected, signal);
     }
     devices = fresh;
     render();
@@ -1115,7 +1119,25 @@ function mountDevices(initial, signal) {
     const env = params.get("environment");
     const visible = env ? devices.filter(d => d.EnvironmentID === env) : devices;
     if (path === "/") {
-      assets.innerHTML = `<div class="row panel strip"><h2>${icon(3)}${tr("接入设备", "Enrolled devices")}　${visible.length}${panelNote(tr("包括尚未确认接线的设备。", "Includes devices with unverified links."))}</h2><a href="/switches">${tr("交换机", "Switches")} <b>${visible.filter((d) => ["sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"].includes(d.Driver)).length}</b></a><a href="/servers">${tr("服务器", "Servers")} <b>${visible.filter((d) => d.Driver.startsWith("linux")).length}</b></a><a href="/topology">${icon("lldp")}${tr("接线发现 · 邻居记录", "LLDP reports")} <b>${visible.reduce((n, d) => n + (d.Snapshot?.Neighbors?.length || 0), 0)}</b></a>${env ? "" : `<small>${tr("含模拟设备", "Includes simulated devices")}</small>`}</div>`;
+      const servers = visible.filter(d => d.Driver.startsWith("linux")).length;
+      const reports = visible.reduce((n,d) => n + (d.Snapshot?.Neighbors?.length || 0), 0);
+      const pending = visible.filter(d => d.Sync?.Failed || waiting(d) || !d.Snapshot || d.Snapshot.BeforeJoin);
+      const total = visible.length, ready = total - pending.length;
+      const status = total
+        ? tr(`已采集 ${ready} / ${total} 台`, `${ready} of ${total} devices scanned`)
+        : tr("暂无接入设备，请先添加服务器或交换机。", "No enrolled devices. Add a server or switch to begin.");
+      assets.innerHTML = `<div class="panel strip inventoryOverview">
+        <div class="row"><h2>${icon("scan")}${tr("设备接入", "Device enrollment")}${panelNote(status)}</h2>
+          <a href="/servers">${icon(2)}${tr("服务器", "Servers")} <b>${servers}</b></a>
+          <a href="/switches">${icon(1)}${tr("交换机", "Switches")} <b>${total-servers}</b></a>
+          <a href="/topology">${icon("lldp")}${tr("邻居记录", "LLDP reports")} <b>${reports}</b></a>
+        </div>
+        ${total ? `<div class="capacityBar" aria-hidden="true"><i style="width:${100*ready/total}%"></i></div>` : ""}
+        ${pending.length ? `<details><summary>${icon("alert")}${tr("待处理设备", "Devices needing attention")} · ${pending.length}</summary>
+          <div>${pending.map(d => `<a href="${d.Driver.startsWith("linux") ? "/servers" : "/switches"}?id=${d.ID}">
+            ${deviceHTML(d.Name)}${d.Sync?.Failed ? tr("采集失败", "Scan failed") : waiting(d) ? tr("待加入", "Awaiting join") : d.Snapshot?.BeforeJoin ? tr("待回连", "Awaiting SSH") : tr("未扫描", "Not scanned")} ↗</a>`).join("")}</div>
+        </details>` : ""}
+      </div>`;
       return;
     }
     if (path === "/topology") {
@@ -1319,9 +1341,10 @@ function mountDevices(initial, signal) {
               d.Snapshot?.Neighbors?.length
                 ? peerLink(d.Name, null, "count")
                 : (d.Snapshot?.Neighbors?.length ?? "—"),
-              d.Snapshot
+              (d.Snapshot
                 ? `${esc(new Date(d.Snapshot.Time).toLocaleDateString(uiLocale))}<small>${esc(new Date(d.Snapshot.Time).toLocaleTimeString(uiLocale, { hour12: false }))}</small>`
-                : waiting(d) ? tr("待加入", "Awaiting join") : tr("待扫描", "Pending scan"),
+                : waiting(d) ? tr("待加入", "Awaiting join") : tr("待扫描", "Pending scan")) +
+                (d.Sync?.Failed ? `<small class="failure">${tr("采集失败", "Scan failed")} · ${esc(new Date(d.Sync.Attempted).toLocaleString(uiLocale))}</small>` : ""),
               actionsFor(d),
             ]),
           )

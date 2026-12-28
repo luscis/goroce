@@ -16,9 +16,14 @@ type environment struct {
 	ID, Label string
 	Members   []string
 	Conflict  bool
+	anchors   []string // Non-device keys to update when editing the whole group.
 }
 
 func memberKey(d asset) string { return "device:" + strconv.FormatInt(d.ID, 10) }
+
+func namedEnvironment(label string) environment {
+	return environment{ID: "label:" + label, Label: label, Members: []string{}}
+}
 
 // Explicit labels also group devices before cabling. Walk unlabelled
 // components up to their labelled boundaries. Only one distinct boundary
@@ -44,10 +49,6 @@ func environments(list []asset, planned *fabric.Plan, labels map[string]string) 
 			}
 		}
 	}
-	if planned == nil {
-		p := infer(list)
-		planned = &p
-	}
 	for _, u := range planned.Uplinks {
 		add(u.Leaf, u.Spine)
 	}
@@ -58,6 +59,15 @@ func environments(list []asset, planned *fabric.Plan, labels map[string]string) 
 	}
 	groups := []environment{}
 	index := map[string]int{}
+	// Only explicitly created environments survive the loss of their last device.
+	for _, key := range keys(labels) {
+		if strings.HasPrefix(key, "label:") {
+			g := namedEnvironment(labels[key])
+			g.anchors = []string{key}
+			index[g.ID] = len(groups)
+			groups = append(groups, g)
+		}
+	}
 	visited := map[string]bool{}
 	labelOf := func(name string) string {
 		if d := assets[name]; d != nil {
@@ -99,15 +109,17 @@ func environments(list []asset, planned *fabric.Plan, labels map[string]string) 
 		}
 		if g.ID == "" {
 			g.ID = "plan:" + planned.Name + "/" + start
+			g.anchors = []string{g.ID}
 			if g.Label == "" && !g.Conflict {
 				g.Label = labels[g.ID]
 			}
 		}
-		if g.Label != "" && first != 0 {
+		if g.Label != "" && (first != 0 || labels["label:"+g.Label] != "") {
 			g.ID = "label:" + g.Label
 		}
 		if n, ok := index[g.ID]; ok {
 			groups[n].Members = append(groups[n].Members, g.Members...)
+			groups[n].anchors = append(groups[n].anchors, g.anchors...)
 		} else {
 			index[g.ID] = len(groups)
 			groups = append(groups, g)
@@ -130,28 +142,43 @@ type inventoryQuery interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
-func (i inventory) readEnvironments(db inventoryQuery) ([]asset, []environment, error) {
+type inventoryView struct {
+	Devices      []asset
+	Environments []environment
+	// Static plans are already embedded in the page.
+	Fabric *fabric.Plan `json:",omitempty"`
+}
+
+func (i inventory) readEnvironments(db inventoryQuery) (inventoryView, error) {
 	list, err := readAssets(db)
 	if err != nil {
-		return nil, nil, err
+		return inventoryView{}, err
 	}
 	rows, err := db.Query("SELECT anchor,label FROM environment_labels")
 	if err != nil {
-		return nil, nil, err
+		return inventoryView{}, err
 	}
 	defer rows.Close()
 	labels := map[string]string{}
 	for rows.Next() {
 		var key, value string
 		if err = rows.Scan(&key, &value); err != nil {
-			return nil, nil, err
+			return inventoryView{}, err
 		}
 		labels[key] = value
 	}
 	if err = rows.Err(); err != nil {
-		return nil, nil, err
+		return inventoryView{}, err
 	}
-	return list, environments(list, i.planned, labels), nil
+	view := inventoryView{Devices: list}
+	planned := i.planned
+	if planned == nil {
+		p := infer(list)
+		planned = &p
+		view.Fabric = planned
+	}
+	view.Environments = environments(list, planned, labels)
+	return view, nil
 }
 
 func validEnvironment(label string) bool {
@@ -170,12 +197,12 @@ func setEnvironment(tx *sql.Tx, key, label string) error {
 func (i inventory) environmentLabels(w http.ResponseWriter, r *http.Request) {
 	fail := func() { http.Error(w, "Environment labels unavailable", 500) }
 	if r.Method == "GET" {
-		_, groups, err := i.readEnvironments(i.db)
+		view, err := i.readEnvironments(i.db)
 		if err != nil {
 			fail()
 			return
 		}
-		json.NewEncoder(w).Encode(groups)
+		json.NewEncoder(w).Encode(view.Environments)
 		return
 	}
 	var in struct {
@@ -187,12 +214,13 @@ func (i inventory) environmentLabels(w http.ResponseWriter, r *http.Request) {
 	if !readInput(w, r, &in) {
 		return
 	}
-	if in.Label == nil || (in.ID == "") == (len(in.Devices) == 0) {
+	create := r.Method == http.MethodPost
+	if in.Label == nil || (!create && (in.ID == "") == (len(in.Devices) == 0)) {
 		http.Error(w, "Missing environment or label", 400)
 		return
 	}
 	label := strings.TrimSpace(*in.Label)
-	if !validEnvironment(label) {
+	if !validEnvironment(label) || (create && (label == "" || in.ID != "" || in.Devices != nil || in.Count != 0)) {
 		http.Error(w, "Invalid environment label", 400)
 		return
 	}
@@ -202,20 +230,31 @@ func (i inventory) environmentLabels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	list, groups, err := i.readEnvironments(tx)
+	view, err := i.readEnvironments(tx)
 	if err != nil {
 		fail()
 		return
 	}
+	list, groups := view.Devices, view.Environments
 	targets := []string{}
-	if in.ID != "" {
-		found := false
+	if create {
 		for _, g := range groups {
-			if g.ID == in.ID && len(g.Members) == in.Count {
-				found = true
+			if g.Label == label {
+				http.Error(w, "Environment already exists", http.StatusConflict)
+				return
 			}
 		}
-		if !found {
+		in.ID = "label:" + label
+		targets = append(targets, in.ID)
+	} else if in.ID != "" {
+		var group *environment
+		for _, g := range groups {
+			if g.ID == in.ID && len(g.Members) == in.Count {
+				group = &g
+				break
+			}
+		}
+		if group == nil {
 			http.Error(w, "Topology changed. Refresh the page.", 409)
 			return
 		}
@@ -224,8 +263,15 @@ func (i inventory) environmentLabels(w http.ResponseWriter, r *http.Request) {
 				targets = append(targets, memberKey(d))
 			}
 		}
-		if len(targets) == 0 {
-			targets = append(targets, in.ID)
+		for _, key := range group.anchors {
+			if strings.HasPrefix(key, "label:") && label != "" && label != group.Label {
+				if err = setEnvironment(tx, key, ""); err != nil {
+					fail()
+					return
+				}
+				key = "label:" + label
+			}
+			targets = append(targets, key)
 		}
 	} else {
 		requested := map[int64]bool{}
@@ -255,5 +301,10 @@ func (i inventory) environmentLabels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditEntry(r).Target = in.ID + " · " + label + " · " + strconv.Itoa(in.Count)
+	if create {
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(namedEnvironment(label))
+		return
+	}
 	w.WriteHeader(204)
 }

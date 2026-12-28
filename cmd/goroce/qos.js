@@ -173,7 +173,8 @@ function mountQoS(
         (missing ? tr("，未知 ", ", unknown ") + missing : "");
     };
     show(".nodeCurrent", summary("ECN", "Marking", active.length) + " · " + summary("PFC", "PFC", pfc.length));
-    const source = deviceRead ? tr("交换机实时回读", "Live switch read")
+    const source = deviceRead?.Cached ? tr("交换机缓存", "Cached switch settings")
+      : deviceRead ? tr("交换机实时回读", "Live switch read")
       : canRead ? tr("回读失败，显示上次扫描", "Read failed. Showing last scan") : tr("上次扫描", "Last scan");
     show(".nodeSource", source + " · " + new Date(deviceRead?.Time || device.Snapshot.Time).toLocaleString(uiLocale));
     fields.RDMAPriority.value = fields.PFCPriority.value = "3";
@@ -200,12 +201,13 @@ function mountQoS(
         : values[key] ? tr("开启", "On") : tr("关闭", "Off");
     }
     show(".nodeCurrent", Object.entries(labels).map(([k, v]) => k + " " + v).join(" · "));
-    const source = deviceRead
-      ? tr("节点实时回读", "Live node read")
+    const source = deviceRead?.Cached ? tr("节点缓存", "Cached node settings")
+      : deviceRead ? tr("节点实时回读", "Live node read")
       : canRead ? tr("回读失败，显示上次扫描", "Read failed. Showing last scan")
       : tr("上次扫描", "Last scan");
     const when = new Date(deviceRead?.Time || device.Snapshot.Time).toLocaleString(uiLocale);
-    show(".nodeSource", source + " · " + when);
+    show(".nodeSource", source + " · " + when +
+      (apply && deviceRead?.Cached ? tr(" · 下发前请重新读取", " · Reload before applying") : ""));
     for (const key of ["NP", "RP"])
       fields[key].options[0].textContent = labels[key] + tr("，请选择", " · choose");
     // PFC changes require an explicit choice, even when every NIC agrees.
@@ -414,7 +416,7 @@ function mountQoS(
     if (apply)
       apply.disabled =
         !saved || priority !== 3 || !!form.dataset.dirty || !revision ||
-        !deviceRead || savedPriority !== priority || JSON.stringify(value()) !== JSON.stringify(saved);
+        !deviceRead || deviceRead.Cached || savedPriority !== priority || JSON.stringify(value()) !== JSON.stringify(saved);
     preview.disabled =
       !saved ||
       priority !== savedPriority ||
@@ -440,7 +442,7 @@ function mountQoS(
     if (fields.PFC.value) q.PFC = fields.PFC.value === "on";
     return q;
   }
-  async function load() {
+  async function load(refresh = false) {
     commands?.reset();
     const run = ++seq;
     form.inert = true;
@@ -460,7 +462,7 @@ function mountQoS(
       const [policy, live, fresh] = await Promise.all([
         request(endpoint),
         isLab && !switchRead ? request("/api/v1/performance").catch(() => null) : null,
-        canRead ? request(`/api/v1/devices/${id}/qos`).catch(() => null) : null,
+        canRead ? request(`/api/v1/devices/${id}/qos${refresh ? "?refresh=1" : ""}`).catch(() => null) : null,
       ]);
       if (run !== seq) return;
       if (fresh && (fresh.Revision !== device.Revision ||
@@ -566,7 +568,7 @@ function mountQoS(
       form.oninput();
     };
   }
-  form.querySelector(".refresh").onclick = load;
+  form.querySelector(".refresh").onclick = () => load(true);
   form.onsubmit = async (e) => {
     e.preventDefault();
     const run = seq;

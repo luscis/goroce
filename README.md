@@ -8,9 +8,9 @@ GoRoCE 是面向数据中心网络和运维团队的 RoCE 网络自动化与诊�
 
 ## 使用场景
 
-- **集群上线** · 按轨道和平面查看组网规划。接入设备后，通过自动发现的拓扑核对每张网卡的对端，找出需要现场确认的接线。
-- **性能排障** · 结合拥塞告警、端口指标和对端信息，缩小排查范围，确定需要优先检查的链路。
-- **配置变更** · 对比无损参数的目标值和设备实际值，在仿真环境中演练审批、执行与回滚，通过审计记录追溯操作。
+- **集群上线** · 按环境管理服务器和交换机，按轨道和平面查看规划。即使没有 Spine，也能在拓扑中查看双向 LLDP 确认的链路，逐口核对接线。
+- **性能排障** · 从网卡跳转到对端交换机端口，查看收发、丢弃和错误计数的变化。在仿真环境中，可从拥塞告警追踪受影响的路径和可能的上游来源。
+- **配置变更** · 规划 Bond、VLAN、MTU 和 IP 地址，对比 ECN、PFC 的目标值与设备读数。在仿真环境中演练审批、执行和回滚，通过审计记录追溯操作。
 
 ## 体验双平面拓扑
 
@@ -18,10 +18,56 @@ GoRoCE 是面向数据中心网络和运维团队的 RoCE 网络自动化与诊�
 
 ```sh
 go build -o ./goroce ./cmd/goroce
+./goroce check -inventory examples/pilot.yaml
 ./goroce serve -inventory examples/pilot.yaml -db goroce-demo.db
 ```
 
 打开[本地控制台](http://127.0.0.1:8080/login)，按「获取初始令牌」的提示登录。在「拓扑」中选择 `sender-01`，查看它的两张网卡如何分别连接到 A、B 两个平面。
+
+## 接入设备并发现拓扑
+
+停止示例服务后，用独立数据库启动发现模式。`-discover` 根据设备快照推导拓扑，与加载规划文件的 `-inventory` 互斥。
+
+```sh
+./goroce serve -discover -db goroce-discovery.db
+```
+
+1. 在「设置 → 凭据管理」添加 SSH 凭据，在控制器上核验并保存设备主机公钥。
+2. 在「服务器」和「交换机」中选择下表中的驱动，测试连接并扫描。可为同一组设备设置相同的环境标签。
+3. 在「拓扑 → 接线发现」核对两端的设备和端口。改线后重新扫描两端并重新计算拓扑，人工对照接线规划。
+
+关闭控制台后，控制器仍会[在后台采集设备数据](docs/usage.md#设备缓存与后台同步)。完整扫描默认每 5 分钟一次，失败时保留上次成功快照。端口诊断默认约每 2 秒采样一次，Onyx 约每 8 秒一次。
+
+可用 `-sync-interval`、`-diagnostic-interval` 和 `-sync-parallel` 分别调整完整扫描周期、诊断采样间隔和并发读取上限（默认 6 台）。设置 `-sync-interval 0` 可关闭后台采集，改为按需读取诊断和 QoS 数据。
+
+## 支持的驱动
+
+### Linux 服务器
+
+| 驱动 | 适用场景 | 采集范围与要求 |
+| --- | --- | --- |
+| `linux-inventory` | SSH 直连，无需安装 GoRoCE | 通过 Python 3 和 iproute2 采集硬件、网卡、RDMA、Bond、VLAN、地址和无损参数。LLDP 邻居发现依赖 `lldpd` |
+| `linux-ssh` | 远端已安装 GoRoCE | 通过 `goroce probe` 读取 RDMA 端口和计数器，可用 Python 3 补充硬件信息 |
+
+批量接入可使用 [Join 脚本](docs/device-onboarding.md#22-主动加入与批量分发)。预录入的 `linux-enrolled` 节点等待加入，注册成功后转为 `linux-managed`。控制器通过 SSH 回连并自动扫描，也可为已托管节点签发升级脚本。这两个标识由控制器管理，不能传给 `inspect`。跨主机 Join 需配置节点可达的 HTTPS 注册地址和证书。
+
+### 交换机
+
+| 驱动 | 适配平台 | LLDP | 端口与无损参数 |
+| --- | --- | --- | --- |
+| `onyx-ssh` | NVIDIA Onyx 3.10 | 支持 | 状态、速率、计数器、优先级 3 的 PFC 和对应流量类别的 ECN。账号需有 `enable` 权限 |
+| `nxos-ssh` | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式 | 支持 | 状态、速率、计数器、CoS 3 的 PFC 和 QoS 组 3 的出口 ECN。需支持 JSON 输出并允许查看 QoS 策略 |
+| `sonic-ssh` | SONiC | 暂不支持 | 状态和计数器。有权读取 QoS 表时，可采集优先级 3 的 PFC 和队列 3 的 WRED 绿色曲线 |
+| `fakenos` | FakeNOS `cisco_nxos` 仿真器 | 支持 | 验证端口状态和接线，可配合[集成实验环境](tests/lab/README.md)演练变更 |
+
+### 单台设备检查
+
+`inspect` 输出设备快照，不写入设备清单。请将示例中的 OpenSSH 别名替换为已核验主机公钥且可免交互登录的实际别名。FakeNOS 使用 `主机:端口`，凭据配置见[交换机准备](docs/device-onboarding.md#交换机准备)。
+
+```sh
+./goroce inspect -driver linux-inventory -target node-001
+./goroce inspect -driver onyx-ssh -target leaf-a0
+```
 
 ## 制作 Linux 发布包
 
@@ -44,7 +90,8 @@ make verify
 
 ## 当前版本 · 1.0.1-beta
 
-首批适配目标为 NVIDIA/Mellanox ConnectX-4 和 ConnectX-5，尚未完成真机验收。规划与实际发现的拓扑需人工核对。真实交换机仅支持读取，网卡配置下发需单独授权并确认。
+- **交换机** · 真实设备只读。「无损参数 → 等价命令」可按端口预览 Onyx、NX-OS 命令或 SONiC 配置片段，控制器不会执行。NX-OS 驱动已通过模拟 SSH 会话测试，待真机验收。
+- **Linux 网卡** · 首批适配目标为 NVIDIA/Mellanox ConnectX-4 和 ConnectX-5，待真机验收。仅绑定凭据的 `linux-inventory` 和支持远程命令的 `linux-managed` 节点可下发[网卡无损配置](docs/device-onboarding.md#24-日常运维和网卡变更)或 [Bond 配置](docs/bonds.md)。执行前需单独授权、排空业务并确认。
 
 ## 相关文档
 

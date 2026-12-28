@@ -9,6 +9,19 @@ import (
 	"unicode"
 )
 
+func TestInspectRequiresDriverAndTarget(t *testing.T) {
+	for _, args := range [][]string{
+		{"inspect"},
+		{"inspect", "-driver", "linux-inventory"},
+		{"inspect", "-target", "node-001"},
+	} {
+		err := runCLI(args)
+		if err == nil || !strings.Contains(err.Error(), "inspect -driver DRIVER -target TARGET") {
+			t.Errorf("%v: expected inspect usage, got %v", args, err)
+		}
+	}
+}
+
 func TestCLIHelp(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GOROCE_TOKEN_FILE", filepath.Join(dir, "unused.token"))

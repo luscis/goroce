@@ -19,7 +19,7 @@ Controller
   token     Locate or reset the administrator token
   invite    Issue one-time scripts to register or upgrade Linux nodes
   enroll    Prepare Linux nodes for join or add SSH devices from JSON
-  inspect   Read a local or remote device snapshot as JSON
+  inspect   Read a remote device snapshot over SSH as JSON
 
 Linux node
   join      Check local RoCE ports and request a scan of this registered node
@@ -83,9 +83,9 @@ var topics = map[string]commandHelp{
 		"goroce enroll -file examples/enroll-nodes.json\n  goroce invite -file examples/enroll-nodes.json\n  goroce enroll -file switches.json -scan -parallel 4",
 	},
 	"inspect": {
-		"inspect [-driver DRIVER] [-target TARGET]",
+		"inspect -driver DRIVER -target TARGET",
 		"Print device capabilities and a JSON snapshot without changing the inventory.",
-		"goroce inspect\n  goroce inspect -driver linux-inventory -target collector@node-001",
+		"goroce inspect -driver linux-inventory -target collector@node-001\n  goroce inspect -driver onyx-ssh -target leaf-a0",
 	},
 	"join": {
 		"join [--install-lldpd] [--local-only]",

@@ -63,6 +63,12 @@ const cards = Number(n),
     const go = async (url) => {
       await page.goto(url, { waitUntil: "domcontentloaded" });
     };
+    const viewURL = "**/api/v1/navigation";
+    const mockView = (modify, options) => page.route(viewURL, async route => {
+      const json = await (await route.fetch()).json();
+      modify(json);
+      await route.fulfill({json});
+    }, options);
     async function signIn() {
       await loc("#loginForm").waitFor();
       assert.equal(await loc("#navigation").count(), 0);
@@ -93,7 +99,8 @@ const cards = Number(n),
       await page.route(counts, route => route.fulfill({
         json: { Active: 2, Valid: 20, Total: 20 },
       }));
-      await go("/performance?alerts=congestion");
+      await go("/");
+      await loc("#overviewCongestion").filter({hasText: "全网未恢复的拥塞端口 2 个"}).click();
       await loc('#history[open] #congestionOnly[aria-pressed="true"]').waitFor();
       await loc('#log [data-impact="' + n + '"]').waitFor();
       await loc("#congestionCount.hot").filter({hasText: /^2$/}).waitFor();
@@ -137,9 +144,9 @@ const cards = Number(n),
       await page.click("#portFocus a");
       await dialog.locator('[data-branch="1"]').waitFor();
       // A device outside a saved plan must not acquire a plane or an edge.
-      await page.route("**/api/v1/devices", route => route.fulfill({
-        json: [{ ID: 901, Name: "extra-host", Driver: "linux-enrolled", Snapshot: null }],
-      }), { times: 1 });
+      await mockView(view => {
+        view.Devices = [{ ID: 901, Name: "extra-host", Driver: "linux-enrolled", Snapshot: null }];
+      }, {times: 1});
       await go("/topology?device=extra-host");
       await loc(".isolatedNodes a[aria-current]").waitFor();
       assert.match(await loc(".isolatedNodes").innerText(), /\[EXTRA-HOST\]\s+服务器 · 无规划接线/);
@@ -215,8 +222,10 @@ const cards = Number(n),
     async function configureQoS(server) {
       if (server) {
         let reads = 0;
-        await page.route("**/api/v1/devices/*/qos", async (route) => {
+        await page.route(/\/api\/v1\/devices\/\d+\/qos(?:\?refresh=1)?$/, async (route) => {
+          assert.equal(new URL(route.request().url()).search, reads ? "?refresh=1" : "");
           const result = await (await route.fetch()).json();
+          result.Cached = reads === 0;
           for (const [i, name] of Object.keys(result.Ports).entries())
             result.Ports[name] = { NP: reads > 0 && i === 0, RP: true, PFC: true };
           reads++;
@@ -230,6 +239,7 @@ const cards = Number(n),
       assert.equal(await page.innerText('a[href$="tab=qos"]'), "无损参数");
       const priority = ".qos [name=RDMAPriority]";
       if (server) {
+        assert.match(await page.innerText(".nodeSource"), /节点缓存/);
         assert.match(await page.innerText(".nodeCurrent"), /NP 关闭.*RP 开启.*PFC 开启/);
         assert.equal(await page.inputValue(".qos [name=NP]"), "off");
         await page.click(".qos .refresh");
@@ -394,6 +404,12 @@ const cards = Number(n),
     if (scenario === "dual") {
       await go("/");
       await loc("#assets .strip").waitFor();
+      // Overview counts include unclassified switches and verified extra links.
+      const totals = await loc("#stats article b").allTextContents();
+      assert.deepEqual([totals[0], totals[1], totals[3]], ["3", "2", "5"]);
+      assert.match(await page.innerText(".discoveryIssues summary"), /× 2/);
+      assert.match(await page.innerText(".inventoryOverview"), /5 \/ 5/);
+      assert.match(await loc(".switchUsage a").first().innerText(), /LEAF-A0.*19%/s);
       await checkTitleIcons();
       assert(await loc("#settingsMenu").isHidden());
       assert.equal(await loc("#navUser bdi").innerText(), "admin");
@@ -689,6 +705,39 @@ const cards = Number(n),
       await accept.click();
       await revoke.waitFor({state:"detached"});
       await page.click("#close");
+      // Create an empty environment in the dropdown and reuse it after reload.
+      const selectEnvironment = async id => {
+        await page.click("#environment");
+        await page.click(`[data-env-id="${id}"]`);
+        await page.waitForURL(url => (url.searchParams.get("environment") || "") === id);
+      };
+      await mockView(view => { view.Environments = []; }, {times: 1});
+      await go("/servers");
+      await page.setViewportSize({width: 390, height: 844});
+      await page.click("#environment");
+      assert.equal(await loc("[data-env-id]").count(), 1);
+      await page.click("[data-env-add]");
+      assert(await loc("#envMenu").evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      await page.fill("#envMenu input", "  ");
+      await page.click("#envMenu [type=submit]");
+      await loc("#envMenu [role=alert]").waitFor();
+      await page.fill("#envMenu input", " Stage ");
+      await page.press("#envMenu input", "Enter");
+      await page.waitForURL(url => url.searchParams.get("environment") === "label:Stage");
+      await page.setViewportSize({width: 1366, height: 900});
+      await page.reload();
+      await loc('#environment[title="Stage"]').waitFor();
+      assert.equal(await loc("#assets [data-select]").count(), 0);
+      await page.click("#add");
+      assert.equal(await page.inputValue("#popup [name=Environment]"), "Stage");
+      await page.click("#cancel");
+      await page.click("#environment");
+      await page.click("[data-env-add]");
+      await page.fill("#envMenu input", "Stage");
+      await page.click("#envMenu [type=submit]");
+      assert.match(await page.innerText("#envMenu [role=alert]"), /已存在/);
+      await page.keyboard.press("Escape");
+      await selectEnvironment("");
       // Enroll without SSH, then issue one script or a selection as a ZIP.
       const prepared = [];
       for (const name of ["node-15-3", "node-15-4"]) {
@@ -727,11 +776,11 @@ const cards = Number(n),
       await page.click("#close");
       // Stage devices together before wiring, then return them to automatic grouping.
       await page.click("#tagDevices");
+      await loc('.envEditor option[value="Stage"]').waitFor({ state: "attached" });
       await page.fill(".envEditor input", "Stage");
       await page.click(".envEditor [type=submit]");
-      await loc(".brand #environment option").filter({hasText:"Stage"}).waitFor({state:"attached"});
-      await page.selectOption(".brand #environment", "label:Stage");
-      await loc(".brand [data-env-edit]").waitFor();
+      await loc(".envEditor").waitFor({state:"detached"});
+      await selectEnvironment("label:Stage");
       assert.equal(await loc("#assets [data-select]").count(), 2);
       assert.equal(await loc("#environment").count(), 1);
       await page.click('nav a[href="/switches"]');
@@ -739,31 +788,34 @@ const cards = Number(n),
       assert.equal(await loc("#assets [data-select]").count(), 0);
       await page.click('nav a[href="/topology"]');
       await loc("#detail .isolatedNodes").waitFor();
-      assert.equal(await page.inputValue(".brand #environment"), "label:Stage");
+      assert.equal(await loc(".brand #environment").getAttribute("value"), "label:Stage");
       assert.equal(await loc("#canvas [data-env-edit],#canvas #environment").count(),0);
       assert.equal(await loc("#detail .isolatedNodes a").count(),2);
       assert.equal(await loc("#detail .cable").count(),0);
       await page.click("#full");
       await loc("#canvas #environment").waitFor();
       const owner = await loc("#canvas").elementHandle();
-      await page.selectOption("#environment", "");
+      await selectEnvironment("");
       assert.equal(await loc("#detail .cable").count(), 5);
-      await page.selectOption("#environment", "label:Stage");
+      await selectEnvironment("label:Stage");
       assert(await owner.evaluate(el => el.isConnected &&
         (document.fullscreenElement === el || el.classList.contains("expanded"))));
       assert.equal(await loc("#detail .cable").count(), 0);
       await page.click("#full");
       await loc(".brand #environment").waitFor();
-      assert.equal(await page.inputValue("#environment"), "label:Stage");
-      await page.click("[data-env-edit]");
-      await page.fill(".envEditor input","");
-      await page.click(".envEditor [type=submit]");
-      await loc("#environment option").filter({hasText:"Stage"}).waitFor({state:"detached"});
+      assert.equal(await loc("#environment").getAttribute("value"), "label:Stage");
+      await page.click("#environment");
+      await page.click('[data-env-edit="label:Stage"]');
+      await page.fill("#envMenu input", "");
+      await page.click("#envMenu [type=submit]");
+      await page.waitForURL(url => !url.searchParams.has("environment"));
+      await page.click("#environment");
+      assert.equal(await loc('[data-env-id="label:Stage"]').count(), 0);
       await go("/servers");
       // Even without inferred planes, reciprocal LLDP cables are visible.
-      await page.route("**/api/v1/topology", route => route.fulfill({
-        json: { source: "discovered", fabric: { Hosts: [], Switches: [], Uplinks: [] } },
-      }), { times: 1 });
+      await mockView(view => {
+        view.Fabric = { Hosts: [], Switches: [], Uplinks: [] };
+      }, {times: 1});
       await page.click('nav a[href="/topology"]');
       const isolated = loc("#detail .isolatedNodes");
       await isolated.waitFor();
@@ -826,12 +878,15 @@ const cards = Number(n),
         ],
         Neighbors: [],
       };
-      await page.route("**/api/v1/devices", async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        const row = json.find(d => d.ID === Number(prepared[0]));
+      const mockJoin = devices => {
+        const row = devices.find(d => d.ID === Number(prepared[0]));
         if (row) Object.assign(row, {Driver:"linux-managed",Hostname:"node-3.domain.tld",Snapshot:sample});
-        await route.fulfill({response, json});
+      };
+      await mockView(view => mockJoin(view.Devices));
+      await page.route("**/api/v1/devices", async route => {
+        const json = await (await route.fetch()).json();
+        mockJoin(json);
+        await route.fulfill({json});
       });
       await page.reload();
       await loc(".nodePlan tbody").filter({ hasText: "未发现邻居" }).waitFor();
@@ -840,6 +895,32 @@ const cards = Number(n),
       await loc("form").filter({hasText: "SSH 主机密钥指纹"}).waitFor();
       await page.click("#close");
       assert.match(await page.innerText("#pageDesc"), /node-3\.domain\.tld/);
+      // Managed nodes outside the simulated fabric use the diagnostic clock.
+      const diagURL = `**/api/v1/devices/${prepared[0]}/diagnostics`;
+      const revision = (await current()).Revision;
+      let tick = 0;
+      await page.route(diagURL, async route => {
+        const i = tick++;
+        await route.fulfill({json: {
+          Time: new Date(1700000000000 + i*2500).toISOString(), Revision: revision,
+          Interfaces: [{...sample.Interfaces[0], State:"up", Counters:{
+            rx_bytes: String(9007199254740993n + BigInt(i)*312500n),
+            tx_bytes: i ? "1" : "100", np_cnp_sent: String(5*i), rp_cnp_handled: null,
+            rx_prio3_bytes: String(i*31250), tx_prio3_bytes: "0",
+          }}],
+        }});
+      });
+      await page.click('a[href$="tab=performance"]');
+      const rates = loc(".diagPlot");
+      await loc("#diagStatus").filter({hasText:"已建立基线"}).waitFor();
+      assert.equal(await rates.locator(".series0 b").first().innerText(), "—");
+      await rates.locator(".diagTrend").waitFor();
+      assert.equal(await rates.locator(".series0 b").first().innerText(), "1 Mbit/s");
+      assert.equal(await rates.locator(".series1 b").first().innerText(), "—");
+      assert.match(await rates.innerText(), /CNP.*2 \/s/s);
+      assert.match(await rates.innerText(), /100 kbit\/s/);
+      await page.click('a[href$="tab=overview"]');
+      await page.unroute(diagURL);
       // Simulate a new device, a saved policy, then a deliberately cleared one.
       const policyURL = `**/api/v1/network?id=${prepared[0]}&name=node-15-3`;
       const policy = {Revision: 0, Links: []};
@@ -945,6 +1026,7 @@ const cards = Number(n),
       assert.equal((await current()).Plan.Interfaces[0].RDMA, "mlx5_0");
       assert.equal((await current()).Plan.Connections[0].Remote, "real-leaf");
       await page.unroute("**/api/v1/devices");
+      await page.unroute(viewURL);
       // Dismiss from the detail page, then confirm from the inventory menu.
       const remove = loc(`[data-delete="${prepared[0]}"]`);
       await remove.click();
@@ -1024,6 +1106,17 @@ const cards = Number(n),
       await page.click("#testConnection");
       await loc("#popup [role=status]").filter({ hasText: "连接成功" }).waitFor();
       await page.click("#cancel");
+    }
+    if (scenario === "eight") {
+      await go("/");
+      await page.selectOption("#usagePlane", "B");
+      assert.equal(await loc(".switchUsage a").count(), 5);
+      assert.equal(await loc(".switchUsage .A").count(), 0);
+      const row = loc(".switchUsage a").first();
+      const target = new URL(await row.getAttribute("href"), base).searchParams.get("device");
+      await row.click();
+      await loc("#detail svg").first().waitFor();
+      assert.equal(await page.inputValue("#device"), target);
     }
     await go("/topology");
     await loc("#detail svg").first().waitFor();
@@ -1639,12 +1732,12 @@ const cards = Number(n),
       const devices = await (await page.request.get("/api/v1/devices")).json();
       const sw = devices.find((d) => d.Name === "leaf-a0");
       sw.Driver = "onyx-ssh";
-      await page.route("**/api/v1/devices", (route) => route.fulfill({ json: devices }));
+      await mockView(view => { view.Devices = devices; });
       const Ports = Object.fromEntries(sw.Snapshot.Interfaces.map((p) =>
         [p.Name, { Marking: false, PFC: false }]));
       Ports["Eth1/2"] = { Marking: true, MinKiB: 3000, MaxKiB: 3000, PFC: true };
       const Onyx = { "Eth1/2": { Trust: "L3", TrafficClass: 3, Minimum: "3000 KB", Maximum: "3000 KB" } };
-      await page.route("**/api/v1/devices/*/qos", (route) =>
+      await page.route(/\/api\/v1\/devices\/\d+\/qos(?:\?refresh=1)?$/, (route) =>
         route.fulfill({ json: { Revision: sw.Revision, Time: sw.Snapshot.Time, Ports, Onyx } }));
       await page.reload({ waitUntil: "domcontentloaded" });
       await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
@@ -1675,7 +1768,7 @@ const cards = Number(n),
       Ports["Eth1/2"] = { Marking: true, MinKiB: 64, MaxKiB: 256, PFC: true, Probability: 7 };
       const NXOS = { "Eth1/1": { PFCAdmin: "On", PFCOper: "On" }, "Eth1/2": { Policy: "EDGE", Class: "c-out-8q-q3", PFCAdmin: "On", PFCOper: "On",
         Minimum: "64 kbytes", Maximum: "256 kbytes", Weight: 0 } };
-      await page.route("**/api/v1/devices/*/qos", (route) =>
+      await page.route(/\/api\/v1\/devices\/\d+\/qos(?:\?refresh=1)?$/, (route) =>
         route.fulfill({ json: { Revision: sw.Revision, Time: sw.Snapshot.Time, Ports, NXOS } }));
       await page.reload({ waitUntil: "domcontentloaded" });
       await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();

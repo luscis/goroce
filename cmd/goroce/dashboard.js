@@ -245,12 +245,12 @@ navToggle.onclick = () => {
   setNavCompact(compact);
   localStorage.setItem("goroce.nav", compact ? "compact" : "");
 };
-function renderHeading(deviceCount) {
+function renderHeading(deviceCount, scope) {
   const counts = [
     0,
-    switches.length,
-    hosts.length,
-    access.length + uplinks.length,
+    scope?.switches ?? switches.length,
+    scope?.servers ?? hosts.length,
+    scope?.links ?? access.length + uplinks.length,
   ];
   document.querySelectorAll("#navigation a").forEach((el, i) => {
     const current = el.pathname === path;
@@ -304,14 +304,16 @@ function renderHeading(deviceCount) {
       [
         1,
         tr("交换机", "Switches"),
-        switches.length,
-        leaves + " Leaf · " + (switches.length - leaves - cores) + " Spine" + (cores ? " · " + cores + " Core" : ""),
+        counts[1],
+        counts[1] > switches.length
+          ? tr(`${switches.length} 台已分平面 · ${counts[1]-switches.length} 台未分`, `${switches.length} assigned · ${counts[1]-switches.length} unassigned`)
+          : leaves + " Leaf · " + (switches.length - leaves - cores) + " Spine" + (cores ? " · " + cores + " Core" : ""),
         "/switches",
       ],
       [
         2,
         tr("服务器", "Servers"),
-        hosts.length,
+        counts[2],
         rails.length +
           tr(" 条轨道 · ", " rails \u00b7 ") +
           planes.length +
@@ -328,8 +330,8 @@ function renderHeading(deviceCount) {
       [
         "link",
         tr("物理链路", "Physical links"),
-        access.length + uplinks.length,
-        uplinks.length + tr(" 条上联", " uplinks"),
+        counts[3],
+        scope?.extra ? tr(`含 ${scope.extra} 条额外确认的接线`, `Includes ${scope.extra} extra LLDP links`) : uplinks.length + tr(" 条上联", " uplinks"),
         "/topology",
       ],
     ],
@@ -607,28 +609,79 @@ function topologyNodes(devices) {
   return { isolated, names: [...names], assets, observed, extra, linked };
 }
 
+// Capacity is based on classified fabric links. Additional reciprocal LLDP
+// links count in the overview but may have no plane or known port capacity.
+function renderResources(content) {
+  if (!switches.length) {
+    content.innerHTML = `<a href="/topology">${tr("查看拓扑接线", "View topology links")} ↗</a>`;
+    return;
+  }
+  const percent = (used, total) => total ? Math.round(100 * used / total) + "%" : "—";
+  const ranked = switches.map(sw => {
+    const used = connections.get(sw.Name).length;
+    return {sw, used, ratio: sw.Ports ? used / sw.Ports : 0};
+  }).sort((a,b) => b.ratio - a.ratio || b.used - a.used || a.sw.Name.localeCompare(b.sw.Name));
+  const allocation = planes.map(p => {
+    const group = ranked.filter(({sw}) => sw.Plane === p);
+    const total = group.reduce((sum, {sw}) => sum + sw.Ports, 0);
+    const used = group.reduce((sum, row) => sum + row.used, 0);
+    const n = access.filter(c => c.Plane === p).length;
+    const u = uplinks.filter(c => byName.get(c.Leaf).Plane === p).length;
+    return `<div class="planeAllocation">
+      <div class="row"><div class="actions">${badge(p)}${tr(`${group.length} 台交换机`, `${group.length} switches`)}</div>
+      <strong>${used} / ${total}　${percent(used, total)}</strong></div>
+      <div class="portBar" aria-hidden="true"><i style="width:${100*n/(total || 1)}%"></i><i style="width:${200*u/(total || 1)}%"></i></div>
+      <div class="portLegend"><span>${tr("接入", "Access")} ${n}</span><span>${tr("上联", "Uplinks")} ${u} × 2</span><span>${tr("剩余", "Free")} ${Math.max(0,total-used)}</span></div>
+    </div>`;
+  }).join("");
+  content.classList.add("resources");
+  content.innerHTML = `<div class="row"><h2>${icon("topology")}${tr("网络资源", "Network resources")}</h2>
+    <a href="/topology">${tr("查看拓扑接线", "View topology links")} ↗</a></div>
+    <div class="panel"><h2>${icon("ports")}${tr("平面端口分配", "Ports by plane")}
+      ${panelNote(tr("仅统计已划分平面的接线，每条上联占用两个端口。", "Only links assigned to a plane are counted. Each uplink uses two ports."))}</h2>${allocation}</div>
+    <div class="panel"><div class="row"><h2>${icon("chart")}${tr("交换机端口占用", "Switch port usage")}
+      ${panelNote(tr("按占用率从高到低排列，选择交换机查看接线。", "Highest usage first. Select a switch to view its links."))}</h2>
+      ${planes.length > 1 ? `<select id="usagePlane" aria-label="${tr("筛选平面", "Filter by plane")}">
+        <option value="">${tr("全部平面", "All planes")}</option>
+        ${planes.map(p => `<option value="${esc(p)}">${tr("平面 ", "Plane ")}${esc(p)}</option>`).join("")}</select>` : ""}
+    </div><div class="switchUsage"></div></div>`;
+  const filter = $("#usagePlane");
+  function show() {
+    const list = $(".switchUsage");
+    list.innerHTML = ranked.filter(({sw}) => !filter?.value || sw.Plane === filter.value)
+      .map(({sw, used, ratio}) => `<a href="/topology?device=${encodeURIComponent(sw.Name)}" title="${esc(deviceLabel(sw.Name))}">
+        ${badge(sw.Plane)}${deviceHTML(sw.Name)}
+        <div class="portBar" aria-hidden="true"><i style="width:${Math.min(100, 100*ratio)}%"></i></div>
+        <small>${used} / ${sw.Ports}</small><strong>${percent(used,sw.Ports)}</strong>${icon("next")}</a>`).join("");
+    list.scrollTop = 0;
+  }
+  if (filter) filter.onchange = show;
+  show();
+}
+
 function renderDashboard(signal, traceEvent, devices, environments = [], selectedEnv) {
   path = location.pathname;
   indexFabric();
   const topology = topologyNodes(devices);
   let members = selectedEnv && new Set(selectedEnv.Members);
   const inScope = name => !members || members.has(name);
-  renderHeading(topology.names.filter(inScope).length);
-  if (selectedEnv || topology.observed.length) {
-    const { names, assets, observed } = topology;
-    const shown = names.filter(inScope);
+  const shown = topology.names.filter(inScope);
+  let scope;
+  if (selectedEnv || topology.observed.length || discovered) {
+    const { assets, observed } = topology;
     const switchCount = shown.filter(name => byName.has(name) ||
       (assets.has(name) && !assets.get(name).Driver.startsWith("linux"))).length;
-    const total = access.filter(c=>inScope(c.Name) && inScope(c.Leaf)).length +
-      uplinks.filter(u=>inScope(u.Leaf) && inScope(u.Spine)).length +
-      observed.filter(([a,b]) => inScope(a.name) && inScope(b.name)).length;
-    $('#navigation a[href="/switches"] em').textContent = switchCount;
-    $('#navigation a[href="/servers"] em').textContent = shown.length-switchCount;
-    $('#navigation a[href="/topology"] em').textContent = total;
-    if (path === "/topology" || (selectedEnv && !switches.length)) $("#stats").innerHTML = [
-      [1,tr("交换机","Switches"),switchCount],
-      [2,tr("服务器","Servers"),shown.length-switchCount],
-      ["link",tr("拓扑接线","Topology links"),total],
+    const extra = observed.filter(([a,b]) => inScope(a.name) && inScope(b.name)).length;
+    const links = access.filter(c => inScope(c.Name) && inScope(c.Leaf)).length +
+      uplinks.filter(u => inScope(u.Leaf) && inScope(u.Spine)).length + extra;
+    scope = {switches: switchCount, servers: shown.length - switchCount, links, extra};
+  }
+  renderHeading(shown.length, scope);
+  if (scope && (selectedEnv || topology.observed.length)) {
+    if (path === "/topology" || (path !== "/" && selectedEnv && !switches.length)) $("#stats").innerHTML = [
+      [1,tr("交换机","Switches"),scope.switches],
+      [2,tr("服务器","Servers"),scope.servers],
+      ["link",tr("拓扑接线","Topology links"),scope.links],
       ["overview",tr("设备总数","Devices"),shown.length],
     ].map(([symbol,title,value]) =>
       `<article><small>${icon(symbol)}${title}</small><b>${value}</b></article>`).join("");
@@ -636,11 +689,6 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
   const content = $("#content");
   if (selectedEnv && !switches.some(s => inScope(s.Name))) {
     $(".top small").textContent = "";
-    if (path === "/") {
-      $("#pageDesc").textContent = tr("查看接入设备和双向确认的 LLDP 接线。", "Enrolled devices and verified LLDP links.");
-      content.innerHTML = `<a href="/topology">${tr("查看拓扑接线", "View topology links")} ↗</a>`;
-      return;
-    }
   }
   if (path === "/performance") {
     if (selectedEnv && !$("#live")) {
@@ -653,53 +701,13 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
   }
   const focusName = new URLSearchParams(location.search).get("device") || "";
   if (path === "/") {
-    content.classList.add("resources");
-    content.innerHTML =
-      `<div class="row"><h2>${icon("topology")}${tr("网络资源", "Network resources")}${panelNote(tr("按平面对照接线数量和交换机端口利用率。", "Compare cabling and switch port usage across planes."))}</h2><a href="/topology">${tr("查看轨道与平面拓扑", "View topology")} ↗</a></div>` +
-      `<div class="panel"><h2>${icon("ports")}${tr("端口分配", "Port allocation")}${panelNote(tr("每条上联占用两台交换机各一个端口。", "Each uplink uses one port on each switch."))}</h2>` +
-      table(
-        [
-          tr("平面", "Plane"),
-          tr("交换机", "Switches"),
-          tr("接入", "Access"),
-          tr("上联", "Uplinks"),
-          tr("已用交换机端口 / 总数", "Switch ports used / total"),
-        ],
-        planes.map((p) => {
-          const sw = switches.filter((s) => s.Plane === p),
-            n = access.filter((c) => c.Plane === p).length,
-            u = uplinks.filter((v) => byName.get(v.Leaf).Plane === p).length;
-          const total = sw.reduce((v, s) => v + s.Ports, 0);
-          const used = n + 2 * u;
-          const percent = total ? Math.round((used / total) * 100) : 0;
-          return [
-            badge(p),
-            sw.length,
-            n,
-            u,
-            `<div class="allocation"><span><b>${used}</b> / ${total}</span><small>${total ? percent + "%" : "—"}</small></div><div aria-hidden="true" class="capacityBar"><i style="width:${Math.min(percent, 100)}%;background:var(--plane-${p === "A" ? "a" : "b"})"></i></div>`,
-          ];
-        }),
-      ) +
-      "</div>";
-    content.insertAdjacentHTML(
-      "beforeend",
-      `<div class="panel"><div class="row"><h2>${icon("chart")}${tr("交换机端口占用", "Switch port usage")}${panelNote(tr("每列代表一台交换机，点击查看接线。", "Select a switch bar to inspect its cabling."))}</h2><a href="/switches">${tr("交换机清单", "Switch inventory")} ↗</a></div>` +
-        planes
-          .map((p) => {
-            const sw = switches.filter((s) => s.Plane === p);
-            return `<div class="usage">${badge(p)}<div class="meters">${sw
-              .map((s) => {
-                const n = connections.get(s.Name).length;
-                return `<a href="/topology?device=${encodeURIComponent(s.Name)}" title="${esc(deviceLabel(s.Name))} · ${n}/${s.Ports}"><i style="height:${Math.max(2, (n / s.Ports) * 100)}%;background:var(--plane-${p === "A" ? "a" : "b"})"></i></a>`;
-              })
-              .join(
-                "",
-              )}</div><small>${sw.length} ${tr("台", "switches")}</small></div>`;
-          })
-          .join("") +
-        "</div>",
-    );
+    if (typeof showOverviewCongestion === "function") {
+      $("#stats").insertAdjacentHTML("beforebegin",
+        `<a hidden id="overviewCongestion" href="/performance?alerts=congestion&environment=">
+          ${icon("bell")}<span></span>${tr("查看全网告警", "View fabric alerts")} ↗</a>`);
+      showOverviewCongestion();
+    }
+    renderResources(content);
   } else if (path === "/topology") {
     const { isolated, names, assets, observed, extra, linked } = topology;
     const groups = (environments || []).map(e => {
@@ -750,21 +758,20 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       rail.hidden = plane.hidden = $(".roleKey").hidden = !activeSwitches.length;
     }
     scopeControls();
-    const changeEnvironment = envSelector?.onchange;
-    if (envSelector) envSelector.onchange = () => {
-      if (!isFullscreen()) return changeEnvironment();
-      envSelector.title = envSelector.selectedOptions[0].text;
+    envSelector?.addEventListener("selectenvironment", event => {
+      if (!isFullscreen()) return;
+      event.preventDefault();
       // Removing the element that owns the Fullscreen API session exits
       // fullscreen. Change only the scope and children of this canvas.
-      selectedEnv = groups.find(group=>group.ID===envSelector.value);
-      members = selectedEnv?.set;
+      selectedEnv = event.detail;
+      members = selectedEnv && new Set(selectedEnv.Members);
       changedInFullscreen = true;
       expanded = false;
       traceEvent = null;
       query.delete("branch");
       scopeControls();
       choose("");
-    };
+    });
     const groupByName = new Map((environments || []).flatMap(g=>g.Members.map(m=>[m,g.ID])));
     const cross = (a,b) => groupByName.get(a) !== groupByName.get(b);
     const boundary = observed.filter(([a,b])=>cross(a.name,b.name)).map(([a,b])=>[a.name,b.name])
@@ -843,8 +850,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     function fullscreen() {
       const active = isFullscreen();
       if (envSelector) {
-        if (active) canvas.querySelector(".tools .actions").prepend(envSelector);
-        else $(".envBar").prepend(envSelector);
+        if (active) canvas.querySelector(".tools .actions").prepend(envSelector.parentElement);
+        else $("#toggle").before(envSelector.parentElement);
       }
       if (!active && changedInFullscreen) {
         changedInFullscreen = false;
@@ -1845,19 +1852,19 @@ function cableMap(focus, rail, visible, expanded, vertical, focusPort, trace, pl
   <svg viewBox="${vertical ? -before : 0} ${vertical ? 0 : -before} ${width + (vertical ? before + after : 0)} ${height + (vertical ? 0 : before + after)}" data-width="${width + (vertical ? before + after : 0)}" data-large="${count > columns}" data-layout="${vertical ? "vertical" : "horizontal"}" aria-label="${tr("轨道与平面物理接线", "Cabling by rail and plane")}">${backdrop}${normal}${bright}${boxes}</svg>`;
 }
 
-function environmentField(label, devices) {
-  const values = [...new Set(devices.map(d=>d.Environment).filter(Boolean))].sort();
+function environmentField(label, groups) {
+  const values = [...new Set(groups.map(g => g.Label).filter(Boolean))].sort();
   return `<label>${tr("环境标签","Environment label")}<input name="Environment" list="environmentChoices" maxlength="48" value="${esc(label || "")}" placeholder="${tr("选择或输入，留空自动分组","Select or type, blank for automatic grouping")}"></label>
     <datalist id="environmentChoices">${values.map(v=>`<option value="${esc(v)}"></option>`).join("")}</datalist>`;
 }
 
-function editEnvironment(group, signal, devices) {
+function editDeviceEnvironments(group, signal, groups) {
   const dialog = document.createElement("dialog");
   dialog.className = "envEditor";
   dialog.innerHTML = `<form><h2>${tr("编辑环境标签","Edit environment label")}</h2>
-    <p>${group.Devices ? tr(`已选 ${group.Devices.length} 台设备，同标签设备归入同一环境。留空恢复自动分组。`,`Label ${group.Devices.length} selected devices. Leave blank for automatic grouping.`) : tr(`将应用到本组全部 ${group.Members.length} 台交换机和服务器。新接入的设备默认继承此标签。`,`Applies to all ${group.Members.length} devices. Newly connected devices inherit the label.`)}</p>
+    <p>${tr(`已选 ${group.Devices.length} 台设备，同标签设备归入同一环境。留空恢复自动分组。`,`Label ${group.Devices.length} selected devices. Leave blank for automatic grouping.`)}</p>
     <small>${esc(group.Members.slice(0,4).map(deviceLabel).join(" · "))}${group.Members.length>4?" …":""}</small>
-    ${environmentField(group.Label,devices)}
+    ${environmentField(group.Label, groups)}
     <p class="failure" role="alert"></p><div class="buttons"><button type="button">${tr("取消","Cancel")}</button>
     <button class="add" type="submit">${tr("保存","Save")}</button></div></form>`;
   dialog.querySelector("button").onclick = () => dialog.close();
@@ -1869,7 +1876,7 @@ function editEnvironment(group, signal, devices) {
     try {
       const r = await account.request("/api/v1/topology/labels", {
         method:"PUT", headers:{"Content-Type":"application/json"}, signal,
-        body: JSON.stringify({ID:group.ID, Devices:group.Devices, Count:group.Members.length, Label:dialog.querySelector("input").value.trim()}),
+        body: JSON.stringify({Devices:group.Devices, Label:dialog.querySelector("input").value.trim()}),
       });
       if (!r.ok) throw Error(await account.errorText(r));
       dialog.close();

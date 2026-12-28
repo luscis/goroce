@@ -98,11 +98,6 @@ var alias = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*@)?[a-zA-Z0-9][a-zA-
 
 func Open(mode, target string) (Driver, error) {
 	switch mode {
-	case "linux-local":
-		if target != "" {
-			return nil, fmt.Errorf("local driver does not accept a target")
-		}
-		target = "localhost"
 	case "fakenos":
 		return openFakeNOS(target)
 	case "linux-inventory", "linux-ssh", "sonic-ssh", "onyx-ssh", "nxos-ssh":
@@ -127,9 +122,6 @@ func (d device) Capabilities() Capabilities {
 	c := Capabilities{Kind: "server", Transport: "ssh"}
 	if d.mode == "sonic-ssh" {
 		c.Kind = "switch"
-	}
-	if d.mode == "linux-local" {
-		c.Transport = "sysfs"
 	}
 	return c
 }
@@ -177,25 +169,19 @@ func (d device) snapshot(ctx context.Context, interfacesOnly bool) (Snapshot, er
 		}
 		return snap, e
 	}
-	var s probe.Sample
-	var err error
-	if d.mode == "linux-local" {
-		s, err = probe.Collect("/sys")
-	} else {
-		b, e := d.ssh(ctx, d.target, "goroce probe -count 1")
-		if e != nil {
-			return snap, e
-		}
-		err = json.Unmarshal(b, &s)
-	}
+	b, err := d.ssh(ctx, d.target, "goroce probe -count 1")
 	if err != nil {
+		return snap, err
+	}
+	var s probe.Sample
+	if err := json.Unmarshal(b, &s); err != nil {
 		return snap, err
 	}
 	if s.Time.IsZero() || s.Ports == nil {
 		return snap, fmt.Errorf("missing probe data")
 	}
 	snap.Time = s.Time
-	if d.mode == "linux-ssh" && !interfacesOnly {
+	if !interfacesOnly {
 		// Older probe binaries only return RDMA ports. Hardware is optional.
 		snap.Hardware = d.hardware(ctx)
 	}

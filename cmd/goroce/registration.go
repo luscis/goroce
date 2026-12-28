@@ -236,6 +236,9 @@ func (i inventory) accept(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_, err = tx.Exec("INSERT OR REPLACE INTO node_scans(id,hash) VALUES(?,?)", id, digest[:])
 	}
+	if err == nil {
+		err = setSyncTarget(tx, id, true)
+	}
 	if err != nil || tx.Commit() != nil {
 		http.Error(w, "Node registration failed.", 500)
 		return

@@ -1,4 +1,8 @@
-function mountDiagnostics(root, device, portNeighbors, signal) {
+function diagnosticPeriod(device) {
+  return device.DiagnosticIntervalMS || (device.Driver === "onyx-ssh" ? 8000 : 2000);
+}
+
+function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = false) {
   const grid = root.querySelector(".diagGrid");
   const down = document.createElement("details");
   down.className = "diagDown";
@@ -8,7 +12,7 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
   const downGrid = down.querySelector(".diagGrid");
   const status = root.querySelector("#diagStatus");
   const timestamp = root.querySelector("#diagTime");
-  const period = device.Driver === "onyx-ssh" ? 8000 : 2000, limit = 30;
+  const period = diagnosticPeriod(device), limit = 30;
   const cards = new Map();
   const number = new Intl.NumberFormat(uiLocale);
   const compact = new Intl.NumberFormat(uiLocale, { maximumFractionDigits: 2 });
@@ -19,6 +23,15 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
     const power = Math.min(6, Math.floor(Math.log2(Math.max(1, n)) / 10));
     return compact.format(n / 1024 ** power) + " " +
       ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"][power];
+  }
+
+  function rate(key, value) {
+    if (value == null) return "—";
+    if (key.endsWith("_packets") || key.endsWith("_OK")) return compact.format(value) + " pkt/s";
+    if (!key.endsWith("_bytes")) return compact.format(value) + " /s";
+    const bits = value * 8;
+    const power = Math.min(4, Math.floor(Math.log10(Math.max(1, bits)) / 3));
+    return compact.format(bits / 1000 ** power) + " " + ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"][power];
   }
 
   // Both directions use a common scale. Missing samples break the line.
@@ -43,14 +56,38 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
     if (showTime) {
       axis = `<div class="row"><small>${history.length > 1 ? history[0].time : ""}</small><small>${history.at(-1).time}</small></div>`;
       tips = history.map(({ time, delta }, i) => {
-        const label = keys.map((key) => esc(key) + " Δ " + format(delta[key])).join(" · ");
+        const label = keys.map(key => esc(key) + (interfaceRates
+          ? " " + rate(key, delta[key]) : " Δ " + format(delta[key]))).join(" · ");
         return `<rect x="${x(i) - step / 2}" width="${step}" height="60" fill="transparent"><title>${time} · ${label}</title></rect>`;
       }).join("");
     }
     return `<svg class="diagTrend" viewBox="0 0 294 60" preserveAspectRatio="none" aria-hidden="true">${paths.join("")}${tips}</svg>` + axis;
   }
 
-  function renderPort(card, nic, peers, time) {
+  function renderRates(plot, card, current, rates) {
+    const available = key => current[key] != null;
+    const pair = [["rx_bytes", "tx_bytes"], ["rx_packets", "tx_packets"], ["RX_OK", "TX_OK"]]
+      .find(keys => keys.some(available));
+    const metrics = [
+      [tr("包速率", "Packets"), "rx_packets", "tx_packets"],
+      [tr("丢弃", "Drops"), "rx_dropped", "tx_dropped"],
+      [tr("错误", "Errors"), "rx_errors", "tx_errors"],
+      [tr("优先级 3", "Priority 3"), "rx_prio3_bytes", "tx_prio3_bytes"],
+      ["PFC 3", "rx_prio3_pause", "tx_prio3_pause"],
+      ["CNP", "rp_cnp_handled", "np_cnp_sent", [tr("处理", "Handled"), tr("发送", "Sent")]],
+      ["RoCE", "np_ecn_marked_roce_packets", "roce_adp_retrans", ["ECN", tr("重传", "Retransmits")]],
+    ].filter(([,rx,tx]) => available(rx) || available(tx));
+    const values = (keys, labels = ["RX", "TX"]) => keys.map((key,i) =>
+      `<span class="series${i}">${labels[i]} <b>${rate(key, rates[key])}</b></span>`).join("");
+    const chart = pair && trend(card.history, pair, true);
+    plot.innerHTML = (pair ? `<div class="row">${values(pair)}</div>` +
+      (chart || `<div class="diagEmpty">${tr("暂无连续采样", "Waiting for consecutive samples")}</div>`)
+      : tr("此接口未上报流量计数器", "No traffic counters reported")) +
+      metrics.filter(([,rx]) => rx !== pair?.[0]).map(([name,rx,tx,labels]) =>
+        `<div class="rateRow">${name}${values([rx,tx], labels)}</div>`).join("");
+  }
+
+  function renderPort(card, nic, peers, time, seconds) {
     const rd = nic.RDMA;
     const raw = { ...nic.Counters, ...rd?.Counters };
     const keys = Object.keys(raw);
@@ -58,7 +95,8 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
     for (const key of keys) {
       const value = raw[key], before = card.previous?.[key];
       const n = current[key] = value == null ? null : BigInt(value);
-      if (n != null && before != null && n >= before) delta[key] = n - before;
+      if (n != null && before != null && n >= before)
+        delta[key] = interfaceRates ? Number(n - before) / seconds : n - before;
     }
     if (card.previous) {
       card.history.push({ delta, time });
@@ -79,12 +117,13 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
     }
 
     const details = card.el.querySelector("details");
-    details.hidden = !keys.length;
+    details.hidden = interfaceRates || !keys.length;
     const plot = card.el.querySelector(".diagPlot");
     if (!keys.length) {
       plot.textContent = tr("此接口未上报计数器", "No counters reported");
       return;
     }
+    if (interfaceRates) return renderRates(plot, card, current, delta);
     const pair = [["rx_bytes", "tx_bytes"], ["rx_packets", "tx_packets"], ["RX_OK", "TX_OK"]]
       .find((pair) => pair.some((key) => current[key] != null));
     const shown = pair || [keys.find((key) => current[key] != null) || keys[0]];
@@ -111,11 +150,12 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
     renderTable();
   }
 
-  function render(sample, live) {
+  function render(sample, live, seconds) {
     const peers = portNeighbors(["onyx-ssh", "nxos-ssh"].includes(device.Driver) ? device.Snapshot : sample);
     const date = new Date(sample.Time);
     const time = live ? date.toLocaleTimeString(uiLocale, { hour12: false }) : null;
-    const ports = sample.Interfaces || [];
+    const ports = [...(sample.Interfaces || [])];
+    if (interfaceRates) ports.sort((a,b) => Number(!!b.RDMA) - Number(!!a.RDMA));
     const names = new Set(ports.map((nic) => nic.Name));
     for (const [name, card] of cards) {
       if (names.has(name)) continue;
@@ -138,7 +178,7 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
         card.history = [];
         card.previous = null;
       }
-      renderPort(card, nic, peers, time);
+      renderPort(card, nic, peers, time, seconds);
     }
     const count = downGrid.childElementCount;
     down.hidden = count === 0;
@@ -163,6 +203,11 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
     pending = true;
     try {
       const response = await account.request(`/api/v1/devices/${device.ID}/diagnostics`, { signal });
+      if (response.status === 503) {
+        lastTime = undefined;
+        status.textContent = tr("等待控制器首次采样。", "Waiting for the first controller sample.");
+        return;
+      }
       if (!response.ok) throw Error(response.statusText);
       const sample = await response.json();
       if (signal.aborted || document.hidden) return;
@@ -173,6 +218,19 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
         return;
       }
       const now = Date.parse(sample.Time);
+      if (sample.Stale) {
+        if (interfaceRates || now !== lastTime) {
+          for (const card of cards.values()) {
+            card.previous = null;
+            if (interfaceRates) card.history = [];
+          }
+          render(sample, false);
+        }
+        lastTime = undefined;
+        status.classList.add("failure");
+        status.textContent = tr("显示上次成功采样，等待后台更新。", "Showing the last good sample. Waiting for an update.");
+        return;
+      }
       if (now === lastTime) return;
       const elapsed = now - lastTime;
       const consecutive = elapsed >= period / 2 && elapsed <= period * 1.5;
@@ -182,7 +240,7 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
           card.history = [];
         }
       }
-      render(sample, true);
+      render(sample, true, elapsed / 1000);
       lastTime = now;
       status.classList.remove("failure");
       status.textContent = !sample.Interfaces.length

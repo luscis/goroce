@@ -319,6 +319,9 @@ func startLab(dir string, inv inventory, plan fabric.Plan, next http.Handler) (h
 			targets[sw.Name] = target
 		}
 	}
+	if inv.syncer != nil {
+		inv.syncer.lab = m
+	}
 	names := keys(m.latest)
 	for i, name := range names {
 		time.AfterFunc(time.Duration(i)*time.Second/time.Duration(len(names)), func() { m.poll(name, targets[name], inv) })

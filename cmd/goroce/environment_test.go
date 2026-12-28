@@ -1,10 +1,46 @@
 package main
 
 import (
+	"compress/gzip"
+	"encoding/json"
+	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/luscis/goroce/internal/fabric"
 )
+
+func TestNavigationView(t *testing.T) {
+	_, h := testController(t)
+	qosCall(t, h, "GET", "navigation", "", nil, 401, nil)
+	label := "Stage"
+	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-1", Target: "node-1", Driver: enrolled, Environment: &label}, nil)
+	var devices []asset
+	var groups []environment
+	scenarioCall(t, h, "GET", "devices", nil, &devices)
+	scenarioCall(t, h, "GET", "topology/labels", nil, &groups)
+	r := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/v1/navigation", nil)
+	r.Header.Set("Authorization", "Bearer "+scenarioToken)
+	r.Header.Set("Accept-Encoding", "br, gzip")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal(w.Code, w.Header())
+	}
+	reader, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	var view inventoryView
+	if err := json.NewDecoder(reader).Decode(&view); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(view.Devices, devices) || !reflect.DeepEqual(view.Environments, groups) || view.Fabric == nil || len(view.Fabric.Issues) != 1 {
+		t.Fatalf("inconsistent navigation view: %+v", view)
+	}
+}
 
 func TestEnvironmentGroups(t *testing.T) {
 	assets := []asset{
@@ -35,6 +71,7 @@ func TestEnvironmentTags(t *testing.T) {
 	if len(groups) != 1 || groups[0].Label != label || len(groups[0].Members) != 2 {
 		t.Fatal(groups)
 	}
+	qosCall(t, h, "POST", path, scenarioToken, map[string]string{"Label": label}, 409, nil)
 	var key accessKey
 	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "Reader", "Days": 1, "Permissions": []string{"scan"}}, 201, &key)
 	put := func(body any, status int) { t.Helper(); qosCall(t, h, "PUT", path, scenarioToken, body, status, nil) }
@@ -60,5 +97,49 @@ func TestEnvironmentTags(t *testing.T) {
 	var n int
 	if err := i.db.QueryRow("SELECT count(*) FROM environment_labels").Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
+	}
+}
+
+func TestCreateEnvironment(t *testing.T) {
+	_, h := testController(t)
+	const path = "topology/labels"
+	var reader accessKey
+	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "Reader", "Days": 1, "Permissions": []string{"scan"}}, 201, &reader)
+	input := map[string]string{"Label": "  机房 A  "}
+	qosCall(t, h, "POST", path, reader.Token, input, 403, nil)
+	for _, label := range []string{"", "  ", "a\nb", strings.Repeat("字", 49)} {
+		qosCall(t, h, "POST", path, scenarioToken, map[string]string{"Label": label}, 400, nil)
+	}
+	var created environment
+	qosCall(t, h, "POST", path, scenarioToken, input, 201, &created)
+	if created.ID != "label:机房 A" || created.Label != "机房 A" || created.Members == nil || len(created.Members) != 0 {
+		t.Fatal(created)
+	}
+	qosCall(t, h, "POST", path, scenarioToken, input, 409, nil)
+	check := func(label string, count int) {
+		t.Helper()
+		var groups []environment
+		scenarioCall(t, h, "GET", path, nil, &groups)
+		if len(groups) != 1 || groups[0].ID != "label:"+label || groups[0].Members == nil || len(groups[0].Members) != count {
+			t.Fatal(groups)
+		}
+	}
+	check(created.Label, 0)
+	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-1", Target: "node-1", Driver: enrolled, Environment: &created.Label}, nil)
+	check(created.Label, 1)
+	put := func(body any, status int) {
+		t.Helper()
+		qosCall(t, h, "PUT", path, scenarioToken, body, status, nil)
+	}
+	put(map[string]any{"ID": created.ID, "Count": 0, "Label": ""}, 409)
+	put(map[string]any{"ID": created.ID, "Count": 1, "Label": "机房 B"}, 204)
+	check("机房 B", 1)
+	put(map[string]any{"Devices": []int{1}, "Label": ""}, 204)
+	check("机房 B", 0)
+	put(map[string]any{"ID": "label:机房 B", "Count": 0, "Label": ""}, 204)
+	var groups []environment
+	scenarioCall(t, h, "GET", path, nil, &groups)
+	if len(groups) != 0 {
+		t.Fatal(groups)
 	}
 }

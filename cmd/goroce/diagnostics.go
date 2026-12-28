@@ -11,6 +11,7 @@ import (
 )
 
 type diagnosticSample struct {
+	Stale      bool `json:",omitempty"`
 	Revision   int64
 	Time       time.Time
 	LLDP       string
@@ -28,18 +29,62 @@ type diagnosticInterface struct {
 
 // A live read must not replace the inventory snapshot or advance its revision.
 func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
-	a, d, code, err := i.openScan(r.PathValue("id"))
+	a, code, err := i.scanAsset(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), code)
 		return
 	}
+	if i.syncer != nil {
+		if value, ok := i.syncer.samples.Load(a.ID); ok {
+			sample := value.(diagnosticSample)
+			if sample.Revision == a.Revision && !sample.Time.IsZero() {
+				period, _ := i.diagnosticTiming(a.Driver)
+				sample.Stale = sample.Stale || time.Since(sample.Time) > 3*period
+				json.NewEncoder(w).Encode(sample)
+				return
+			}
+		}
+		var raw []byte
+		var snap driver.Snapshot
+		if i.db.QueryRow("SELECT snapshot FROM devices WHERE id=? AND revision=?", a.ID, a.Revision).Scan(&raw) == nil && json.Unmarshal(raw, &snap) == nil && !snap.Time.IsZero() {
+			sample := diagnosticFrom(snap, a.Revision)
+			sample.Stale = true
+			json.NewEncoder(w).Encode(sample)
+			return
+		}
+		http.Error(w, "Waiting for first sample", http.StatusServiceUnavailable)
+		return
+	}
+	d, err := i.scanDriver(a)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	sample, err := i.sampleDiagnostics(r.Context(), a, d)
+	if err != nil {
+		http.Error(w, connectionError(err).Error(), http.StatusBadGateway)
+		return
+	}
+	json.NewEncoder(w).Encode(sample)
+}
+
+func (i inventory) diagnosticTiming(mode string) (time.Duration, time.Duration) {
 	period, timeout := 2*time.Second, 5*time.Second
-	if a.Driver == "onyx-ssh" {
+	if mode == "onyx-ssh" {
 		period, timeout = 8*time.Second, 10*time.Second
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	if i.syncer != nil {
+		period = max(period, i.syncer.diagnosticInterval)
+	}
+	return period, timeout
+}
+
+func (i inventory) sampleDiagnostics(parent context.Context, a asset, d driver.Driver) (diagnosticSample, error) {
+	period, timeout := i.diagnosticTiming(a.Driver)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	var s driver.Snapshot
+	var err error
 	if d.Capabilities().Transport == "ssh" {
 		s, err = i.diagnosticsPool.sample(ctx, a, d, period, timeout)
 	} else {
@@ -47,9 +92,12 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 		s.Time = time.Now().UTC()
 	}
 	if err != nil {
-		http.Error(w, connectionError(err).Error(), http.StatusBadGateway)
-		return
+		return diagnosticSample{}, err
 	}
+	return diagnosticFrom(s, a.Revision), nil
+}
+
+func diagnosticFrom(s driver.Snapshot, revision int64) diagnosticSample {
 	ports := make([]diagnosticInterface, 0, len(s.Interfaces))
 	for _, nic := range s.Interfaces {
 		p := diagnosticInterface{Name: nic.Name, State: nic.State, PCI: nic.PCI, Counters: map[string]*string{}}
@@ -70,8 +118,8 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 		}
 		ports = append(ports, p)
 	}
-	json.NewEncoder(w).Encode(diagnosticSample{
-		Revision: a.Revision, Time: s.Time,
+	return diagnosticSample{
+		Revision: revision, Time: s.Time,
 		LLDP: s.LLDP, Neighbors: s.Neighbors, Interfaces: ports,
-	})
+	}
 }

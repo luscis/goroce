@@ -1,3 +1,11 @@
+function showOverviewCongestion() {
+  const link = document.querySelector("#overviewCongestion");
+  if (!link) return;
+  const count = document.querySelector("#congestionCount");
+  link.hidden = !count.classList.contains("hot");
+  link.querySelector("span").textContent = count.title;
+}
+
 // The navigation outlives individual views. Poll a small global summary even
 // on inventory pages, without opening a second full telemetry stream.
 function watchCongestion() {
@@ -17,6 +25,7 @@ function watchCongestion() {
     badge.setAttribute("aria-label", label);
     badge.classList.toggle("hot", n > 0);
     badge.textContent = n ?? "—";
+    showOverviewCongestion();
   }
   let timer, pending = false;
   async function refresh() {

@@ -227,10 +227,13 @@ func runCLI(args []string) error {
 	case "enroll":
 		return enroll(fs, args)
 	case "inspect":
-		mode := fs.String("driver", "linux-local", "linux-local, linux-inventory, linux-ssh, fakenos, onyx-ssh, nxos-ssh or sonic-ssh")
+		mode := fs.String("driver", "", "linux-inventory, linux-ssh, fakenos, onyx-ssh, nxos-ssh or sonic-ssh")
 		target := fs.String("target", "", "SSH host or alias, or host:port for FakeNOS")
 		if e := fs.Parse(args); e != nil {
 			return e
+		}
+		if *mode == "" || *target == "" || fs.NArg() != 0 {
+			return fmt.Errorf("Usage  goroce %s", topics[name].usage)
 		}
 		d, e := driver.Open(*mode, *target)
 		if e != nil {
@@ -293,6 +296,9 @@ func runCLI(args []string) error {
 		keyPath := fs.String("controller-key", "", "Controller identity key (default <db>.controller-key)")
 		legacy := fs.Bool("allow-legacy-ssh", false, "Allow direct Linux SSH enrollment for legacy simulators")
 		auto := fs.Bool("discover", false, "Infer topology from enrolled device snapshots")
+		syncInterval := fs.Duration("sync-interval", 5*time.Minute, "Full device refresh interval (0 disables background scans and diagnostics)")
+		diagnosticInterval := fs.Duration("diagnostic-interval", 2*time.Second, "Minimum background diagnostic interval (Onyx at least 8s)")
+		syncParallel := fs.Int("sync-parallel", 6, "Maximum concurrent background device reads (1–32)")
 		lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
 		port := fs.Int("port", 8080, "Local console and API port")
 		httpsAddr := fs.String("https-addr", "", "HTTPS console, API and node registration on a management IP:port")
@@ -300,6 +306,12 @@ func runCLI(args []string) error {
 		key := fs.String("tls-key", "", "HTTPS console private key (PEM)")
 		if err := fs.Parse(args); err != nil {
 			return err
+		}
+		if *diagnosticInterval < 2*time.Second || *diagnosticInterval > 24*time.Hour {
+			return fmt.Errorf("diagnostic interval must be between 2s and 24h")
+		}
+		if *syncInterval < 0 || (*syncInterval > 0 && *syncInterval < time.Second) || *syncParallel < 1 || *syncParallel > 32 {
+			return fmt.Errorf("sync interval must be 0 or at least 1s and sync parallelism must be 1–32")
 		}
 		if *port < 1 || *port > 65535 {
 			return fmt.Errorf("invalid port")
@@ -357,6 +369,9 @@ func runCLI(args []string) error {
 		defer pool.close()
 		inv := inventory{diagnosticsPool: pool, db: store, open: driver.Open, legacy: *legacy, bins: bins,
 			login: login}
+		if *syncInterval > 0 {
+			inv.syncer = &deviceSync{interval: *syncInterval, diagnosticInterval: *diagnosticInterval, parallel: *syncParallel}
+		}
 		if !*auto {
 			inv.planned = &p
 		}
@@ -380,6 +395,10 @@ func runCLI(args []string) error {
 		api, err := inv.handler(ui, token)
 		if err != nil {
 			return err
+		}
+		if inv.syncer != nil {
+			stop := inv.startSync()
+			defer stop()
 		}
 		srv := http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: api, ReadHeaderTimeout: 5 * time.Second}
 		log.Printf("GoRoCE at http://%s", srv.Addr)
