@@ -25,14 +25,18 @@ func Managed(target, address, user string, host ssh.PublicKey, controller ssh.Si
 	if installed {
 		mode = "linux-managed"
 	}
-	return device{mode, target, func(ctx context.Context, _, command string) ([]byte, error) {
-		return runCommand(ctx, address, &ssh.ClientConfig{
-			User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(controller)},
-			// OpenSSH may offer several keys. Negotiate the one enrolled
-			// by Join before checking the exact public key.
-			HostKeyAlgorithms: []string{host.Type()},
-			HostKeyCallback:   ssh.FixedHostKey(host),
-		}, command)
+	return sshDevice(mode, target, address, &ssh.ClientConfig{
+		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(controller)},
+		// OpenSSH may offer several keys. Negotiate the one enrolled
+		// by Join before checking the exact public key.
+		HostKeyAlgorithms: []string{host.Type()},
+		HostKeyCallback:   ssh.FixedHostKey(host),
+	})
+}
+
+func sshDevice(mode, target, address string, config *ssh.ClientConfig) device {
+	return device{mode: mode, target: target, address: address, config: config, ssh: func(ctx context.Context, _, command string) ([]byte, error) {
+		return runCommand(ctx, address, config, command)
 	}}
 }
 

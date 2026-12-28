@@ -364,7 +364,11 @@ const cards = Number(n),
     async function add(path, name, driver) {
       await go(path);
       await page.click("#add");
-      await page.fill("[name=Name]", name);
+      const [prefix, suffix] = name.split(/-(.*)/);
+      await page.fill("#popup [name=Name]", suffix.toUpperCase());
+      assert.equal(await page.innerText("#labelHint"), "[LEAF-" + suffix.toUpperCase() + "]");
+      await page.selectOption("#popup select.labelPrefix", prefix);
+      assert.equal(await page.innerText("#labelHint"), "[" + name.toUpperCase() + "]");
       await page.selectOption("[name=Driver]", driver);
       await page.fill("[name=Target]", name);
       await page.click("#testConnection");
@@ -669,7 +673,7 @@ const cards = Number(n),
       assert.match(await loc("#popup [name=CredentialID] option:checked").textContent(), /inline-key/);
       await page.click("#cancel");
       await page.click("#scripts");
-      await page.fill("[name=nodes]", "node-3 node-3");
+      await page.fill("[name=nodes]", "3 node-3");
       const download = page.waitForEvent("download");
       await page.click("#popup [type=submit]");
       const file = await download;
@@ -692,10 +696,15 @@ const cards = Number(n),
         assert.equal(await page.inputValue("#popup [name=Driver]"), "linux-enrolled");
         assert(await loc("#testConnection").isHidden());
         const field = loc("#popup [name=Name]");
+        assert.equal(await page.innerText("#popup .labelPrefix"), "NODE-");
         assert(await field.evaluate((e) => e.checkValidity()));
+        await field.fill("001");
+        assert.equal(await page.innerText("#labelHint"), "[NODE-001]");
         await field.fill("bad-id");
         assert.equal(await field.evaluate((e) => e.checkValidity()), false);
-        await page.fill("#popup [name=Name]", name);
+        await field.fill(prepared.length ? name : name.slice(5));
+        assert.equal(await field.inputValue(), name.slice(5));
+        assert.equal(await page.innerText("#labelHint"), "[" + name.toUpperCase() + "]");
         await page.fill("#popup [name=Target]", name);
         await page.click("#popup [type=submit]");
         const row = loc("#assets tr").filter({ hasText: name });
@@ -917,6 +926,10 @@ const cards = Number(n),
       await more.waitFor({ state: "detached" });
       assert.equal(await current(), undefined);
       await go("/servers?id=" + prepared[1]);
+      await page.click(".detailNav [data-edit]");
+      assert.equal(await page.inputValue("#deviceNumber"), "15-4");
+      assert.equal(await page.innerText("#labelHint"), "[NODE-15-4]");
+      await page.click("#cancel");
       await page.click(".detailNav [data-delete]");
       assert.match(await decision.innerText(), /\[NODE-15-4\]/);
       await accept.click();
@@ -944,6 +957,8 @@ const cards = Number(n),
       assert((await loc(".discoveryIssues tbody tr").count()) > 1);
       await add("/switches", "spine-b0", "fakenos");
       await page.click("#add");
+      await page.selectOption("#popup [name=Driver]", "nxos-ssh");
+      assert.match(await page.innerText("#popup #hint"), /93180YC-FX3/);
       await page.selectOption("#popup [name=Kind]", "saved");
       await loc("#popup [name=CredentialID] option")
         .filter({ hasText: "inline-key" })
@@ -954,11 +969,16 @@ const cards = Number(n),
       await page.fill("#popup [name=Name]", "switch-test");
       assert.equal(await loc("#popup [name=Name]").evaluate((e) => e.checkValidity()), false);
       await page.fill("#popup [name=Name]", "core-15-3");
+      assert.equal(await page.inputValue("#popup select.labelPrefix"), "core");
+      assert.equal(await page.inputValue("#popup [name=Name]"), "15-3");
+      assert.equal(await page.innerText("#labelHint"), "[CORE-15-3]");
       await page.fill("#popup [name=Target]", "switch-test");
       await page.fill("#popup [name=Profile]", "switch-key");
       await page.fill("#popup [name=User]", "collector");
       await page.route("**/api/v1/devices/test", async (route) => {
-        const { Credential } = route.request().postDataJSON();
+        const { Credential, Name, Driver } = route.request().postDataJSON();
+        assert.equal(Driver, "nxos-ssh");
+        assert.equal(Name, "core-15-3");
         assert(Credential.Kind === "key" && Credential.Secret === keyFile.buffer.toString());
         await route.fulfill({ json: { Interfaces: 12 } });
       }, { times: 1 });
@@ -1575,6 +1595,62 @@ const cards = Number(n),
       ),
     );
     await configureQoS(false);
+    if (scenario === "dual") {
+      // An Onyx read must take precedence over the saved simulation target.
+      const devices = await (await page.request.get("/api/v1/devices")).json();
+      const sw = devices.find((d) => d.Name === "leaf-a0");
+      sw.Driver = "onyx-ssh";
+      await page.route("**/api/v1/devices", (route) => route.fulfill({ json: devices }));
+      const Ports = Object.fromEntries(sw.Snapshot.Interfaces.map((p) =>
+        [p.Name, { Marking: false, PFC: false }]));
+      Ports["Eth1/2"] = { Marking: true, MinKiB: 3000, MaxKiB: 3000, PFC: true };
+      const Onyx = { "Eth1/2": { Trust: "L3", TrafficClass: 3, Minimum: "3000 KB", Maximum: "3000 KB" } };
+      await page.route("**/api/v1/devices/*/qos", (route) =>
+        route.fulfill({ json: { Revision: sw.Revision, Time: sw.Snapshot.Time, Ports, Onyx } }));
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
+      assert.match(await page.innerText(".nodeCurrent"), /ECN 1 . 16.*PFC 1 . 16/);
+      for (const key of ["enabled", "pfcEnabled"]) {
+        assert.equal(await page.inputValue(`[name=${key}]:checked`), "Eth1/2");
+        assert.equal(await loc(`[name=${key}]:checked`).count(), 1);
+      }
+      assert.equal(await page.inputValue("[name=MinKiB]"), "3000");
+      assert.equal(await page.inputValue("[name=MaxKiB]"), "3000");
+      assert.equal(await page.inputValue("[name=Probability]"), "");
+      assert.match(await page.innerText(".qosObserved"), /TC 3.*3000 KB/);
+      await page.click(".qosCommands summary");
+      const preview = loc(".qosCommands pre");
+      await page.selectOption(".qosCommands [data-port]", "Eth1/2");
+      assert.match(await preview.innerText(), /interface ethernet 1\/2\s+traffic-class 3 congestion-control ecn minimum-absolute 3000 maximum-absolute 3000/);
+      await page.selectOption(".qosCommands [data-source]", "check");
+      assert.match(await preview.innerText(), /show interfaces ethernet 1\/2 congestion-control/);
+      await page.click(".useSaved");
+      assert.equal(await page.inputValue(".qosCommands [data-source]"), "target");
+      assert.equal(await page.inputValue("[name=MinKiB]"), "64");
+      assert.equal(await page.inputValue("[name=pfcEnabled]:checked"), "Eth1/1");
+      await page.click(".qos .refresh");
+      await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
+      assert.equal(await page.inputValue("[name=MinKiB]"), "3000");
+      sw.Driver = "nxos-ssh";
+      Ports["Eth1/1"] = { PFC: true };
+      Ports["Eth1/2"] = { Marking: true, MinKiB: 64, MaxKiB: 256, PFC: true, Probability: 7 };
+      const NXOS = { "Eth1/1": { PFCAdmin: "On", PFCOper: "On" }, "Eth1/2": { Policy: "EDGE", Class: "c-out-8q-q3", PFCAdmin: "On", PFCOper: "On",
+        Minimum: "64 kbytes", Maximum: "256 kbytes", Weight: 0 } };
+      await page.route("**/api/v1/devices/*/qos", (route) =>
+        route.fulfill({ json: { Revision: sw.Revision, Time: sw.Snapshot.Time, Ports, NXOS } }));
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
+      assert.equal(await page.inputValue("[name=Probability]"), "7");
+      await page.click(".qosCommands summary");
+      await preview.filter({ hasText: "interface ethernet 1/1" }).waitFor();
+      assert.doesNotMatch(await preview.innerText(), /undefined|NaN/);
+      await page.selectOption(".qosCommands [data-port]", "Eth1/2");
+      assert.match(await preview.innerText(), /policy-map type queuing EDGE.*drop-probability 7 weight 0 ecn.*priority-flow-control mode on/s);
+      await page.fill("[name=Probability]", "20");
+      assert.match(await preview.innerText(), /drop-probability 20 weight 0 ecn/);
+      assert.equal(await page.inputValue(".qosCommands [data-source]"), "target");
+      assert(await loc(".qosCommands").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    }
     assert.deepEqual(errors, []);
     console.log(
       scenario,

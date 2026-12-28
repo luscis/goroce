@@ -48,3 +48,23 @@ func TestDiscoverBond(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverOnyxLabels(t *testing.T) {
+	host := asset{Name: "node-15-3", Driver: "linux-managed", Snapshot: &driver.Snapshot{Hostname: "node-3.example",
+		Interfaces: []driver.Interface{{Name: "eth0", Bond: "bond1", Card: "nic1"}},
+		Neighbors:  []driver.Neighbor{{Local: "eth0", Remote: "switch-323f82", Port: "Eth1/17"}}}}
+	leaf := asset{Name: "leaf-15", Driver: "onyx-ssh", Snapshot: &driver.Snapshot{Hostname: "switch-323f82",
+		Interfaces: []driver.Interface{{Name: "Eth1/17"}, {Name: "Eth1/22"}},
+		Neighbors:  []driver.Neighbor{{Local: "Eth1/17", Remote: "node-3.example", Port: "eth0"}, {Local: "Eth1/22", Remote: "spine-1", Port: "Eth1/1"}}}}
+	spine := asset{Name: "spine-1", Driver: "onyx-ssh", Snapshot: &driver.Snapshot{
+		Interfaces: []driver.Interface{{Name: "Eth1/1"}},
+		Neighbors:  []driver.Neighbor{{Local: "Eth1/1", Remote: "switch-323f82", Port: "Eth1/22"}}}}
+	p := infer([]asset{host, leaf, spine})
+	if len(p.Switches) != 2 || p.Switches[0].Naming != "nvidia-onyx" || len(p.Hosts) != 1 || p.Hosts[0].Connections[0].Leaf != leaf.Name || len(p.Uplinks) != 1 {
+		t.Fatal(p)
+	}
+	other := asset{Name: "leaf-16", Driver: "onyx-ssh", Snapshot: &driver.Snapshot{Hostname: "switch-323f82"}}
+	if p := infer([]asset{host, leaf, spine, other}); len(p.Uplinks) != 0 {
+		t.Fatal("ambiguous hostname created link", p)
+	}
+}

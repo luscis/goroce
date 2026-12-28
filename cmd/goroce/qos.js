@@ -37,6 +37,10 @@ function mountQoS(
         );
     return;
   }
+  const onyx = device?.Driver === "onyx-ssh";
+  const nxos = device?.Driver === "nxos-ssh";
+  const switchRead = !server && !!id && (onyx || nxos);
+  const showReadback = (server && id) || switchRead;
   const canApply =
     writable &&
     currentUser.Permissions.some(
@@ -60,7 +64,7 @@ function mountQoS(
     `<div class="maskGrid">${interfaces.map((i) => `<label title="${esc([i.Name, i.peer].filter(Boolean).join(" · "))}"><input type="checkbox" name="${key}" value="${esc(i.Name)}" aria-label="${esc(i.Name)} ${label}"><span>${esc(i.Name.slice(skip))}</span></label>`).join("")}</div>`;
   root.innerHTML = `<form class="qos">
  <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(server ? tr("配置节点的 RDMA 优先级、拥塞响应和优先级流控。", "Set RDMA priority, congestion response and priority flow control.") : tr("选择交换机端口，分别设置 ECN 标记与 PFC 流控。", "Select ports and configure ECN marking and PFC independently."))}</h2><small>RoCEv2</small></div>
- <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${server && id ? `<div><small>${tr("节点回读 · 优先级 3", "Node readback · priority 3")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${server && id ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
+ <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · 优先级 3", "Node readback · priority 3")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
  <fieldset><legend>${icon("overview")}${tr("RDMA 流量分类", "RDMA traffic classification")}</legend>
  <div class="qosFields single"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<select name="RDMAPriority">${priorities}</select></label>
  <small>${tr("指定 RoCE 流量所属的优先级，不会自动开启 PFC 或修改 DSCP、队列映射。", "Set the priority for RoCE traffic. This leaves PFC, DSCP and queue mappings unchanged.")}<br><span class="priorityHint"></span></small></div></fieldset>
@@ -70,11 +74,11 @@ function mountQoS(
      ? `<div class="qosFields"><label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP" required><option value="" disabled></option>${onOff}</select></label>
  <label>${tr("RP · 发送端响应 CNP", "RP · Sender responds to CNPs")}<select name="RP" required><option value="" disabled></option>${onOff}</select></label>
  <small>${tr("NP 收到拥塞标记后通知发送端，RP 收到通知后调整发送速率。", "The receiver reports congestion marks to the sender, which then adjusts its transmission rate.")}</small></div>`
-     : `<div class="qosFields thresholds"><label>${tr("队列标记", "Queue marking")}<select name="Marking">${onOff}</select></label>
+     : `<div class="qosFields thresholds"><label>${tr("队列标记", "Queue marking")}<select name="Marking" required>${switchRead ? '<option value="" disabled selected></option>' : ""}${onOff}</select></label>
  <label>${tr("Kmin · 起始阈值 (KiB)", "Kmin · Start threshold (KiB)")}<input name="MinKiB" type="number" min="0" max="1073741823" required></label>
  <label>${tr("Kmax · 结束阈值 (KiB)", "Kmax · End threshold (KiB)")}<input name="MaxKiB" type="number" min="1" max="1073741824" required></label>
  <label>${tr("标记概率 (%)", "Marking probability (%)")}<input name="Probability" type="number" min="1" max="100" required></label>
- <small>${tr("起始阈值须低于结束阈值。请按设备队列和缓冲能力填写。", "Kmin must be below Kmax. Use thresholds appropriate for the device queues and buffers.")}</small></div>`
+ <small>${onyx ? tr("Onyx 可返回相同的起止阈值，未提供标记概率。保存本地目标时需设置 Kmin < Kmax 并填写概率。", "Onyx can report equal thresholds and omits probability. Local targets require Kmin < Kmax and a probability.") : tr("起始阈值须低于结束阈值。请按设备队列和缓冲能力填写。", "Kmin must be below Kmax. Use thresholds appropriate for the device queues and buffers.")}</small></div>`
  }
  </fieldset>
 
@@ -105,7 +109,7 @@ function mountQoS(
  <small role="status"></small></div>
  ${server ? `<small>${tr("启用无损需为每个 RoCE 接口或 Bond 主接口配置 VLAN 1–4094。下发前须在节点启用对应 VLAN。", "Each RoCE NIC or bond requires VLAN 1–4094. Enable the VLAN on the node before applying.")}</small>` : ""}
  <small class="scope"></small></form>
- <details class="panel qosObserved" ${server ? "open" : ""}><summary>${icon("reconcile")}${tr("接口回读与目标核对", "Observed and saved settings")} · ${interfaces.length}${tr(" 个接口", " interfaces")}${panelNote(tr("逐口对比设备回读值与已保存的无损参数。", "Compare observed and desired lossless settings on each port."))}</summary><div></div></details>`;
+ <details class="panel qosObserved" ${server || switchRead ? "open" : ""}><summary>${icon("reconcile")}${tr("接口回读与目标核对", "Observed and saved settings")} · ${interfaces.length}${tr(" 个接口", " interfaces")}${panelNote(tr("逐口对比设备回读值与已保存的无损参数。", "Compare observed and desired lossless settings on each port."))}</summary><div></div></details>`;
   const form = root.querySelector("form"),
     fields = form.elements;
   const apply = form.querySelector(".applyNIC");
@@ -130,13 +134,60 @@ function mountQoS(
       .sort();
   const observed = root.querySelector(".qosObserved>div");
   const useSaved = form.querySelector(".useSaved");
-  const canReadNode = server && id &&
-    ["linux-managed", "linux-inventory"].includes(device?.Driver) &&
+  const canRead = (switchRead || (server && id &&
+    ["linux-managed", "linux-inventory"].includes(device?.Driver))) &&
     currentUser.Permissions.some((p) => p === "admin" || p === "scan");
-  let nodeRead;
+  let deviceRead;
   function reading(i) {
-    if (nodeRead) return nodeRead.Ports[i.Name];
-    return samples.get(i.Name)?.QoS || i.QoS;
+    if (deviceRead) return deviceRead.Ports[i.Name];
+    return switchRead ? i.QoS : samples.get(i.Name)?.QoS || i.QoS;
+  }
+  function switchDetails(i) {
+    if (nxos) return deviceRead ? deviceRead.NXOS?.[i.Name] : i.NXQoS;
+    return deviceRead ? deviceRead.Onyx?.[i.Name] : i.OnyxQoS;
+  }
+  function switchText(i) {
+    const q = reading(i), d = switchDetails(i);
+    if (!q && !d) return tr("无回读", "No reading");
+    const flag = (v) => v == null ? tr("未知", "Unknown") : v ? tr("开启", "On") : tr("关闭", "Off");
+    const thresholds = q?.Marking && d?.Minimum && d?.Maximum
+      ? " " + d.Minimum + " – " + d.Maximum : "";
+    const pfc = d?.PFCAdmin ? " (" + d.PFCAdmin + " / " + d.PFCOper + ")" : "";
+    return [d?.Policy, d?.Trust, d?.TrafficClass != null ? "TC " + d.TrafficClass : "",
+      "ECN " + flag(q?.Marking) + thresholds + (q?.Probability != null ? " · " + q.Probability + "%" : ""), "PFC " + flag(q?.PFC) + pfc].filter(Boolean).join(" · ");
+  }
+  function fillSwitch(q, pfc) {
+    fields.Marking.value = q?.Marking == null ? (switchRead ? "" : "on") : q.Marking ? "on" : "off";
+    fields.MinKiB.value = q?.Marking && q.MaxKiB != null ? (q.MinKiB ?? 0) : "";
+    fields.MaxKiB.value = q?.MaxKiB ?? "";
+    fields.Probability.value = q?.Probability ?? "";
+    fields.PFC.value = pfc == null ? "" : pfc ? "on" : "off";
+  }
+  function switchSettings() {
+    const reads = interfaces.map(reading);
+    const active = reads.filter((q) => q?.Marking);
+    const pfc = reads.filter((q) => q?.PFC);
+    const summary = (label, key, n) => {
+      const missing = reads.filter((q) => q?.[key] == null).length;
+      return label + " " + n + " / " + reads.length +
+        (missing ? tr("，未知 ", ", unknown ") + missing : "");
+    };
+    show(".nodeCurrent", summary("ECN", "Marking", active.length) + " · " + summary("PFC", "PFC", pfc.length));
+    const source = deviceRead ? tr("交换机实时回读", "Live switch read")
+      : canRead ? tr("回读失败，显示上次扫描", "Read failed. Showing last scan") : tr("上次扫描", "Last scan");
+    show(".nodeSource", source + " · " + new Date(deviceRead?.Time || device.Snapshot.Time).toLocaleString(uiLocale));
+    fields.RDMAPriority.value = fields.PFCPriority.value = "3";
+    checks.forEach((c, i) => c.checked = !!reads[i]?.Marking);
+    pfcChecks.forEach((c, i) => c.checked = !!reads[i]?.PFC);
+    const same = active.every((q) => q.MinKiB === active[0].MinKiB && q.MaxKiB === active[0].MaxKiB && q.Probability === active[0].Probability);
+    let current = null;
+    if (active.length) current = same ? active[0] : { Marking: true };
+    else if (reads.every((q) => q?.Marking === false)) current = { Marking: false };
+    fields.Marking.options[0].textContent = tr("未知，请选择", "Unknown · choose");
+    fields.Probability.placeholder = tr("未回读", "Unknown");
+    fields.MinKiB.placeholder = fields.MaxKiB.placeholder = !same ? tr("各端口不一致", "Mixed") : "";
+    fillSwitch(current, pfc.length ? true : null);
+    useSaved.hidden = !saved;
   }
   function nodeSettings() {
     const values = {}, labels = {};
@@ -149,11 +200,11 @@ function mountQoS(
         : values[key] ? tr("开启", "On") : tr("关闭", "Off");
     }
     show(".nodeCurrent", Object.entries(labels).map(([k, v]) => k + " " + v).join(" · "));
-    const source = nodeRead
+    const source = deviceRead
       ? tr("节点实时回读", "Live node read")
-      : canReadNode ? tr("回读失败，显示上次扫描", "Read failed. Showing last scan")
+      : canRead ? tr("回读失败，显示上次扫描", "Read failed. Showing last scan")
       : tr("上次扫描", "Last scan");
-    const when = new Date(nodeRead?.Time || device.Snapshot.Time).toLocaleString(uiLocale);
+    const when = new Date(deviceRead?.Time || device.Snapshot.Time).toLocaleString(uiLocale);
     show(".nodeSource", source + " · " + when);
     for (const key of ["NP", "RP"])
       fields[key].options[0].textContent = labels[key] + tr("，请选择", " · choose");
@@ -176,6 +227,19 @@ function mountQoS(
     enabled = [],
     samples = new Map(),
     changes = [];
+  const commands = server ? null : mountQoSCommands(root, device, () => ({
+    priority: Number(fields.RDMAPriority.value),
+    pfcPriority: Number(fields.PFCPriority.value),
+    ports: interfaces.map((i, n) => ({
+      name: i.Name, detail: switchDetails(i), actual: reading(i),
+      target: {
+        Marking: fields.Marking.value ? checks[n].checked && fields.Marking.value === "on" : null,
+        MinKiB: fields.MinKiB.valueAsNumber, MaxKiB: fields.MaxKiB.valueAsNumber,
+        Probability: fields.Probability.valueAsNumber,
+        PFC: fields.PFC.value && pfcChecks[n].checked ? fields.PFC.value === "on" : null,
+      },
+    })),
+  }));
   function effective(port) {
     if (server || !saved) return saved;
     const goal = enabled.includes(port) ? { ...saved } : { Marking: false };
@@ -218,7 +282,7 @@ function mountQoS(
         const keys = Object.keys(goal || {});
         if (goal?.Marking && !goal.MinKiB) keys.push("MinKiB");
         const read = (k) =>
-          k === "MinKiB" && actual?.Marking
+          k === "MinKiB" && actual?.Marking && (!switchRead || actual.MaxKiB != null)
             ? (actual.MinKiB ?? 0)
             : actual?.[k];
         const diff = keys.some(
@@ -232,7 +296,7 @@ function mountQoS(
               ? tr("未知", "Unknown")
               : tr("一致", "Match");
         if (
-          sample?.Plane === "A" &&
+          !switchRead && sample?.Plane === "A" &&
           sample.Queue === 3 &&
           sample.QoS?.PFC != null &&
           diff
@@ -241,7 +305,7 @@ function mountQoS(
         return [
           esc(i.Name),
           esc(i.peer || "—"),
-          esc(qosText(server ? reading(i) : actual, server)),
+          esc(switchRead ? switchText(i) : qosText(server ? reading(i) : actual, server)),
           !goal
             ? "—"
             : server
@@ -258,7 +322,10 @@ function mountQoS(
       changes.length;
     show(
       ".scope",
-      writable
+      switchRead ? tr(
+        "交换机回读优先级 3。PFC 显示运行状态，括号内为管理模式和运行状态。保存只更新本地目标。",
+        "Switch readback covers priority 3. PFC shows the operational state with admin mode and operational state in parentheses. Saving updates the local target only.",
+      ) : writable
         ? tr(
             "仅下发优先级 3。启用时使用 DSCP 信任，ECN 配置 CNP DSCP 48、RoCE ToS 106。保存后需单独确认下发。",
             "Apply supports priority 3 with DSCP trust, CNP DSCP 48 and RoCE ToS 106. Apply separately after saving.",
@@ -289,7 +356,13 @@ function mountQoS(
     );
     show(
       ".priorityHint",
-      priority === 3
+      nxos && priority === 3 ? tr(
+        "回读 CoS 3 的 PFC 和 QoS 组 3 的出口策略。请核对入口分类到 QoS 组的映射。",
+        "Reading PFC for CoS 3 and the egress policy for QoS group 3. Verify ingress classification separately.",
+      ) : onyx && priority === 3 ? tr(
+        "按各端口的优先级 3 到流量类（TC）映射读取 ECN。端口信任模式和 TC 见下方回读表。",
+        "ECN follows each port’s priority 3 traffic class. See trust mode and TC in the readback table.",
+      ) : priority === 3
         ? tr(
             "当前仿真使用 DSCP 26、优先级 3、队列 3。实际流量分类需在设备侧核对。",
             "This simulation uses DSCP 26, priority 3 and queue 3. Verify actual traffic classification on the device.",
@@ -337,10 +410,11 @@ function mountQoS(
       );
       show(".picked", `${tr("已选", "Selected")} ${n} / ${interfaces.length}`);
     }
+    commands?.render();
     if (apply)
       apply.disabled =
         !saved || priority !== 3 || !!form.dataset.dirty || !revision ||
-        !nodeRead || savedPriority !== priority || JSON.stringify(value()) !== JSON.stringify(saved);
+        !deviceRead || savedPriority !== priority || JSON.stringify(value()) !== JSON.stringify(saved);
     preview.disabled =
       !saved ||
       priority !== savedPriority ||
@@ -367,13 +441,14 @@ function mountQoS(
     return q;
   }
   async function load() {
+    commands?.reset();
     const run = ++seq;
     form.inert = true;
     submit.disabled = true;
     if (apply) apply.disabled = true;
     if (useSaved) {
       useSaved.hidden = true;
-      show(".nodeCurrent", tr("正在读取节点配置…", "Reading node settings…"));
+      show(".nodeCurrent", switchRead ? tr("正在读取交换机配置…", "Reading switch settings…") : tr("正在读取节点配置…", "Reading node settings…"));
       show(".nodeSource", "");
     }
     preview.hidden = true;
@@ -384,20 +459,20 @@ function mountQoS(
     try {
       const [policy, live, fresh] = await Promise.all([
         request(endpoint),
-        isLab ? request("/api/v1/performance").catch(() => null) : null,
-        canReadNode ? request(`/api/v1/devices/${id}/qos`).catch(() => null) : null,
+        isLab && !switchRead ? request("/api/v1/performance").catch(() => null) : null,
+        canRead ? request(`/api/v1/devices/${id}/qos`).catch(() => null) : null,
       ]);
       if (run !== seq) return;
       if (fresh && (fresh.Revision !== device.Revision ||
           Object.keys(fresh.Ports).length !== interfaces.length ||
           interfaces.some((i) => !Object.hasOwn(fresh.Ports, i.Name))))
-        throw Error(tr("节点或网卡已变更，请刷新并重新扫描。", "Node or NICs changed. Refresh and rescan."));
-      nodeRead = fresh;
+        throw Error(tr("设备或接口已变更，请刷新并重新扫描。", "Device or ports changed. Refresh and rescan."));
+      deviceRead = switchRead && fresh && !Object.values(fresh.Ports).some(Boolean) ? null : fresh;
       samples = new Map((live?.[name] || []).map((p) => [p.Port, p]));
       if (server && !fresh && samples.size) {
         const ports = Object.fromEntries(interfaces.map((i) => [i.Name, samples.get(i.Name)?.QoS]));
         if (Object.values(ports).some(Boolean))
-          nodeRead = { Ports: ports, Time: live[name][0].Time };
+          deviceRead = { Ports: ports, Time: live[name][0].Time };
       }
       saved = policy.QoS;
       syncPFC(policy);
@@ -413,9 +488,11 @@ function mountQoS(
             : linked(interfaces[i])),
       );
       render();
-      if (useSaved) {
+      if (switchRead) {
+        switchSettings();
+      } else if (useSaved) {
         const current = nodeSettings();
-        if (saved && (savedPriority !== 3 || !nodeRead)) fillNode(saved, savedPriority);
+        if (saved && (savedPriority !== 3 || !deviceRead)) fillNode(saved, savedPriority);
         else fillNode({ NP: current.NP, RP: current.RP }, 3);
         useSaved.hidden = !saved;
       } else if (server) {
@@ -424,11 +501,7 @@ function mountQoS(
         const reads = interfaces.map(reading);
         const same = reads.every((v) => JSON.stringify(v) === JSON.stringify(reads[0]));
         const q = saved || (same ? reads[0] : null);
-        fields.Marking.value = q?.Marking === false ? "off" : "on";
-        fields.MinKiB.value = q?.Marking ? (q.MinKiB ?? 0) : "";
-        fields.MaxKiB.value = q?.MaxKiB ?? "";
-        fields.Probability.value = q?.Probability ?? "";
-        fields.PFC.value = saved?.PFC == null ? "" : saved.PFC ? "on" : "off";
+        fillSwitch(q, saved?.PFC);
       }
 
       submit.disabled = false;
@@ -453,13 +526,21 @@ function mountQoS(
     }
   }
   if (useSaved) useSaved.onclick = () => {
-    fillNode(saved, savedPriority);
+    if (switchRead) {
+      fields.RDMAPriority.value = String(savedPriority);
+      fields.PFCPriority.value = String(savedPfcPriority);
+      checks.forEach((c) => c.checked = enabled.includes(c.value));
+      pfcChecks.forEach((c) => c.checked = pfcPorts.includes(c.value));
+      fillSwitch(saved, saved.PFC);
+    } else fillNode(saved, savedPriority);
     delete form.dataset.dirty;
+    commands?.target();
     update();
     status(tr("已载入保存的目标", "Saved target loaded"));
   };
   form.oninput = () => {
     form.dataset.dirty = "1";
+    commands?.target();
     update();
     status(tr("有未保存的修改", "Unsaved changes"));
   };
@@ -510,6 +591,7 @@ function mountQoS(
       if (run !== seq) return;
       revision = result.Revision;
       saved = result.QoS;
+      if (useSaved) useSaved.hidden = !saved;
       savedPriority = result.RDMAPriority;
       enabled = result.EnabledPorts || [];
       syncPFC(result);

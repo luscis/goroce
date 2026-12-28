@@ -320,6 +320,7 @@ func (i inventory) credentials(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
+	i.diagnosticsPool.invalidate(0, id)
 	auditEntry(r).Target = fmt.Sprintf("#%d · %s", id, c.Name)
 	if r.Method == "POST" {
 		w.WriteHeader(201)
@@ -331,6 +332,9 @@ func (i inventory) direct(mode, target string, c credentialInput) (driver.Driver
 	auth, err := i.auth(c)
 	if err != nil {
 		return nil, err
+	}
+	if mode == "onyx-ssh" && c.Kind == "password" {
+		return driver.WithSSH(mode, target, c.User, driver.OnyxPassword(c.Secret), auth)
 	}
 	return driver.WithSSH(mode, target, c.User, auth)
 }
@@ -347,7 +351,7 @@ func (i inventory) openDevice(mode, target string, id int64) (driver.Driver, err
 }
 
 func (a *deviceInput) validateSSH() error {
-	if a.CredentialID < 0 || (a.CredentialID != 0 && a.Credential != nil) || !slices.Contains([]string{"linux-inventory", "linux-ssh", "sonic-ssh", "fakenos"}, a.Driver) {
+	if a.CredentialID < 0 || (a.CredentialID != 0 && a.Credential != nil) || !slices.Contains([]string{"linux-inventory", "linux-ssh", "sonic-ssh", "onyx-ssh", "nxos-ssh", "fakenos"}, a.Driver) {
 		return errors.New("无效的 SSH 驱动或凭据")
 	}
 	addr, err := managementAddress(a.Target)
@@ -391,7 +395,7 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 			d, err = i.openDevice(a.Driver, a.Target, a.CredentialID)
 		}
 	} else {
-		if a.Driver != "sonic-ssh" && a.Driver != "fakenos" && !(i.legacy && (a.Driver == "linux-inventory" || a.Driver == "linux-ssh")) {
+		if a.Driver != "sonic-ssh" && a.Driver != "onyx-ssh" && a.Driver != "nxos-ssh" && a.Driver != "fakenos" && !(i.legacy && (a.Driver == "linux-inventory" || a.Driver == "linux-ssh")) {
 			http.Error(w, "请选择 SSH 凭据", 400)
 			return
 		}

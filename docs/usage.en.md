@@ -63,6 +63,8 @@ This example models 256 servers with two independent HCAs each. Each plane has 8
 ./goroce inspect -driver linux-local
 ./goroce inspect -driver linux-ssh -target node-001
 ./goroce inspect -driver sonic-ssh -target leaf-a01
+./goroce inspect -driver onyx-ssh -target onyx-leaf
+./goroce inspect -driver nxos-ssh -target nexus-leaf
 ```
 
 Use host aliases from the local OpenSSH configuration as targets. Verify host keys in advance and configure non-interactive authentication for a read-only account. Remote Linux hosts need `goroce` on their `PATH`. The SONiC driver runs `show interfaces counters` and parses physical port data by column.
@@ -182,7 +184,7 @@ The snapshot shows up to three candidate paths per switch by default. Their numb
 
 Choose **Full screen** in the top right to enlarge a snapshot. Where native full screen is unavailable, the snapshot fills the browser window. Choose **Exit full screen** or press Esc to return with your expanded details intact. Press Esc again to close the snapshot.
 
-The console displays device names in uppercase and preserves interface names, as in `[NODE-001] · enp65s0f0` or `[LEAF-A0] · Eth1/33`. You can paste this label into port search. Use the original name when editing a device.
+The console displays device names in uppercase and preserves interface names, as in `[NODE-001] · enp65s0f0` or `[LEAF-A0] · Eth1/33`. You can paste this label into port search. When adding or editing a device, paste a full label or enter just the suffix. Servers use `NODE-`. For switches, choose `LEAF-`, `SPINE-` or `CORE-`.
 
 Search ports by device, interface, peer, plane, or status. Search the 100 most recent fabric-wide events by device, interface, time, or alert type. Device pages show only matches for that device. Separate keywords with spaces.
 
@@ -258,6 +260,12 @@ With `scan` permission, opening **Lossless settings** on a managed or Linux inve
 RDMA user priority (UP) ranges from 0 to 7 and defaults to 3. Selecting a priority leaves PFC, DSCP, and hardware queue mappings unchanged. Collection and simulation currently use a baseline of DSCP 26, priority 3, and queue 3. GoRoCE saves other priorities but reports their comparison status as unknown.
 
 **Servers.** All RoCE interfaces on a node share notification point (NP) and reaction point (RP) settings, including RDMA ports in a bond. The Linux inventory driver attempts to read the [MLNX_EN ECN sysfs controls](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58) and the priority 3 state from [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html).
+
+**Cisco Nexus 93180YC-FX3.** Select `nxos-ssh` for standalone NX-OS. The console reads PFC for CoS 3 and the output queuing policy for QoS group 3. Verify ingress classification separately.
+
+**Equivalent commands.** Choose device readback, current form or verification commands, then select a port or all ports. Editing switches the preview to the current form. Onyx uses observed TC mappings. Check NX-OS policy bindings before merging commands. SONiC shows CONFIG_DB fragments. Plans and FakeNOS use NX-OS examples. Copying does not execute commands or save a target.
+
+**Onyx.** With `scan` permission, opening the tab or clicking **Reload** reads priority 3 from the switch. ECN and PFC have independent selections based on observed ports. The port table shows trust mode, TC, thresholds and PFC admin and operational states. Relative thresholds retain their percent units. Onyx may report equal thresholds and omit probability. Local targets still require Kmin below Kmax and an explicit probability. **Load saved target** restores the local configuration in the form.
 
 **Switches.** Configure ECN marking, Kmin and Kmax in KiB, and marking probability (1–100%) for the switch. Select priorities and ports separately for RDMA/ECN and PFC. The desired configuration disables ECN marking on ports excluded from RDMA/ECN and preserves existing PFC settings on ports excluded from PFC. Copying the current RDMA port selection to PFC is a one-time action. You can edit either selection independently afterward.
 

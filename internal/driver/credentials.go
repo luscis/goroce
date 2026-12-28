@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"context"
 	"errors"
 	"net"
 	"os"
@@ -30,7 +29,7 @@ func SSHAuth(kind, secret string) (ssh.AuthMethod, error) {
 }
 
 // Direct connections never consult an agent or silently accept an unknown host.
-func WithSSH(mode, address, user string, auth ssh.AuthMethod) (Driver, error) {
+func WithSSH(mode, address, user string, auth ...ssh.AuthMethod) (Driver, error) {
 	file := os.Getenv("GOROCE_SSH_KNOWN_HOSTS")
 	if file == "" && mode == "fakenos" {
 		file = os.Getenv("GOROCE_FAKENOS_KNOWN_HOSTS")
@@ -46,19 +45,21 @@ func WithSSH(mode, address, user string, auth ssh.AuthMethod) (Driver, error) {
 	if err != nil {
 		return nil, ErrHostTrust
 	}
-	config := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{auth}, HostKeyCallback: func(host string, remote net.Addr, key ssh.PublicKey) error {
+	config := &ssh.ClientConfig{User: user, Auth: auth, HostKeyCallback: func(host string, remote net.Addr, key ssh.PublicKey) error {
 		if check(host, remote, key) != nil {
 			return ErrHostTrust
 		}
 		return nil
 	}}
 	switch mode {
+	case "nxos-ssh":
+		return nxos{address, config}, nil
+	case "onyx-ssh":
+		return onyx{address, config}, nil
 	case "fakenos":
 		return fakeNOS{address, config}, nil
 	case "sonic-ssh", "linux-inventory", "linux-ssh":
-		return device{mode, address, func(ctx context.Context, _, command string) ([]byte, error) {
-			return runCommand(ctx, address, config, command)
-		}}, nil
+		return sshDevice(mode, address, address, config), nil
 	default:
 		return nil, errors.New("unsupported SSH driver")
 	}

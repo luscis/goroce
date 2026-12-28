@@ -333,9 +333,9 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
           fill();
         })
         .catch((e) => (form.querySelector(".failure").textContent = e.message));
-    return async () => {
+    return async (Name) => {
       const data = {
-        Name: f.Name.value.trim(),
+        Name,
         Driver: f.Driver.value,
         Target: host.value.trim(),
       };

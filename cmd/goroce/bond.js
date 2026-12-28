@@ -64,15 +64,16 @@ function mountBonds(form, ctx, links, onChange) {
         snap.LLDP !== "simulated"));
   const byPort = new Map();
   for (const node of devices.filter((s) =>
-    ["fakenos", "sonic-ssh"].includes(s.Driver),
+    ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"].includes(s.Driver),
   )) {
     for (const n of node.Snapshot?.Neighbors || [])
-      if (n.Remote === d.Name) byPort.set(n.Port, { node, port: n.Local });
+      if (n.Remote === d.Name || (n.Remote === d.Hostname && devices.filter(x => x.Hostname === n.Remote || x.Name === n.Remote).length === 1)) byPort.set(n.Port, { node, port: n.Local });
   }
   for (const n of snap.Neighbors || []) {
-    const node = devices.find(
-      (s) => s.Name === n.Remote && ["fakenos", "sonic-ssh"].includes(s.Driver),
+    const matches = devices.filter(
+      (s) => (s.Name === n.Remote || s.Hostname === n.Remote) && ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"].includes(s.Driver),
     );
+    const node = matches.length === 1 && matches[0];
     if (node) byPort.set(n.Local, { node, port: n.Port });
   }
   function all() {

@@ -12,7 +12,8 @@ import (
 )
 
 func discover(db *sql.DB) (fabric.Plan, error) {
-	rows, e := db.Query("SELECT name,driver,snapshot FROM devices ORDER BY name")
+	rows, e := db.Query(`SELECT d.name,d.driver,d.snapshot,coalesce(n.hostname,'') FROM devices d
+ LEFT JOIN node_installs n ON n.id=d.id ORDER BY d.name`)
 	if e != nil {
 		return fabric.Plan{}, e
 	}
@@ -21,7 +22,7 @@ func discover(db *sql.DB) (fabric.Plan, error) {
 	for rows.Next() {
 		var a asset
 		var raw []byte
-		if e = rows.Scan(&a.Name, &a.Driver, &raw); e != nil {
+		if e = rows.Scan(&a.Name, &a.Driver, &raw, &a.Hostname); e != nil {
 			return fabric.Plan{}, e
 		}
 		if len(raw) > 0 {
@@ -56,24 +57,22 @@ func keys[V any](m map[string]V) []string {
 func infer(list []asset) fabric.Plan {
 	p := fabric.Plan{Name: "LLDP", Switches: []fabric.Switch{}, Hosts: []fabric.Host{}, Uplinks: []fabric.Uplink{}}
 	sw := map[string]int{}
-	neighbors := map[endpoint]endpoint{}
-	conflict := map[endpoint]bool{}
+	profiles := map[string]string{}
+	g := indexLLDP(list)
+	neighbors, conflict := g.neighbors, g.conflict
 	for _, a := range list {
 		if a.Snapshot == nil {
 			p.Issues = append(p.Issues, a.Name+" 未扫描")
 			continue
 		}
-		if a.Driver == "fakenos" || a.Driver == "sonic-ssh" {
+		if a.Driver == "nxos-ssh" || a.Driver == "fakenos" || a.Driver == "sonic-ssh" || a.Driver == "onyx-ssh" {
+			profiles[a.Name] = "nexus-nxos"
+			if a.Driver == "onyx-ssh" {
+				profiles[a.Name] = "nvidia-onyx"
+			}
 			for _, nic := range a.Snapshot.Interfaces {
 				sw[a.Name] = max(sw[a.Name], portNumber(nic.Name))
 			}
-		}
-		for _, n := range a.Snapshot.Neighbors {
-			local, remote := endpoint{a.Name, n.Local}, endpoint{n.Remote, n.Port}
-			if prev, ok := neighbors[local]; ok && prev != remote {
-				conflict[local] = true
-			}
-			neighbors[local] = remote
 		}
 	}
 	adj := map[string][]string{}
@@ -125,16 +124,8 @@ func infer(list []asset) fabric.Plan {
 			peer, ok := neighbors[local]
 			if !ok {
 				// A standby member can be silent on the host. Use a unique physical switch observation.
-				for from, to := range neighbors {
-					if to == local && sw[from.name] > 0 {
-						if ok {
-							conflict[local] = true
-							break
-						}
-						peer = from
-						ok = true
-					}
-				}
+				peer, ok = g.incoming[local]
+				ok = ok && sw[peer.name] > 0
 			}
 			plane := planes[peer.name]
 			reverse, seen := neighbors[peer]
@@ -230,7 +221,7 @@ func infer(list []asset) fabric.Plan {
 		} else if core[name] {
 			role = "core"
 		}
-		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: "nexus-nxos", Role: role, PortPrefix: "Eth1/", Ports: sw[name]})
+		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: profiles[name], Role: role, PortPrefix: "Eth1/", Ports: sw[name]})
 	}
 	for a, b := range neighbors {
 		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || portNumber(a.port) < 1 || portNumber(b.port) < 1 {

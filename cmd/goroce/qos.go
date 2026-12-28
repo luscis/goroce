@@ -19,7 +19,12 @@ import (
 )
 
 //go:embed qos.js
-var qosJS string
+var qosFormJS string
+
+//go:embed qos_commands.js
+var qosCommandsJS string
+
+var qosJS = qosCommandsJS + "\n" + qosFormJS
 
 // One revision per device. An empty port key distinguishes shared parameters
 // from legacy per-interface entries in the same database.
@@ -27,27 +32,42 @@ var qosJS string
 // The current simulator and collectors only cover priority 3.
 const labPriority = 3
 
-// Read the node without replacing the inventory snapshot or the saved policy.
-func (i inventory) readNodeQoS(w http.ResponseWriter, r *http.Request) {
+// Read the device without replacing the inventory snapshot or the saved policy.
+func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 	a, d, code, err := i.openScan(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), code)
 		return
 	}
-	if a.Driver != managed && a.Driver != "linux-inventory" {
-		http.Error(w, "当前驱动不支持节点无损参数回读", http.StatusBadRequest)
+	sw := a.Driver == "onyx-ssh" || a.Driver == "nxos-ssh"
+	if !sw && a.Driver != managed && a.Driver != "linux-inventory" {
+		http.Error(w, "当前驱动不支持无损参数回读", http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	s, err := d.Snapshot(ctx)
+	read := d.Snapshot
+	if reader, ok := d.(interface {
+		ReadQoS(context.Context) (driver.Snapshot, error)
+	}); ok {
+		read = reader.ReadQoS
+	}
+	s, err := read(ctx)
 	if err != nil {
 		http.Error(w, connectionError(err).Error(), http.StatusBadGateway)
 		return
 	}
 	ports := make(map[string]*driver.QoS)
+	details := map[string]*driver.OnyxQoS{}
+	nx := map[string]*driver.NXQoS{}
 	for _, nic := range s.Interfaces {
-		if nic.RDMA != nil {
+		if nic.OnyxQoS != nil {
+			details[nic.Name] = nic.OnyxQoS
+		}
+		if nic.NXQoS != nil {
+			nx[nic.Name] = nic.NXQoS
+		}
+		if sw || nic.RDMA != nil {
 			ports[nic.Name] = nic.QoS
 		}
 	}
@@ -55,7 +75,9 @@ func (i inventory) readNodeQoS(w http.ResponseWriter, r *http.Request) {
 		Revision int64
 		Time     time.Time
 		Ports    map[string]*driver.QoS
-	}{a.Revision, time.Now().UTC(), ports})
+		Onyx     map[string]*driver.OnyxQoS `json:",omitempty"`
+		NXOS     map[string]*driver.NXQoS   `json:",omitempty"`
+	}{a.Revision, time.Now().UTC(), ports, details, nx})
 }
 
 type policy struct {

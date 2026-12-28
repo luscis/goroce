@@ -11,7 +11,12 @@
 
 ## 设备编号和主机名
 
-手工编号填写原始文本，页面会自动转为大写并加方括号。服务器用 `NODE-` 加一段或多段数字，例如 `NODE-001`、`NODE-15-3`。交换机用 `LEAF-`、`SPINE-` 或 `CORE-`，后接平面字母和数字，或一段或多段数字，例如 `LEAF-A0`、`SPINE-B0`、`CORE-15-3`。编号在设备清单内不区分大小写判重。
+在控制台新增或编辑设备时，可只填写编号后缀，也可粘贴完整编号。
+
+- 服务器固定使用 `NODE-`，输入 `001` 或 `15-3` 即可。手工批量签发节点脚本时也可省略 `NODE-`。
+- 交换机默认使用 `LEAF-`，可切换到 `SPINE-` 或 `CORE-`。后缀可用平面字母加数字（如 `A0`）或一段或多段数字（如 `15-3`）。粘贴 `[SPINE-B0]` 会自动选中 `SPINE-` 并填入 `B0`。
+
+补全的编号按小写保存，完整编号保留原始大小写。页面以大写加方括号预览编号，设备清单内不区分大小写判重。
 
 留空时，系统在首次 Join 或扫描后用设备上报的主机名作为默认编号。主机名保留原始大小写。默认编号不符合规范时会提示，可在「编辑」中改为规范编号。主机名重复时请指定唯一编号。扫描不会覆盖已确定的编号。编号、主机名、管理地址和数据库记录 ID 分开显示，修改编号不会修改设备的系统主机名。
 
@@ -188,8 +193,25 @@ enp129s0f0  mlx5_1/1  down  02:00:00:00:01:02  -  no neighbor
 
 | 驱动 | 接入目标 | 当前可验收范围 |
 |---|---|---|
+| `nxos-ssh` | 管理 IP 和端口，或 OpenSSH 别名 | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式。版本、端口、速率、累计计数、LLDP、CoS 3 的 PFC 和 QoS 组 3 的 ECN。已用模拟 SSH 会话验证，待实机验收 |
+| `onyx-ssh` | 管理 IP 和端口，或 OpenSSH 别名 | NVIDIA Onyx 3.10。主机名、版本、端口状态和速率、收发计数、丢弃、错误、暂停帧、ECN 标记、优先级 3 的 PFC 和 ECN 配置及 LLDP 邻居 |
 | `sonic-ssh` | OpenSSH 别名 `leaf-a0` 或 `user@host` | SONiC 接口状态、计数及可用的 QoS 数据。当前驱动未采集 LLDP，无法单靠此驱动推导完整交换机互联 |
 | `fakenos` | `127.0.0.1:27001` | 167 实验隧道下的 NX-OS 模拟设备。支持接口和 LLDP 验证，不能代表真实交换机调优能力 |
+
+**Cisco Nexus 93180YC-FX3 接入**
+
+1. 在控制器上核验并固定 SSH 主机公钥。打开「交换机 → 新增交换机」，选择 `Cisco Nexus 93180YC-FX3 · nxos-ssh`。选用登录后直接进入 `#` 提示符的只读账号，测试连接后保存并扫描。使用 SSH 别名时可先执行 `./goroce inspect -driver nxos-ssh -target nexus-leaf`。
+2. 会话使用 `terminal length 0` 关闭分页。需允许 `show version | json`、[`show interface | json`](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/102x/command-reference/show/b_n9k_show_commands_1021/m_i_showcmds.pdf#page=107)、`show lldp neighbors detail | json`、`show interface priority-flow-control | json` 和 `show running-config ipqos`。最后一条仅查询 QoS 配置，控制器不保存原始命令输出。
+3. 「诊断」以 2 秒为周期读取物理以太网口和计数器，邻居来自最近一次扫描。无损页按 CoS 3 核对 [PFC 运行状态](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/qos/cisco-nexus-9000-nx-os-quality-of-service-configuration-guide-103x/m-configuring-priority-flow-control.html)。ECN 仅识别出口队列策略中标准的 `c-out-8q-q3` 和 `c-out-q3` 类。端口显式绑定优先于系统策略。缺少绑定、厂商未返回的数据和无法识别的分类显示为未知。请在设备上核验实际入口分类。
+4. 「等价命令」可切换设备回读、当前表单和核对命令，并筛选单个端口。表单示例使用同号的 UP 和 QoS 组，WRED 权重取 0。应用前请核实全局无损类、缓冲和端口策略的影响范围。控制器不会执行这些命令。
+
+**NVIDIA Onyx 接入**
+
+1. 在控制器服务账户的 `known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 文件中固定已核验的交换机主机公钥。选择「交换机 → 新增交换机 → NVIDIA Onyx · onyx-ssh」。使用管理 IP、SSH 端口和凭据管理中的账号。密码凭据支持键盘交互式登录。使用 `inspect` 时需配置可免交互登录的 OpenSSH 别名。
+2. 账号需要有权进入 `enable`，不支持单独的二次提权口令。驱动通过 SSH 终端在当前会话关闭分页，执行 `show version`、`show interfaces ethernet status`、`show interfaces ethernet counters` 和 `show lldp remote`。无需获取运行配置。
+3. 如果 LLDP 端口 ID 为 MAC 地址，驱动通过 `show lldp interfaces ethernet 1/17 remote` 等逐端口查询补充物理网卡名。仅在远端系统名和端口 ID 匹配，且端口描述为唯一接口名时采用，否则保留原端口 ID。接线发现支持按唯一主机名匹配设备编号。发现单台交换机和服务器的接线不会凭空生成 Spine 或平面。
+4. 扫描和「无损参数」回读还需允许 `show dcb priority-flow-control`、`show qos` 和按端口范围执行的 [`show interfaces ethernet 1/1-1/22 congestion-control`](https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=495)。控制器根据各端口优先级 3 的实际 TC 映射读取 ECN，按全局 PFC、优先级列表和每个端口的运行状态判断 PFC。保留端口管理模式、运行状态及原始阈值。未读到的概率留空。
+5. 「诊断」每 8 秒读取接口状态和计数器，邻居来自最近一次扫描。累计暂停帧不等于某优先级的 PFC 帧，缺失的数据不填零。此驱动不下发交换机配置，不生成仿真拥塞事件。
 
 **SONiC 示例**。先将核验过的交换机主机公钥放入服务账户的 known_hosts。使用现有只读身份，在该账户的 `~/.ssh/config` 中配置别名。
 
@@ -253,6 +275,15 @@ JSON
 CLI 打印各设备 ID 和名称。重复执行会复用同名且驱动、目标一致的记录，带 `-scan` 会再次采集。遇到同名但配置不同的记录会停止，保留之前成功的设备。扫描并发支持 1–6，建议从 2 开始。
 
 ## 4. 联合验收、重试和下线
+
+### 诊断页的 SSH 长连接
+
+同一控制器上，多人查看同一设备的「诊断」时，共享一条 SSH 连接和一个只读采集会话。每次请求仍需扫描权限。Linux、SONiC 和 NX-OS 约每 2 秒采样一次，Onyx 约每 8 秒采样一次。并发请求返回同一份数据和采样时间，重复样本不计入速率。实时读数不会覆盖资产快照。
+
+- Linux 和 SONiC 使用固定的远端命令循环。Linux 仍需 Python 3，原有 `linux-ssh` 驱动保留旧版探针回退。无需在节点新增常驻服务。Onyx 和 NX-OS 在同一终端内反复读取状态和计数器。
+- 页面隐藏或关闭后，该页面停止请求。没有其他查看者时，控制器停止采样，最后一次请求 60 秒后关闭会话。连接每 30 秒尝试保活。
+- 采集超时或断线后，控制器丢弃会话。后续请求按 1、2、4、8、16、30 秒退避重连，最长等待 30 秒后允许再次尝试。保存设备、删除设备或修改关联凭据时，控制器释放已有会话。
+- 手动扫描、Join 回调扫描、凭据测试和配置下发独立建立连接，仍会产生 SSH 登录记录。排查时可对比同一设备连续采样期间的 SSH 源端口和节点审计日志中的登录次数。
 
 ### Dashboard 核对顺序
 

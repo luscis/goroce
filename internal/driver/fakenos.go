@@ -92,48 +92,17 @@ func (n *NXSession) LabTelemetry(deadline time.Time) ([]byte, error) {
 	}
 	return nil, fmt.Errorf("missing FakeNOS telemetry")
 }
+
 func (f fakeNOS) connect(ctx context.Context) (*NXSession, error) {
-	conn, err := new(net.Dialer).DialContext(ctx, "tcp", f.addr)
+	conn, in, out, err := sshStream(ctx, f.addr, f.config, "")
 	if err != nil {
 		return nil, err
 	}
-	ready := false
-	defer func() {
-		if !ready {
-			conn.Close()
-		}
-	}()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	deadline, _ := ctx.Deadline()
-	conn.SetDeadline(deadline)
-	c, ch, req, err := ssh.NewClientConn(conn, f.addr, f.config)
-	if err != nil {
-		return nil, err
-	}
-	client := ssh.NewClient(c, ch, req)
-
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, err
-	}
-
-	in, err := session.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	out, err := session.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err = session.RequestPty("vt100", 48, 256, ssh.TerminalModes{}); err != nil {
-		return nil, err
-	}
-	if err = session.Shell(); err != nil {
-		return nil, err
-	}
 	_, base, err := readCLI(out, "")
 	if err != nil {
+		conn.Close()
 		return nil, err
 	}
 	run := func(command string) (string, error) {
@@ -143,7 +112,6 @@ func (f fakeNOS) connect(ctx context.Context) (*NXSession, error) {
 		data, _, e := readCLI(out, base)
 		return data, e
 	}
-	ready = true
 	return &NXSession{conn: conn, run: run, hostname: strings.TrimRight(base, "#>")}, nil
 }
 func (f fakeNOS) Snapshot(ctx context.Context) (Snapshot, error) {
@@ -157,7 +125,11 @@ func (f fakeNOS) Snapshot(ctx context.Context) (Snapshot, error) {
 	defer session.Close()
 	stop := context.AfterFunc(ctx, func() { session.Close() })
 	defer stop()
-	s.Hostname = session.hostname
+	return f.readSession(session)
+}
+
+func (f fakeNOS) readSession(session *NXSession) (Snapshot, error) {
+	s := Snapshot{Target: f.addr, Time: time.Now().UTC(), Hostname: session.hostname}
 	run := session.run
 	raw, err := run("show interface status")
 	if err != nil {

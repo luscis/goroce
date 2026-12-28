@@ -26,8 +26,9 @@ var diagnosticsJS string
 var devicesJS string
 
 type asset struct {
-	PendingHostname      bool   `json:",omitempty"`
-	LabelWarning         string `json:",omitempty"`
+	LLDPPeers            map[string]lldpPeer `json:",omitempty"`
+	PendingHostname      bool                `json:",omitempty"`
+	LabelWarning         string              `json:",omitempty"`
 	Revision             int64
 	Plan                 *nodePlan `json:",omitempty"`
 	ID                   int64
@@ -38,8 +39,9 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
-	login     loginConfig
-	httpsAddr string
+	diagnosticsPool *diagnosticPool
+	login           loginConfig
+	httpsAddr       string
 	controllerIdentity
 	reg    *registration
 	bins   map[string]nodeBinary
@@ -52,6 +54,9 @@ func inventoryHandler(db *sql.DB, next http.Handler, token string) (http.Handler
 	return inventory{db: db, open: driver.Open}.handler(next, token)
 }
 func (inv inventory) handler(next http.Handler, token string) (http.Handler, error) {
+	if inv.diagnosticsPool == nil {
+		inv.diagnosticsPool = newDiagnosticPool()
+	}
 	db := inv.db
 	db.SetMaxOpenConns(1)
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS devices (
@@ -139,7 +144,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	}))
 	mux.HandleFunc("POST /api/v1/qos/apply", record(db, "config.apply", acl.require("apply", inv.applyNIC)))
 	mux.HandleFunc("GET /api/v1/qos", acl.require("", inv.qos))
-	mux.HandleFunc("GET /api/v1/devices/{id}/qos", acl.require("scan", inv.readNodeQoS))
+	mux.HandleFunc("GET /api/v1/devices/{id}/qos", acl.require("scan", inv.readDeviceQoS))
 	mux.HandleFunc("PUT /api/v1/qos", record(db, "config.qos", acl.require("qos", inv.qos)))
 	mux.HandleFunc("GET /api/v1/devices", acl.require("", inv.list))
 	mux.HandleFunc("POST /api/v1/devices/auth", record(db, "session.verify", acl.require("", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
@@ -241,6 +246,7 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "read failed", 500)
 		return
 	}
+	annotateLLDP(out)
 	json.NewEncoder(w).Encode(out)
 }
 func (i inventory) save(w http.ResponseWriter, r *http.Request) {
@@ -387,6 +393,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无法保存设备凭据或规划", 500)
 		return
 	}
+	i.diagnosticsPool.invalidate(id, 0)
 	auditEntry(r).Target = a.Name + " #" + strconv.FormatInt(id, 10)
 	if a.Plan != nil {
 		auditEntry(r).Target += a.Plan.summary()
@@ -414,6 +421,9 @@ func (i inventory) remove(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if id, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err == nil && id > 0 {
+		i.diagnosticsPool.invalidate(id, 0)
+	}
 	w.WriteHeader(204)
 }
 func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
@@ -431,7 +441,7 @@ func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
 }
 func (i inventory) openScan(id string) (asset, driver.Driver, int, error) {
 	var a asset
-	if i.db.QueryRow("SELECT driver,target,revision,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&a.Driver, &a.Target, &a.Revision, &a.CredentialID) != nil {
+	if i.db.QueryRow("SELECT id,driver,target,revision,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&a.ID, &a.Driver, &a.Target, &a.Revision, &a.CredentialID) != nil {
 		return a, nil, 404, fmt.Errorf("找不到设备")
 	}
 	if a.Driver == enrolled {

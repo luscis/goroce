@@ -469,6 +469,18 @@ html { scrollbar-gutter:stable }
 [data-public] summary {cursor:pointer;color:var(--accent)}
 [data-public] .publicKey {margin-top:8px;overflow-wrap:anywhere}
 .credentialFields:empty,.authHint:empty,#body [role=status]:empty {display:none}
+.deviceLabelField { display:grid;gap:6px;min-width:0 }
+.labelParts { display:flex;min-width:0 }
+#body form .labelPrefix {
+  width:auto;flex:none;padding:9px 12px;font:14px var(--mono);
+  color:var(--blue);background:var(--raised);
+  border:1px solid var(--control);border-radius:5px 0 0 5px;
+}
+#body form select.labelPrefix { cursor:pointer }
+.labelParts input { min-width:0 }
+.labelPrefix:not([hidden]) + input { margin-left:-1px;border-radius:0 5px 5px 0 }
+.labelParts :focus { position:relative;z-index:1 }
+#labelHint { overflow-wrap:anywhere }
 dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radius:7px;color:var(--heading);background:var(--inset);border:1px solid var(--control);font:13px/1.5 var(--mono)}
 .publicKey pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
 #credentialPanel .keyItem {min-width:0}
@@ -692,3 +704,15 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   .qos .qosFields > label { grid-row:auto;grid-template-rows:1fr auto }
   .qos .qosFields > small { grid-area:auto/1/auto/-1 }
 }
+
+.qosCommands { min-width:0 }
+.qosCommands summary { cursor:pointer }
+.qosCommands .row,.qosCommands .buttons { flex-wrap:wrap;gap:8px }
+.qosCommands .row { margin:14px 0 10px }
+.qosCommands select { max-width:100% }
+.qosCommands pre {
+  max-height:330px;overflow:auto;white-space:pre;
+  padding:14px 16px;border:1px solid var(--control);border-radius:6px;
+  background:var(--inset);color:var(--heading);font:13px/1.6 var(--mono)
+}
+.qosCommands [role=status]:empty { display:none }

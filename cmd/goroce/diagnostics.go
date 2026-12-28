@@ -33,9 +33,19 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), code)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	period, timeout := 2*time.Second, 5*time.Second
+	if a.Driver == "onyx-ssh" {
+		period, timeout = 8*time.Second, 10*time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	s, err := driver.SampleInterfaces(ctx, d)
+	var s driver.Snapshot
+	if d.Capabilities().Transport == "ssh" {
+		s, err = i.diagnosticsPool.sample(ctx, a, d, period, timeout)
+	} else {
+		s, err = driver.SampleInterfaces(ctx, d)
+		s.Time = time.Now().UTC()
+	}
 	if err != nil {
 		http.Error(w, connectionError(err).Error(), http.StatusBadGateway)
 		return
@@ -61,7 +71,7 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 		ports = append(ports, p)
 	}
 	json.NewEncoder(w).Encode(diagnosticSample{
-		Revision: a.Revision, Time: time.Now().UTC(),
+		Revision: a.Revision, Time: s.Time,
 		LLDP: s.LLDP, Neighbors: s.Neighbors, Interfaces: ports,
 	})
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/luscis/goroce/internal/probe"
+	"golang.org/x/crypto/ssh"
 )
 
 type Driver interface {
@@ -59,20 +60,25 @@ type Network struct {
 }
 
 type Snapshot struct {
-	Hostname   string    `json:",omitempty"`
-	BeforeJoin bool      `json:",omitempty"`
-	Bonds      []Bond    `json:",omitempty"`
-	BondLab    bool      `json:",omitempty"`
-	Networks   []Network `json:",omitempty"`
-	Hardware   *Hardware `json:",omitempty"`
-	LLDP       string
-	Neighbors  []Neighbor
-	Target     string
-	Time       time.Time
-	Interfaces []Interface
+	ProductVersion string    `json:",omitempty"`
+	ProductModel   string    `json:",omitempty"`
+	Hostname       string    `json:",omitempty"`
+	BeforeJoin     bool      `json:",omitempty"`
+	Bonds          []Bond    `json:",omitempty"`
+	BondLab        bool      `json:",omitempty"`
+	Networks       []Network `json:",omitempty"`
+	Hardware       *Hardware `json:",omitempty"`
+	LLDP           string
+	Neighbors      []Neighbor
+	Target         string
+	Time           time.Time
+	Interfaces     []Interface
 }
 type Interface struct {
-	QoS                               *QoS `json:",omitempty"`
+	NXQoS                             *NXQoS   `json:",omitempty"`
+	OnyxQoS                           *OnyxQoS `json:",omitempty"`
+	Speed                             string   `json:",omitempty"`
+	QoS                               *QoS     `json:",omitempty"`
 	Name, State                       string
 	MAC, PCI, PCIID                   string
 	Card, Bond, BondMode, MemberState string
@@ -82,6 +88,8 @@ type Interface struct {
 }
 type runSSH func(context.Context, string, string) ([]byte, error)
 type device struct {
+	address      string
+	config       *ssh.ClientConfig
 	mode, target string
 	ssh          runSSH
 }
@@ -97,19 +105,21 @@ func Open(mode, target string) (Driver, error) {
 		target = "localhost"
 	case "fakenos":
 		return openFakeNOS(target)
-	case "linux-inventory", "linux-ssh", "sonic-ssh":
+	case "linux-inventory", "linux-ssh", "sonic-ssh", "onyx-ssh", "nxos-ssh":
 		if !alias.MatchString(target) {
 			return nil, fmt.Errorf("expected SSH config alias or hostname")
+		}
+		if mode == "nxos-ssh" {
+			return nxos{target, nil}, nil
+		}
+		if mode == "onyx-ssh" {
+			return onyx{target, nil}, nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown driver %q", mode)
 	}
-	return device{mode, target, func(ctx context.Context, host, command string) ([]byte, error) {
-		args := []string{"-T"}
-		if config := os.Getenv("GOROCE_SSH_CONFIG"); config != "" {
-			args = append(args, "-F", config)
-		}
-		args = append(args, "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5", "-oClearAllForwardings=yes", "-oForwardAgent=no", host, command)
+	return device{mode: mode, target: target, ssh: func(ctx context.Context, host, command string) ([]byte, error) {
+		args := append(sshArgs("-T"), host, command)
 		return exec.CommandContext(ctx, "ssh", args...).Output()
 	}}, nil
 }
@@ -129,6 +139,12 @@ func (d device) Snapshot(ctx context.Context) (Snapshot, error) {
 
 // SampleInterfaces avoids hardware and policy discovery on the polling path.
 func SampleInterfaces(ctx context.Context, d Driver) (Snapshot, error) {
+	if sw, ok := d.(nxos); ok {
+		return sw.snapshot(ctx, switchSample)
+	}
+	if sw, ok := d.(onyx); ok {
+		return sw.snapshot(ctx, switchSample)
+	}
 	if dev, ok := d.(device); ok {
 		return dev.snapshot(ctx, true)
 	}
@@ -230,4 +246,13 @@ func parseSONiC(raw string) ([]Interface, error) {
 		return nil, fmt.Errorf("no SONiC Ethernet interfaces")
 	}
 	return result, nil
+}
+
+func sshArgs(tty string) []string {
+	args := []string{tty}
+	if config := os.Getenv("GOROCE_SSH_CONFIG"); config != "" {
+		args = append(args, "-F", config)
+	}
+	args = append(args, "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5", "-oClearAllForwardings=yes", "-oForwardAgent=no")
+	return args
 }

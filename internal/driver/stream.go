@@ -1,0 +1,106 @@
+package driver
+
+import (
+	"context"
+	"io"
+	"net"
+	"os/exec"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// An empty command requests an interactive switch terminal.
+func sshStream(ctx context.Context, address string, config *ssh.ClientConfig, command string) (net.Conn, io.Writer, io.Reader, error) {
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			conn.Close()
+		}
+	}()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	c, ch, req, err := ssh.NewClientConn(conn, address, config)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	client := ssh.NewClient(c, ch, req)
+
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	in, err := session.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	out, err := session.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if command != "" {
+		err = session.Start(command)
+	} else if err = session.RequestPty("vt100", 48, 256, ssh.TerminalModes{}); err == nil {
+		err = session.Shell()
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	go keepSSHAlive(client)
+	ready = true
+	return conn, in, out, nil
+}
+
+func aliasStream(ctx context.Context, target, command string) (io.Writer, io.Reader, func(), error) {
+	tty := "-T"
+	if command == "" {
+		tty = "-tt"
+	}
+	args := sshArgs(tty)
+	args = append(args, "-oServerAliveInterval=30", "-oServerAliveCountMax=1", target)
+	if command != "" {
+		args = append(args, command)
+	}
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, nil, nil, err
+	}
+	return in, out, func() { in.Close(); cmd.Process.Kill(); cmd.Wait() }, nil
+}
+
+// A negative reply still proves that the peer is alive.
+func keepSSHAlive(client *ssh.Client) {
+	done := make(chan struct{})
+	go func() { client.Wait(); close(done) }()
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+			timeout := time.AfterFunc(10*time.Second, func() { client.Close() })
+			_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+			timeout.Stop()
+			if err != nil {
+				client.Close()
+				return
+			}
+		}
+	}
+}

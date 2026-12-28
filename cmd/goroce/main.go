@@ -227,7 +227,7 @@ func runCLI(args []string) error {
 	case "enroll":
 		return enroll(fs, args)
 	case "inspect":
-		mode := fs.String("driver", "linux-local", "linux-local, linux-inventory, linux-ssh, fakenos or sonic-ssh")
+		mode := fs.String("driver", "linux-local", "linux-local, linux-inventory, linux-ssh, fakenos, onyx-ssh, nxos-ssh or sonic-ssh")
 		target := fs.String("target", "", "SSH host or alias, or host:port for FakeNOS")
 		if e := fs.Parse(args); e != nil {
 			return e
@@ -353,7 +353,9 @@ func runCLI(args []string) error {
 		if len(bins) == 0 {
 			log.Print("No Linux node binary available. Set -node-bin-dir for script onboarding.")
 		}
-		inv := inventory{db: store, open: driver.Open, legacy: *legacy, bins: bins,
+		pool := newDiagnosticPool()
+		defer pool.close()
+		inv := inventory{diagnosticsPool: pool, db: store, open: driver.Open, legacy: *legacy, bins: bins,
 			login: login}
 		joinSrv, inv, err := inv.startJoin(*joinAddr, *keyPath, https)
 		if err != nil {

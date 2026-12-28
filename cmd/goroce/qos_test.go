@@ -375,3 +375,38 @@ func TestNodeQoSReadback(t *testing.T) {
 		t.Fatalf("read changed inventory or target: %v %s %d", err, snapshot, policies)
 	}
 }
+
+func TestOnyxQoSReadback(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	on, tc := true, 3
+	sw := &fixtureDevice{snap: driver.Snapshot{Interfaces: []driver.Interface{
+		{Name: "Eth1/1"},
+		{Name: "Eth1/2", QoS: &driver.QoS{Marking: &on, PFC: &on, MinKiB: 3000, MaxKiB: 3000}, OnyxQoS: &driver.OnyxQoS{TrafficClass: &tc, Trust: "L3"}},
+	}}}
+	inv := inventory{db: db, open: func(mode, target string) (driver.Driver, error) { return sw, nil }}
+	h, err := inv.handler(http.NotFoundHandler(), scenarioToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO devices(name,driver,target,snapshot,revision)
+ VALUES ('leaf-1','onyx-ssh','leaf-1','{}',5)`); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Revision int64
+		Ports    map[string]*driver.QoS
+		Onyx     map[string]*driver.OnyxQoS
+	}
+	scenarioCall(t, h, "GET", "devices/1/qos", nil, &got)
+	if got.Revision != 5 || len(got.Ports) != 2 || got.Ports["Eth1/1"] != nil || !reflect.DeepEqual(got.Ports["Eth1/2"], sw.snap.Interfaces[1].QoS) || !reflect.DeepEqual(got.Onyx["Eth1/2"], sw.snap.Interfaces[1].OnyxQoS) {
+		t.Fatalf("unexpected readback: %+v", got)
+	}
+	var unchanged bool
+	if err = db.QueryRow(`SELECT snapshot='{}' AND revision=5 AND NOT EXISTS(SELECT 1 FROM port_policy) FROM devices`).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatal("read changed inventory or target", err)
+	}
+}

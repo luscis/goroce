@@ -8,7 +8,7 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
   const downGrid = down.querySelector(".diagGrid");
   const status = root.querySelector("#diagStatus");
   const timestamp = root.querySelector("#diagTime");
-  const period = 2000, limit = 30;
+  const period = device.Driver === "onyx-ssh" ? 8000 : 2000, limit = 30;
   const cards = new Map();
   const number = new Intl.NumberFormat(uiLocale);
   const compact = new Intl.NumberFormat(uiLocale, { maximumFractionDigits: 2 });
@@ -112,7 +112,7 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
   }
 
   function render(sample, live) {
-    const peers = portNeighbors(sample);
+    const peers = portNeighbors(["onyx-ssh", "nxos-ssh"].includes(device.Driver) ? device.Snapshot : sample);
     const date = new Date(sample.Time);
     const time = live ? date.toLocaleTimeString(uiLocale, { hour12: false }) : null;
     const ports = sample.Interfaces || [];
@@ -173,6 +173,7 @@ function mountDiagnostics(root, device, portNeighbors, signal) {
         return;
       }
       const now = Date.parse(sample.Time);
+      if (now === lastTime) return;
       const elapsed = now - lastTime;
       const consecutive = elapsed >= period / 2 && elapsed <= period * 1.5;
       if (!consecutive) {

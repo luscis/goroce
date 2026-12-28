@@ -296,7 +296,8 @@ func checkBondPeers(tx *sql.Tx, name string, snap driver.Snapshot, goal driver.B
 		}
 		var id int64
 		var raw []byte
-		if tx.QueryRow("SELECT id,snapshot FROM devices WHERE name=? AND driver IN ('sonic-ssh','fakenos')", match.Remote).Scan(&id, &raw) != nil {
+		if tx.QueryRow(`SELECT min(id),min(snapshot) FROM devices WHERE driver IN ('sonic-ssh','nxos-ssh','onyx-ssh','fakenos')
+ AND (name=? OR json_extract(snapshot,'$.Hostname')=?) HAVING count(*)=1`, match.Remote, match.Remote).Scan(&id, &raw) != nil {
 			if goal.Bond.Mode == "802.3ad" {
 				return fmt.Errorf("请先接入对端交换机 %s", match.Remote)
 			}
@@ -307,7 +308,7 @@ func checkBondPeers(tx *sql.Tx, name string, snap driver.Snapshot, goal driver.B
 			return fmt.Errorf("请重新扫描 %s", match.Remote)
 		}
 		for _, n := range sw.Neighbors {
-			if n.Local == match.Port && (n.Remote != name || n.Port != port) {
+			if n.Local == match.Port && ((n.Remote != name && n.Remote != snapshotHostname(&snap)) || n.Port != port) {
 				return fmt.Errorf("%s 反向接线不一致", port)
 			}
 		}

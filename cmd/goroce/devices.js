@@ -10,7 +10,7 @@ function mountDevices(initial, signal) {
   const choices =
     path === "/servers"
       ? ["linux-enrolled", "linux-inventory", "linux-ssh", "linux-managed"]
-      : ["fakenos", "sonic-ssh"];
+      : ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"];
   function popup(symbol, title, html) {
     if (signal.aborted) return;
     const json = symbol === "json";
@@ -66,6 +66,50 @@ function mountDevices(initial, signal) {
   }
   const isServer = path === "/servers";
   const examples = isServer ? "NODE-001 / NODE-15-3" : "LEAF-A0 / SPINE-B0 / CORE-15-3";
+  const nodeSuffix = /^\d+(-\d+)*$/;
+  const switchSuffix = /^([a-z]\d+|\d+(-\d+)*)$/i;
+  const prefixes = isServer ? ["node"] : ["leaf", "spine", "core"];
+  const unbracket = (name) => name.replace(/^\[([^\]]+)\]$/, "$1");
+  function bindDeviceLabel(form, d) {
+    const field = form.elements.Name;
+    const prefix = form.querySelector(".labelPrefix");
+    const hint = form.querySelector("#labelHint");
+    const suffix = isServer ? nodeSuffix : switchSuffix;
+    let selected = prefixes[0];
+    let original = "";
+    field.value = d.PendingHostname ? "" : d.Name || "";
+
+    function updateLabel() {
+      let value = field.value.trim();
+      const full = /^([a-z]+)-(.+)$/i.exec(unbracket(value));
+      if (full && prefixes.includes(full[1].toLowerCase()) && suffix.test(full[2])) {
+        original = full[0];
+        selected = full[1].toLowerCase();
+        if (!isServer) prefix.value = selected;
+        field.value = value = full[2];
+      }
+      // An existing hostname can be outside the manual label convention.
+      const keep = d.LabelWarning && value === d.Name;
+      prefix.hidden = !!keep;
+      // Abbreviated labels follow the lower-case discovery keys. Keep the
+      // exact spelling of full labels, including on an unrelated edit.
+      const key = selected + "-" + value.toLowerCase();
+      const name = !value || keep ? value : key === original.toLowerCase() ? original : key;
+      const valid = !value || keep || (suffix.test(value) && name.length <= 100);
+      field.setCustomValidity(valid ? "" : tr("编号不符合规范，示例 ", "Use a label such as ") + examples);
+      hint.textContent = valid && name
+        ? deviceLabel(name)
+        : tr("编号示例 ", "Examples ") + examples;
+      return name;
+    }
+    field.oninput = updateLabel;
+    if (!isServer) prefix.onchange = () => {
+      selected = prefix.value;
+      updateLabel();
+    };
+    updateLabel();
+    return updateLabel;
+  }
   const labelNote = (d) => {
     if (d.PendingHostname) return d.Hostname
       ? tr("主机名重复或不可用，请填写编号", "Hostname unavailable or in use. Set a device label.")
@@ -110,7 +154,7 @@ function mountDevices(initial, signal) {
       selection.length ? joinLabel(selection) : tr("批量签发节点脚本", "Issue node scripts"),
       `<form>
     <small class="joinAddr"></small>
-    <label>${selection.length ? tr("已选服务器", "Selected servers") : tr("每行填写设备编号和管理地址。仅填地址时默认使用主机名", "One label and address per line. Enter just the address to use the hostname")}
+    <label>${selection.length ? tr("已选服务器", "Selected servers") : tr("每行填写设备编号和管理地址，可省略 NODE- 前缀。仅填地址时使用主机名", "One label and address per line. NODE- is optional. Enter just the address to use the hostname.")}
     <textarea name="nodes" ${selection.length ? "readonly" : ""} rows="${Math.min(6,selection.length || 6)}" required spellcheck="false" placeholder="node-001 10.20.0.21&#10;node-002 10.20.0.22:2222"></textarea></label>
     <small>${tr("每台节点一个 .py 文件，多台打包为 ZIP。脚本包含控制器公钥及一次性凭据，1 小时内有效。重新签发会使旧脚本失效。请通过可信渠道分发。", "One .py per node, zipped for multiple nodes. Each contains the controller public key and a one-hour, single-use token. Reissuing invalidates earlier scripts. Distribute securely.")}</small>
     ${selection.some((d) => d.CredentialID) ? `<small>${tr("注册成功后，节点将使用控制器密钥。原 SSH 凭据会解除关联，共享凭据仍会保留。", "Registration switches the node to the controller key. The shared SSH credential stays available for other devices.")}</small>` : ""}
@@ -181,7 +225,9 @@ function mountDevices(initial, signal) {
         .split(/\n+/)
         .map((line) => {
           const [Name, ...rest] = line.trim().split(/\s+/);
-          return rest.length ? { Name, Target: rest.join(" ") } : { Name: "", Target: Name };
+          if (!rest.length) return { Name: "", Target: Name };
+          const label = unbracket(Name);
+          return { Name: nodeSuffix.test(label) ? "node-" + label : label, Target: rest.join(" ") };
         });
       const btn = form.querySelector("button");
       btn.disabled = true;
@@ -231,8 +277,15 @@ function mountDevices(initial, signal) {
           ? tr("新增服务器", "Add server")
           : tr("新增交换机", "Add switch"),
       `<form>
-  <label>${tr("设备编号", "Device label")}<input maxlength="100" name="Name" placeholder="${tr("留空使用主机名", "Leave blank to use hostname")}" value="${esc(d.PendingHostname ? "" : d.Name || "")}"></label>
-  <small>${tr("编号示例 ", "Examples ")}${examples}</small>
+  <div class="deviceLabelField">
+    <label for="deviceNumber">${tr("设备编号", "Device label")}</label>
+    <div class="labelParts">
+      ${isServer ? '<span class="labelPrefix">NODE-</span>' :
+        `<select class="labelPrefix" aria-label="${tr("编号前缀", "Label prefix")}">${prefixes.map((p) => `<option value="${p}">${p.toUpperCase()}-</option>`).join("")}</select>`}
+      <input id="deviceNumber" name="Name" aria-describedby="labelHint" spellcheck="false" placeholder="${tr("留空使用主机名", "Leave blank to use hostname")}">
+    </div>
+    <small id="labelHint"></small>
+  </div>
   ${d.Hostname ? `<small>${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
   <label>Driver<select name="Driver">${choices
     .filter((m) => {
@@ -241,25 +294,20 @@ function mountDevices(initial, signal) {
       if (isServer && !device && !credentials.allowed) return false;
       return m !== "linux-managed";
     })
-    .map((m) => `<option value="${m}" ${m === d.Driver ? "selected" : ""}>${m === "linux-enrolled" ? tr("先录入，等待 Join", "Enroll for Join") : m}</option>`)
+    .map((m) => `<option value="${m}" ${m === d.Driver ? "selected" : ""}>${m === "linux-enrolled" ? tr("先录入，等待 Join", "Enroll for Join") : m === "nxos-ssh" ? "Cisco Nexus 93180YC-FX3 · nxos-ssh" : m === "onyx-ssh" ? "NVIDIA Onyx · onyx-ssh" : m}</option>`)
     .join("")}</select></label>
   <label>${tr("接入目标", "Management target")}<input required name="Target" ${joined ? "readonly" : ""} value="${esc(d.Target || "")}" placeholder="${tr("SSH 别名或 user@host，FakeNOS 使用 host:port", "SSH alias or user@host, host:port for FakeNOS")}"></label>
   ${joined ? "" : '<div class="authFields"></div>'}
   <p id="hint"></p><div role="status"></div><p class="failure"></p><div class="actions"><button type="button" id="cancel">${glyph("close")}${tr("取消", "Cancel")}</button>${joined ? "" : `<button type="button" id="testConnection">${tr("测试连接", "Test connection")}</button>`}<button class="add" type="submit">${glyph("save")}${tr("保存并扫描", "Save and scan")}</button></div></form>`,
     );
     const form = body.querySelector("form");
-    const label = form.elements.Name;
-    label.oninput = () => {
-      const value = label.value.trim();
-      const pattern = isServer ? /^NODE-[0-9]+(-[0-9]+)*$/i : /^(LEAF|SPINE|CORE)-([A-Z][0-9]+|[0-9]+(-[0-9]+)*)$/i;
-      label.setCustomValidity(value && value !== d.Name && !pattern.test(value)
-        ? tr("编号不符合规范，示例 ", "Use a label such as ") + examples : "");
-    };
+    const deviceName = bindDeviceLabel(form, d);
     const preparing = () => form.elements.Driver.value === "linux-enrolled";
     let direct;
     const data = () => {
-      if (!joined && !preparing()) return direct();
-      return { Name: form.elements.Name.value.trim(), Driver: form.elements.Driver.value, Target: form.elements.Target.value.trim() };
+      const Name = deviceName();
+      if (!joined && !preparing()) return direct(Name);
+      return { Name, Driver: form.elements.Driver.value, Target: form.elements.Target.value.trim() };
     };
     modal.addEventListener(
       "close",
@@ -330,6 +378,14 @@ function mountDevices(initial, signal) {
           "远端需提供 goroce probe，另用 Python 3 采集硬件规格。",
           "The remote host needs goroce probe and Python 3 for hardware inventory.",
         ),
+        "nxos-ssh": tr(
+          "Cisco Nexus 93180YC-FX3 · 通过 SSH 只读采集端口、计数器、LLDP、PFC 和队列策略。需要 NX-OS JSON 输出和查看 QoS 配置的权限。",
+          "Cisco Nexus 93180YC-FX3 · Read ports, counters, LLDP, PFC and queuing policies over SSH. Requires NX-OS JSON output and access to QoS settings.",
+        ),
+        "onyx-ssh": tr(
+          "NVIDIA Onyx · 通过 SSH 只读采集端口状态、速率、累计计数、优先级 3 的 ECN / PFC 配置和 LLDP 邻居。账号需要有 enable 权限。",
+          "NVIDIA Onyx · Read port status, speed, counters, priority 3 ECN/PFC settings and LLDP neighbors over SSH. The account needs enable access.",
+        ),
         "sonic-ssh": tr(
           "读取 SONiC 接口计数，暂不提供接线发现。",
           "Read SONiC interface counters. LLDP discovery is unavailable.",
@@ -366,14 +422,13 @@ function mountDevices(initial, signal) {
       }
     };
   }
-  let neighborIndex = new Map();
-  function peerLink(name, port, kind = "device") {
-    const peer = neighborIndex.get(name);
-    const label = kind === "endpoint" ? endpointHTML(name, port)
+  let neighborIndex = new Map(), remoteIndex = new Map();
+  function peerLink(name, port, kind = "device", peer = neighborIndex.get(name)) {
+    const label = kind === "endpoint" ? endpointHTML(peer?.Name || name, port)
       : kind === "port" ? portHTML(port)
-      : kind === "count" ? String(peer.Snapshot.Neighbors.length) : deviceHTML(name);
+      : kind === "count" ? String(peer.Snapshot.Neighbors.length) : deviceHTML(peer?.Name || name);
     if (!peer)
-      return `<span title="${tr("未录入的邻居", "Neighbor not in inventory")}">${label}</span>`;
+      return `<span title="${tr("无法唯一确认邻居", "Neighbor could not be uniquely identified")}">${label}</span>`;
     const query = new URLSearchParams({
       id: peer.ID,
       tab: peer.Driver.startsWith("linux-") ? "network" : "ports",
@@ -471,7 +526,7 @@ function mountDevices(initial, signal) {
       reports
         .get(name)
         ?.map((n) =>
-          peerLink(n.Remote, n.Port, "endpoint"),
+          peerLink(n.Remote, n.Port, "endpoint", remoteIndex.get(n.Remote) || null),
         )
         .join("<br>") ||
       (available
@@ -494,11 +549,13 @@ function mountDevices(initial, signal) {
       if (!rows) return "—";
       return (i.Bond ? `<b>${esc(i.Bond)}</b>` : "") + rows.join("");
     }
+    const hasSpeed = !isServer && s.Interfaces.some(i => i.Speed);
     const render = (ports) => table(
       [
         ...(configure ? [tr("选择", "Select")] : []),
         tr("接口", "Interface"),
         tr("状态", "Status"),
+        ...(hasSpeed ? [tr("速率", "Speed")] : []),
         ...(isServer ? [tr("VLAN / IP 地址", "VLAN / IP addresses")] : []),
         tr("接线发现 · 对端设备 / 端口", "LLDP peer / port"),
         ...(configure ? ["LLDP", "LACP", "VLAN", "MAC", tr("操作", "Actions")] : ["MAC"]),
@@ -518,6 +575,7 @@ function mountDevices(initial, signal) {
           : []),
         portHTML(i.Name),
         esc(i.State || tr("未知", "Unknown")),
+        ...(hasSpeed ? [esc(i.Speed || "—")] : []),
         ...(isServer ? [networkCell(i)] : []),
         peers(i.Name),
         ...(configure ? Array(3).fill('<div data-port-value>—</div>') : []),
@@ -692,8 +750,8 @@ function mountDevices(initial, signal) {
       "Sampled every 2 seconds. Lines show changes over the last 30 intervals. Expand counters for totals and deltas.",
     ),
   };
-  const card = (symbol, title, html, note = "") =>
-    `<div class="panel detailCard"><div class="row"><h2>${icon(symbol)}${title}${panelNote(cardNotes[symbol])}</h2><small>${note}</small></div>${html}</div>`;
+  const card = (symbol, title, html, note = "", description = cardNotes[symbol]) =>
+    `<div class="panel detailCard"><div class="row"><h2>${icon(symbol)}${title}${panelNote(description)}</h2><small>${note}</small></div>${html}</div>`;
   const performanceTab = tr("实时性能", "Live performance");
   const networkTab = tr("网络接口", "Interfaces");
   let subscription;
@@ -800,6 +858,8 @@ function mountDevices(initial, signal) {
               ],
             ),
             [tr("驱动", "Driver"), d.Driver],
+            ...(s?.ProductVersion ? [[tr("系统版本", "OS version"), (d.Driver === "nxos-ssh" ? "NX-OS " : "Onyx ") + s.ProductVersion]] : []),
+            ...(s?.ProductModel ? [[tr("产品型号", "Product model"), s.ProductModel]] : []),
             ...(isServer ? [[tr("节点接入", "Registration"), statusLabel(d)]] : []),
             ...(s?.BeforeJoin ? [[tr("快照", "Snapshot"), tr("托管前采集，请检查 SSH 并重新扫描", "Captured before join. Check SSH and rescan.")]] : []),
             [
@@ -855,6 +915,8 @@ function mountDevices(initial, signal) {
         tr("接口诊断", "Interface diagnostics"),
         '<p id="diagStatus" role="status"></p><div class="diagGrid"></div>',
         '<span id="diagTime"></span>',
+        d.Driver === "nxos-ssh" ? tr("每 2 秒读取端口和计数器，邻居来自最近一次扫描。", "Ports and counters are sampled every 2 seconds. Neighbors come from the latest scan.") :
+        d.Driver === "onyx-ssh" ? tr("每 8 秒读取端口计数，显示最近 30 个周期的增量。邻居来自最近一次扫描。", "Port counters are sampled every 8 seconds for 30 intervals. Neighbors are from the last scan.") : undefined,
       );
     assets.innerHTML =
       detailNav(
@@ -878,7 +940,7 @@ function mountDevices(initial, signal) {
     }
     if (tab === "network" && s) {
       const peers = new Map(
-        (s.Neighbors || []).map((n) => [n.Local, endpointLabel(n.Remote, n.Port)]),
+        (s.Neighbors || []).map((n) => [n.Local, endpointLabel(d.LLDPPeers?.[n.Local]?.Name || n.Remote, n.Port)]),
       );
       mountNetwork(assets.querySelector(".detailpage"), {
         id: d.ID,
@@ -891,7 +953,7 @@ function mountDevices(initial, signal) {
     }
     if (tab === "qos" && s) {
       const peers = new Map(
-        (s.Neighbors || []).map((n) => [n.Local, endpointLabel(n.Remote, n.Port)]),
+        (s.Neighbors || []).map((n) => [n.Local, endpointLabel(d.LLDPPeers?.[n.Local]?.Name || n.Remote, n.Port)]),
       );
       mountQoS(assets.querySelector(".detailpage"), {
         id: d.ID,
@@ -1013,8 +1075,17 @@ function mountDevices(initial, signal) {
   function render() {
     if ($("#live") && path !== "/topology") $("#live").hidden = true;
     neighborIndex = new Map(devices.map((d) => [d.Name, d]));
+    // Keep system names separate from inventory labels. Use the same
+    // hostname resolution as the discovery engine for both directions.
+    remoteIndex = new Map();
+    for (const d of devices) {
+      for (const n of d.Snapshot?.Neighbors || []) {
+        const peer = neighborIndex.get(d.LLDPPeers?.[n.Local]?.Name);
+        if (peer) remoteIndex.set(n.Remote, peer);
+      }
+    }
     if (path === "/") {
-      assets.innerHTML = `<div class="row panel strip"><h2>${icon(3)}${tr("接入设备", "Enrolled devices")}　${devices.length}${panelNote(tr("包括尚未确认接线的设备。", "Includes devices with unverified links."))}</h2><a href="/switches">${tr("交换机", "Switches")} <b>${devices.filter((d) => d.Driver === "sonic-ssh" || d.Driver === "fakenos").length}</b></a><a href="/servers">${tr("服务器", "Servers")} <b>${devices.filter((d) => d.Driver.startsWith("linux")).length}</b></a><a href="/topology">${icon("lldp")}${tr("接线发现 · 邻居记录", "LLDP reports")} <b>${devices.reduce((n, d) => n + (d.Snapshot?.Neighbors?.length || 0), 0)}</b></a><small>${tr("含模拟设备", "Includes simulated devices")}</small></div>`;
+      assets.innerHTML = `<div class="row panel strip"><h2>${icon(3)}${tr("接入设备", "Enrolled devices")}　${devices.length}${panelNote(tr("包括尚未确认接线的设备。", "Includes devices with unverified links."))}</h2><a href="/switches">${tr("交换机", "Switches")} <b>${devices.filter((d) => ["sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"].includes(d.Driver)).length}</b></a><a href="/servers">${tr("服务器", "Servers")} <b>${devices.filter((d) => d.Driver.startsWith("linux")).length}</b></a><a href="/topology">${icon("lldp")}${tr("接线发现 · 邻居记录", "LLDP reports")} <b>${devices.reduce((n, d) => n + (d.Snapshot?.Neighbors?.length || 0), 0)}</b></a><small>${tr("含模拟设备", "Includes simulated devices")}</small></div>`;
       return;
     }
     if (path === "/topology") {
@@ -1039,21 +1110,20 @@ function mountDevices(initial, signal) {
           switchPort(u.Spine, u.SpinePort),
         );
       const reports = devices.flatMap((d) =>
-        (d.Snapshot?.Neighbors || []).map((n) => ({
-          d,
-          n,
-          matched: known.has(
-            JSON.stringify([d.Name, n.Local, n.Remote, n.Port]),
-          ),
-        })),
+        (d.Snapshot?.Neighbors || []).map((n) => {
+          const link = d.LLDPPeers?.[n.Local];
+          const peer = neighborIndex.get(link?.Name) || null;
+          const included = !!peer && known.has(JSON.stringify([d.Name, n.Local, peer.Name, n.Port]));
+          return { d, n, peer, included, matched: !!link?.Reciprocal, conflict: !!link?.Conflict };
+        }),
       );
-      const outside = reports.filter((r) => !r.matched).length;
+      const matchedCount = reports.filter((r) => r.matched).length;
       const raw = document.createElement("details");
       raw.className = "panel";
       raw.id = "neighborReports";
       const note = tr(
-        `最近扫描按上报方向计数。一条接线可有两条记录。全网 ${reports.length - outside} 条与拓扑匹配，${outside} 条未匹配。`,
-        `Latest reports from all devices, one per direction. ${reports.length - outside} match the topology, ${outside} unmatched.`,
+        `按上报方向计数。按主机名和两端接口双向核对，${matchedCount} 条已匹配。当前拓扑单独核对是否包含该接线。`,
+        `Counted by direction. ${matchedCount} reports match by hostname and both ports in reverse. Topology membership is checked separately.`,
       );
       raw.innerHTML = `<summary>${icon("lldp")}${tr("接线发现 · 原始邻居记录", "Raw LLDP reports")} · ${reports.length}${panelNote(note)}</summary>`;
       discoveryList(
@@ -1061,22 +1131,26 @@ function mountDevices(initial, signal) {
         tr("搜索原始邻居记录", "Search raw LLDP reports"),
         tr("搜索设备、接口、邻居或匹配状态", "Search device, port, neighbor or status"),
         english
-          ? ["Device", "Local port", "Neighbor", "Remote port", "Topology", "Last scan"]
-          : ["设备", "本端接口", "邻居", "远端接口", "拓扑核对", "最近扫描"],
+          ? ["Device", "Local port", "Neighbor", "Remote port", "LLDP check", "Current topology", "Last scan"]
+          : ["设备", "本端接口", "邻居", "远端接口", "LLDP 核对", "当前拓扑", "最近扫描"],
         () => reports
           .sort((a, b) => Number(a.matched) - Number(b.matched))
-          .map(({ d, n, matched }) => {
-            const state = matched ? tr("已匹配", "Matched") : tr("未匹配", "Unmatched");
+          .map(({ d, n, peer, included, matched, conflict }) => {
+            const state = matched ? tr("已匹配", "Matched")
+              : peer && !conflict ? tr("单向上报", "One-way") : tr("未匹配", "Unmatched");
+            const membership = included ? tr("已纳入", "Included") : tr("未纳入", "Outside");
             const time = new Date(d.Snapshot.Time).toLocaleString(uiLocale);
             return {
-              fields: [d.Name, d.Target, n.Local, n.Remote, neighborIndex.get(n.Remote)?.Target, n.Port, time],
+              fields: [d.Name, d.Hostname, d.Target, n.Local, n.Remote, peer?.Name, peer?.Hostname, peer?.Target, n.Port, membership, time],
               state,
               cells: [
                 peerLink(d.Name, n.Local),
                 peerLink(d.Name, n.Local, "port"),
-                peerLink(n.Remote, n.Port),
-                peerLink(n.Remote, n.Port, "port"),
+                peerLink(n.Remote, n.Port, "device", peer) +
+                  (peer && peer.Name.toLowerCase() !== n.Remote.toLowerCase() ? `<br><small>${esc(n.Remote)}</small>` : ""),
+                peerLink(n.Remote, n.Port, "port", peer),
                 state,
+                membership,
                 esc(time),
               ],
             };

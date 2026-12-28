@@ -58,6 +58,8 @@ python3 examples/servers-2048.py --rails 8 > /tmp/goroce-2048.yaml
 ./goroce inspect -driver linux-local
 ./goroce inspect -driver linux-ssh -target node-001
 ./goroce inspect -driver sonic-ssh -target leaf-a01
+./goroce inspect -driver onyx-ssh -target onyx-leaf
+./goroce inspect -driver nxos-ssh -target nexus-leaf
 ```
 
 目标使用本机 OpenSSH 配置中的主机别名。预先验证主机密钥，使用只读账号和非交互认证。远程 Linux 需在 PATH 中提供 goroce，SONiC 适配器使用 show interfaces counters 并按列解析物理端口。CLI 输出统一的能力声明与端口快照。SSH 为单次采集，驱动已用模拟输出测试，尚未真机验证。Web 页面将接入设备及其快照与规划清单分开展示。
@@ -152,7 +154,7 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 展开「告警与事件」可查看触发时间、设备和接口。红色「持续拥塞」表示最新有效采样仍在同一次告警中，绿色「拥塞已恢复」表示已找到对应的恢复记录，灰色「拥塞状态未知」表示无法确认。采样中断时，未关闭的告警仍计入菜单。悬停在绿色状态上可查看确认恢复时间。选择[仅看拥塞](http://127.0.0.1:8080/performance?alerts=congestion)可查看全网最近 100 次拥塞的触发记录，包括已恢复的告警。点击有快照的记录中的「拥塞快照」可回看当时的端口流量和推断依据。设备详情页的「当前拥塞」只统计本设备，菜单仍统计全网。
 
-「拥塞快照」顶部显示告警时间、设备与对端、ECN 标记率、队列深度和收发速率。控制台将设备名大写并用方括号标识，用中点连接设备与接口，例如 `[NODE-001] · enp65s0f0` 和 `[LEAF-A0] · Eth1/33`。搜索时可直接粘贴该格式，编辑设备名称时只填写原名。连续 3 次采样满足 ECN 标记率 ≥ 10% 且队列深度 > 0 时触发告警。仿真器可直接注入 ECN 和队列积压，即使平均发送利用率很低也能触发。该告警无法证明物理链路已满载。
+「拥塞快照」顶部显示告警时间、设备与对端、ECN 标记率、队列深度和收发速率。控制台将设备名大写并用方括号标识，用中点连接设备与接口，例如 `[NODE-001] · enp65s0f0` 和 `[LEAF-A0] · Eth1/33`。搜索时可直接粘贴该格式。录入设备时可粘贴完整编号，也可只填后缀。服务器固定使用 `NODE-`，交换机可选 `LEAF-`、`SPINE-` 或 `CORE-`。连续 3 次采样满足 ECN 标记率 ≥ 10% 且队列深度 > 0 时触发告警。仿真器可直接注入 ECN 和队列积压，即使平均发送利用率很低也能触发。该告警无法证明物理链路已满载。
 
 每级默认列出前三条可能的上游路径，编号表示排查顺序，不代表概率。点击证据标签查看收发重叠、其他出口流量和贡献范围。点击路径可在拓扑中定位，橙色标出告警链路，黄色虚线标出该分支上游。→ 表示流量方向，⇢ 表示推测的机内转发。接线已变化时，页面会提示无法核对。
 
@@ -222,6 +224,9 @@ Linux 服务器重新扫描后显示逻辑 CPU 数量和短时占用率、系统
 - 有 `scan` 权限时，打开已托管节点或 Linux inventory 节点的「无损参数」页及点击「重新读取」都会从节点读取优先级 3 的 NP、RP 和 PFC。页面分别显示当前值、读取时间和已保存目标。各卡值不一致或缺少回读时，核对下方逐口明细再选择。回读不保存目标，也不下发配置。
 - 同一节点的所有 RoCE 网卡共用 NP 通知和 RP 响应设置，包含 Bond 的各个 RDMA 成员口。Linux inventory 尝试读取 [MLNX_EN 的 ECN sysfs 开关](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58)和 [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html) 的优先级 3 状态。
 - 交换机统一配置 ECN 标记开关、Kmin 和 Kmax（KiB）及标记概率（1–100%）。RDMA / ECN 和 PFC 分别选择优先级和端口。未选 RDMA / ECN 的端口关闭 ECN 标记。未选 PFC 的端口保留原有 PFC 配置。复制当前 RDMA 端口选择只复制一次，之后两组选择互不影响。SONiC 驱动尝试读取 [QoS 表](https://github.com/sonic-net/sonic-buildimage/blob/master/files/build_templates/qos_config.j2) 中端口的 PFC 掩码、队列 3 对应的 WRED 绿色曲线。缺失、不支持或不能精确表示为 KiB 的参数显示为未知。
-- PFC 默认保持原配置。显式选择开启或关闭才设置所选优先级的 PFC 目标。配置状态和 PFC 帧计数分别展示。
+- 使用 `nxos-ssh` 接入 [Cisco Nexus 93180YC-FX3](device-onboarding.md#交换机准备)。打开页面或重新读取时，控制器查询 CoS 3 的 PFC 和 QoS 组 3 的出口 ECN 策略。
+- 展开「等价命令」查看设备回读、当前表单或核对命令。可切换到单个端口并复制。修改表单后自动切换至表单预览。Onyx 命令依赖实际 TC 映射。NX-OS 预览需核对现有策略绑定。SONiC 显示 CONFIG_DB 片段，规划设备和 FakeNOS 显示 NX-OS 示例。复制不会保存目标或执行命令。
+- 对 Onyx 交换机，有 `scan` 权限时，打开「无损参数」或点击「重新读取」会读取优先级 3 的当前配置。ECN 和 PFC 分别勾选运行中启用的端口，逐口表显示信任模式、TC、阈值及 PFC 管理模式和运行状态。各端口阈值不同时请查看明细。相对阈值保留百分比，标记概率未回读时留空。设备允许两个阈值相同，保存本地目标仍需 Kmin 小于 Kmax 并填写概率。可点击「载入已保存目标」切换至本地配置。
+- 其余设备的 PFC 默认保持原配置。显式选择开启或关闭才设置所选优先级的 PFC 目标。配置状态和 PFC 帧计数分别展示。
 - 使用具备 qos 权限的会话或令牌保存目标，每台设备共享一份参数和一个版本号。规划与已接入设备分别存储，不会自动修改硬件。GET 和 PUT 使用同一地址，例如 `/api/v1/qos?id=5&name=node-001`。PUT 需传入上次读取的 Revision、整机 RDMAPriority 和 QoS 对象。旧客户端省略 RDMAPriority 时保留原值。交换机还需提交 EnabledPorts 数组，空数组表示全不启用 RDMA / ECN。显式设置 `QoS.PFC` 时同时提交 `PFCPriority`（0–7）和非空的 `PFCPorts` 数组。省略 `QoS.PFC` 表示保持设备原配置。并发冲突返回 409。旧版各端口参数有差异时，需重新确认整机参数并保存。
 - 仅提供完整配置基线的 [A 平面实验室仿真端口](../tests/lab/README.md)支持生成变更，执行前需要独立审批与排空确认。旧版节点可保存目标，无法回读时不执行。
