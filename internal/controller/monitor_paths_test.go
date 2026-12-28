@@ -56,6 +56,15 @@ func TestStandaloneLeafCongestion(t *testing.T) {
 				c := map[string]uint64{"rx_bytes": tick * rx[x.Port], "tx_bytes": 0}
 				if x.Port == "Eth1/14" {
 					c["tx_bytes"], c["tx_ecn_marks"] = tick*1819413209, tick*11237
+					if tick == 2 {
+						c["tx_bytes"] -= 500000000
+					}
+				}
+				if x.Port == "Eth1/17" && tick == 2 {
+					c["rx_bytes"] -= 50000000
+				}
+				if x.Port == "Eth1/11" && tick == 2 {
+					c["rx_bytes"] -= 100000000
 				}
 				if x.Port == "Eth1/16" && tick >= 2 {
 					// More RX than either candidate, but only in the
@@ -92,7 +101,8 @@ func TestStandaloneLeafCongestion(t *testing.T) {
 				if x.Port == "Eth1/11" {
 					delta = 2 * rx[x.Port]
 				} else if x.Port == "Eth1/16" {
-					delta = 0
+					// A post-only burst must not become a new candidate.
+					delta = 3000000000
 				}
 				x.Counters[key] += delta
 			}
@@ -104,8 +114,11 @@ func TestStandaloneLeafCongestion(t *testing.T) {
 		final := rows[0].completeTrend()
 		g.paths.trace(final, g.latest, leaf, 0)
 		if final.AnalysisSeconds != 4 || len(final.Options) != 2 || final.Options[0].Port != "Eth1/17" ||
-			final.Options[0].Trend != "falling" || final.Options[1].Trend != "opposite" || s.Options[0].Port != "Eth1/11" {
+			final.Options[0].After.RX >= 0 || final.Options[1].After.RX <= 0 || s.Options[0].After != nil {
 			t.Fatalf("wrong trend ordering: %+v", final.Options)
+		}
+		if phases, _ := final.Options[0].agreement(); phases != 2 {
+			t.Fatalf("expected both growth and decline: %+v", final.Options[0])
 		}
 	}
 	// A matching name in an explicit plan must prevent inferred wiring.

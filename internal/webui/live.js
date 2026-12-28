@@ -155,6 +155,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
   const num = (n) => Number(n).toFixed(2);
   const warn = (x) => !["正常", "无流量", "采样中"].includes(x.Status);
   const translatedStatus = {
+    "疑似网卡混用": "Possible shared NIC traffic",
+    "网卡混用已恢复": "Shared NIC alert cleared",
     正常: "Healthy",
     采样中: "Sampling",
     无流量: "No traffic",
@@ -165,6 +167,16 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     持续拥塞: "Persistent congestion",
     无损队列丢弃: "Lossless queue drops",
   };
+  function hcaComparison(o) {
+    if (!o?.RXTraffic && !o?.TXTraffic) return "";
+    return [["RX", o.RXTraffic], ["TX", o.TXTraffic]].map(([direction, t]) => {
+      if (!t?.Valid) return direction + " —";
+      const share = t.PortGbps ? num(t.RDMAPercent) + "%" : "—";
+      return direction + " " + tr("全口", "Port") + " " + num(t.PortGbps) + " Gbps · RDMA " +
+        num(t.RDMAGbps) + " Gbps (" + share + ") · " + tr("差额", "Gap") + " " +
+        num(t.GapGbps) + " Gbps" + (t.Mixed ? " · " + tr("疑似网卡混用", "Possible shared NIC traffic") : "");
+    }).join(" / ");
+  }
   function markLabel(key) {
     if (key === "np_ecn_marked_roce_packets") return "HCA RX";
     if (key === "tx_ecn_marks") return tr("交换机 TX", "Switch TX");
@@ -289,7 +301,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     const change = (p, key) => p?.Valid && p.Buckets?.length === 2
       ? speed(p.Buckets[0][key]) + " → " + speed(p.Buckets[1][key]) : "—";
     const timing = (lastInterval ? tr("推断窗口", "Inference window") : tr("共同分析窗口", "Common window")) + " " + stamp(+end-duration*1000) + " – " + stamp(end) + " · " + +duration.toFixed(3) + " s";
-    const intro = tr(
+    const intro = lastInterval ? tr(
+      "仅考虑触发前 2 秒内与出口同时活跃的入口。分别比较入口 RX 和出口 TX 在触发前的增长和触发后的下降，优先展示两个阶段都吻合的入口。每个阶段按两端较小的变化量比较。缺失不计分，排序不代表概率。",
+      "Inputs must overlap exit traffic before the trigger. Rank by matching growth and decline, then by the smaller change on each side summed over matching phases. Missing evidence adds no weight. Ranks are not probabilities.",
+    ) : tr(
       "按时间段比较入口 RX 和出口 TX，优先展示没有其他出口发送的重叠时段较长的入口，再比较总重叠时长。实机同分时优先显示与出口同向变化的入口，再比较接收量。编号不代表概率。",
       "Inputs with longer overlaps without competing exits appear first, then longer total overlaps. On physical ports, matching trends and higher RX break ties. Numbers do not indicate probability.",
     );
@@ -357,7 +372,17 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           ? tr("证据不足", "Insufficient evidence")
           : o.Range.Min > 0 ? tr("模型支持有贡献", "Positive lower bound")
           : tr("可能无贡献", "Zero contribution possible");
-        const trend = {
+        const growth = o.Before?.RX > 0 && o.Before.TX > 0;
+        const decline = o.After?.RX < 0 && o.After.TX < 0;
+        const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + speed(Math.abs(v));
+        const phase = (label, d) => `<small>${label} · ${d
+          ? "RX " + signed(d.RX) + " · TX " + signed(d.TX)
+          : tr("缺少完整采样", "Incomplete samples")}</small>`;
+        const trend = o.Before || o.After
+          ? growth && decline ? tr("同步增长后回落", "Matched rise and fall")
+            : growth ? tr("同步增长", "Both rising")
+            : decline ? tr("同步下降", "Both falling") : ""
+          : {
           rising: tr("同步增长", "Both rising"), falling: tr("同步下降", "Both falling"),
           flat: tr("至少一侧持平", "At least one side unchanged"), opposite: tr("变化方向相反", "Opposite directions"),
         }[o.Trend];
@@ -383,6 +408,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           <details class="evidence"><summary><strong>${tr("可能性", "Possibility")} ${number}</strong>
             ${link}<span class="traceSupport">${trend ? trend + " · " : ""}${support}</span></summary>
             ${paired ? `<small>${tr("入口 RX", "Input RX")} ${change(p, "RX")} · ${tr("出口 TX", "Exit TX")} ${change(ports.get(output), "TX")}</small>` : ""}
+            ${lastInterval ? phase(tr("触发前较基线", "Before vs baseline"), o.Before) +
+              phase(tr("触发后较触发前", "After vs before"), o.After) : ""}
             <small>${evidence} ${caveat} ${other}</small>
             <small>${[peer,bounds].filter(Boolean).join(" · ")}</small>${stop}
           </details>${upstream}</div>`;
@@ -460,6 +487,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       ${x.RecoveredAt ? `<span>${tr("确认恢复", "Clear observed")} ${esc(new Date(x.RecoveredAt).toLocaleString(uiLocale, {hour12:false}))}</span>` : ""}
       <span>${tr("对端", "Peer")} ${topologyPort(s.Peer, s.Remote)}</span></div>
       ${alertRates(s, x)}
+      ${hcaComparison(s.Observation) ? `<div class="snapshotMeta">${esc(hcaComparison(s.Observation))}</div>` : ""}
       ${s.Observation ? `<div class="snapshotMeta">${markSummary(s.Observation)}</div>` : ""}
       <div class="alertReason"><span>${s.Observation?.MarkSource ? tr(
         "连续 3 个有效采样周期均有新增 ECN 标记。仅凭该端口的标记无法定位拥塞点或确认本端队列积压。",
@@ -841,7 +869,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       .slice(0, 5)
       .map(
         (x) =>
-          `<div>${alertPort(x, true)}　${text(x)}${impactButton(x)}　${expectedPeer(x)}　${!x.Valid ? tr("检查采集连接", "Check the collector connection") : !x.Physical && x.Queue !== 3 ? tr("队列 ", "Queue ") + x.Queue + " → 3" : x.Congested && x.Snapshot?.Observation?.MarkSource ? tr("对照沿途交换机 TX 和接收端 HCA 的标记增量", "Compare switch TX marks along the path with HCA RX marks") : x.Congested ? tr("核对 ECN 阈值、队列积压与发送速率", "Check ECN thresholds, queue depth and send rate") : x.Drop ? tr("检查 PFC、缓存和无损优先级", "Check PFC, buffers and priority") : ""}</div>`,
+          `<div>${alertPort(x, true)}　${text(x)}${impactButton(x)}　${expectedPeer(x)}　${x.Physical?.RXTraffic?.Mixed || x.Physical?.TXTraffic?.Mixed ? esc(hcaComparison(x.Physical)) : !x.Valid ? tr("检查采集连接", "Check the collector connection") : !x.Physical && x.Queue !== 3 ? tr("队列 ", "Queue ") + x.Queue + " → 3" : x.Congested && x.Snapshot?.Observation?.MarkSource ? tr("对照沿途交换机 TX 和接收端 HCA 的标记增量", "Compare switch TX marks along the path with HCA RX marks") : x.Congested ? tr("核对 ECN 阈值、队列积压与发送速率", "Check ECN thresholds, queue depth and send rate") : x.Drop ? tr("检查 PFC、缓存和无损优先级", "Check PFC, buffers and priority") : ""}</div>`,
       )
       .join("");
     if (last !== notices) {
@@ -876,7 +904,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           expectedPeer(x),
           x.Valid && x.Peer ? endpointHTML(x.Peer, x.Remote) : "—",
           x.LinkGbps > 0 ? Number(x.LinkGbps) + " Gbps" : esc(x.Physical?.Speed || "—"),
-          throughput(x),
+          throughput(x) + (hcaComparison(x.Physical)
+            ? `<details><summary>${tr("全口 / RDMA", "Port / RDMA")}</summary><small>${esc(hcaComparison(x.Physical))}</small></details>` : ""),
           ecn(x),
           queue(x),
           x.Valid
@@ -1168,7 +1197,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           ...(global && !scope ? [esc(envName(x))] : []),
           toDevice(x.Name),
           alertPort(x),
-          eventStatus(x),
+          eventStatus(x) + (x.Status.includes("网卡混用") ? `<br><small>${esc(hcaComparison(x.Physical))}</small>` : ""),
           queue(x),
           ecn(x),
         ],

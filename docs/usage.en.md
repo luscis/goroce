@@ -214,7 +214,13 @@ Expand **Alerts and events** to see the trigger time and port. Red indicates act
 
 Physical port trends show four two-second intervals before the alert and one after. Each displays mean RX and TX in Gbps. Counter deltas are prorated by time overlap. The final interval fills in once samples cover it. Missing intervals show a dash, and totals include only observed time.
 
-Physical port analysis compares the two seconds before and after the alert. The preliminary trace updates when both intervals are available. The alert port appears first, followed by ports in descending order of mean RX, then TX. When overlap evidence ties, candidates whose RX rises or falls with exit TX rank higher. Missing data cannot establish a trend.
+Physical port analysis compares the two seconds before and after the alert. The preliminary trace updates when both intervals are available. The alert port appears first, followed by ports in descending order of mean RX, then TX.
+
+For Linux HCAs, compare physical byte totals from `ethtool -S` with RDMA data counters in four-byte units, separately for RX and TX. This comparison applies to standalone ports and the active member of an active-backup bond. Framing overhead can contribute to the gap.
+
+Three consecutive intervals with RDMA traffic and a gap of at least 100 Mbps and 10% of the port total in one direction trigger a possible shared NIC alert. Each direction clears after three consecutive valid intervals below the criteria. Both directions must clear to close the alert. Missing, reset or inconsistent counters break the streak and cannot confirm recovery. ECN alerts are tracked independently.
+
+Only inputs active alongside the exit in the two seconds before the trigger qualify. Compare that interval with the preceding two seconds to check whether input RX and exit TX rose together. Compare the two seconds after the trigger with those immediately before it to check for a shared decline. Inputs matching both phases rank first. Missing samples contribute no evidence.
 
 The snapshot shows up to three candidate paths per switch by default. Their numbers indicate investigation order, not probabilities. Click an evidence label to inspect overlapping activity, competing exits and contribution bounds. Click a path to locate it in the topology. Expand the port table or traffic trend for detailed counters.
 

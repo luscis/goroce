@@ -285,6 +285,27 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 		if x.Physical != nil {
 			// Skip routine baseline and polling transitions on physical ports.
 			changed = x.Congested != p.Congested || x.Drop != p.Drop || x.PFC && !p.PFC
+			// Mixed-use alerts have their own lifecycle. A simultaneous
+			// ECN event must neither suppress them nor be cleared by them.
+			if x.Physical.mixed() != p.Physical.mixed() {
+				event := *x
+				event.Status = "疑似网卡混用"
+				if !x.Physical.mixed() {
+					event.Status = "网卡混用已恢复"
+				}
+				event.Congested, event.Snapshot, event.Impact, event.EventID = false, nil, nil, 0
+				data, err := json.Marshal(struct {
+					*metric
+					ClearedCongestion bool
+				}{&event, false})
+				if err == nil {
+					_, err = m.db.Exec("INSERT INTO events(at,device,port,status,data) VALUES(?,?,?,?,?)",
+						now.Format(time.RFC3339Nano), name, p.Port, event.Status, data)
+				}
+				if err != nil {
+					fmt.Println(err)
+				}
+			}
 		}
 		if changed {
 			// A fresh controller also starts with Congested=false. Record the

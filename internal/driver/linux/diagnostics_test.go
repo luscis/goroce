@@ -16,7 +16,7 @@ func TestLinuxDiagnosticCounters(t *testing.T) {
 		t.Skip("python3 unavailable")
 	}
 	root := t.TempDir()
-	for _, dir := range []string{"mgmt0/device", "mgmt0/statistics", "roce0/statistics", "roce0/device/infiniband/mlx5_0/ports/1/hw_counters", "lo"} {
+	for _, dir := range []string{"mgmt0/device", "mgmt0/statistics", "roce0/statistics", "roce0/device/infiniband/mlx5_0/ports/1/counters", "roce0/device/infiniband/mlx5_0/ports/1/hw_counters", "lo"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -28,6 +28,8 @@ func TestLinuxDiagnosticCounters(t *testing.T) {
 		"roce0/statistics/rx_bytes":   "653378",
 		"roce0/statistics/tx_packets": "1224",
 		"roce0/device/infiniband/mlx5_0/ports/1/hw_counters/np_cnp_sent": "12",
+		"roce0/device/infiniband/mlx5_0/ports/1/counters/port_rcv_data":  "12345",
+		"roce0/device/infiniband/mlx5_0/ports/1/counters/port_xmit_data": "444",
 	} {
 		if err := os.WriteFile(filepath.Join(root, file), []byte(value), 0644); err != nil {
 			t.Fatal(err)
@@ -51,6 +53,10 @@ func TestLinuxDiagnosticCounters(t *testing.T) {
 		if v := roce.Counters[key]; v == nil || *v != want {
 			t.Fatalf("unexpected %s counter: %v", key, v)
 		}
+	}
+	if roce.RDMA == nil || roce.RDMA.Counters["rx_rdma_bytes"] == nil || *roce.RDMA.Counters["rx_rdma_bytes"] != 49380 ||
+		roce.RDMA.Counters["tx_rdma_bytes"] == nil || *roce.RDMA.Counters["tx_rdma_bytes"] != 1776 {
+		t.Fatal("incorrect RDMA data units")
 	}
 	if mgmt.State != "down" || mgmt.Counters["rx_packets"] == nil || *mgmt.Counters["rx_packets"] != 100 ||
 		roce.RDMA == nil || roce.RDMA.Counters["np_cnp_sent"] == nil || *roce.RDMA.Counters["np_cnp_sent"] != 12 {

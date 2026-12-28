@@ -14,10 +14,17 @@ type portTraffic struct {
 	Valid, Matched, Drops bool
 	RXBytes, TXBytes      uint64
 	Buckets               []trafficBucket `json:",omitempty"`
+	Baseline              *trafficBucket  `json:",omitempty"`
+}
+
+// Changes are signed Gbit/s differences, not estimates of forwarded bytes.
+type trafficChange struct {
+	RX, TX float64
 }
 
 type ingressOption struct {
-	Trend                string `json:",omitempty"`
+	Trend                string         `json:",omitempty"` // older two-interval snapshots
+	Before, After        *trafficChange `json:",omitempty"`
 	rx                   uint64
 	Port                 string
 	Overlap, Uncontested float64
@@ -147,6 +154,20 @@ func (a *traceAnalysis) capture(name string) []portTraffic {
 			}
 			w := x.window(end, seconds, s.BucketSeconds, false)
 			p.RXBytes, p.TXBytes, p.Buckets = w.RXBytes, w.TXBytes, w.Buckets
+			// A baseline measures growth into the pre-alert interval. It
+			// must never expand the candidate window or contribute bytes.
+			if s.Observation != nil && p.Matched && !h[0].at.After(start.Add(-physicalBucket)) {
+				stable := true
+				for j := 1; j < len(h); j++ {
+					if h[j].at.After(start.Add(-physicalBucket)) && h[j-1].at.Before(start) {
+						stable = stable && h[j].matched && h[j-1].matched
+					}
+				}
+				if stable {
+					base := x.window(start, s.BucketSeconds, s.BucketSeconds, false)
+					p.Baseline = &base.Buckets[0]
+				}
+			}
 
 		}
 		rows = append(rows, p)
@@ -205,18 +226,16 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		option := ingressOption{Port: in.Port}
 		if a.s.Observation != nil {
 			option.rx = in.RXBytes
+			if in.Baseline != nil && hot.Baseline != nil {
+				option.Before = &trafficChange{
+					RX: in.Buckets[0].RX - in.Baseline.RX,
+					TX: hot.Buckets[0].TX - hot.Baseline.TX,
+				}
+			}
 			if len(in.Buckets) == 2 {
-				rx := cmp.Compare(in.Buckets[1].RX, in.Buckets[0].RX)
-				tx := cmp.Compare(hot.Buckets[1].TX, hot.Buckets[0].TX)
-				switch {
-				case rx*tx < 0:
-					option.Trend = "opposite"
-				case rx*tx == 0:
-					option.Trend = "flat"
-				case rx > 0:
-					option.Trend = "rising"
-				default:
-					option.Trend = "falling"
+				option.After = &trafficChange{
+					RX: in.Buckets[1].RX - in.Buckets[0].RX,
+					TX: hot.Buckets[1].TX - hot.Buckets[0].TX,
 				}
 			}
 		}
@@ -226,7 +245,8 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 				mask |= active & (1 << k)
 			}
 		}
-		if mask == 0 {
+		// Traffic first seen after the trigger cannot explain its onset.
+		if mask == 0 || a.s.Observation != nil && mask&1 == 0 {
 			continue
 		}
 		for _, other := range rows {
@@ -265,21 +285,28 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		a.follow(&option, src, in, visited, mask)
 		options = append(options, option)
 	}
-	agreement := func(o ingressOption) int {
-		switch o.Trend {
-		case "rising", "falling":
-			return 1
-		case "opposite":
-			return -1
-		}
-		return 0
-	}
 	slices.SortFunc(options, func(a, b ingressOption) int {
-		return cmp.Or(cmp.Compare(b.Uncontested, a.Uncontested), cmp.Compare(b.Overlap, a.Overlap),
-			cmp.Compare(agreement(b), agreement(a)), cmp.Compare(b.rx, a.rx),
+		an, av := a.agreement()
+		bn, bv := b.agreement()
+		return cmp.Or(cmp.Compare(bn, an), cmp.Compare(bv, av),
+			cmp.Compare(b.Uncontested, a.Uncontested), cmp.Compare(b.Overlap, a.Overlap), cmp.Compare(b.rx, a.rx),
 			cmp.Compare(portNumber(a.Port), portNumber(b.Port)), cmp.Compare(a.Port, b.Port))
 	})
 	return options
+}
+
+// Prefer evidence on both sides of the trigger. Cap each matching change
+// at the smaller observed swing so unrelated excess traffic earns no credit.
+func (o ingressOption) agreement() (phases int, change float64) {
+	if d := o.Before; d != nil && d.RX > 0 && d.TX > 0 {
+		phases++
+		change += min(d.RX, d.TX)
+	}
+	if d := o.After; d != nil && d.RX < 0 && d.TX < 0 {
+		phases++
+		change += min(-d.RX, -d.TX)
+	}
+	return phases, change
 }
 
 func (a *traceAnalysis) follow(o *ingressOption, src endpoint, in portTraffic, visited []string, mask uint8) {

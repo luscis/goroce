@@ -21,9 +21,10 @@ type markStats struct {
 }
 
 type portObservation struct {
-	RXMarks, TXMarks                                 *markStats `json:",omitempty"`
-	MarkSource                                       string     `json:",omitempty"`
-	Speed                                            string     `json:",omitempty"`
+	RXTraffic, TXTraffic                             *hcaTraffic `json:",omitempty"`
+	RXMarks, TXMarks                                 *markStats  `json:",omitempty"`
+	MarkSource                                       string      `json:",omitempty"`
+	Speed                                            string      `json:",omitempty"`
 	Stale, Bytes, Packets, ECNKnown, CongestionKnown bool
 	QueueKnown, DepthKnown                           bool
 	RXpps, TXpps                                     float64
@@ -91,6 +92,10 @@ func observePort(old metric, nic diagnosticInterface, now time.Time, period time
 		o.RXpps, o.TXpps = float64(rp)/dt.Seconds(), float64(tp)/dt.Seconds()
 	}
 	x.Valid = o.Bytes || o.Packets
+	if !x.IsSwitch {
+		o.RXTraffic = compareHCA(old.Physical.RXTraffic, "rx", dt.Seconds(), delta)
+		o.TXTraffic = compareHCA(old.Physical.TXTraffic, "tx", dt.Seconds(), delta)
+	}
 	x.observeECN(old, dt, delta)
 	if _, reported := nic.Counters["pfc_frames"]; reported {
 		v, ok := delta("pfc_frames")
@@ -122,6 +127,8 @@ func observePort(old metric, nic diagnosticInterface, now time.Time, period time
 		x.Status = "未知"
 	case x.Congested:
 		x.Status = "持续拥塞"
+	case o.mixed():
+		x.Status = "疑似网卡混用"
 	case x.PFC:
 		x.Status = "PFC 事件"
 	case x.Valid && x.Expected != "" && x.Peer != "" && x.Expected != x.Peer+" "+x.Remote:

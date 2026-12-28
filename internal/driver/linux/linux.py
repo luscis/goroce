@@ -202,6 +202,16 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
                     "out_of_sequence",
                 )
             }
+            # IB port data counters are in four-byte units. A bonded RDMA
+            # port can only be assigned to one active-backup member.
+            if not row.get("VirtualFunction") and (
+                not row.get("Bond") or
+                (row.get("BondMode") == "active-backup" and row.get("MemberState") == "active")
+            ):
+                for direction, key in (("rx", "port_rcv_data"), ("tx", "port_xmit_data")):
+                    words = number(read(port / "counters" / key))
+                    if words is not None and words < (1 << 62):
+                        hw[direction + "_rdma_bytes"] = words * 4
             row["RDMA"] = dict(
                 Device=rd.name,
                 Port=port.name,
