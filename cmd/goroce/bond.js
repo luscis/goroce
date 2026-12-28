@@ -87,7 +87,7 @@ function mountBonds(form, ctx, links, onChange) {
   function peerLabel(name) {
     const dest = byPort.get(name);
     if (!dest) return tr("LLDP 对端未知", "Unknown peer");
-    return `${dest.node.Name} · ${dest.port}`;
+    return endpointLabel(dest.node.Name, dest.port);
   }
   async function compare(el, b, net) {
     const group = new Set(),
@@ -353,7 +353,7 @@ function mountBonds(form, ctx, links, onChange) {
         button(tr("解除聚合", "Remove bond"), "removeBond", async () => {
           const confirmed = await actionDialog({
             title: tr("解除聚合", "Remove bond"),
-            subject: d.Name + " · " + b.Name,
+            subject: deviceLabel(d.Name) + " · " + b.Name,
             message: tr(
               "将删除此 Bond 及其 VLAN、地址目标。保存后仍需单独下发。",
               "This removes the bond and its VLAN and address targets. Apply separately after saving.",
@@ -371,7 +371,7 @@ function mountBonds(form, ctx, links, onChange) {
         button(tr("清除目标", "Clear target"), "resetBond", async () => {
           const confirmed = await actionDialog({
             title: tr("清除聚合目标", "Clear bond target"),
-            subject: d.Name + " · " + b.Name,
+            subject: deviceLabel(d.Name) + " · " + b.Name,
             message: tr(
               "将清除此 Bond 的目标并恢复按扫描结果分组。",
               "This clears the bond target and restores grouping based on the scan.",
@@ -396,7 +396,7 @@ function mountBonds(form, ctx, links, onChange) {
             title: applying
               ? tr("下发聚合配置", "Apply bond settings")
               : tr("回滚聚合配置", "Roll back bond settings"),
-            subject: d.Name,
+            subject: deviceLabel(d.Name),
             message: applying
               ? bondSummary({
                   Bond: b,

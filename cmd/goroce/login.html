@@ -39,7 +39,7 @@ summary svg:last-child{margin-left:auto;width:15px}
 details[open] summary svg:last-child{transform:rotate(180deg)}
 details p{margin:0 0 15px}
 .command{margin:0 0 16px;padding:8px 0 8px 12px;color:#c7dcf7}
-code{font:12px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;user-select:all;flex:1}
+code{font:12px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;flex:1}
 footer{justify-content:center;color:#828fa3;margin-top:21px;font-size:12px}
 footer svg{width:14px}
 @media(max-width:480px){form{padding:24px 20px}details{padding:0 20px}}
@@ -61,16 +61,25 @@ footer svg{width:14px}
 </form>
 <details>
 <summary><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3q-1 .4-1 2m0 3h.01"/></svg><span data-en="Get your initial token">获取初始令牌</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
-<p data-en="The controller creates its administrator token on first start. Run this on the controller as the service account.">首次启动会自动生成管理员令牌。请用运行 GoRoCE 的账号在控制器终端执行以下命令。</p>
-{{if .Custom}}<p data-en="Set GOROCE_TOKEN_FILE to the configured token file first.">本实例使用自定义路径。请先将 GOROCE_TOKEN_FILE 设为服务使用的令牌文件路径。</p>{{end}}
+{{if .SSH}}
+<p id="sshHelp" data-en="On your workstation, run this in a private POSIX shell with SSH access to the controller.">在工作站的私密终端执行（需要控制器 SSH 权限，使用 Bash 或 Zsh）。</p>
+<div class="command"><code id="sshRead">{{.SSH}}</code></div>
+{{end}}
+{{if .Read}}
+<p><span data-en="On the controller">在控制器</span>{{if .Controller}} <strong>{{.Controller}}</strong>{{end}} <span data-en="run as the service account.">上用服务账号执行。</span>
+{{if .Clipboard}}<span data-en="This copies the token to the Mac clipboard.">令牌会复制到这台 Mac 的剪贴板。</span>{{else}}<span data-en="The terminal will display the token.">终端将显示令牌明文。</span>{{end}}</p>
 <div class="command"><code>{{.Read}}</code></div>
+{{if not .SSH}}<p data-en="For an SSH tunnel, use the remote terminal. For a container, run inside the controller container.">通过 SSH 隧道访问时，请在远端执行。容器部署请在控制面容器内执行。</p>{{end}}
+{{end}}
+<p data-en="Without access to the file, ask an administrator for a delegated token.">没有文件读取权限？请联系管理员签发授权令牌。</p>
 </details>
 <details>
 <summary><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v6l3 2"/></svg><span data-en="Recover access">恢复访问</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
 <p data-en="If the file exists, use the instructions above. For a lost delegated token, ask an administrator to revoke it and issue a replacement.">管理员令牌文件还在时，按上方步骤取回。若丢失的是授权令牌，请联系管理员撤销并重新签发。</p>
-<p data-en="If the administrator file is lost or compromised, run this on the controller as the service account. Restart the service, then retrieve the new token above. This invalidates the old administrator token and all sessions.">管理员令牌文件丢失或泄露时，用服务账号在控制器上执行重置。重启服务后，原管理员令牌和所有会话失效。再按上方步骤获取新令牌。</p>
-{{if .Custom}}<p data-en="Set GOROCE_TOKEN_FILE to the service token path first.">请先将 GOROCE_TOKEN_FILE 设为服务使用的令牌文件路径。</p>{{end}}
+{{if .Reset}}
+<p data-en="Only if the administrator token is lost or compromised, run this from the controller installation directory as the service account. Restart the service to invalidate the old administrator token and all sessions, then retrieve the new token above.">仅当管理员令牌丢失或泄露时，用服务账号在控制器安装目录执行重置。重启服务后，原管理员令牌和所有会话失效。再按上方步骤获取新令牌。</p>
 <div class="command"><code>{{.Reset}}</code></div>
+{{else}}<p data-en="Contact the deployment administrator for recovery.">请联系部署管理员恢复访问。</p>{{end}}
 </details>
 </section>
 <footer><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg><span id="host"></span> · <span data-en="Up to 8 hours">会话最长 8 小时</span></footer>
@@ -84,6 +93,12 @@ if(en){
  input.placeholder="Paste token";
 }
 $("#host").textContent=location.host;
+{{if .SSH}}
+if(/^Mac/.test(navigator.platform)&&navigator.maxTouchPoints<2){
+ $("#sshRead").textContent+=" | pbcopy";
+ $("#sshHelp").textContent=tr("在这台 Mac 的终端执行，通过 SSH 将令牌复制到剪贴板。","Run in Terminal on this Mac to copy the token to the clipboard over SSH.");
+}
+{{end}}
 function mask(show){
  input.type=show?"text":"password";
  reveal.setAttribute("aria-pressed",show);

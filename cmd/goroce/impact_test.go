@@ -103,6 +103,42 @@ func TestCongestionImpact(t *testing.T) {
 		!slices.Equal(replay.Snapshot.Ranking, []contribution{{Path: "node-001 → node-009", Bytes: 75000}, {Path: "node-002 → node-017", Bytes: 25000}}) {
 		t.Fatalf("lost congestion snapshot after recovery: %+v", replay.Snapshot)
 	}
+	// A status change can carry the same frozen snapshot. Neither this
+	// duplicate nor a burst of healthy events should hide the original.
+	if _, err := db.Exec(`INSERT INTO events(at,device,port,status,data)
+		SELECT '2026-01-01T00:00:00Z',device,port,'无损队列丢弃',data FROM events WHERE id=?`, events[1].EventID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<101)
+		INSERT INTO events(at,device,port,status,data)
+		SELECT at,device,port,status,data FROM events,seq WHERE id=?`, events[0].EventID); err != nil {
+		t.Fatal(err)
+	}
+	var alerts []metric
+	scenarioCall(t, api, "GET", "events?type=congestion", nil, &alerts)
+	if len(alerts) != 1 || alerts[0].EventID != events[1].EventID {
+		t.Fatalf("expected only congestion onset %d, got %+v", events[1].EventID, alerts)
+	}
+}
+
+func TestCongestionSummary(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m := &monitor{db: db, latest: map[string][]metric{}}
+	api, err := m.routes(fabric.Plan{}, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.latest["leaf"] = []metric{{Valid: true, Congested: true, Drop: true}, {Valid: true, Drop: true}}
+	m.latest["spine"] = []metric{{Congested: true, Valid: false}}
+	var counts struct{ Active, Valid, Total int }
+	scenarioCall(t, api, "GET", "performance/congestion", nil, &counts)
+	if counts.Active != 2 || counts.Valid != 2 || counts.Total != 3 {
+		t.Fatalf("unexpected congestion counts with overlapping drops and a missing sample: %+v", counts)
+	}
 }
 
 func TestCongestionBranches(t *testing.T) {

@@ -76,7 +76,7 @@ async function navigate(url, mode = "push") {
     if (topology) plan = topology.fabric;
     if (mode !== "initial")
       main.querySelector("section").replaceWith(pageTemplate.cloneNode(true));
-    renderDashboard(lifetime.signal, traceEvent);
+    renderDashboard(lifetime.signal, traceEvent, data);
     renderTab = mountDevices(data, lifetime.signal);
     if (
       typeof mountLive === "function" &&

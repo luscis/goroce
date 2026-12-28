@@ -462,7 +462,7 @@ function mountQoS(
       if (apply.disabled) return;
       const confirmed = await actionDialog({
         title: tr("下发无损配置", "Apply QoS settings"),
-        subject: name + " · v" + revision,
+        subject: deviceLabel(name) + " · v" + revision,
         message: qosText(saved, true, true) + "\n" + interfaces.map((i) => i.Name).join(", "),
         warning: tr(
           "请确认以上物理接口的业务已排空。",

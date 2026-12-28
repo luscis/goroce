@@ -48,7 +48,7 @@ const capacity = (() => {
   function observed(s, server) {
     if (!s?.Interfaces) return { items: [] };
     const peers = new Map(
-      (s.Neighbors || []).map((n) => [n.Local, n.Remote + " · " + n.Port]),
+      (s.Neighbors || []).map((n) => [n.Local, endpointLabel(n.Remote, n.Port)]),
     );
     const groups = new Map();
     for (const i of s.Interfaces) {
@@ -81,7 +81,7 @@ const capacity = (() => {
   }
   function plannedSwitch(sw, wiring) {
     const connected = new Map(
-      wiring.map(([n, peer, port]) => [n, peer + " · " + port]),
+      wiring.map(([n, peer, port]) => [n, endpointLabel(peer, port)]),
     );
     return counts(
       Array.from({ length: sw.Ports }, (_, i) => ({
@@ -103,7 +103,7 @@ const capacity = (() => {
         });
       cards.get(c.Card).ports.push({
         name: netdev(c),
-        peer: c.Leaf + " · " + switchPort(c.Leaf, c.LeafPort),
+        peer: endpointLabel(c.Leaf, switchPort(c.Leaf, c.LeafPort)),
         status: "used",
       });
     }

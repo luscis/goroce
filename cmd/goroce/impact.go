@@ -25,16 +25,18 @@ type pathAccess struct {
 }
 
 type pathIndex struct {
+	switches map[string]fabric.Switch
 	access   map[endpoint]pathAccess
 	uplinks  map[endpoint]fabric.Uplink
 	byHost   map[string][]pathAccess
 	byLeaf   map[string][]pathAccess
 	byRail   map[string][]pathAccess
-	parallel map[string]map[string]int // Leaf -> Spine -> physical link count
+	parallel map[string]map[string]int // lower -> upper -> physical link count
 }
 
 func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathIndex {
 	idx := &pathIndex{
+		switches: switches,
 		access:   make(map[endpoint]pathAccess),
 		uplinks:  make(map[endpoint]fabric.Uplink),
 		byHost:   make(map[string][]pathAccess),
@@ -72,21 +74,44 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 	return idx
 }
 
-// An uplink fixes one physical branch. An access port can reach its peer
-// directly on the same Leaf or via every link combination at a common Spine.
-func (idx *pathIndex) branches(a, b, fixedSpine string) int {
+// A fixed uplink selects one physical branch. Count combinations on the
+// remaining links, including Spine-Core-Spine only across distinct Spines.
+func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 	if a == b {
-		if fixedSpine != "" {
+		if fixed.Spine != "" {
 			return 0
 		}
 		return 1
 	}
-	if fixedSpine != "" {
-		return idx.parallel[b][fixedSpine]
-	}
+	coreLink := idx.switches[fixed.Spine].Role == "core"
 	n := 0
 	for spine, count := range idx.parallel[a] {
-		n += count * idx.parallel[b][spine]
+		if coreLink {
+			if spine != fixed.Leaf {
+				continue
+			}
+		} else {
+			if fixed.Spine != "" {
+				if spine != fixed.Spine {
+					continue
+				}
+				count = 1
+			}
+			n += count * idx.parallel[b][spine]
+		}
+		for core, up := range idx.parallel[spine] {
+			if coreLink {
+				if core != fixed.Spine {
+					continue
+				}
+				up = 1
+			}
+			for remote, down := range idx.parallel[b] {
+				if remote != spine {
+					n += count * up * idx.parallel[remote][core] * down
+				}
+			}
+		}
 	}
 	return n
 }
@@ -95,7 +120,13 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 	out := &pathImpact{}
 	u, uplink := idx.uplinks[point]
 	local := idx.byLeaf[u.Leaf]
-	if !uplink {
+	if idx.switches[u.Spine].Role == "core" {
+		for _, leaf := range keys(idx.byLeaf) {
+			if idx.parallel[leaf][u.Leaf] > 0 {
+				local = append(local, idx.byLeaf[leaf]...)
+			}
+		}
+	} else if !uplink {
 		a, ok := idx.access[point]
 		if !ok {
 			return out
@@ -109,7 +140,7 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 			if a.host == b.host || a.plane != b.plane {
 				continue
 			}
-			n := idx.branches(a.leaf, b.leaf, u.Spine)
+			n := idx.branches(a.leaf, b.leaf, u)
 			if n == 0 {
 				continue
 			}
@@ -128,7 +159,7 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 		for _, a := range idx.byHost[pair.A] {
 			for _, b := range idx.byHost[pair.B] {
 				if a.plane == local[0].plane && a.plane == b.plane && a.rail == b.rail {
-					out.Examples[i].PlanePaths += idx.branches(a.leaf, b.leaf, "")
+					out.Examples[i].PlanePaths += idx.branches(a.leaf, b.leaf, fabric.Uplink{})
 				}
 			}
 		}

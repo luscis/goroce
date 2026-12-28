@@ -12,9 +12,11 @@ const lookback = 5 * time.Second
 // Keep one sample before the left boundary to prorate an interval that
 // straddles it. Invalid deltas start a new baseline, never a zero-rate slot.
 type trafficSample struct {
-	at     time.Time
-	rx, tx uint64
-	paths  map[string]uint64
+	at      time.Time
+	rx, tx  uint64
+	paths   map[string]uint64
+	matched bool
+	drops   uint64
 }
 
 type trafficBucket struct {
@@ -43,24 +45,37 @@ type congestionSnapshot struct {
 	Peer, Remote             string
 	Buckets                  []trafficBucket
 	Ranking                  []contribution
+	AnalysisAt               time.Time                `json:",omitempty"`
+	AnalysisSeconds          float64                  `json:",omitempty"`
+	Devices                  map[string][]portTraffic `json:",omitempty"`
+	Ports                    []portTraffic            `json:",omitempty"`
+	Options                  []ingressOption          `json:",omitempty"`
+	CandidateCount           int                      `json:",omitempty"`
 }
 
 func (x *metric) trackTraffic() {
-	if !x.Valid {
+	if !x.Valid && !x.bytesValid {
 		x.history = nil
 	}
-	x.history = append(x.history, trafficSample{x.Time, x.Counters["rx_bytes"], x.Counters["tx_bytes"], x.PathTX})
-	for len(x.history) > 1 && x.Time.Sub(x.history[1].at) >= lookback {
+	x.history = append(x.history, trafficSample{
+		at: x.Time, rx: x.Counters["rx_bytes"], tx: x.Counters["tx_bytes"], paths: x.PathTX,
+		drops: x.Counters["queue_drops"], matched: x.Peer != "" && x.Remote != "" && x.Peer+" "+x.Remote == x.Expected,
+	})
+	for len(x.history) > 1 && x.Time.Sub(x.history[1].at) >= lookback+2*time.Second {
 		x.history = x.history[1:]
 	}
 }
 
 func (x metric) freeze() *congestionSnapshot {
+	return x.window(x.Time, min(lookback, x.Time.Sub(x.history[0].at)).Seconds(), true)
+}
+
+func (x metric) window(end time.Time, seconds float64, rank bool) *congestionSnapshot {
 	s := &congestionSnapshot{
-		At: x.Time, Queue: x.Queue, Depth: x.Depth, P99: x.P99, ECN: x.ECN, Peer: x.Peer, Remote: x.Remote,
+		At: end, Queue: x.Queue, Depth: x.Depth, P99: x.P99, ECN: x.ECN, Peer: x.Peer, Remote: x.Remote,
 		LinkGbps: x.LinkGbps, RXGbps: x.RX, TXGbps: x.TX,
 	}
-	s.Seconds = min(lookback, x.Time.Sub(x.history[0].at)).Seconds()
+	s.Seconds = seconds
 	s.Buckets = make([]trafficBucket, int(math.Ceil(s.Seconds)))
 	var rx, tx float64
 	totals := map[string]float64{}
@@ -68,7 +83,10 @@ func (x metric) freeze() *congestionSnapshot {
 	for i, b := range x.history[1:] {
 		a := x.history[i]
 		dt := b.at.Sub(a.at).Seconds()
-		lo, hi := x.Time.Sub(b.at).Seconds(), min(s.Seconds, x.Time.Sub(a.at).Seconds())
+		lo, hi := max(0, end.Sub(b.at).Seconds()), min(s.Seconds, end.Sub(a.at).Seconds())
+		if lo >= hi {
+			continue
+		}
 		fraction := (hi - lo) / dt
 		dr, dtX := float64(b.rx-a.rx), float64(b.tx-a.tx)
 		rx += dr * fraction
@@ -82,6 +100,9 @@ func (x metric) freeze() *congestionSnapshot {
 			bucket.Seconds += overlap
 			bucket.RX += dr * overlap / dt
 			bucket.TX += dtX * overlap / dt
+		}
+		if !rank {
+			continue
 		}
 		for path, end := range b.paths {
 			start, ok := a.paths[path]

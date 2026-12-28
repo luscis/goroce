@@ -279,6 +279,7 @@ func runCLI(args []string) error {
 		}
 		db := fs.String("db", "goroce.db", "SQLite database file")
 		tokenFile := fs.String("token-file", "", "Controller API token file")
+		loginSSH := fs.String("login-ssh", "", "Publish an SSH retrieval command on the login page for [user@]host")
 		joinAddr := fs.String("join-addr", "127.0.0.1:0", "HTTPS registration address. Use a management IP and port for remote nodes")
 		binDir := fs.String("node-bin-dir", "", "Directory with goroce-linux-amd64 or goroce-linux-arm64 builds. Linux defaults to the running binary")
 		keyPath := fs.String("controller-key", "", "Controller identity key (default <db>.controller-key)")
@@ -286,11 +287,22 @@ func runCLI(args []string) error {
 		auto := fs.Bool("discover", false, "Infer topology from enrolled device snapshots")
 		lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
 		port := fs.Int("port", 8080, "Local console and API port")
+		httpsAddr := fs.String("https-addr", "", "Additional HTTPS console and API listener on a management IP:port")
+		cert := fs.String("tls-cert", "", "HTTPS console certificate chain (PEM)")
+		key := fs.String("tls-key", "", "HTTPS console private key (PEM)")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if *port < 1 || *port > 65535 {
 			return fmt.Errorf("invalid port")
+		}
+		https, err := managementServer(*httpsAddr, *cert, *key)
+		if err != nil {
+			return err
+		}
+		login, err := loginInstructions(*tokenFile, *port, runtime.GOOS, *httpsAddr, *loginSSH)
+		if err != nil {
+			return err
 		}
 		token, err := deviceToken(*tokenFile, *port, true)
 		if err != nil {
@@ -334,7 +346,7 @@ func runCLI(args []string) error {
 			log.Print("No Linux node binary available. Set -node-bin-dir for script onboarding.")
 		}
 		inv := inventory{db: store, open: driver.Open, legacy: *legacy, bins: bins,
-			login: loginConfig{Port: *port, OS: runtime.GOOS, Custom: *tokenFile != "" || os.Getenv("GOROCE_TOKEN_FILE") != ""}}
+			login: login}
 		joinSrv, inv, err := inv.startJoin(*joinAddr, *keyPath)
 		if err != nil {
 			return err
@@ -350,13 +362,26 @@ func runCLI(args []string) error {
 				return err
 			}
 		}
+		if https != nil {
+			inv.httpsAddr = https.Addr
+		}
 		api, err := inv.handler(ui, token)
 		if err != nil {
 			return err
 		}
 		srv := http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: api, ReadHeaderTimeout: 5 * time.Second}
 		log.Printf("GoRoCE at http://%s", srv.Addr)
-		return srv.ListenAndServe()
+		if https == nil {
+			return srv.ListenAndServe()
+		}
+		https.Handler = api
+		log.Printf("GoRoCE at https://%s", https.Addr)
+		defer srv.Close()
+		defer https.Close()
+		errs := make(chan error, 2)
+		go func() { errs <- srv.ListenAndServe() }()
+		go func() { errs <- https.ListenAndServeTLS("", "") }()
+		return <-errs
 	default:
 		return fmt.Errorf("unknown command %q. Run goroce help", name)
 	}

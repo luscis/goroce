@@ -103,7 +103,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       "tune",
       tr("配置交换机端口", "Configure switch ports"),
       `<form id="portEditor">
-    <div class="portNames"><strong>${esc(d.Name)}</strong> · ${esc(ports.join(", "))}</div>
+    <div class="portNames"><strong>${esc(deviceLabel(d.Name))}</strong> · ${esc(ports.join(", "))}</div>
     <label>LLDP<select name="LLDP">${keep}<option value="on">${tr("开启收发", "Transmit and receive")}</option>${off}</select></label>
     <div class="portPair"><label>LACP<select name="LACP">${keep}<option value="active">Active</option><option value="passive">Passive</option>${off}</select></label>
     <label hidden>${tr("聚合组编号", "Port-channel ID")}<input name="Group" type="number" min="1" max="4096" placeholder="1–4096" required></label></div>
@@ -176,7 +176,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
     remove.onclick = async () => {
       const confirmed = await actionDialog({
         title: tr("清除端口目标", "Clear port targets"),
-        subject: d.Name + " · " + ports.join(", "),
+        subject: deviceLabel(d.Name) + " · " + ports.join(", "),
         message: tr(
           "将清除所选端口的所有目标配置。",
           "All target settings for these ports will be cleared.",

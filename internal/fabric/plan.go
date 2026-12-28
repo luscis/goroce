@@ -18,6 +18,9 @@ type Switch struct {
 	PortPrefix                string `yaml:"-"`
 	Ports                     int
 }
+
+// Leaf and Spine denote the lower and upper endpoints respectively.
+// On a Spine-to-Core uplink they contain the Spine and Core names.
 type Uplink struct {
 	Leaf, Spine         string
 	LeafPort, SpinePort int
@@ -84,7 +87,7 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("%s: %w", s.Name, err)
 		}
 		p.Switches[i].PortPrefix = prefix
-		if strings.TrimSpace(s.Name) == "" || names[s.Name] || s.Ports < 1 || (s.Role != "leaf" && s.Role != "spine") {
+		if strings.TrimSpace(s.Name) == "" || names[s.Name] || s.Ports < 1 || (s.Role != "leaf" && s.Role != "spine" && s.Role != "core") {
 			return fmt.Errorf("invalid or duplicate switch %q", s.Name)
 		}
 		switches[s.Name] = s
@@ -107,10 +110,14 @@ func (p Plan) Validate() error {
 	}
 	connected := map[string]bool{}
 	for _, u := range p.Uplinks {
-		if err := claim(u.Leaf, u.LeafPort, "leaf"); err != nil {
+		lower, upper := "leaf", "spine"
+		if switches[u.Spine].Role == "core" {
+			lower, upper = "spine", "core"
+		}
+		if err := claim(u.Leaf, u.LeafPort, lower); err != nil {
 			return err
 		}
-		if err := claim(u.Spine, u.SpinePort, "spine"); err != nil {
+		if err := claim(u.Spine, u.SpinePort, upper); err != nil {
 			return err
 		}
 		if switches[u.Leaf].Plane != switches[u.Spine].Plane {

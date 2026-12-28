@@ -12,7 +12,7 @@ func TestCongestionSnapshot(t *testing.T) {
 	// 1.5 s crosses the boundary between the final two display buckets.
 	x := metric{Time: time.Unix(10, 0), ECN: 25, reading: reading{Queue: 3, Depth: 96, P99: 85}}
 	add := func(age time.Duration, rx, tx, a, b, c uint64) {
-		x.history = append(x.history, trafficSample{x.Time.Add(-age), rx, tx, map[string]uint64{"A": a, "B": b, "C": c}})
+		x.history = append(x.history, trafficSample{at: x.Time.Add(-age), rx: rx, tx: tx, paths: map[string]uint64{"A": a, "B": b, "C": c}})
 	}
 	add(5500*time.Millisecond, 0, 0, 0, 0, 0)
 	add(4500*time.Millisecond, 100, 200, 100, 50, 50)

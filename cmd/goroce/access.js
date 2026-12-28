@@ -489,6 +489,18 @@ const account = (() => {
     "lab.reconcile": tr("核对变更", "Reconcile change"),
     "audit.read": tr("查看审计记录", "View audit records"),
   };
+  // Only device-related operations have a device at the start of their
+  // target. Lab operations can also have a leading change ID.
+  function auditTarget(op) {
+    const target = op.Target || "";
+    if (!target) return "—";
+    if (/^#\d+$/.test(target)) return target;
+    if (op.Action.startsWith("lab."))
+      return target.replace(/^(#\d+ · )?(.+?) \/ /, (_, id, name) => (id || "") + deviceLabel(name) + " · ");
+    if (/^(device|config)\./.test(op.Action))
+      return target.replace(/^.+?(?= #\d+| · | \/ |$)/, deviceLabel);
+    return target;
+  }
   function auditFields(op) {
     const ok = op.Status >= 200 && op.Status < 300;
     const actor = {
@@ -503,7 +515,7 @@ const account = (() => {
       source: esc(op.Source || tr("未记录", "Not recorded")),
       channel: ({ web: "Web", cli: "CLI", api: "API", node: tr("节点注册", "Node") })[op.Channel] || "",
       action: esc(actions[op.Action] || op.Action),
-      target: esc(op.Target || "—"),
+      target: esc(auditTarget(op)),
       time: esc(when(op.At)),
       result: `<span class="${ok ? "validKey" : "failure"}">${ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
     };

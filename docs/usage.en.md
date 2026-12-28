@@ -18,7 +18,9 @@ go build -o ./goroce ./cmd/goroce
 ./goroce serve -inventory examples/pilot.yaml -db goroce.db
 ```
 
-The console listens only on the loopback interface. [Retrieve or reset the administrator token](#device-management-tokens), then [sign in](http://127.0.0.1:8080/login). Both the web pages and the data API require authentication.
+By default, the console listens only on the loopback interface. [Retrieve or reset the administrator token](#device-management-tokens), then [sign in](http://127.0.0.1:8080/login). Both the web pages and the data API require authentication.
+
+For direct management access, append `-https-addr 192.168.236.167:8082 -tls-cert /path/server.crt -tls-key /path/server.key` to the existing `serve` options. Use the controller’s management IP and a trusted certificate with that IP in its SAN. Open `https://192.168.236.167:8082/login` with your address. For a self-signed lab certificate, verify its fingerprint through a trusted channel first. The HTTPS listener shares the console’s authentication, permissions and audit log. Local HTTP (`-port`) and node registration (`-join-addr`) stay separate. Restart the service after replacing the certificate.
 
 [Dashboard](http://127.0.0.1:8080/) · [Switches](http://127.0.0.1:8080/switches) · [Servers](http://127.0.0.1:8080/servers) · [Rail and plane topology](http://127.0.0.1:8080/topology) · [Live performance](http://127.0.0.1:8080/performance) · [Topology JSON](http://127.0.0.1:8080/api/v1/topology)
 
@@ -117,17 +119,25 @@ On first start, `serve` generates a random 32-byte administrator token and saves
 
 Override the path with `-token-file` or `GOROCE_TOKEN_FILE`. The command-line flag takes precedence. Custom tokens must contain at least 32 characters. Restart the service after replacing the token file.
 
-Open the [login page](http://127.0.0.1:8080/login) and expand **Get your initial token**. Run the appropriate command on the controller as the account that runs GoRoCE. When using an SSH tunnel, specify the port on which the controller listens. For a custom path, use the same environment variable or `-token-file` argument as `serve`.
+Open the [login page](http://127.0.0.1:8080/login) and expand **Get your initial token**. GoRoCE builds read and reset commands using the controller’s `-token-file`, `GOROCE_TOKEN_FILE`, or default path. Relative paths resolve from the service working directory. Visitors can see custom paths, so keep sensitive information out of file names and directories.
+
+| Deployment | Where to retrieve the token |
+| --- | --- |
+| Local | Run the command as the service account. macOS copies to the clipboard. On Linux, use a private terminal. |
+| Remote HTTPS or SSH tunnel | Run on the controller. The default file name uses `serve -port` even when the browser uses a different HTTPS or forwarded port. |
+| Container | Run as the service account inside the controller container. Host mount paths may differ. |
+
+If a workstation can read the controller file directly over SSH, add `-login-ssh ops@controller` to `serve`. Enable this only where visitors may see the SSH destination and file path. The option generates a command and grants no SSH privileges. If you lack read access, ask an administrator for a delegated token.
+
+For example, with `-token-file /opt/goroce-lab/device.token -login-ssh ops@controller` and read access for ops, run the following on a Mac workstation and paste the token into the login form.
 
 ```sh
-./goroce token path -port 8080
-# macOS: Copy to the clipboard
-pbcopy < "$(./goroce token path -port 8080)"
-# Linux: Display in a private terminal
-cat "$(./goroce token path -port 8080)"
+ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 ```
 
-If the administrator token file still exists, you can read it directly. If the file is lost or the token is compromised, run `./goroce token reset -port 8080` and restart the corresponding instance. The command atomically replaces the file with permissions `0600` and prints only the path. **The old administrator token remains valid until restart.** Restarting invalidates all sessions. Read the new token and sign in again.
+Run `./goroce token path -port 8080` from the controller installation directory to locate a default file. For manual lookup or reset of a custom path, supply the same `-token-file` or environment variable as the service.
+
+If the administrator token file still exists, you can read it directly. If the file is lost or the token is compromised, use the command under **Recover access** (`./goroce token reset -port 8080` for the default instance) and restart the corresponding instance. The command atomically replaces the file with permissions `0600` and prints only the path. **The old administrator token remains valid until restart.** Restarting invalidates all sessions. Read the new token and sign in again.
 
 Resetting the administrator token leaves the controller's SSH keys, device inventory, and separately issued access tokens unchanged. If you lose an access token, ask an administrator to revoke and reissue it under **Settings → Tokens & permissions**.
 
@@ -161,6 +171,16 @@ Sign in with an administrator or access token to return to the page you requeste
 Sessions last up to 8 hours. A session ends when the token expires or is revoked, you sign out from the lower-left settings menu, or the service restarts. Use the console only on a trusted local machine. Each port has a distinct session cookie name, but browsers still send cookies to other ports on the same host. Previewing a lab change grants no approval or execution privileges.
 
 **Live performance** summarizes ports, congestion alerts, events, and simulated changes across the fabric. Instances with collection disabled show the collection status. On a server or switch details page, the **Live performance** tab subscribes only to the live data needed for that view. Open **Diagnostics** to see the latest scan.
+
+With collection enabled, the **Live performance** menu badge counts ports with unresolved congestion across the fabric. Each port counts once. Missing samples keep existing alerts open. A positive count appears in red. Hover over the badge to check sample coverage. A dash means the count is unavailable or there are no valid samples and no open alerts.
+
+Expand **Alerts and events** to see the trigger time and port. Red indicates active congestion, green indicates recovery, and gray indicates an unknown state. Hover over a green label to see when recovery was observed. Open incidents still count in the menu during a sampling gap. Choose [Congestion only](http://127.0.0.1:8080/performance?alerts=congestion) to see the last 100 congestion onsets, including resolved alerts. Open a snapshot to review the traffic at the time of the alert. Yellow marks candidate inputs and orange marks the congested exit. ↔ indicates physical cabling, → shows traffic direction, and ⇢ indicates inferred forwarding. Device pages show the open count for that device while the menu retains the fabric-wide count.
+
+The snapshot shows up to three candidate paths per switch by default. Their numbers indicate investigation order, not probabilities. Click an evidence label to inspect overlapping activity, competing exits and contribution bounds. Click a path to locate it in the topology. Expand the port table or pre-alert trend for detailed counters.
+
+Choose **Full screen** in the top right to enlarge a snapshot. Where native full screen is unavailable, the snapshot fills the browser window. Choose **Exit full screen** or press Esc to return with your expanded details intact. Press Esc again to close the snapshot.
+
+The console displays device names in uppercase and preserves interface names, as in `[NODE-001] · enp65s0f0` or `[LEAF-A0] · Eth1/33`. You can paste this label into port search. Use the original name when editing a device.
 
 Search ports by device, interface, peer, plane, or status. Search the 100 most recent fabric-wide events by device, interface, time, or alert type. Device pages show only matches for that device. Separate keywords with spaces.
 

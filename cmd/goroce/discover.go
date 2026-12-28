@@ -186,6 +186,39 @@ func infer(list []asset) fabric.Plan {
 		}
 		p.Hosts = append(p.Hosts, h)
 	}
+	// A third tier must have reciprocal links to distinct Spine switches.
+	// Never promote a switch with a host or Leaf neighbor.
+	spine, core := map[string]bool{}, map[string]bool{}
+	for name := range leaf {
+		for _, peer := range adj[name] {
+			if !leaf[peer] {
+				spine[peer] = true
+			}
+		}
+	}
+	hostNeighbor := map[string]bool{}
+	for local, peer := range neighbors {
+		if sw[peer.name] == 0 {
+			hostNeighbor[local.name] = true
+		}
+		if sw[local.name] == 0 {
+			hostNeighbor[peer.name] = true
+		}
+	}
+	for name, peers := range adj {
+		if leaf[name] || spine[name] || hostNeighbor[name] {
+			continue
+		}
+		down := map[string]bool{}
+		for _, peer := range peers {
+			if !spine[peer] {
+				down = nil
+				break
+			}
+			down[peer] = true
+		}
+		core[name] = len(down) >= 2
+	}
 	for _, name := range keys(sw) {
 		if planes[name] == "" {
 			p.Issues = append(p.Issues, name+" 尚未确认交换机互联")
@@ -194,11 +227,16 @@ func infer(list []asset) fabric.Plan {
 		role := "spine"
 		if leaf[name] {
 			role = "leaf"
+		} else if core[name] {
+			role = "core"
 		}
 		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: "nexus-nxos", Role: role, PortPrefix: "Eth1/", Ports: sw[name]})
 	}
 	for a, b := range neighbors {
-		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || !leaf[a.name] || leaf[b.name] {
+		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || portNumber(a.port) < 1 || portNumber(b.port) < 1 {
+			continue
+		}
+		if !(leaf[a.name] && spine[b.name] || spine[a.name] && core[b.name]) {
 			continue
 		}
 		p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: a.name, LeafPort: portNumber(a.port), Spine: b.name, SpinePort: portNumber(b.port)})

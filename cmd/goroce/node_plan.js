@@ -20,7 +20,7 @@ function reviewNodePlan(device) {
     MAC: nic.MAC, PCI: nic.PCI || nic.RDMA?.PCI, RDMA: nic.RDMA?.Device,
   } : {};
   const hardware = (nic) => nicFields.map((k) => nic[k] ? esc(nic[k]) : "").filter(Boolean).join("<br>") || "—";
-  const peer = (e) => e ? esc(e.Remote) + " · " + esc(e.Port) : "—";
+  const peer = (e) => e ? esc(endpointLabel(e.Remote, e.Port)) : "—";
   const conflicts = new Set();
   function compare(name) {
     const nic = expected.get(name), actual = observed.get(name);
@@ -72,7 +72,7 @@ function planPicker(input, options) {
       return;
     }
     list.innerHTML = matches.map(([value, hint], i) =>
-      `<div id="${list.id}-${i}" role="option" aria-selected="false" data-value="${esc(value)}">${esc(value)}${hint ? `<small>${esc(hint)}</small>` : ""}</div>`).join("");
+      `<div id="${list.id}-${i}" role="option" aria-selected="false" data-value="${esc(value)}">${esc(input.name === "Remote" ? deviceLabel(value) : value)}${hint ? `<small>${esc(hint)}</small>` : ""}</div>`).join("");
     list.hidden = false;
     list.scrollTop = 0;
     input.setAttribute("aria-expanded", "true");
@@ -263,14 +263,15 @@ function mountNodePlan(root, device, devices, request, popup, modal, refresh) {
       if (!nic) return save(input);
       const next = remove ? {} : values;
       const scanned = { Name: actual?.Name, ...details(actual),
-        Remote: reports.map((e) => e.Remote).join(" / "), Port: reports.map((e) => e.Port).join(" / ") };
+        Remote: reports.map((e) => deviceLabel(e.Remote)).join(" / "), Port: reports.map((e) => e.Port).join(" / ") };
       draft.hidden = true;
       review.hidden = false;
-      review.innerHTML = `<strong>${esc(device.Name)} · ${esc(name)}</strong>
+      const fieldValue = (key, value) => esc((key === "Remote" ? deviceLabel(value) : value) || "—");
+      review.innerHTML = `<strong>${esc(deviceLabel(device.Name))} · ${esc(name)}</strong>
         <small>${esc(results.get(name))} · ${esc(note)}</small>
         ${table([tr("字段","Field"),tr("原规划","Original"),tr("最近采集","Observed"),tr("新规划","Proposed")],
-          fields.map(([k, label]) => [label, esc(current[k] || "—"), esc(scanned[k] || "—"),
-            current[k] !== next[k] && (current[k] || next[k]) ? `<strong>${esc(next[k] || "—")}</strong>` : esc(next[k] || "—")]))}
+          fields.map(([k, label]) => [label, fieldValue(k, current[k]), esc(scanned[k] || "—"),
+            current[k] !== next[k] && (current[k] || next[k]) ? `<strong>${fieldValue(k, next[k])}</strong>` : fieldValue(k, next[k])]))}
         <p>${remove ? tr("将移除此网卡及其接线规划。", "This removes the planned NIC and link.") : tr("确认后只修改此端口的规划。实际接线和采集记录保持不变。", "Confirm to update this port’s plan. Actual cabling and scan results remain unchanged.")}</p>
         <div class="actions"><button type="button" id="backToPlan">${tr("返回修改", "Back")}</button>
         <button type="button" class="add" id="confirmPlan">${remove ? tr("确认移除", "Confirm removal") : tr("确认修订规划", "Confirm revision")}</button></div>`;

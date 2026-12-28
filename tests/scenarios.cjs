@@ -21,7 +21,7 @@ const cards = Number(n),
           "-v",
           "-count=1",
           "-run",
-          "^TestFabricScenarios$",
+          "^Test(FabricScenarios|CongestionTraceLocations)$",
           "./cmd/goroce",
         ],
         {
@@ -66,6 +66,18 @@ const cards = Number(n),
     async function signIn() {
       await loc("#loginForm").waitFor();
       assert.equal(await loc("#navigation").count(), 0);
+      if (scenario === "dual") {
+        const help = loc("details").first();
+        await help.locator("summary").click();
+        const mac = await page.evaluate(
+          () => /^Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2,
+        );
+        assert.deepEqual(await help.locator("code").allTextContents(), [
+          "ssh ops@lab 'cat /opt/lab/device.token'" + (mac ? " | pbcopy" : ""),
+          "cat /opt/lab/device.token",
+        ]);
+        assert(!(await page.content()).includes(process.env.SCENARIO_TOKEN));
+      }
       await page.fill("#token", process.env.SCENARIO_TOKEN);
       await page.click("#loginForm [type=submit]");
       await loc("#navigation").waitFor();
@@ -76,22 +88,85 @@ const cards = Number(n),
     }
     await go("/performance");
     await signIn();
+    if (scenario === "trace") {
+      const counts = "**/api/v1/performance/congestion";
+      await page.route(counts, route => route.fulfill({
+        json: { Active: 2, Valid: 20, Total: 20 },
+      }));
+      await go("/performance?alerts=congestion");
+      await loc('#history[open] #congestionOnly[aria-pressed="true"]').waitFor();
+      await loc('#log [data-impact="' + n + '"]').waitFor();
+      await loc("#congestionCount.hot").filter({hasText: /^2$/}).waitFor();
+      await page.click("#toggle");
+      assert(await loc("#congestionCount.hot").isVisible());
+      await page.click("#toggle");
+      await page.unroute(counts);
+      await loc("#congestionCount:not(.hot)").filter({hasText: /^0$/}).waitFor();
+      await go("/performance?snapshot=" + n);
+      const dialog = loc("dialog.snapshot");
+      await dialog.locator('[data-branch="1"] > summary').click();
+      await dialog.locator('[data-branch="1.1"] > summary').click();
+      await dialog.locator('[data-branch="1.1"] .traceSupport').first().click();
+      await dialog.locator(".traceStop").waitFor();
+      const full = dialog.locator(".snapshotFull");
+      await full.click();
+      await dialog.locator('.snapshotFull[aria-label="退出全屏"]').waitFor();
+      assert(await dialog.locator(".snapshotView").evaluate(v =>
+        v.offsetWidth >= innerWidth - 2 && v.offsetHeight >= innerHeight - 2));
+      await page.keyboard.press("Escape");
+      await dialog.locator('.snapshotFull[aria-label="全屏"]').waitFor();
+      assert.equal(await dialog.locator(".upstream[open]").count(), 2);
+      assert.equal(await dialog.locator(".portTraffic").count(), 3);
+      assert.match(await dialog.innerText(), /可能性 1\.1\.1.*\[ONE\] · eth0.*\[LEAF-A\]/s);
+      assert.match(await dialog.locator(".flowPath").first().innerText(), /拥塞出口/);
+      assert.match(await dialog.locator(".flowPath").last().innerText(), /上游出口/);
+      assert.match(await dialog.locator(".traceSupport").first().innerText(), /模型支持有贡献/);
+      assert.match(await dialog.innerText(), /已到物理网卡/);
+      await page.setViewportSize({width:390,height:840});
+      assert(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth));
+      assert.equal(await dialog.locator(".flowPath").first().evaluate(e => getComputedStyle(e).flexDirection), "column");
+      assert(await dialog.locator(".portTraffic .deviceName").evaluateAll(labels =>
+        labels.length > 0 && labels.every(l => getComputedStyle(l).whiteSpace === "nowrap")));
+      await dialog.locator('a[href*="branch=1.1.1"]').click();
+      await loc("#detail .congestedLink").waitFor();
+      assert.equal(await loc("#detail .inferredLink").count(), 3);
+      assert.equal(await loc("#wires tbody tr").count(), 4);
+      assert.match(await loc("#portFocus").innerText(), /可能性 1\.1\.1/);
+      await page.click("#orientation");
+      assert.equal(await loc("#detail .inferredLink").count(), 3);
+      await page.click("#portFocus a");
+      await dialog.locator('[data-branch="1"]').waitFor();
+      // A device outside a saved plan must not acquire a plane or an edge.
+      await page.route("**/api/v1/devices", route => route.fulfill({
+        json: [{ ID: 901, Name: "extra-host", Driver: "linux-enrolled", Snapshot: null }],
+      }), { times: 1 });
+      await go("/topology?device=extra-host");
+      await loc(".isolatedNodes a[aria-current]").waitFor();
+      assert.match(await loc(".isolatedNodes").innerText(), /\[EXTRA-HOST\]\s+服务器 · 无规划接线/);
+      assert.equal(await loc("#wires tbody tr").count(), 0);
+      assert.deepEqual(errors, []);
+      console.log("Core, Spine, Leaf and terminal NIC passed");
+      return;
+    }
     assert.equal(await loc(".top #json").count(), 0);
     await loc(".top #reload").waitFor();
     await loc("#metrics table").first().waitFor();
     assert((await loc(".liveSearch svg").first().boundingBox()).width <= 20);
-    await page.fill("#metricsSearch", "NODE-1 enp1s0f0");
+    await page.fill("#metricsSearch", "[NODE-1] · enp1s0f0");
     assert((await loc("#metrics tbody tr").count()) > 0);
     assert(
       (await loc("#metrics tbody tr").allInnerTexts()).every(
-        (x) => x.includes("node-1") && x.includes("enp1s0f0"),
+        (x) => x.includes("[NODE-1]") && x.includes("enp1s0f0") && !x.includes("[enp1s0f0]"),
       ),
     );
     await page.fill("#metricsSearch", "no-such-port");
     assert.equal(await loc("#metrics tbody tr").count(), 0);
     await page.fill("#metricsSearch", "");
     await loc("#notices").getByText("无损队列丢弃").first().waitFor();
-    assert.match(await page.innerText("#notices"), /node-1.*enp1s0f0/s);
+    await loc("#congestionCount").filter({hasText: /^0$/}).waitFor();
+    assert.equal(await loc("#congestionCount.hot").count(), 0);
+    assert.match(await page.innerText("#history>summary"), /当前拥塞 0/);
+    assert.match(await page.innerText("#notices"), /\[NODE-1\].*enp1s0f0/s);
     assert.equal(await page.innerText("h1"), "实时性能");
     await checkTitleIcons();
     async function checkTitleIcons() {
@@ -578,6 +653,11 @@ const cards = Number(n),
       assert(raw.startsWith("#!/usr/bin/env bash"));
       assert(raw.includes(keyText.trim()));
       assert(!raw.includes(process.env.SCENARIO_TOKEN));
+      const revoke = loc('[data-cancel-script="node-3"]');
+      await revoke.click();
+      assert.match(await decision.innerText(), /\[NODE-3\]/);
+      await accept.click();
+      await revoke.waitFor({state:"detached"});
       await page.click("#close");
       // Enroll without SSH, then issue one script or a selection as a ZIP.
       const prepared = [];
@@ -606,7 +686,32 @@ const cards = Number(n),
       await page.click("#popup [type=submit]");
       assert.equal((await batch).suggestedFilename(), "goroce-nodes.zip");
       await page.click("#close");
-      await page.click(`#assets a[href="/servers?id=${prepared[0]}"]`);
+      // Without any confirmed link, the whole inventory stays visible.
+      await page.route("**/api/v1/topology", route => route.fulfill({
+        json: { source: "discovered", fabric: { Hosts: [], Switches: [], Uplinks: [] } },
+      }), { times: 1 });
+      await page.click('nav a[href="/topology"]');
+      const isolated = loc("#detail .isolatedNodes");
+      await isolated.waitFor();
+      assert.equal(await isolated.locator("a").count(), 7);
+      assert.equal(await loc("#detail .cable").count(), 0);
+      await page.click("#recompute");
+      await loc("#detail .cable").first().waitFor({ state: "attached" });
+      assert.equal(await isolated.locator("a").count(), 3);
+      assert.match(await isolated.innerText(), /\[WORKER-1\]\s+服务器 · 未扫描/);
+      assert.match(await isolated.innerText(), /\[LEAF-B0\]\s+交换机 · 接线待确认/);
+      assert.equal(await loc("#stats article:last-child b").innerText(), "7");
+      assert.equal(await loc("#detail .cable").count(), 3);
+      await page.selectOption("#plane", "A");
+      assert.equal(await isolated.count(), 0);
+      await page.selectOption("#device", "leaf-b0");
+      assert.equal(await page.inputValue("#plane"), "");
+      assert.match(await loc("#portFocus a").getAttribute("href"), /^\/switches\?id=/);
+      assert.equal(await loc("#wires tbody tr").count(), 0);
+      await isolated.locator('a[href$="device=worker-1"]').click();
+      assert.equal(await page.inputValue("#device"), "worker-1");
+      assert.equal(await loc("#portFocus a").getAttribute("href"), "/servers?id=" + prepared[0]);
+      await page.click("#portFocus a");
       await loc(".detailNav [data-join]").waitFor();
       assert.equal(await loc(".detailNav [data-scan]").count(), 0);
       await page.click('.tabs a[href$="tab=planning"]');
@@ -614,6 +719,7 @@ const cards = Number(n),
       await page.fill("#planPortForm [name=Name]", "enp1s0f0");
       // Even before Join, enrolled peers and their own ports are searchable.
       await page.fill("#planRemote", "LEAF-A0");
+      assert.match(await loc('#choicesRemote [data-value="leaf-a0"]').innerText(), /\[LEAF-A0\]/);
       await page.click('#choicesRemote [data-value="leaf-a0"]');
       assert.equal(await page.inputValue("#planRemote"), "leaf-a0");
       await page.click("#planPort");
@@ -675,8 +781,8 @@ const cards = Number(n),
       assert.equal((await current()).Plan.Connections[0].Remote, "planned-leaf");
       await page.click("#planPortForm [type=submit]");
       await loc("#confirmPlan").waitFor();
-      assert.match(await page.innerText(".confirmPlan"), /planned-leaf/);
-      assert.match(await page.innerText(".confirmPlan"), /real-leaf/);
+      assert.match(await page.innerText(".confirmPlan"), /\[PLANNED-LEAF\]/);
+      assert.match(await page.innerText(".confirmPlan"), /\[REAL-LEAF\]/);
       await page.click("#backToPlan");
       assert.equal((await current()).Plan.Connections[0].Remote, "planned-leaf");
       await page.click("#planPortForm [type=submit]");
@@ -688,7 +794,7 @@ const cards = Number(n),
       // Dismiss from the detail page, then confirm from the inventory menu.
       const remove = loc(`[data-delete="${prepared[0]}"]`);
       await remove.click();
-      assert.match(await decision.innerText(), /worker-1.*采集快照.*SSH/s);
+      assert.match(await decision.innerText(), /\[WORKER-1\].*采集快照.*SSH/s);
       assert(await decision.locator("[data-cancel]:focus").isVisible());
       await page.keyboard.press("Escape");
       await decision.waitFor({ state: "hidden" });
@@ -706,7 +812,7 @@ const cards = Number(n),
       assert.equal(await current(), undefined);
       await go("/servers?id=" + prepared[1]);
       await page.click(".detailNav [data-delete]");
-      assert.match(await decision.innerText(), /worker-2/);
+      assert.match(await decision.innerText(), /\[WORKER-2\]/);
       await accept.click();
       await page.waitForURL("/servers");
       assert(!(await inventory()).some(d => d.ID === Number(prepared[1])));
@@ -754,6 +860,7 @@ const cards = Number(n),
     }
     await go("/topology");
     await loc("#detail svg").first().waitFor();
+    assert.equal(await loc("#detail .isolatedNodes").count(), 0);
     assert.equal(
       await loc("#neighborReports").evaluate((el) => el.open),
       false,
@@ -834,7 +941,7 @@ const cards = Number(n),
       "H = node", "L = Leaf", "S = Spine",
     ]);
     for (const [name, code] of [["node-1", "H"], ["leaf-a0", "L"], ["spine-a", "S"]]) {
-      assert.equal(await loc(`#device option[value="${name}"]`).textContent(), `${code} · ${name}`);
+      assert.equal(await loc(`#device option[value="${name}"]`).textContent(), `${code} · [${name.toUpperCase()}]`);
     }
     await page.click("#orientation");
     const layers = await loc("#detail svg text").allTextContents();
@@ -902,11 +1009,11 @@ const cards = Number(n),
       for (let r = 0; r < 8; r++) {
         const nic = "enp" + (r + 1) + "s0f0";
         const leaf = "leaf-" + (r % 2 ? "b" : "a") + Math.floor(r / 2);
-        assert(diagram.includes("R" + r + " · " + leaf));
+        assert(diagram.includes("R" + r + " · [" + leaf.toUpperCase() + "]"));
         assert(
           cables.some(
             (t) =>
-              t.startsWith(leaf + " ") &&
+              t.startsWith("[" + leaf.toUpperCase() + "] · ") &&
               t.includes(nic) &&
               t.endsWith("R" + r),
           ),
@@ -920,32 +1027,56 @@ const cards = Number(n),
     await page.click("#history>summary");
     await loc("#log tbody").waitFor();
     await checkTitleIcons();
+    await page.click("#congestionOnly");
+    await loc("#log .congestionTime").first().waitFor();
+    assert.equal(await loc("#log tbody tr").count(), 2);
+    assert.equal(await loc("#log time.congestionTime").count(), 2);
+    assert.equal(await loc("#log .incidentState.recovered").count(), 2);
+    assert.equal(await loc("#log .incidentState.active").count(), 0);
+    await page.fill("#eventSearch", "持续拥塞");
+    assert.equal(await loc("#log tbody tr").count(), 0);
+    await page.fill("#eventSearch", "已恢复");
+    assert.equal(await loc("#log tbody tr").count(), 2);
+    await page.fill("#eventSearch", "");
+    assert.equal(await loc("#log [data-impact]").count(), 2);
+    await page.click("#congestionOnly");
+    await loc("#log tbody tr").filter({hasText:"PFC 事件"}).first().waitFor();
     await page.fill("#eventSearch", "leaf-b0 Eth1/16 拥塞");
     assert.equal(await loc("#log [data-impact]").count(), 1);
-    assert.match(await page.innerText("#log"), /0 条候选路径/);
-    await page.fill("#eventSearch", "NODE-1 拥塞");
+    assert.match(await page.innerText("#log"), /个候选入口/);
+    await page.fill("#eventSearch", "[NODE-1] 拥塞");
     await loc("#log [data-impact]").click();
     const impact = loc("#live dialog");
-    await impact.locator("summary").click();
-    assert.match(await impact.innerText(), /node-1 ↔ node-2/);
+    await impact.locator(".portDetails > summary").waitFor();
+    assert.equal(await impact.locator(".portTraffic:visible, .buckets:visible").count(), 0);
+    await impact.locator(".portDetails > summary").click();
+    await impact.locator(".portTraffic").waitFor();
+    assert.equal(await impact.locator(".portTraffic tbody tr").count(), cards * ports);
+    assert.match(await impact.innerText(), /服务器网卡独立收发/);
+    assert.equal(await impact.locator(".ingressOption").count(), 0);
+    await impact.locator(".impactScope > summary").click();
+    assert.match(await impact.innerText(), /\[NODE-1\] ↔ \[NODE-2\]/);
     assert.equal(await impact.locator(".bucket").count(), 5);
     const rates = impact.locator(".alertRates");
-    assert.match(await rates.innerText(), /100 Gbps/);
+    assert.match(await impact.locator(".alertReason").innerText(), /100 Gbps/);
     assert.equal(await rates.locator(".rx").innerText(), "0.01 Gbps");
     assert.equal(await rates.locator(".tx").innerText(), "0.02 Gbps");
-    assert.match(await rates.innerText(), /利用率 0.02%/);
-    const totals = await impact.locator(".windowTitle").first().innerText();
+    assert.match(await rates.innerText(), /0.02%/);
+    assert.match(await impact.locator("#impactTitle").innerText(), /\[NODE-1\]/);
+    assert.match(await impact.locator(".alertReason").innerText(), /连续 3 次.*ECN.*10%.*队列深度/);
+    await impact.locator(".alertTrend > summary").click();
+    assert.equal(await impact.locator(".buckets:visible").count(), 1);
+    const totals = await impact.locator(".windowTitle:has(.rx)").innerText();
     assert.match(totals, /接收总量 \(RX\) 5\.00 MB/);
     assert.match(totals, /发送总量 \(TX\) 10\.00 MB/);
     assert.match(totals, /逐秒速率（Gbps）/);
-    assert.match(await impact.locator(".trafficUnits").innerText(), /8 Gbps.*1 GB/);
     if (scenario === "dual") {
       assert.deepEqual(await impact.locator(".pathHost small").allTextContents(), [
         "enp1s0f0", "enp1s0f0",
       ]);
       assert.equal(await impact.locator(".nicOrigin").count(), 0);
     } else {
-      assert.match(await impact.innerText(), /缺少连续的逐路径计数/);
+      assert.equal(await impact.locator(".simPaths").count(), 0);
     }
     assert.match(
       await impact.innerText(),
@@ -955,13 +1086,13 @@ const cards = Number(n),
       await impact.innerText(),
       ports === 2 && scenario !== "standby" ? /2 \/ 4/ : scenario === "eight" ? /1 \/ 4/ : /1 \/ 1/,
     );
-    await impact.locator("button").click();
-    assert.match(await page.innerText("#log"), /持续拥塞/);
+    await impact.locator(".snapshotClose").click();
+    assert.match(await page.innerText("#log"), /拥塞已恢复/);
     assert.doesNotMatch(await page.innerText("#log"), /PFC 事件/);
     await page.fill("#eventSearch", "");
     const log = await page.innerText("#log");
     for (const status of [
-      "持续拥塞",
+      "拥塞已恢复",
       "接线不符",
       "队列漂移",
       "PFC 事件",
@@ -971,15 +1102,27 @@ const cards = Number(n),
     ])
       assert(log.includes(status), status);
     if (scenario === "dual") {
-      await page.fill("#eventSearch", "NODE-1 拥塞");
+      await page.fill("#eventSearch", "[NODE-1] 拥塞");
       await loc("#log [data-impact]").click();
+      assert.equal(await impact.locator(".simPaths[open]").count(), 0);
       await impact.locator("#impactTitle .topologyPort").click();
+      await loc("#portFocus").waitFor();
+      assert.equal(await loc("#rankFocus").count(), 0);
+      assert.equal(await loc("#wires tbody tr").count(), 1);
+      await go("/performance");
+      await page.click("#history>summary");
+      await page.fill("#eventSearch", "[NODE-1] 拥塞");
+      await loc("#log [data-impact]").click();
+      await impact.locator(".simPaths summary").click();
+      await impact.locator(".txPath").click();
       await loc("#rankFocus").waitFor();
+      await page.selectOption("#rankFocus", "0");
       assert.equal(await page.inputValue("#rankFocus"), "0");
       assert.equal(await loc("#detail .congestedLink").count(), 1);
       assert.equal(await loc("#detail .contributorLink").count(), 1);
       assert.equal(await loc("#wires tbody tr").count(), 2);
       await page.click("#portFocus a");
+      await impact.locator(".simPaths summary").click();
       await impact.locator(".txPath").click();
       await loc("#rankFocus").waitFor();
       assert.equal(await page.inputValue("#rankFocus"), "1");
@@ -991,10 +1134,40 @@ const cards = Number(n),
     }
     await page.fill("#eventSearch", "leaf-b0 Eth1/16 拥塞");
     await loc("#log [data-impact]").click();
+    await impact.locator(".portDetails > summary").waitFor();
+    assert.equal(await impact.locator("details[open]").count(), 0);
+    assert.match(
+      await impact.locator(".alertRates ~ .alertTrend + .windowTitle").innerText(),
+      /可能的上游路径/,
+    );
+    assert.equal(await impact.locator(".portTraffic tbody tr").count(), 2 * ports + 1);
+    const options = impact.locator(".ingressOption:visible");
+    assert.equal(await options.count(), ports === 2 && scenario !== "standby" ? 3 : 2);
+    assert.match(await options.first().innerText(), /可能性 1.*\[NODE-1\] · enp.*\[LEAF-B0\] · Eth.*⇢\s*Eth1\/16/s);
+    assert.equal(await options.first().locator(".flowPath .inputTag").innerText(), "候选入口");
+    assert.match(await options.first().locator(".traceSupport").innerText(), /证据不足/);
+    assert.match(await impact.locator(".snapshotMeta").innerText(), /拥塞已恢复.*确认恢复/s);
+    assert.match(await impact.innerText(), /编号不代表概率/);
+    assert.equal(await options.first().locator("small:visible").count(), 0);
+    await options.first().locator(".traceSupport").click();
+    assert.match(await options.first().innerText(), /其他活跃出口/);
+    if (scenario === "dual") {
+      // No native fullscreen in a restricted embed. Escape should only restore the dialog.
+      await impact.locator(".snapshotView").evaluate(v => { v.requestFullscreen = undefined; });
+      await impact.locator(".snapshotFull").click();
+      await loc("dialog.snapshot.expanded").waitFor();
+      await page.keyboard.press("Escape");
+      await loc("dialog.snapshot:not(.expanded)").waitFor();
+      assert.equal(await options.first().locator(".evidence[open]").count(), 1);
+    }
+    if (ports === 2 && scenario !== "standby") {
+      await impact.locator(".moreInputs > summary").click();
+      assert.equal(await options.count(), 4);
+    }
     await impact.locator(".snapshotMeta .topologyPort").click();
     await loc("#portFocus").waitFor();
     assert.equal(await page.inputValue("#device"), "spine-b");
-    assert.equal(await page.innerText("#portFocus"), "spine-b Eth1/1 ↔ leaf-b0 Eth1/16");
+    assert.equal(await page.innerText("#portFocus"), "[SPINE-B] · Eth1/1 ↔ [LEAF-B0] · Eth1/16");
     assert.equal(await loc('#detail .cable[stroke-opacity="1"]').count(), 1);
     assert.equal(await loc("#wires tbody tr").count(), 1);
     await page.click("#reset");
@@ -1048,10 +1221,10 @@ const cards = Number(n),
     await selectedNeighbor.waitFor();
     assert.match(
       await selectedNeighbor.innerText(),
-      /enp1s0f0.*leaf-a0.*Eth1\/1/,
+      /enp1s0f0.*\[LEAF-A0\].*Eth1\/1/,
     );
     await selectedNeighbor.locator(".peerLink").click();
-    await loc("h1").filter({ hasText: "leaf-a0" }).waitFor();
+    await loc("h1").filter({ hasText: "[LEAF-A0]" }).waitFor();
     assert.equal(await loc('.tabs a[href$="tab=lldp"]').count(), 0);
     assert.match(await page.innerText(".detailCard thead"), /接线发现/);
     assert.equal(new URL(page.url()).searchParams.get("tab"), "ports");
@@ -1062,7 +1235,7 @@ const cards = Number(n),
     await selectedNeighbor.waitFor();
     assert.match(
       await selectedNeighbor.innerText(),
-      /Eth1\/1.*node-1.*enp1s0f0/,
+      /Eth1\/1.*\[NODE-1\].*enp1s0f0/,
     );
     if (scenario === "lacp") {
       const checks = loc("[data-pick-port]");
@@ -1095,7 +1268,7 @@ const cards = Number(n),
       await editor.locator("[data-cancel]").click();
     }
     await selectedNeighbor.locator(".peerLink").click();
-    await loc("h1").filter({ hasText: "node-1" }).waitFor();
+    await loc("h1").filter({ hasText: "[NODE-1]" }).waitFor();
     assert.match(await selectedNeighbor.innerText(), /enp1s0f0/);
     await page.click('a[href$="tab=performance"]');
     await loc("#metrics tbody tr").first().waitFor();
@@ -1201,14 +1374,14 @@ const cards = Number(n),
     await go("/switches");
     const leaf = loc("#assets tbody tr").filter({ hasText: "leaf-a0" }).first();
     await leaf.waitFor();
-    await page.fill("#deviceSearch", "spine-a");
+    await page.fill("#deviceSearch", "[spine-a]");
     assert.equal(
       await loc("#assets tbody tr:visible")
         .first()
         .locator("a")
         .first()
         .innerText(),
-      "spine-a",
+      "[SPINE-A]",
     );
     await page.fill("#deviceSearch", "LEAF-A0 node-1");
     assert.equal(await loc("#assets tbody tr:visible").count(), 1);
@@ -1224,7 +1397,7 @@ const cards = Number(n),
     assert.equal(await loc(".socket.used").count(), used);
     assert.equal(await loc(".socket.free").count(), 16 - used);
     await loc(".socket").first().click();
-    assert.match(await page.innerText(".portHint"), /node-1.*enp1s0f0/);
+    assert.match(await page.innerText(".portHint"), /\[NODE-1\].*enp1s0f0/);
     await page.setViewportSize({ width: 390, height: 830 });
     assert(
       await page.evaluate(

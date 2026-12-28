@@ -2,9 +2,11 @@ package main
 
 import (
 	"database/sql"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +22,12 @@ func TestBrowserAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	inv := inventory{db: db, login: loginConfig{Port: 8080, OS: "darwin"}}
+	t.Setenv("GOROCE_TOKEN_FILE", "")
+	cfg, err := loginInstructions("", 8080, "darwin", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := inventory{db: db, login: cfg}
 	h, err := inv.handler(handler(p), scenarioToken)
 	if err != nil {
 		t.Fatal(err)
@@ -58,13 +65,13 @@ func TestBrowserAccess(t *testing.T) {
 			t.Fatal("login redirect missing")
 		}
 	}
-	for _, route := range []string{"devices", "devices/1/ports", "topology", "performance", "performance/stream", "changes", "events", "audit", "operations", "network", "qos", "tokens", "credentials", "session"} {
+	for _, route := range []string{"devices", "devices/1/ports", "topology", "performance", "performance/stream", "performance/congestion", "changes", "events", "events?type=congestion", "audit", "operations", "network", "qos", "tokens", "credentials", "session"} {
 		call("GET", "/api/v1/"+route, "", "", nil, 401)
 	}
 	call("HEAD", "/api/v1/devices", "", "", nil, 401)
 	call("GET", "/dashboard.js", "", "", nil, 401)
 	login := call("GET", "/login?next=https%3A%2F%2Foutside.example%2F", "", "", nil, 200).Body.String()
-	if strings.Contains(login, "outside.example") || strings.Contains(login, "sender-01") || !strings.Contains(login, "8080.token") || !strings.Contains(login, "token reset -port 8080") {
+	if strings.Contains(login, "outside.example") || strings.Contains(login, "sender-01") || !strings.Contains(login, "8080.token") || !strings.Contains(login, "pbcopy") || !strings.Contains(login, "token reset -token-file") {
 		t.Fatal("unexpected login content")
 	}
 	auth := "Bearer " + scenarioToken
@@ -115,19 +122,72 @@ func TestLocalTokenReset(t *testing.T) {
 	}
 }
 
-func TestLinuxTokenInstructions(t *testing.T) {
+func TestDeploymentTokenInstructions(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	abs, err := filepath.Abs("relative file.token")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
-		custom   bool
-		expected string
+		name, file, env, addr, ssh, arg string
 	}{
-		{false, "${XDG_CONFIG_HOME:-$HOME/.config}/GoRoCE/18082.token"},
-		{true, "$GOROCE_TOKEN_FILE"},
+		{"tunnel", "", "", "", "", `"$HOME/.config/GoRoCE/18082.token"`},
+		{"service environment", "", "/run/private/ctrl.token", "192.0.2.1:8082", "", "/run/private/ctrl.token"},
+		{"relative path", "relative file.token", "", "", "", "'" + abs + "'"},
+		{"HTTPS with SSH", "/opt/lab/device.token", "/ignore", "192.0.2.1:8082", "ops@lab", "/opt/lab/device.token"},
+		{"tunnel with SSH", "/opt/lab/device.token", "", "", "ops@lab", "/opt/lab/device.token"},
 	} {
-		w := httptest.NewRecorder()
-		loginConfig{OS: "linux", Port: 18082, Custom: tc.custom}.page(w, httptest.NewRequest("GET", "http://127.0.0.1:8082/login", nil))
-		page := w.Body.String()
-		if !strings.Contains(page, tc.expected) || strings.Contains(page, "pbcopy") || strings.Contains(page, "/8082.token") {
-			t.Error("incorrect Linux controller instructions")
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOROCE_TOKEN_FILE", tc.env)
+			c, err := loginInstructions(tc.file, 18082, "linux", tc.addr, tc.ssh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, base := range []string{"http://127.0.0.1:8082", "https://192.0.2.1:8082"} {
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest("GET", base+"/login", nil)
+				r.Header.Set("X-Forwarded-Host", "untrusted.test")
+				c.page(w, r)
+				page := html.UnescapeString(w.Body.String())
+				if !strings.Contains(page, "<code>cat "+tc.arg+"</code>") || !strings.Contains(page, "token reset -token-file "+tc.arg+"</code>") {
+					t.Errorf("wrong commands for %s: %+v", base, c)
+				}
+				for _, unwanted := range []string{"untrusted.test", "$GOROCE_TOKEN_FILE", "/ignore", "/8082.token"} {
+					if strings.Contains(page, unwanted) {
+						t.Errorf("unexpected %q in login page", unwanted)
+					}
+				}
+				if strings.Contains(page, "ssh ops@lab 'cat /opt/lab/device.token'") != (tc.ssh != "") || strings.Contains(page, "<strong>192.0.2.1</strong>") != (tc.addr != "") {
+					t.Error("incorrect deployment information")
+				}
+			}
+		})
+	}
+}
+
+func TestTokenCommandQuoting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a ' $(echo wrong) $USER & <x>.token")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := loginInstructions(path, 8080, "linux", "", "ops@lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Emulate SSH's second shell without connecting to a host.
+	for _, script := range []string{c.Read, `ssh() { test "$1" = ops@lab && test "$#" = 2 && sh -c "$2"; }; ` + c.SSH} {
+		out, err := exec.Command("sh", "-c", script).Output()
+		if err != nil || string(out) != "fixture" {
+			t.Fatalf("bad quoting: %s: %v", script, err)
 		}
+	}
+	for _, dest := range []string{"-oProxyCommand=bad", "root@-oBad", "a b", "a;id", "a\nb"} {
+		if _, err := loginInstructions(path, 8080, "linux", "", dest); err == nil {
+			t.Errorf("accepted %q", dest)
+		}
+	}
+	if c, err := loginInstructions("bad\nname", 8080, "linux", "", "ops@lab"); err != nil || c.Read != "" || c.SSH != "" || c.Reset != "" {
+		t.Error("unsafe path in commands")
 	}
 }

@@ -2,10 +2,17 @@ package main
 
 import (
 	_ "embed"
+	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
+	"unicode"
 )
 
 //go:embed login.html
@@ -13,9 +20,59 @@ var loginHTML string
 var loginTemplate = template.Must(template.New("login").Parse(loginHTML))
 
 type loginConfig struct {
-	Port   int
-	OS     string
-	Custom bool
+	Controller, Read, SSH, Reset string
+	Clipboard                    bool
+}
+
+var sshDestination = regexp.MustCompile(`^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_:][a-zA-Z0-9_.:-]*$`)
+var plainWord = regexp.MustCompile(`^[/a-zA-Z0-9_.-]+$`)
+
+func shellWord(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// Only use deployment settings for commands. A browser may reach this server
+// via a forwarded port, and its Host header is not an SSH destination.
+func loginInstructions(file string, port int, platform, addr, ssh string) (loginConfig, error) {
+	var c loginConfig
+	if ssh != "" && !sshDestination.MatchString(ssh) {
+		return c, fmt.Errorf("-login-ssh requires a host or user@host")
+	}
+	c.Controller, _, _ = net.SplitHostPort(addr)
+	path, err := tokenPath(file, port)
+	if err != nil {
+		return c, err
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return c, err
+	}
+	// Do not turn control characters or invisible formatting into pasted commands.
+	if strings.IndexFunc(path, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return c, nil
+	}
+	arg := shellWord(path)
+	// Keep the service user's home private for standard per-user installs.
+	if file == "" && os.Getenv("GOROCE_TOKEN_FILE") == "" && ssh == "" {
+		name := strconv.Itoa(port) + ".token"
+		if platform == "darwin" {
+			arg = `"$HOME/Library/Application Support/GoRoCE/` + name + `"`
+		} else if platform == "linux" && os.Getenv("XDG_CONFIG_HOME") == "" {
+			arg = `"$HOME/.config/GoRoCE/` + name + `"`
+		}
+	}
+	c.Read = "cat " + arg
+	if ssh != "" {
+		c.SSH = "ssh " + ssh + " " + shellWord(c.Read)
+	} else if platform == "darwin" && addr == "" {
+		c.Read = "pbcopy < " + arg
+		c.Clipboard = true
+	}
+	c.Reset = "./goroce token reset -token-file " + arg
+	return c, nil
 }
 
 func (c loginConfig) page(w http.ResponseWriter, r *http.Request) {
@@ -26,24 +83,12 @@ func (c loginConfig) page(w http.ResponseWriter, r *http.Request) {
 			next = (&url.URL{Path: u.Path, RawQuery: u.RawQuery}).RequestURI()
 		}
 	}
-	// Generate instructions from the controller configuration, never from
-	// browser-supplied host, port or path values.
-	port := strconv.Itoa(c.Port)
-	read := "cat \"${XDG_CONFIG_HOME:-$HOME/.config}/GoRoCE/" + port + ".token\""
-	if c.OS == "darwin" {
-		read = "pbcopy < \"$HOME/Library/Application Support/GoRoCE/" + port + ".token\""
-	}
-	reset := "./goroce token reset -port " + port
-	if c.Custom {
-		read = "cat \"$GOROCE_TOKEN_FILE\""
-		reset = "./goroce token reset -token-file \"${GOROCE_TOKEN_FILE:?}\""
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if err := loginTemplate.Execute(w, struct {
-		Next, Read, Reset string
-		Custom            bool
-	}{next, read, reset, c.Custom}); err != nil {
+		Next string
+		loginConfig
+	}{next, c}); err != nil {
 		http.Error(w, "Login page unavailable", 500)
 	}
 }

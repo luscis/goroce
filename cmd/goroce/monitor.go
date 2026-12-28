@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,11 +41,12 @@ type sample struct {
 	Simulated bool
 }
 type metric struct {
-	history  []trafficSample
-	Snapshot *congestionSnapshot `json:",omitempty"`
-	EventID  int64               `json:",omitempty"`
-	Impact   *pathImpact         `json:",omitempty"`
-	IsSwitch bool
+	history    []trafficSample
+	bytesValid bool
+	Snapshot   *congestionSnapshot `json:",omitempty"`
+	EventID    int64               `json:",omitempty"`
+	Impact     *pathImpact         `json:",omitempty"`
+	IsSwitch   bool
 	reading
 	Name, Plane, Expected, Status string
 	Time                          time.Time
@@ -100,6 +102,7 @@ func advance(old metric, r reading, now time.Time) metric {
 	x.Time = now
 	x.reading = r
 	x.Valid = false
+	x.bytesValid = false
 	x.RX = 0
 	x.TX = 0
 	x.ECN = 0
@@ -123,6 +126,9 @@ func advance(old metric, r reading, now time.Time) metric {
 			return x
 		}
 		delta[k] = b - a
+		if k == "tx_bytes" {
+			x.bytesValid = true // RX and TX can be present without queue telemetry.
+		}
 	}
 	x.Valid = true
 	x.Status = "正常"
@@ -233,22 +239,39 @@ func (m *monitor) record(name string, s sample, now time.Time) {
 		}
 		x := advance(p, r, now)
 		x.trackTraffic()
+		next = append(next, x)
+	}
+	var batch map[string][]metric
+	// Freeze only after every subscribed port has advanced to this batch.
+	for i := range next {
+		x, p := &next[i], prev[i]
 		if !x.Congested {
 			x.Impact, x.Snapshot, x.EventID = nil, nil, 0
 		} else if x.Impact == nil && m.paths != nil {
 			x.Impact = m.paths.impact(endpoint{name, p.Port})
 			x.Snapshot = x.freeze()
+			if batch == nil {
+				m.mu.RLock()
+				batch = maps.Clone(m.latest)
+				m.mu.RUnlock()
+				batch[name] = next
+			}
+			m.paths.trace(x.Snapshot, batch, name, i)
 			m.paths.resolveNICs(x.Snapshot, x.Plane, "snapshot")
 		}
-		if x.Status != p.Status || x.PFC || x.Congested && !p.Congested {
-			data, _ := json.Marshal(x)
+		if x.Status != p.Status || x.PFC || x.Congested != p.Congested {
+			// A fresh controller also starts with Congested=false. Record the
+			// actual transition so startup samples cannot close older alerts.
+			data, _ := json.Marshal(struct {
+				*metric
+				ClearedCongestion bool
+			}{x, p.Congested && !x.Congested})
 			if result, err := m.db.Exec("INSERT INTO events(at,device,port,status,data) VALUES(?,?,?,?,?)", now.Format(time.RFC3339Nano), name, p.Port, x.Status, data); err != nil {
 				fmt.Println(err)
 			} else if x.Snapshot != nil && x.EventID == 0 {
 				x.EventID, _ = result.LastInsertId()
 			}
 		}
-		next = append(next, x)
 	}
 	m.mu.Lock()
 	m.latest[name] = next
@@ -307,6 +330,7 @@ func startLab(dir string, inv inventory, plan fabric.Plan, next http.Handler) (h
 func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, error) {
 	db := m.db
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at TEXT,device TEXT,port TEXT,status TEXT,data BLOB);
+ CREATE INDEX IF NOT EXISTS events_port_id ON events(device,port,id);
  CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY,body BLOB);
  CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT,actor TEXT,body BLOB);`)
 	if err != nil {
@@ -347,6 +371,25 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", next)
+	// The persistent navigation needs a count, not every port's frozen trace.
+	mux.HandleFunc("GET /api/v1/performance/congestion", func(w http.ResponseWriter, r *http.Request) {
+		var counts struct{ Active, Valid, Total int }
+		m.mu.RLock()
+		for _, rows := range m.latest {
+			counts.Total += len(rows)
+			for i := range rows {
+				if rows[i].Valid {
+					counts.Valid++
+				}
+				// Keep open incidents through sample gaps and overlapping drops.
+				if rows[i].Congested {
+					counts.Active++
+				}
+			}
+		}
+		m.mu.RUnlock()
+		json.NewEncoder(w).Encode(counts)
+	})
 	mux.HandleFunc("GET /api/v1/performance/stream", m.stream)
 	mux.HandleFunc("GET /api/v1/performance", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.RLock()
@@ -359,16 +402,21 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 	})
 	mux.HandleFunc("GET /api/v1/events/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		var data []byte
-		if err != nil || id <= 0 || db.QueryRow("SELECT data FROM events WHERE id=?", id).Scan(&data) != nil {
+		if err != nil || id <= 0 {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		// Legacy events have only the original path labels. Supplement the
-		// response without rewriting the historical record.
-		var event metric
-		if err := json.Unmarshal(data, &event); err == nil && event.Snapshot != nil {
+		event, err := m.readEvent(db.QueryRowContext(r.Context(), eventQuery+" WHERE e.id=?", id))
+		if err == sql.ErrNoRows {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "cannot read event", 500)
+			return
+		}
+		// Supplement legacy snapshots without rewriting the archive.
+		if event.Snapshot != nil {
 			s := event.Snapshot
 			m.paths.resolveNICs(s, event.Plane, "current")
 			if s.LinkGbps == 0 {
@@ -382,14 +430,43 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 					s.RXGbps, s.TXGbps = last.RX, last.TX
 				}
 			}
-			json.NewEncoder(w).Encode(event)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(event)
+	})
+	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		q := eventQuery
+		if r.URL.Query().Get("type") == "congestion" {
+			// Filter before limiting and omit later copies of the frozen trace.
+			q += ` WHERE status IN ('持续拥塞','无损队列丢弃')
+				AND json_extract(CAST(data AS TEXT), '$.Congested') = 1
+				AND coalesce(json_extract(CAST(data AS TEXT), '$.Snapshot.At'), at) = at`
+		}
+		rows, err := db.QueryContext(r.Context(), q+" ORDER BY e.id DESC LIMIT 100")
+		if err != nil {
+			http.Error(w, "cannot read events", 500)
 			return
 		}
-		w.Write(data)
+		defer rows.Close()
+		list := []archivedEvent{}
+		for rows.Next() {
+			event, err := m.readEvent(rows)
+			if err != nil {
+				http.Error(w, "cannot read event", 500)
+				return
+			}
+			list = append(list, event)
+		}
+		if rows.Err() != nil {
+			http.Error(w, "cannot read events", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(list)
 	})
-	for path, query := range map[string]string{"events": "SELECT json_set(CAST(data AS TEXT), '$.EventID', id) FROM events ORDER BY id DESC LIMIT 100", "audit": "SELECT json_object('actor',actor,'at',at,'change',json(body)) FROM audit ORDER BY id DESC LIMIT 100", "changes": "SELECT body FROM changes ORDER BY id DESC LIMIT 100"} {
+	for path, q := range map[string]string{"audit": "SELECT json_object('actor',actor,'at',at,'change',json(body)) FROM audit ORDER BY id DESC LIMIT 100", "changes": "SELECT body FROM changes ORDER BY id DESC LIMIT 100"} {
 		mux.HandleFunc("GET /api/v1/"+path, func(w http.ResponseWriter, r *http.Request) {
-			rows, e := db.Query(query)
+			rows, e := db.QueryContext(r.Context(), q)
 			if e != nil {
 				http.Error(w, e.Error(), 500)
 				return

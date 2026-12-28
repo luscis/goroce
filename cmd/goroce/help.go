@@ -46,9 +46,10 @@ type commandHelp struct {
 var topics = map[string]commandHelp{
 	"serve": {
 		"serve [-discover | -inventory FILE] [options]",
-		"Start the controller. The console listens only on 127.0.0.1.\nOmit both -discover and -inventory to load the last saved plan.",
+		"Start the controller. The console defaults to 127.0.0.1.\nOmit both -discover and -inventory to load the last saved plan.",
 		`goroce serve -discover -db direct.db -port 8080
   goroce serve -inventory examples/pilot.yaml -db plan.db
+  goroce serve -db plan.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key
   goroce serve -discover -db direct.db -join-addr 10.20.0.10:8443 -node-bin-dir ./node-binaries`,
 	},
 	"check": {

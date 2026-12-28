@@ -32,6 +32,10 @@ body {
 ::selection { background:#294c81; color:white }
 a { color:var(--blue) }
 a:hover { color:#c1dcff }
+.deviceName { font-weight:650;white-space:nowrap }
+.portName { font-family:var(--mono);font-weight:400;white-space:nowrap }
+.endpoint { display:inline-block;max-width:100%;white-space:nowrap }
+.endpointDot { color:var(--muted) }
 small, p, dt, .network p, .pager small { color:var(--muted); font-size:12px; font-weight:400 }
 label, .qos label { color:var(--secondary) }
 h1, h2, h3, .brand, strong { color:var(--heading) }
@@ -59,6 +63,22 @@ nav a.active { background:var(--selected);color:#bdd7ff;border-color:transparent
 nav a.active .icon { color:#80afff }
 nav em, nav a.active em { background:transparent;color:var(--muted);font-size:12px;font-weight:500;min-width:0 }
 nav a.active em { color:#94bfff }
+#navigation a[href="/performance"] { position:relative }
+#congestionCount, #openCongestion {
+  display:inline-block;white-space:nowrap;padding:1px 7px;border-radius:12px;
+  background:var(--raised);color:var(--secondary);font-size:12px;font-weight:600;
+  font-variant-numeric:tabular-nums;
+}
+#openCongestion { margin-left:6px }
+#openCongestion:empty { display:none }
+#congestionCount.hot,#openCongestion.hot { color:#ffb5aa;background:#582420 }
+@media(min-width:831px) {
+  html:lang(zh) #congestionCount::before { content:"拥塞 " }
+  .compact #congestionCount {
+    position:absolute;right:-3px;top:-1px;font-size:10px;line-height:16px;padding:0 4px;
+  }
+  html:lang(zh) .compact #congestionCount::before { content:none }
+}
 footer { border-color:var(--edge) }
 #settings { gap:10px;border-radius:8px }
 #settings .userAvatar {
@@ -267,6 +287,18 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .roleKey b { display:inline-block;min-width:20px;text-align:center;border-radius:4px;background:var(--selected);color:var(--blue);font:600 12px/20px var(--mono) }
 #detail svg:not(.icon) { background:#060709 }
 #detail small { font-size:12px }
+.isolatedNodes { padding:12px 16px;background:var(--inset);border-radius:8px }
+.isolatedNodes h2 { margin:0 0 10px;color:var(--warning);font-size:14px }
+.isolatedNodes>div {
+  position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(206px,1fr));
+  gap:8px;max-height:212px;overflow:auto;
+}
+.isolatedNodes a {
+  display:grid;gap:3px;padding:9px 12px;overflow-wrap:anywhere;text-decoration:none;
+  background:var(--panel);border:1px dashed var(--control);border-radius:6px;
+}
+.isolatedNodes a:hover,.isolatedNodes a[aria-current] { border-color:var(--blue);background:var(--selected) }
+.isolatedNodes strong { font:600 14px/1.5 var(--mono) }
 .meters a { background:#22262b }
 .resources .allocation { display:flex; align-items:baseline; justify-content:space-between; gap:16px; color:var(--muted) }
 .allocation b { color:var(--heading);font-weight:600 }
@@ -398,6 +430,18 @@ html { scrollbar-gutter:stable }
 }
 
 #live .liveSearch { margin:10px 0 12px }
+#congestionOnly[aria-pressed="true"] { color:#ffc7ad;border-color:#a45139;background:#49261d }
+#history:has(#openCongestion.hot)>summary { color:#ffb5aa }
+.congestionTime { font-weight:550;white-space:nowrap;font-variant-numeric:tabular-nums }
+.incidentState { display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap }
+.incidentState::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor }
+.incidentState.active { color:#ff9989 }
+.incidentState.recovered { color:#62dcaf }
+.incidentState.unknown { color:var(--muted) }
+#log tr:has(.incidentState.active) td { background:#2b1c1a }
+#log tr:has(.incidentState.active) td:first-child { box-shadow:inset 3px 0 #ff9376;color:#ffc2ae }
+#log tr:has(.incidentState.active) [data-impact] { color:#ffceb9;border-color:#97523e }
+#log tr:has(.incidentState.unknown) .congestionTime { color:var(--muted) }
 .liveSearch label { position:relative;display:flex;align-items:center;width:min(100%,388px) }
 .liveSearch .icon { position:absolute;left:12px;pointer-events:none;color:var(--muted) }
 .liveSearch input[type=search] { width:100%;padding-left:36px }
@@ -466,13 +510,50 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 
 /* Frozen congestion event */
 #live dialog.snapshot { width:min(920px,96vw);max-height:92vh }
-.snapshot>.row { position:sticky;top:0;z-index:2 }
+#live dialog.snapshot.expanded { width:100%;height:100%;max-width:none;max-height:none;margin:0;inset:0;border:0;border-radius:0 }
+.snapshotView { max-height:calc(92dvh - 2px);overflow:auto;scroll-padding-top:72px }
+.snapshotView:fullscreen,.snapshot.expanded .snapshotView { max-height:none;height:100%;background:var(--panel) }
+.snapshotView>.row { position:sticky;top:0;z-index:2;margin:0;background:var(--raised);padding:14px 20px;border-bottom:1px solid var(--edge) }
+.snapshotActions { display:flex;align-items:center;gap:8px }
+.snapshot .snapshotFull { display:inline-flex;gap:5px;align-items:center }
+.snapshotView:fullscreen .portTraffic .tableScroll,.snapshot.expanded .portTraffic .tableScroll { max-height:55vh }
+.snapshotView:fullscreen .snapshotBody,.snapshot.expanded .snapshotBody { max-width:1440px;margin:auto }
 .snapshotBody { padding:16px 20px 18px;overflow-wrap:anywhere }
-.snapshotMeta { color:var(--secondary);font-size:13px }
-.snapshot .alertRates { display:grid;grid-template-columns:repeat(3,1fr);margin-top:14px;padding:10px 0;background:var(--raised);border-radius:8px }
+.snapshotMeta { display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;color:var(--secondary);font-size:13px }
+.snapshotMeta .congestionTime { color:var(--heading) }
+.snapshot .portTraffic .tableScroll { max-height:260px;overflow:auto }
+.snapshot .portTraffic thead { position:sticky;top:0;z-index:1;background:var(--raised) }
+.snapshot .portTrend { display:inline-flex;align-items:end;gap:2px;height:16px;margin-left:6px;vertical-align:middle }
+.snapshot .portTrend span { background:currentColor;min-height:1px;width:5px;border-radius:1px }
+.snapshot .alertTag,.snapshot .exitTag,.snapshot .inputTag { font:600 12px var(--ui);white-space:nowrap }
+.snapshot .alertTag { color:#ffab63 }
+.snapshot .inputTag { color:#f5d35d }
+.snapshot .exitTag { color:var(--secondary) }
+.snapshot .ingressOption { margin:6px 0;padding:4px 12px;background:var(--raised);border-radius:8px }
+#live .snapshot .evidence>summary { display:flex;align-items:center;gap:8px 14px;color:var(--heading);flex-wrap:wrap }
+.snapshot .evidence>summary::-webkit-details-marker { display:none }
+.snapshot .evidence>summary::after { content:"";border:solid var(--secondary);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);width:6px;height:6px;margin:0 3px 3px 0 }
+.snapshot .evidence[open]>summary::after { transform:rotate(225deg);margin-bottom:-3px }
+.snapshot .evidence[open] { padding-bottom:6px }
+.snapshot .evidence>summary strong { white-space:nowrap }
+.snapshot .alertReason { display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;color:var(--secondary);margin:8px 0 18px;font-size:12px }
+.snapshot .traceSupport { margin-left:auto;color:var(--secondary);font-size:12px;border:1px solid var(--control);border-radius:6px;padding:1px 6px }
+.snapshot .flowPath { display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;font-size:13px;line-height:1.6 }
+.snapshot .pathStep { display:inline-flex;align-items:center;gap:8px;max-width:100% }
+.snapshot .pathArrow { color:var(--secondary);font-size:16px }
+.snapshot .flowPath .portName { color:var(--heading) }
+.snapshot a.flowPath:hover .portName { text-decoration:underline;text-underline-offset:3px }
+.snapshot .ingressOption small { display:block;margin-top:4px;color:var(--secondary) }
+.snapshot .ingressOption .traceStop { color:var(--plane-a) }
+.snapshot .upstream { margin-top:8px }
+.snapshot .upstream .ingressOption { border-left:2px solid var(--blue);background:var(--panel) }
+.snapshot .upstream .upstream .ingressOption { border-color:var(--plane-a);background:var(--inset) }
+.snapshot .ingressOption summary { font-size:13px;color:var(--blue) }
+.snapshot .alertRates { display:grid;grid-template-columns:1fr 1fr 1.4fr 1.4fr;margin-top:14px;padding:10px 0;background:var(--raised);border-radius:8px }
 .snapshot .alertRates>div { display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 10px;padding:0 14px }
 .snapshot .alertRates>div+div { border-left:1px solid var(--control) }
-.snapshot .alertRates small:first-child { width:100%;color:var(--secondary) }
+.snapshot .alertRates small { color:var(--secondary) }
+.snapshot .alertRates small:first-child { width:100% }
 .snapshot .alertRates strong { font-size:16px;font-weight:600 }
 .snapshot .windowTitle { display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin:16px 0 8px;font-size:13px }
 .snapshot .windowTitle small { margin-left:auto }
@@ -483,20 +564,37 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .snapshot .share { min-width:78px;color:var(--blue) }
 .snapshot i { position:absolute;top:0;left:0;height:100%;border-radius:3px;background:currentColor;opacity:.2 }
 #live .snapshot td { padding:7px 9px }
-#live .snapshot td:nth-child(2) { white-space:normal }
+#live .snapshot td:nth-child(2) { white-space:nowrap }
 .snapshot .txPath { display:flex;align-items:center;gap:10px;white-space:nowrap }
 .snapshot .pathHost { color:var(--heading);font-weight:500 }
 .snapshot .pathHost small { display:block;color:var(--blue);font:12px/1.55 var(--mono) }
 .snapshot .pathHops { color:var(--secondary) }
-.snapshot .trafficUnits,.snapshot .nicOrigin { display:block;margin-top:7px }
+.snapshot .nicOrigin { display:block;margin-top:7px }
 @media (max-width:640px) {
   .snapshot .txPath { flex-direction:column;align-items:start;gap:4px;white-space:normal;min-width:140px }
 }
-#live .snapshot details { border-top:1px solid var(--edge);padding-top:7px }
+#live .snapshot details { margin:0;overflow:visible }
+#live .snapshotBody>details { border-top:1px solid var(--edge);padding:3px 0 }
+#live .snapshotBody>details[open] { padding-bottom:12px }
+#live .snapshot .moreInputs>summary,#live .snapshot .upstream>summary { color:var(--blue) }
+#live .snapshot .upstream { padding-left:10px }
 #live [data-impact] { margin-left:6px;color:var(--blue);font-size:12px }
 @media (max-width:640px) {
   .snapshotBody { padding:12px }
-  .snapshot .alertRates { grid-template-columns:1fr;gap:8px }
+  #live .snapshotView>.row { padding:10px 12px;gap:6px }
+  .snapshotFull span { display:none }
+  .snapshotActions { gap:4px }
+  #live .snapshot #impactTitle { flex:1;min-width:0;gap:4px }
+  .snapshot .flowPath { flex-direction:column;align-items:start }
+  .snapshot .evidence .flowPath { width:100%;order:1 }
+  .snapshot .pathStep { flex-wrap:wrap;gap:4px 6px }
+  .snapshot .pathStep:first-child { padding-left:22px }
+  .snapshot .pathArrow { transform:rotate(90deg) }
+  .snapshot .endpoint { white-space:normal }
+  .snapshot .endpoint .deviceName { display:inline-block }
+  .snapshot .ingressOption { padding:8px }
+  .snapshot .alertRates { grid-template-columns:1fr 1fr;gap:8px 0 }
+  .snapshot .alertRates>div { padding:0 8px;gap:2px 6px }
   .snapshot .alertRates>div+div { border:0 }
   .snapshot .alertRates strong { font-size:14px }
   .snapshot .buckets { gap:4px;padding:6px }
@@ -511,6 +609,7 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 #portFocus:not([hidden]) { display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px }
 #portFocus .traceLegend { color:var(--warning);font-family:var(--ui) }
 #portFocus a { margin-left:auto }
+#detail .cable.inferredLink { stroke:#f5d35d;stroke-width:3;stroke-dasharray:7 5 }
 #detail .cable.contributorLink { stroke-width:3;stroke:#54dabc }
 #detail .cable.congestedLink { stroke-width:5;stroke:#ff9e48 }
 #detail .cable:is(.contributorLink,.congestedLink):hover { stroke:#fff }

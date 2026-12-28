@@ -253,6 +253,12 @@ func TestFabricScenarios(t *testing.T) {
 			}
 
 			defer joinServer.Close()
+			if s.name == "dual" {
+				inv.login, err = loginInstructions("/opt/lab/device.token", 18082, "linux", "192.0.2.1:8082", "ops@lab")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			ui, err := inv.handler(routes, scenarioToken)
 			if err != nil {
 				t.Fatal(err)
@@ -263,22 +269,7 @@ func TestFabricScenarios(t *testing.T) {
 					// The UI re-adds spine-b.
 					scenarioCall(t, ui, "DELETE", fmt.Sprintf("devices/%d", ids["spine-b"]), nil, nil)
 				}
-				server := httptest.NewServer(ui)
-				defer server.Close()
-				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-				defer cancel()
-				script, err := filepath.Abs("../../tests/scenarios.cjs")
-				if err != nil {
-					t.Fatal(err)
-				}
-				cmd := exec.CommandContext(ctx, "node", script, server.URL, s.name, strconv.Itoa(s.cards), strconv.Itoa(s.ports()))
-				cmd.Dir = os.TempDir()
-				cmd.Env = append(os.Environ(), "SCENARIO_TOKEN="+scenarioToken)
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("browser: %v %s", err, out)
-				} else {
-					t.Log(string(out))
-				}
+				scenarioBrowser(t, ui, s.name, strconv.Itoa(s.cards), strconv.Itoa(s.ports()))
 			}
 			if s.bond != "" {
 				host := &fixtures["node-1"].snap
@@ -415,6 +406,15 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 		if count != 2*(2*s.cards*s.ports()+s.cards) {
 			t.Fatal("endpoint count", count)
 		}
+		var summary struct{ Active, Valid, Total int }
+		scenarioCall(t, h, "GET", "performance/congestion", nil, &summary)
+		open := 0
+		if wantUplink == "持续拥塞" || want == "持续拥塞" {
+			open = 1
+		}
+		if summary.Active != open || summary.Total != count || tick == 1 && summary.Valid != 0 {
+			t.Fatalf("tick %d congestion summary %+v", tick, summary)
+		}
 	}
 	sampleStep("", "未知", "未知")
 	sampleStep("", "正常", "正常")
@@ -450,6 +450,11 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 	step("drop", "无损队列丢弃")
 	var events []metric
 	scenarioCall(t, h, "GET", "events", nil, &events)
+	var incidents []metric
+	scenarioCall(t, h, "GET", "events?type=congestion", nil, &incidents)
+	if len(incidents) != 2 || incidents[0].Name != node || incidents[1].Name != leaf || incidents[0].EventID == 0 {
+		t.Fatalf("unexpected congestion history: %+v", incidents)
+	}
 	var states, uplinkStates []string
 	for _, e := range events {
 		if e.Name == leaf && e.Port == uplink {
@@ -465,5 +470,25 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 	want := []string{"无损队列丢弃", "正常", "无损队列丢弃", "正常", "未知", "正常", "持续拥塞", "正常", "PFC 事件", "DSCP 26 队列漂移", "接线不符", "正常"}
 	if !slices.Equal(states, want) {
 		t.Fatalf("event transitions %v", states)
+	}
+}
+
+func scenarioBrowser(t *testing.T, ui http.Handler, scenario, arg1, arg2 string) {
+	t.Helper()
+	server := httptest.NewServer(ui)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	script, err := filepath.Abs("../../tests/scenarios.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "node", script, server.URL, scenario, arg1, arg2)
+	cmd.Dir = os.TempDir()
+	cmd.Env = append(os.Environ(), "SCENARIO_TOKEN="+scenarioToken)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("browser: %v %s", err, out)
+	} else {
+		t.Log(string(out))
 	}
 }

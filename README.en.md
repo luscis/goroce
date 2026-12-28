@@ -26,7 +26,7 @@ Open the [local console](http://127.0.0.1:8080/login) and follow **Get your init
 ## Lab validation
 
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.
-- **Congestion alerts.** Simulate several paths sharing a congested port. Replay the five seconds leading up to the alert and rank the paths by transmitted bytes.
+- **Congestion alerts.** Compare up to five seconds of device-wide RX and TX before an alert. Compare activity at other exits and explore possible sources up to three switches upstream, stopping at physical NICs.
 
 [Test scenarios and results (Chinese)](tests/README.md#拓扑计算与拥塞告警)
 

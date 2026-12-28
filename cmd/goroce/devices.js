@@ -129,7 +129,7 @@ function mountDevices(initial, signal) {
           `<div class="row"><strong>${tr("待加入", "Pending")} · ${Items.length}</strong><button type="button" id="refreshPending">${tr("刷新", "Refresh")}</button></div>` +
           Items.map(
             (n) =>
-              `<div class="row"><span>${esc(n.Name)} · ${esc(n.Target)}<small>${tr("到期 ", "Expires ")}${new Date(n.Expires * 1000).toLocaleString(uiLocale)}</small></span><button type="button" class="danger" data-cancel-script="${esc(n.Name)}">${tr("撤销", "Revoke")}</button></div>`,
+              `<div class="row"><span>${esc(deviceLabel(n.Name))} · ${esc(n.Target)}<small>${tr("到期 ", "Expires ")}${new Date(n.Expires * 1000).toLocaleString(uiLocale)}</small></span><button type="button" class="danger" data-cancel-script="${esc(n.Name)}">${tr("撤销", "Revoke")}</button></div>`,
           ).join("");
         box.querySelector("#refreshPending").onclick = async () => {
           await pending();
@@ -139,7 +139,7 @@ function mountDevices(initial, signal) {
           b.onclick = async () => {
             const confirmed = await actionDialog({
               title: tr("撤销节点脚本", "Revoke node script"),
-              subject: b.dataset.cancelScript,
+              subject: deviceLabel(b.dataset.cancelScript),
               message: tr("此脚本将无法再用于注册节点。", "This script will no longer register the node."),
               action: tr("确认撤销", "Revoke"),
             });
@@ -346,17 +346,20 @@ function mountDevices(initial, signal) {
     };
   }
   let neighborIndex = new Map();
-  function peerLink(name, port, label = name) {
+  function peerLink(name, port, kind = "device") {
     const peer = neighborIndex.get(name);
+    const label = kind === "endpoint" ? endpointHTML(name, port)
+      : kind === "port" ? portHTML(port)
+      : kind === "count" ? String(peer.Snapshot.Neighbors.length) : deviceHTML(name);
     if (!peer)
-      return `<span title="${tr("未录入的邻居", "Neighbor not in inventory")}">${esc(label)}</span>`;
+      return `<span title="${tr("未录入的邻居", "Neighbor not in inventory")}">${label}</span>`;
     const query = new URLSearchParams({
       id: peer.ID,
       tab: peer.Driver.startsWith("linux-") ? "network" : "ports",
     });
     if (port) query.set("port", port);
     const path = peer.Driver.startsWith("linux-") ? "/servers" : "/switches";
-    return `<a class="peerLink" href="${path}?${esc(query.toString())}" title="${esc([name, port].filter(Boolean).join(" · "))}">${esc(label)}</a>`;
+    return `<a class="peerLink" href="${path}?${esc(query.toString())}" title="${esc(endpointLabel(name, port))}">${label}</a>`;
   }
   // Search the complete snapshot, but only mount the current page of rows.
   function discoveryList(panel, label, placeholder, columns, buildRows) {
@@ -375,7 +378,7 @@ function mountDevices(initial, signal) {
         cells,
       }));
       function filter() {
-        const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const terms = deviceSearchText(search.value).toLowerCase().split(/\s+/).filter(Boolean);
         const hits = rows.filter((r) =>
           terms.every((term) =>
             // The English status "Matched" is also a substring of "Unmatched".
@@ -425,9 +428,9 @@ function mountDevices(initial, signal) {
         return {
           fields: [issue, device?.Target, reason],
           cells: [
-            device ? peerLink(name, port ? item : null) : esc(name || "—"),
+            device ? peerLink(name, port ? item : null) : esc(deviceLabel(name) || "—"),
             esc(device?.Target || "—"),
-            port ? peerLink(name, item, item) : esc(item || "—"),
+            port ? peerLink(name, item, "port") : esc(item || "—"),
             esc(reason),
           ],
         };
@@ -447,11 +450,7 @@ function mountDevices(initial, signal) {
       reports
         .get(name)
         ?.map((n) =>
-          peerLink(
-            n.Remote,
-            n.Port,
-            [n.Remote, n.Port].filter(Boolean).join(" · "),
-          ),
+          peerLink(n.Remote, n.Port, "endpoint"),
         )
         .join("<br>") ||
       (available
@@ -481,7 +480,7 @@ function mountDevices(initial, signal) {
         ...(configure
           ? [`<input type="checkbox" data-pick-port aria-label="${tr("选择", "Select")} ${esc(i.Name)}">`]
           : []),
-        esc(i.Name),
+        portHTML(i.Name),
         esc(i.State || tr("未知", "Unknown")),
         peers(i.Name),
         ...(configure ? Array(3).fill('<div data-port-value>—</div>') : []),
@@ -567,7 +566,7 @@ function mountDevices(initial, signal) {
     if (!s) return;
     popup(
       "view",
-      d.Name + tr(" · 接口发现", " · Interface discovery"),
+      deviceLabel(d.Name) + tr(" · 接口发现", " · Interface discovery"),
       draw(s) +
         card(
           "view",
@@ -581,7 +580,7 @@ function mountDevices(initial, signal) {
         "</button>",
     );
     capacity.bindPorts(body);
-    $("#raw").onclick = () => showJSON(d.Name, s);
+    $("#raw").onclick = () => showJSON(deviceLabel(d.Name), s);
   }
   async function scan(id) {
     const btn = assets.querySelector('[data-scan="' + id + '"]');
@@ -681,7 +680,7 @@ function mountDevices(initial, signal) {
     const tab = Object.hasOwn(tabs, requested) ? requested : "overview";
     const url = (key) => path + "?id=" + d.ID + "&tab=" + key;
     $("h1").innerHTML =
-      `<a href="${path}">← ${active.title}</a> ${icon(path === "/servers" ? 2 : 1)} ${esc(d.Name)}`;
+      `<a href="${path}">← ${active.title}</a> ${icon(path === "/servers" ? 2 : 1)} ${esc(deviceLabel(d.Name))}`;
     $("#pageDesc").textContent =
       d.Driver +
       " · " +
@@ -708,7 +707,7 @@ function mountDevices(initial, signal) {
                 "查看设备信息、接口和接线发现。",
                 "Review device details, interfaces and LLDP neighbors.",
               ));
-    document.title = d.Name + " · GoRoCE";
+    document.title = deviceLabel(d.Name) + " · GoRoCE";
     $(".top small").textContent = tr("设备 ID　", "Device ID ") + d.ID;
     const rdma = ports.filter((i) => i.RDMA);
     const up = ports.filter((i) => capacity.state(i.State) === "used").length;
@@ -832,7 +831,7 @@ function mountDevices(initial, signal) {
     }
     if (tab === "network" && s) {
       const peers = new Map(
-        (s.Neighbors || []).map((n) => [n.Local, n.Remote + " · " + n.Port]),
+        (s.Neighbors || []).map((n) => [n.Local, endpointLabel(n.Remote, n.Port)]),
       );
       mountNetwork(assets.querySelector(".detailpage"), {
         id: d.ID,
@@ -845,7 +844,7 @@ function mountDevices(initial, signal) {
     }
     if (tab === "qos" && s) {
       const peers = new Map(
-        (s.Neighbors || []).map((n) => [n.Local, n.Remote + " · " + n.Port]),
+        (s.Neighbors || []).map((n) => [n.Local, endpointLabel(n.Remote, n.Port)]),
       );
       mountQoS(assets.querySelector(".detailpage"), {
         id: d.ID,
@@ -969,7 +968,7 @@ function mountDevices(initial, signal) {
             await request(api + "/" + key + "/scan", "POST");
           } catch (e) {
             if (account.leaving) throw e;
-            fail.push(list.find((d) => d.ID === key).Name + " · " + e.message);
+            fail.push(deviceLabel(list.find((d) => d.ID === key).Name) + " · " + e.message);
           }
         }
         await load();
@@ -1004,7 +1003,7 @@ function mountDevices(initial, signal) {
     }
     const action = (key) =>
       `<button data-${key}="${d.ID}" ${key === "view" && !d.Snapshot ? "disabled" : ""}>${glyph(key)}${actions[key]}</button>`;
-    return `<div class="buttons">${waiting(d) ? joinButton(d) : Object.hasOwn(actions, favorite) ? action(favorite) : ""}<button popovertarget="more-${d.ID}" data-more="${d.ID}" aria-label="${esc(d.Name)} ${tr("更多操作", "More actions")}" title="${tr("更多操作", "More actions")}">${glyph("more")}</button></div><div popover id="more-${d.ID}" class="moreMenu">${waiting(d) ? "" : joinButton(d)}${Object.keys(
+    return `<div class="buttons">${waiting(d) ? joinButton(d) : Object.hasOwn(actions, favorite) ? action(favorite) : ""}<button popovertarget="more-${d.ID}" data-more="${d.ID}" aria-label="${esc(deviceLabel(d.Name))} ${tr("更多操作", "More actions")}" title="${tr("更多操作", "More actions")}">${glyph("more")}</button></div><div popover id="more-${d.ID}" class="moreMenu">${waiting(d) ? "" : joinButton(d)}${Object.keys(
       actions,
     )
       .map(
@@ -1084,9 +1083,9 @@ function mountDevices(initial, signal) {
               state,
               cells: [
                 peerLink(d.Name, n.Local),
-                peerLink(d.Name, n.Local, n.Local),
+                peerLink(d.Name, n.Local, "port"),
                 peerLink(n.Remote, n.Port),
-                peerLink(n.Remote, n.Port, n.Port),
+                peerLink(n.Remote, n.Port, "port"),
                 state,
                 esc(time),
               ],
@@ -1109,7 +1108,7 @@ function mountDevices(initial, signal) {
         $("#stats").hidden = true;
         $("#content").hidden = true;
         $("h1").innerHTML =
-          `<a href="${path}">← ${active.title}</a> ${icon(isServer ? 2 : 1)} ${esc(name)}`;
+          `<a href="${path}">← ${active.title}</a> ${icon(isServer ? 2 : 1)} ${esc(deviceLabel(name))}`;
         $("#pageDesc").textContent = tr(
           "规划详情 · 使用情况按接线清单计算，未采集实时负载",
           "Planned device · Usage is based on planned cabling. No live utilization data.",
@@ -1181,9 +1180,7 @@ function mountDevices(initial, signal) {
                 "R" +
                 c.Rail +
                 " · " +
-                c.Leaf +
-                " · " +
-                switchPort(c.Leaf, c.LeafPort),
+                endpointLabel(c.Leaf, switchPort(c.Leaf, c.LeafPort)),
             })),
           });
         else if (qos)
@@ -1228,8 +1225,8 @@ function mountDevices(initial, signal) {
               tr("操作", "Actions"),
             ],
             list.map((d) => [
-              `<input type="checkbox" data-select="${d.ID}" aria-label="${tr("选择", "Select")} ${esc(d.Name)}">`,
-              `<a href="${path}?id=${d.ID}">${esc(d.Name)}</a><small>${esc(d.Target)}</small><small title="${esc(d.Driver)}">${esc(statusLabel(d))}</small>${planLink(d)}`,
+              `<input type="checkbox" data-select="${d.ID}" aria-label="${tr("选择", "Select")} ${esc(deviceLabel(d.Name))}">`,
+              `<a href="${path}?id=${d.ID}">${deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small><small title="${esc(d.Driver)}">${esc(statusLabel(d))}</small>${planLink(d)}`,
               ...capacity.cells(
                 capacity.observed(d.Snapshot, isServer),
                 isServer,
@@ -1237,7 +1234,7 @@ function mountDevices(initial, signal) {
               ),
               ...(isServer ? [d.Snapshot?.Interfaces?.length ?? "—"] : []),
               d.Snapshot?.Neighbors?.length
-                ? peerLink(d.Name, null, String(d.Snapshot.Neighbors.length))
+                ? peerLink(d.Name, null, "count")
                 : (d.Snapshot?.Neighbors?.length ?? "—"),
               d.Snapshot
                 ? `${esc(new Date(d.Snapshot.Time).toLocaleDateString(uiLocale))}<small>${esc(new Date(d.Snapshot.Time).toLocaleTimeString(uiLocale, { hour12: false }))}</small>`
@@ -1330,7 +1327,7 @@ function mountDevices(initial, signal) {
         .toLowerCase(),
     }));
     const planIndex = planned?.rows.map((row) => ({
-      name: row.cells[0].textContent.toLowerCase(),
+      name: deviceSearchText(row.cells[0].textContent).toLowerCase(),
       fields: Array.from(row.cells, (c) => c.textContent)
         .join(" ")
         .toLowerCase(),
@@ -1424,7 +1421,7 @@ function mountDevices(initial, signal) {
     if (b.delete) {
       const confirmed = await actionDialog({
         title: tr("从接入清单删除设备", "Remove device from inventory"),
-        subject: d.Name,
+        subject: deviceLabel(d.Name),
         message: isServer
           ? tr(
               "将删除采集快照、端口规划、网络和无损目标，并解除凭据关联。保留审计记录和共享凭据，节点现有网络配置不变。",

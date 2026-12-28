@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"github.com/luscis/goroce/internal/driver"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,7 +31,8 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
-	login loginConfig
+	login     loginConfig
+	httpsAddr string
 	controllerIdentity
 	reg    *registration
 	bins   map[string]nodeBinary
@@ -141,16 +141,16 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 		applyLock = &inv.reg.applyLock
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil || (host != "127.0.0.1" && host != "localhost") {
-			http.Error(w, "local host required", 403)
+		originBase := consoleOrigin(r, inv.httpsAddr)
+		if originBase == "" {
+			http.Error(w, "invalid console host", 403)
 			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			origin := r.Header.Get("Origin")
 			cookieAuth := r.Header.Get("Cookie") != "" && len(r.Header.Values("Authorization")) == 0
-			if (origin != "" || cookieAuth || r.Header.Get("X-GoRoCE-Session") == "cookie") && origin != "http://"+r.Host {
-				http.Error(w, "local request required", 403)
+			if len(r.Header.Values("Origin")) > 1 || (origin != "" || cookieAuth || r.Header.Get("X-GoRoCE-Session") == "cookie") && origin != originBase {
+				http.Error(w, "same origin required", 403)
 				return
 			}
 		}

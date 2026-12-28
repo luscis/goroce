@@ -43,6 +43,32 @@ streams = {
     "node-007 → leaf-a0 → spine-a0:8 → leaf-a3 → node-031": (80000, 400000),
 }
 path_tx = dict.fromkeys(streams, 0)
+hot_port = "Eth1/33"
+access_ports = [f"Eth1/{n}" for n in range(1, 10)]
+source_ports = {links[p][0]: p for p in access_ports if p in links}
+model_leaf = (
+    name == "leaf-a0"
+    and set(links) == set(access_ports) | {f"Eth1/{n}" for n in range(33, 41)}
+    and links[hot_port][0] == "spine-a0"
+    and all(path.split(" → ", 1)[0] in source_ports for path in streams)
+)
+
+
+def leaf_traffic(dt, packets, busy):
+    # Local unicast model for the 32-host lab. Eight uplinks supply eight
+    # background streams to hosts. Access RX supplies seven other uplinks
+    # and one local stream, plus the six flows heading to the alert port.
+    rx = dict.fromkeys(links, packets)
+    tx = dict.fromkeys(links, packets)
+    tx[hot_port] = 0
+    rx["Eth1/8"] = packets // 2
+    rx["Eth1/9"] = packets - rx["Eth1/8"]
+    for path, rates in streams.items():
+        count = int(dt * rates[int(busy)])
+        rx[source_ports[path.split(" → ", 1)[0]]] += count
+        tx[hot_port] += count
+        path_tx[path] += count * 960
+    return rx, tx
 
 
 def current_qos(conf):
@@ -171,30 +197,33 @@ def sample():
         dt = now - start
         start = now
         rows = []
-        for i, (port, (peer, remote)) in enumerate(links.items()):
+        packets = int(dt * 1000000)
+        wall_time = time.time()
+
+        def congested(conf):
+            return conf.get("fault") == "congestion" and wall_time < conf.get("until", float("inf"))
+
+        if any(settings.get(port, {}).get("fault") == "offline" for port in links):
+            raise ConnectionError()
+        if model_leaf:
+            inputs, outputs = leaf_traffic(dt, packets, congested(settings.get(hot_port, {})))
+        for port, (peer, remote) in links.items():
             conf = settings.get(port, {})
             fault = conf.get("fault", "normal")
-            if fault == "offline":
-                raise ConnectionError()
             q = conf.get("queue", 3)
-            busy = fault == "congestion" and time.time() < conf.get("until", float("inf"))
+            busy = congested(conf)
             c = counters[port]
-            packets = int(dt * 1000000)
-            tx = packets * 960
+            received = inputs[port] if model_leaf else packets
+            tx = (outputs[port] if model_leaf else packets) * 960
             extra = {}
-            if (name, port, peer) == ("leaf-a0", "Eth1/33", "spine-a0"):
-                tx = 0
-                for path, rates in streams.items():
-                    sent = int(dt * rates[int(busy)]) * 960
-                    path_tx[path] += sent
-                    tx += sent
+            if model_leaf and port == hot_port:
                 extra["PathTX"] = path_tx.copy()
             for field, delta in dict(
-                rx_bytes=packets * 1024,
+                rx_bytes=received * (960 if model_leaf else 1024),
                 tx_bytes=tx,
-                rx_packets=packets,
-                ecn_marks=packets // 4 if busy else 0,
-                retrans=packets // 10000 if q != 3 else 0,
+                rx_packets=received,
+                ecn_marks=received // 4 if busy else 0,
+                retrans=received // 10000 if q != 3 else 0,
             ).items():
                 c[field] += delta
             rows.append(
