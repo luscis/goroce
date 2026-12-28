@@ -103,6 +103,8 @@ section { padding:0 }
 @media(min-width:831px){
   header { padding-top:23px }
   #navigation { overflow-y:auto }
+  .compact #navigation { display:flex;flex-direction:column;gap:6px }
+  .compact #navigation > a { flex:0 0 42px;margin-block:0;padding-block:0 }
   .brand { padding-bottom:28px }
   #toggle { top:25px }
   nav a { min-height:42px;margin:4px 0 }
@@ -789,8 +791,8 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   .compact .brand:has(.envBar) { flex-direction:column;padding-inline:0;gap:8px }
   .compact .brand .envBar { width:100% }
   .compact .brand #environment { justify-content:center }
-  .compact .brand #environment svg:first-child { display:block }
-  .compact .brand #environment bdi,.compact .brand #environment svg:last-child { display:none }
+  .compact .brand #environment svg:first-child,.compact .brand #environment bdi { display:none }
+  .compact .brand #environment svg:last-child { display:block;width:16px;height:16px }
 }
 @media(max-width:830px) {
   .brand .envBar { flex:0 1 210px }
@@ -819,15 +821,20 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 #traffic button[aria-pressed=true] { background:var(--selected);color:var(--blue) }
 #traffic .RX { color:var(--plane-a) }
 #traffic .TX { color:var(--plane-b) }
-.trafficSummary,.trafficSummary>div,.trafficSummary span { display:flex;align-items:center;gap:10px }
+.trafficGroups { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px }
+.trafficGroups>[data-traffic]+[data-traffic] { border-left:1px solid var(--edge);padding-left:20px }
+.trafficGroups .row small { font-size:12px;color:var(--muted) }
+.trafficSummary,.trafficSummary span { display:flex;align-items:center;gap:10px }
+.trafficSummary>div { display:grid;grid-template-columns:auto 1fr;align-items:center;gap:2px 9px }
+.trafficSummary small { grid-column:2 }
 .trafficSummary { margin:14px 0;gap:12px 32px;flex-wrap:wrap;font-variant-numeric:tabular-nums }
 .trafficSummary span { font:600 12px var(--mono);gap:6px }
 .trafficSummary span::before { content:"";width:16px;border-top:2px solid }
 .trafficSummary .TX span::before { border-top-style:dashed }
 .trafficSummary strong { color:var(--heading);font-size:19px;letter-spacing:-.4px }
 .trafficSummary small,.trafficNote { font-size:12px;color:var(--muted) }
-.trafficChart { position:relative;display:flex;align-items:center;justify-content:center;color:var(--secondary);min-height:94px;gap:14px;font-size:13px }
-.trafficPlot { flex:1;min-width:0;position:relative }
+.trafficChart { position:relative;display:flex;align-items:center;justify-content:center;color:var(--secondary);min-height:146px;gap:10px;font-size:13px }
+.trafficPlot { container-type:inline-size;flex:1;min-width:0;position:relative }
 .trafficPlot svg { display:block;width:100%;height:120px;overflow:visible;fill:none }
 .trafficPlot path { stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round }
 .trafficPlot .TX { stroke-dasharray:6 4 }
@@ -839,11 +846,18 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .trafficPlot:focus-within svg { outline:1px solid var(--blue) }
 .trafficPlot:has(output:not([hidden]))::before { content:"";position:absolute;left:var(--at);top:0;height:120px;border-left:1px solid var(--secondary) }
 .trafficPlot output:not([hidden]) { position:absolute;left:50%;top:4px;transform:translateX(-50%);background:var(--raised);color:var(--heading);box-shadow:0 4px 15px #0006;border:1px solid var(--control);padding:5px 10px;border-radius:6px;font-size:12px;width:max-content;max-width:100%;pointer-events:none }
+@media (max-width:1100px) {
+  .trafficGroups { grid-template-columns:minmax(0,1fr) }
+  .trafficGroups>[data-traffic]+[data-traffic] { border:0;border-top:1px solid var(--edge);padding:16px 0 0 }
+}
 @media (max-width:720px) {
   .trafficSummary { justify-content:space-between;gap:8px }
-  .trafficSummary>div { display:grid;gap:3px }
+  .trafficSummary>div { grid-template-columns:auto;gap:3px }
+  .trafficSummary small { grid-column:auto }
   .trafficSummary strong { font-size:16px }
   .trafficChart { gap:6px }
   .trafficScale,.trafficAxis { font-size:10px }
+}
+@container (max-width:335px) {
   .trafficAxis span:nth-child(even) { display:none }
 }

@@ -228,6 +228,14 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 				rows[j] = y
 			}
 		}
+		// Refresh membership even when the port's sampling baseline was reused.
+		if len(rows) > 0 && !rows[0].IsSwitch {
+			ports := hcaPorts(d.Snapshot)
+			for j := range rows {
+				// A simulated fabric can run with only planned HCA links.
+				rows[j].hca = ports[rows[j].Port] || (m.endpoints[name] != 0 && d.Snapshot == nil)
+			}
+		}
 		// The monitor only needs the device identity and revision after
 		// resolving the topology. Release the full inventory snapshots.
 		if d.ID != 0 {

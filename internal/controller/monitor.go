@@ -46,6 +46,7 @@ type metric struct {
 	Physical      *portObservation `json:",omitempty"`
 	history       []trafficSample
 	bytesValid    bool
+	hca           bool
 	Snapshot      *congestionSnapshot `json:",omitempty"`
 	EventID       int64               `json:",omitempty"`
 	Impact        *pathImpact         `json:",omitempty"`

@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
+	"github.com/luscis/goroce/internal/probe"
 )
 
 func portSample(at time.Time, counters map[string]uint64) diagnosticSample {
@@ -145,7 +147,7 @@ func TestEnvironmentMonitor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, label := range []string{"甲 & A", "B"} {
-		_, err := inv.db.Exec(`INSERT INTO devices(name,target,driver,access_method,snapshot) VALUES(?,?,?,?,'{"Interfaces":[{"Name":"eth0"}]}')`, fmt.Sprintf("node-%d", id+1), label, []string{"linux-ssh", "onyx-ssh"}[id], []string{"ssh", ""}[id])
+		_, err := inv.db.Exec(`INSERT INTO devices(name,target,driver,access_method,snapshot) VALUES(?,?,?,?,'{"Interfaces":[{"Name":"eth0","RDMA":{"Device":"mlx5_0"}}]}')`, fmt.Sprintf("node-%d", id+1), label, []string{"linux-ssh", "onyx-ssh"}[id], []string{"ssh", ""}[id])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -345,10 +347,11 @@ func TestMonitorPathIsolation(t *testing.T) {
 func TestTrafficWindow(t *testing.T) {
 	m := newMonitor(nil)
 	m.latest["a"] = []metric{
-		{EnvironmentID: "a", Valid: true, RX: 2, TX: 1},
-		{EnvironmentID: "a", Valid: true, RX: 7, TX: 9, Physical: &portObservation{Bytes: true}},
-		{EnvironmentID: "a", Valid: true, RX: 90, Physical: &portObservation{Packets: true}},
-		{EnvironmentID: "a", Valid: true, TX: 90, Physical: &portObservation{Bytes: true, Stale: true}},
+		{EnvironmentID: "a", Valid: true, RX: 500, TX: 600},
+		{EnvironmentID: "a", hca: true, Valid: true, RX: 2, TX: 1},
+		{EnvironmentID: "a", hca: true, Valid: true, RX: 7, TX: 9, Physical: &portObservation{Bytes: true}},
+		{EnvironmentID: "a", hca: true, Valid: true, RX: 90, Physical: &portObservation{Packets: true}},
+		{EnvironmentID: "a", hca: true, Valid: true, TX: 90, Physical: &portObservation{Bytes: true, Stale: true}},
 	}
 	m.latest["b"] = []metric{{EnvironmentID: "b", IsSwitch: true, Valid: true, RX: 1, TX: 2}}
 	start := time.Unix(1000, 0)
@@ -366,5 +369,28 @@ func TestTrafficWindow(t *testing.T) {
 	m.recordTraffic(start.Add(2*trafficWindow + trafficInterval))
 	if len(m.traffic["a"]) != 0 || h[150].Servers.Valid != 2 {
 		t.Fatal("stale environment or changed history")
+	}
+}
+
+func TestHCAPorts(t *testing.T) {
+	rdma := &probe.Port{Device: "mlx5_bond_0"}
+	ports := hcaPorts(&driver.Snapshot{
+		Bonds:    []driver.Bond{{Name: "bond0"}},
+		Networks: []driver.Network{{VLANDevice: "bond0.10", VLAN: 10}},
+		Interfaces: []driver.Interface{
+			{Name: "eno0", PCI: "0000:11:00.0"},
+			{Name: "p0", Card: "A", RDMA: rdma, Bond: "bond0"},
+			{Name: "p1", Card: "A", Bond: "bond0"},
+			{Name: "vf0", Card: "A", RDMA: rdma, VirtualFunction: true},
+			{Name: "bond0", Card: "A", RDMA: rdma},
+			{Name: "bond0.10", Card: "A"},
+			{Name: "p2", PCI: "0000:22:00.0", RDMA: rdma},
+			{Name: "p3", PCI: "0000:22:00.1"},
+			{Name: "p4", RDMA: rdma},
+			{Name: "eno1"},
+		},
+	})
+	if strings.Join(keys(ports), ",") != "p0,p1,p2,p3,p4" {
+		t.Fatal(ports)
 	}
 }

@@ -20,6 +20,20 @@ type bondPair struct {
 	Members [2]string
 }
 
+func physicalCard(nic driver.Interface) string {
+	card := strings.TrimSpace(nic.Card)
+	if card == "" {
+		pci := nic.PCI
+		if pci == "" && nic.RDMA != nil {
+			pci = nic.RDMA.PCI
+		}
+		if match := bondPCI.FindStringSubmatch(pci); match != nil {
+			card = strings.ToLower(match[1])
+		}
+	}
+	return card
+}
+
 // Count every physical port before filtering occupied or inactive ones.
 // Two free ports on a four-port card do not make it a dual-port card.
 func bondPairs(nics []driver.Interface) []bondPair {
@@ -28,16 +42,7 @@ func bondPairs(nics []driver.Interface) []bondPair {
 		if nic.VirtualFunction {
 			continue
 		}
-		card := strings.TrimSpace(nic.Card)
-		if card == "" {
-			pci := nic.PCI
-			if pci == "" && nic.RDMA != nil {
-				pci = nic.RDMA.PCI
-			}
-			if match := bondPCI.FindStringSubmatch(pci); match != nil {
-				card = strings.ToLower(match[1])
-			}
-		}
+		card := physicalCard(nic)
 		if card != "" {
 			cards[card] = append(cards[card], nic.Name)
 		}

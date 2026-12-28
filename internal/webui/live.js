@@ -1230,39 +1230,48 @@ function mountTraffic(signal) {
     <h2>${icon("chart")}${tr("流量趋势", "Traffic trends")}
       ${panelNote(tr("每 2 秒汇总接收和发送速率，缺失时留空。", "RX and TX rates every 2 seconds. Gaps indicate missing data."))}</h2>
     <div class="actions">
-      <select aria-label="${tr("统计端口", "Port group")}">
-        <option value="Servers">${tr("服务器端口", "Server ports")}</option>
-        <option value="Switches">${tr("交换机端口", "Switch ports")}</option>
-      </select>
       <div class="buttons" role="group" aria-label="${tr("时间范围", "Time range")}">
         <button data-seconds="60" aria-pressed="true">${tr("1 分钟", "1 min")}</button>
         <button data-seconds="300" aria-pressed="false">${tr("5 分钟", "5 min")}</button>
       </div>
       <a href="/performance">${tr("实时性能", "Live performance")} ↗</a>
     </div></div>
-    <div class="trafficSummary"></div>
-    <div class="trafficChart"></div>
-    <small class="trafficNote"></small>`;
+    <div class="trafficGroups"></div>`;
   const find = s => panel.querySelector(s);
-  const group = find("select"), summary = find(".trafficSummary"), chart = find(".trafficChart");
+  const groups = [
+    ["Servers", tr("HCA 网卡", "HCA ports"), tr("仅统计 HCA 物理端口", "Physical HCA ports only")],
+    ["Switches", tr("交换机端口", "Switch ports"), tr("跨多跳流量会重复计入", "Counts traffic at each hop")],
+  ].map(([key, title, note]) => {
+    const group = document.createElement("div");
+    group.dataset.traffic = key;
+    group.innerHTML = `<div class="row"><strong>${title}</strong><small></small></div>
+      <div class="trafficSummary"></div><div class="trafficChart"></div>
+      <small class="trafficNote">${note}</small>`;
+    find(".trafficGroups").append(group);
+    return { key, title, coverage: group.querySelector("small"),
+      summary: group.querySelector(".trafficSummary"), chart: group.querySelector(".trafficChart") };
+  });
   const { rate } = diagnosticCharts(true);
   const speed = v => rate("rx_bytes", v == null ? null : v * 1e9 / 8);
   const clock = new Intl.DateTimeFormat(uiLocale, {timeStyle:"medium", hour12:false});
   const time = at => clock.format(at * 1000);
   const loading = tr("等待端口采样…", "Waiting for port samples…");
-  let history = [], seconds = 60, picked = false;
+  let history = [], seconds = 60;
 
   function draw() {
-    const key = group.value, end = history.at(-1)?.At;
-    const points = history.filter(p => p.At >= end - seconds).map(p => ({at:p.At, ...p[key]}));
+    const end = history.at(-1)?.At;
+    const samples = history.filter(p => p.At >= end - seconds);
+    const inspectors = [];
+    for (const group of groups) drawGroup(group, samples, end, inspectors);
+  }
+
+  function drawGroup({key, title, coverage, summary, chart}, samples, end, inspectors) {
+    const points = samples.map(p => ({at:p.At, ...p[key]}));
     const last = points.at(-1);
     const valid = points.filter(p => p.Valid);
     const peak = k => valid.length ? Math.max(...valid.map(p => p[k])) : null;
-    const coverage = last ? `${last.Valid} / ${last.Total}` : "—";
-    const note = key === "Servers"
-      ? tr("仅汇总服务器端口", "Server ports only")
-      : tr("按交换机端口累加，跨多跳流量会重复计入", "Switch port totals count traffic at each hop");
-    find(".trafficNote").textContent = note + " · " + tr(`有效端口 ${coverage}`, `Reporting ports ${coverage}`);
+    const count = last ? `${last.Valid} / ${last.Total}` : "—";
+    coverage.textContent = tr(`有效端口 ${count}`, `Reporting ports ${count}`);
     summary.innerHTML = ["RX","TX"].map(k => `<div class="${k}">
       <span>${k}</span><strong>${speed(last?.Valid ? last[k] : null)}</strong>
       <small>${tr("峰值", "Peak")} ${speed(peak(k))}</small></div>`).join("");
@@ -1295,10 +1304,13 @@ function mountTraffic(signal) {
         <div class="trafficAxis">${ticks}</div>
         <output hidden></output>
         <input type="range" min="0" max="${points.length-1}" value="${points.length-1}"
-          aria-label="${tr("查看采样时刻", "Inspect sample time")}">
+          aria-label="${title} · ${tr("查看采样时刻", "Inspect sample time")}">
       </div>`;
-    const plot = find(".trafficPlot"), cursor = find("input"), tip = find("output");
-    function inspect(i) {
+    const plot = chart.querySelector(".trafficPlot"), cursor = chart.querySelector("input"), tip = chart.querySelector("output");
+    // Both panels share timestamps even when one group has missing rates.
+    inspectors.push(i => {
+      tip.hidden = i == null;
+      if (tip.hidden) return;
       const p = points[i];
       const label = time(p.at) + (p.Valid
         ? ` · RX ${speed(p.RX)} · TX ${speed(p.TX)} · ${p.Valid}/${p.Total}`
@@ -1306,20 +1318,19 @@ function mountTraffic(signal) {
       cursor.value = i;
       cursor.setAttribute("aria-valuetext", label);
       tip.textContent = label;
-      tip.hidden = false;
       plot.style.setProperty("--at", x(p)/10 + "%");
-    }
+    });
+    const inspect = i => inspectors.forEach(show => show(i));
     cursor.onpointermove = e => {
       const t = start + seconds * e.offsetX / cursor.clientWidth;
       inspect(points.reduce((i,p,j) => Math.abs(t-p.at) < Math.abs(t-points[i].at) ? j : i, 0));
     };
     cursor.onfocus = cursor.oninput = () => inspect(+cursor.value);
     cursor.onblur = cursor.onpointerleave = () => {
-      tip.hidden = true;
+      inspect(null);
       if (history.at(-1)?.At !== end && !cursor.matches(":focus")) draw();
     };
   }
-  group.onchange = () => { picked = true; draw(); };
   panel.querySelectorAll("[data-seconds]").forEach(button => button.onclick = () => {
     find('[aria-pressed="true"]').setAttribute("aria-pressed","false");
     button.setAttribute("aria-pressed","true");
@@ -1337,15 +1348,13 @@ function mountTraffic(signal) {
       const r = await account.request(url, {signal:AbortSignal.any([signal, AbortSignal.timeout(5000)])});
       if (!r.ok) throw Error();
       history = await r.json();
-      const last = history.at(-1);
-      if (!picked && last) group.value = !last.Servers.Total && last.Switches.Total ? "Switches" : "Servers";
-      if (!find("output:not([hidden])") && !chart.matches(":focus-within")) draw();
+      if (!find("output:not([hidden]), .trafficChart:focus-within")) draw();
     } catch {
       if (!signal.aborted) {
         history = [];
-        summary.textContent = "";
-        chart.textContent = tr("流量采样暂不可用，正在重试…", "Traffic data unavailable. Retrying…");
-        find(".trafficNote").textContent = "";
+        draw();
+        for (const {chart} of groups)
+          chart.textContent = tr("流量采样暂不可用，正在重试…", "Traffic data unavailable. Retrying…");
       }
     } finally {
       pending = false;
