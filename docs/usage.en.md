@@ -220,6 +220,10 @@ The console displays device names in uppercase and preserves interface names, as
 
 Search ports by device, interface, peer, plane, or status. Search the 100 most recent events in the selected scope by device, interface, time, or alert type. Device pages show only matches for that device. Separate keywords with spaces.
 
+With background collection enabled and scan permission, **Traffic trends** shows the selected environment’s aggregate RX and TX rates, peaks and reporting port counts over one or five minutes. Switch between server and switch ports. Switch totals count traffic at each hop. Hover over the plot or use the arrow keys to inspect a sample.
+
+The controller aggregates the latest valid byte rates every two seconds. Gaps indicate that no port reported a valid rate. The five-minute history starts over when the controller restarts.
+
 On the dashboard, expand **Needs review** to search by device, interface or reason. **View congestion alerts** opens active and historical congestion events in the selected scope. Expand **Devices needing attention** to open devices awaiting enrollment or a successful scan.
 
 The overview includes unassigned devices and additional verified LLDP links. Port allocation covers links assigned to planes. Each uplink uses two switch ports. Filter the usage ranking by plane and select a switch to inspect its cabling. For traffic rates, open **Live performance**.

@@ -58,6 +58,7 @@ func (m *monitor) startPartitions(inv inventory) (func(), error) {
 		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+		var nextTraffic time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -68,6 +69,10 @@ func (m *monitor) startPartitions(inv inventory) (func(), error) {
 					continue
 				}
 				m.readDiagnostics(inv, now.UTC())
+				if !now.Before(nextTraffic) {
+					m.recordTraffic(now)
+					nextTraffic = now.Truncate(trafficInterval).Add(trafficInterval)
+				}
 			}
 		}
 	}()

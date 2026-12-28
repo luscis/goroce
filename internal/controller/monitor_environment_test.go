@@ -180,6 +180,7 @@ func TestEnvironmentMonitor(t *testing.T) {
 		}
 		m.readDiagnostics(inv, at)
 		m.readDiagnostics(inv, at) // cache hit must not advance any window
+		m.recordTraffic(at)
 	}
 	for tick := uint64(0); tick <= 3; tick++ {
 		run(tick)
@@ -196,6 +197,19 @@ func TestEnvironmentMonitor(t *testing.T) {
 	if x.EnvironmentID != "label:甲 & A" || !x.Congested || x.EventID == 0 || x.RX != 1 || x.TX != 2 || x.Snapshot == nil {
 		t.Fatalf("physical alert: %+v", x)
 	}
+	var trend []trafficPoint
+	scenarioCall(t, h, "GET", "performance/traffic?"+a, nil, &trend)
+	if len(trend) != 4 || trend[0].Servers.Valid != 0 || trend[3].Servers.RX != 1 || trend[3].Servers.TX != 2 || trend[3].Switches.Total != 0 {
+		t.Fatal("scoped server traffic", trend)
+	}
+	scenarioCall(t, h, "GET", "performance/traffic?"+b, nil, &trend)
+	if len(trend) != 4 || trend[3].Servers.Total != 0 || trend[3].Switches.RX != 1 {
+		t.Fatal("scoped switch traffic", trend)
+	}
+	scenarioCall(t, h, "GET", "performance/traffic?environment=invalid", nil, &trend)
+	if len(trend) != 0 {
+		t.Fatal("unknown scope leaked rates")
+	}
 	var summary struct{ Active, Total, Valid int }
 	scenarioCall(t, h, "GET", "performance/congestion?"+a, nil, &summary)
 	if summary.Active != 1 || summary.Valid != 1 || summary.Total != 1 {
@@ -210,7 +224,7 @@ func TestEnvironmentMonitor(t *testing.T) {
 	qosCall(t, h, "GET", detail+b, scenarioToken, nil, 404, nil)
 	var key accessKey
 	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "No scan", "Days": 1, "Permissions": []string{"devices"}}, 201, &key)
-	for _, path := range []string{"performance", "performance/stream", "performance/congestion", "events", detail + a} {
+	for _, path := range []string{"performance", "performance/stream", "performance/traffic", "performance/congestion", "events", detail + a} {
 		qosCall(t, h, "GET", path, key.Token, nil, 403, nil)
 	}
 
@@ -326,4 +340,31 @@ func TestMonitorPathIsolation(t *testing.T) {
 		return
 	}
 	t.Fatal("missing lab uplink")
+}
+
+func TestTrafficWindow(t *testing.T) {
+	m := newMonitor(nil)
+	m.latest["a"] = []metric{
+		{EnvironmentID: "a", Valid: true, RX: 2, TX: 1},
+		{EnvironmentID: "a", Valid: true, RX: 7, TX: 9, Physical: &portObservation{Bytes: true}},
+		{EnvironmentID: "a", Valid: true, RX: 90, Physical: &portObservation{Packets: true}},
+		{EnvironmentID: "a", Valid: true, TX: 90, Physical: &portObservation{Bytes: true, Stale: true}},
+	}
+	m.latest["b"] = []metric{{EnvironmentID: "b", IsSwitch: true, Valid: true, RX: 1, TX: 2}}
+	start := time.Unix(1000, 0)
+	for t := time.Duration(0); t <= 2*trafficWindow; t += trafficInterval {
+		m.recordTraffic(start.Add(t))
+	}
+	h := m.traffic[""]
+	if len(h) != 151 || h[0].At != 1300 || h[150].At != 1600 {
+		t.Fatal("unexpected history bounds", len(h))
+	}
+	if h[150].Servers != (trafficRates{RX: 9, TX: 10, Valid: 2, Total: 4}) || h[150].Switches.RX != 1 {
+		t.Fatal("aggregation", h[150])
+	}
+	delete(m.latest, "a")
+	m.recordTraffic(start.Add(2*trafficWindow + trafficInterval))
+	if len(m.traffic["a"]) != 0 || h[150].Servers.Valid != 2 {
+		t.Fatal("stale environment or changed history")
+	}
 }

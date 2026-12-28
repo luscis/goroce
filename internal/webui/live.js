@@ -1134,3 +1134,142 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     $("#history").open = true;
   }
 }
+
+// Only the dashboard requests history. The controller keeps collecting it
+// while the user visits inventory or drills into a particular port.
+function mountTraffic(signal) {
+  const panel = document.createElement("div");
+  panel.id = "traffic";
+  panel.className = "panel";
+  $("#stats").after(panel);
+  panel.innerHTML = `<div class="row">
+    <h2>${icon("chart")}${tr("流量趋势", "Traffic trends")}
+      ${panelNote(tr("每 2 秒汇总接收和发送速率，缺失时留空。", "RX and TX rates every 2 seconds. Gaps indicate missing data."))}</h2>
+    <div class="actions">
+      <select aria-label="${tr("统计端口", "Port group")}">
+        <option value="Servers">${tr("服务器端口", "Server ports")}</option>
+        <option value="Switches">${tr("交换机端口", "Switch ports")}</option>
+      </select>
+      <div class="buttons" role="group" aria-label="${tr("时间范围", "Time range")}">
+        <button data-seconds="60" aria-pressed="true">${tr("1 分钟", "1 min")}</button>
+        <button data-seconds="300" aria-pressed="false">${tr("5 分钟", "5 min")}</button>
+      </div>
+      <a href="/performance">${tr("实时性能", "Live performance")} ↗</a>
+    </div></div>
+    <div class="trafficSummary"></div>
+    <div class="trafficChart"></div>
+    <small class="trafficNote"></small>`;
+  const find = s => panel.querySelector(s);
+  const group = find("select"), summary = find(".trafficSummary"), chart = find(".trafficChart");
+  const { rate } = diagnosticCharts(true);
+  const speed = v => rate("rx_bytes", v == null ? null : v * 1e9 / 8);
+  const clock = new Intl.DateTimeFormat(uiLocale, {timeStyle:"medium", hour12:false});
+  const time = at => clock.format(at * 1000);
+  const loading = tr("等待端口采样…", "Waiting for port samples…");
+  let history = [], seconds = 60, picked = false;
+
+  function draw() {
+    const key = group.value, end = history.at(-1)?.At;
+    const points = history.filter(p => p.At >= end - seconds).map(p => ({at:p.At, ...p[key]}));
+    const last = points.at(-1);
+    const valid = points.filter(p => p.Valid);
+    const peak = k => valid.length ? Math.max(...valid.map(p => p[k])) : null;
+    const coverage = last ? `${last.Valid} / ${last.Total}` : "—";
+    const note = key === "Servers"
+      ? tr("仅汇总服务器端口", "Server ports only")
+      : tr("按交换机端口累加，跨多跳流量会重复计入", "Switch port totals count traffic at each hop");
+    find(".trafficNote").textContent = note + " · " + tr(`有效端口 ${coverage}`, `Reporting ports ${coverage}`);
+    summary.innerHTML = ["RX","TX"].map(k => `<div class="${k}">
+      <span>${k}</span><strong>${speed(last?.Valid ? last[k] : null)}</strong>
+      <small>${tr("峰值", "Peak")} ${speed(peak(k))}</small></div>`).join("");
+    if (!valid.length) {
+      chart.textContent = !last ? loading : !last.Total
+        ? tr("当前范围没有这类端口", "No ports in this group")
+        : tr("暂无有效速率，等待连续的字节计数采样", "Waiting for consecutive byte counters");
+      return;
+    }
+    const top = Math.max(peak("RX"), peak("TX")) * 1.1 || 1e-9;
+    const start = end - seconds;
+    const x = p => (p.at - start) / seconds * 1000;
+    function line(k) {
+      let d = "", prev;
+      for (const p of points) {
+        if (!p.Valid) { prev = null; continue; }
+        d += (prev && p.at - prev.at <= 3 ? "L" : "M") +
+          x(p).toFixed(2) + " " + (104 - 100*p[k]/top).toFixed(2) + "h0.01";
+        prev = p;
+      }
+      return `<path class="${k}" d="${d}" vector-effect="non-scaling-stroke"/>`;
+    }
+    const ticks = [0, .25, .5, .75, 1].map(f => `<span>${time(start + seconds * f)}</span>`).join("");
+    chart.innerHTML = `<div class="trafficScale">${[1,.5,0].map(f => `<span>${speed(top*f)}</span>`).join("")}</div>
+      <div class="trafficPlot">
+        <svg viewBox="0 0 1000 108" preserveAspectRatio="none" aria-hidden="true">
+          <path class="grid" d="M0 4H1000M0 54H1000M0 104H1000"/>
+          ${line("RX")}${line("TX")}
+        </svg>
+        <div class="trafficAxis">${ticks}</div>
+        <output hidden></output>
+        <input type="range" min="0" max="${points.length-1}" value="${points.length-1}"
+          aria-label="${tr("查看采样时刻", "Inspect sample time")}">
+      </div>`;
+    const plot = find(".trafficPlot"), cursor = find("input"), tip = find("output");
+    function inspect(i) {
+      const p = points[i];
+      const label = time(p.at) + (p.Valid
+        ? ` · RX ${speed(p.RX)} · TX ${speed(p.TX)} · ${p.Valid}/${p.Total}`
+        : tr(" · 无采样", " · No data"));
+      cursor.value = i;
+      cursor.setAttribute("aria-valuetext", label);
+      tip.textContent = label;
+      tip.hidden = false;
+      plot.style.setProperty("--at", x(p)/10 + "%");
+    }
+    cursor.onpointermove = e => {
+      const t = start + seconds * e.offsetX / cursor.clientWidth;
+      inspect(points.reduce((i,p,j) => Math.abs(t-p.at) < Math.abs(t-points[i].at) ? j : i, 0));
+    };
+    cursor.onfocus = cursor.oninput = () => inspect(+cursor.value);
+    cursor.onblur = cursor.onpointerleave = () => {
+      tip.hidden = true;
+      if (history.at(-1)?.At !== end && !cursor.matches(":focus")) draw();
+    };
+  }
+  group.onchange = () => { picked = true; draw(); };
+  panel.querySelectorAll("[data-seconds]").forEach(button => button.onclick = () => {
+    find('[aria-pressed="true"]').setAttribute("aria-pressed","false");
+    button.setAttribute("aria-pressed","true");
+    seconds = +button.dataset.seconds;
+    draw();
+  });
+
+  let timer, pending = false;
+  const url = monitorURL("performance/traffic");
+  async function refresh() {
+    clearTimeout(timer);
+    if (pending || signal.aborted || document.hidden) return;
+    pending = true;
+    try {
+      const r = await account.request(url, {signal:AbortSignal.any([signal, AbortSignal.timeout(5000)])});
+      if (!r.ok) throw Error();
+      history = await r.json();
+      const last = history.at(-1);
+      if (!picked && last) group.value = !last.Servers.Total && last.Switches.Total ? "Switches" : "Servers";
+      if (!find("output:not([hidden])") && !chart.matches(":focus-within")) draw();
+    } catch {
+      if (!signal.aborted) {
+        history = [];
+        summary.textContent = "";
+        chart.textContent = tr("流量采样暂不可用，正在重试…", "Traffic data unavailable. Retrying…");
+        find(".trafficNote").textContent = "";
+      }
+    } finally {
+      pending = false;
+      if (!signal.aborted && !document.hidden) timer = setTimeout(refresh, 2000);
+    }
+  }
+  signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
+  document.addEventListener("visibilitychange", refresh, {signal});
+  draw();
+  refresh();
+}

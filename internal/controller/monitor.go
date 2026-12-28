@@ -68,6 +68,7 @@ type monitor struct {
 	expected   map[string]map[string]metric
 	mu         sync.RWMutex
 	latest     map[string][]metric
+	traffic    map[string][]trafficPoint
 	client     http.Client
 	change     sync.Mutex
 }
@@ -408,6 +409,7 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 		m.mu.RUnlock()
 		json.NewEncoder(w).Encode(counts)
 	})
+	mux.HandleFunc("GET /api/v1/performance/traffic", m.serveTraffic)
 	mux.HandleFunc("GET /api/v1/performance/stream", m.stream)
 	mux.HandleFunc("GET /api/v1/performance", func(w http.ResponseWriter, r *http.Request) {
 		scope := r.URL.Query().Get("environment")

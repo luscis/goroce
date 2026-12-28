@@ -131,7 +131,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 			}
 			next.ServeHTTP(w, r)
 		})
-		for _, path := range []string{"performance", "performance/stream", "performance/congestion", "events", "events/{id}"} {
+		for _, path := range []string{"performance", "performance/stream", "performance/traffic", "performance/congestion", "events", "events/{id}"} {
 			mux.HandleFunc("GET /api/v1/"+path, serve)
 		}
 	}

@@ -275,8 +275,8 @@ function renderHeading(deviceCount, scope) {
   );
   $("#pageDesc").textContent = {
     "/": tr(
-      "查看 Fabric 资源规模、设备接入状态和各平面的端口使用情况。",
-      "Fabric capacity, connected devices and port usage by plane.",
+      "查看流量趋势、设备接入状态和各平面的端口使用情况。",
+      "Traffic trends, connected devices and port usage by plane.",
     ),
     "/servers": tr(
       "管理服务器接入，发现 HCA、网络接口和直连交换机，查看端口性能。",
@@ -703,6 +703,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
           ${icon("bell")}<span></span>${tr("查看拥塞告警", "View congestion alerts")} ↗</a>`);
       showOverviewCongestion();
     }
+    if (typeof mountTraffic === "function") mountTraffic(signal);
     renderResources(content);
   } else if (path === "/topology") {
     const { isolated, names, assets, observed, extra, linked } = topology;
