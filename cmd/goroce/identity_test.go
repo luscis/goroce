@@ -175,7 +175,7 @@ func TestLegacyManaged(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	host, _ := ssh.NewSignerFromKey(key)
 	addr := nodeSSH(t, host, i.signer.PublicKey(), false)
-	if _, err := i.db.Exec("INSERT INTO devices(name,driver,target) VALUES('worker','linux-managed',?)", addr); err != nil {
+	if _, err := i.db.Exec("INSERT INTO devices(name,driver,target,access_method) VALUES('worker','linux-ssh',?,'join')", addr); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := i.db.Exec("INSERT INTO managed_nodes VALUES(1,'collector',?)", host.PublicKey().Marshal()); err != nil {
@@ -253,7 +253,7 @@ func testScriptOnboarding(t *testing.T, prepare, shared bool) {
 		prepareNode()
 		var list []asset
 		scenarioCall(t, h, "GET", "devices", nil, &list)
-		if len(list) != 1 || list[0].Driver != enrolled || list[0].ID != 1 || list[0].Snapshot != nil || list[0].Plan == nil || len(list[0].Plan.Connections) != 1 {
+		if len(list) != 1 || list[0].Driver != "linux-ssh" || list[0].AccessMethod != accessJoin || list[0].ConnectionStatus != "pending" || list[0].ID != 1 || list[0].Snapshot != nil || list[0].Plan == nil || len(list[0].Plan.Connections) != 1 {
 			t.Fatal("unexpected initial inventory", list)
 		}
 		qosCall(t, h, "POST", "devices/1/scan", scenarioToken, nil, 409, nil)
@@ -318,7 +318,7 @@ binding["SHA256"] = "bad"`, 1)
 	}
 	var devices []asset
 	scenarioCall(t, h, "GET", "devices", nil, &devices)
-	if len(devices) != 1 || devices[0].ID != 1 || devices[0].Driver != managed || devices[0].Snapshot == nil ||
+	if len(devices) != 1 || devices[0].ID != 1 || devices[0].Driver != "linux-ssh" || devices[0].AccessMethod != accessJoin || devices[0].ConnectionStatus != "connected" || devices[0].Snapshot == nil ||
 		devices[0].Snapshot.BeforeJoin || len(devices[0].Snapshot.Neighbors) != 1 || len(devices[0].Snapshot.Interfaces) != 1 {
 		t.Fatal("missing initial scan or device identity")
 	}
@@ -453,7 +453,7 @@ binding["SHA256"] = "bad"`, 1)
 		t.Fatal("incorrect upgrade record", err)
 	}
 	scenarioCall(t, h, "GET", "devices", nil, &devices)
-	if len(devices) != 1 || devices[0].ID != 1 || devices[0].Driver != managed || (prepare && (devices[0].Plan == nil || len(devices[0].Plan.Connections) != 1 || devices[0].Plan.Connections[0].Remote != "leaf1")) {
+	if len(devices) != 1 || devices[0].ID != 1 || devices[0].Driver != "linux-ssh" || devices[0].AccessMethod != accessJoin || (prepare && (devices[0].Plan == nil || len(devices[0].Plan.Connections) != 1 || devices[0].Plan.Connections[0].Remote != "leaf1")) {
 		t.Fatal("upgrade changed the enrolled device or plan")
 	}
 	scenarioCall(t, h, "POST", "devices/1/scan", nil, nil)
@@ -468,7 +468,7 @@ binding["SHA256"] = "bad"`, 1)
 	// The management target is deliberately an IP, different from the
 	// reported hostname. A nonstandard default label should only warn.
 	if prepare {
-		scenarioCall(t, h, "POST", "devices", deviceInput{Driver: enrolled, Target: addr}, nil)
+		scenarioCall(t, h, "POST", "devices", deviceInput{Driver: "linux-ssh", AccessMethod: accessJoin, Target: addr}, nil)
 	}
 	if err := issue("-target", addr); err != nil {
 		t.Fatal(err)
@@ -574,7 +574,7 @@ func TestDirectSSH(t *testing.T) {
 	addr := nodeSSH(t, host, i.signer.PublicKey(), false)
 	known := filepath.Join(t.TempDir(), "known_hosts")
 	t.Setenv("GOROCE_SSH_KNOWN_HOSTS", known)
-	a := deviceInput{Name: "node-15-3", Driver: "linux-inventory", Target: addr, Credential: &credentialInput{Name: "test", Kind: "controller", User: "collector"}}
+	a := deviceInput{Name: "node-15-3", Driver: "linux-ssh", Target: addr, Credential: &credentialInput{Name: "test", Kind: "controller", User: "collector"}}
 	qosCall(t, h, "POST", "devices/test", scenarioToken, a, 400, nil)
 	writeHost := func(pub ssh.PublicKey) {
 		if err := os.WriteFile(known, []byte(knownhosts.Line([]string{addr}, pub)+"\n"), 0600); err != nil {

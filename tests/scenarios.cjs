@@ -178,7 +178,7 @@ const cards = Number(n),
       await dialog.locator('[data-branch="1"]').waitFor();
       // A device outside a saved plan must not acquire a plane or an edge.
       await mockView(view => {
-        view.Devices = [{ ID: 901, Name: "extra-host", Driver: "linux-enrolled", Snapshot: null }];
+        view.Devices = [{ ID: 901, Name: "extra-host", Driver: "linux-ssh", AccessMethod: "join", ConnectionStatus: "pending", Snapshot: null }];
       }, {times: 1});
       await go("/topology?device=extra-host");
       await loc(".isolatedNodes a[aria-current]").waitFor();
@@ -706,7 +706,19 @@ const cards = Number(n),
       assert.equal(publicKeys.size, 3);
       await page.click("#dismiss");
       await page.click("#add");
-      await page.selectOption("#popup [name=Driver]", "linux-inventory");
+      const method = page.getByRole("combobox", { name: "接入方式" });
+      assert.deepEqual(await method.locator("option").allTextContents(), ["主动加入（推荐）", "SSH 直连"]);
+      assert.equal(await method.inputValue(), "join");
+      assert(await loc("#popup .authFields").isHidden());
+      assert.match(await page.innerText("#hint"), /Join 脚本/);
+      await method.selectOption({label:"SSH 直连"});
+      assert.equal(await method.inputValue(), "ssh");
+      assert(await loc("#testConnection").isVisible());
+      assert.match(await page.innerText("#hint"), /无需安装 GoRoCE/);
+      await method.selectOption("join");
+      assert.equal(await loc("#popup [name=Kind]").count(), 0);
+      assert(await loc("#testConnection").isHidden());
+      await method.selectOption("ssh");
       await page.selectOption("#popup [name=Kind]", "saved");
       await loc("#popup [name=CredentialID] option")
         .filter({ hasText: "lab-controller" })
@@ -775,7 +787,7 @@ const cards = Number(n),
       const prepared = [];
       for (const name of ["node-15-3", "node-15-4"]) {
         await page.click("#add");
-        assert.equal(await page.inputValue("#popup [name=Driver]"), "linux-enrolled");
+        assert.equal(await page.inputValue("#popup [name=AccessMethod]"), "join");
         assert(await loc("#testConnection").isHidden());
         const field = loc("#popup [name=Name]");
         assert.equal(await page.innerText("#popup .labelPrefix"), "NODE-");
@@ -896,13 +908,17 @@ const cards = Number(n),
       await loc(".nodePlan tbody").filter({ hasText: "待采集" }).waitFor();
       const inventory = async () => (await page.request.get("/api/v1/devices")).json();
       const current = async () => (await inventory()).find(d => d.ID === Number(prepared[0]));
-      assert.equal((await current()).Snapshot, null);
+      const pendingNode = await current();
+      assert.equal(pendingNode.Snapshot, null);
+      assert.equal(pendingNode.Driver, "linux-ssh");
+      assert.equal(pendingNode.AccessMethod, "join");
+      assert.equal(pendingNode.ConnectionStatus, "pending");
       // Simulate a completed join for the comparison UI. Keep plan writes on the real API.
       const sample = {
         LLDP: "lldpcli", Time: new Date().toISOString(),
         Interfaces: [
           {Name:"enp1s0f0", Bond:"bond1-roce", RDMA:{Device:"mlx5_0"}, PCI:"0000:01:00.0"},
-          {Name:"idle0", State:"down"}, {Name:"active0", State:"up"},
+          {Name:"idle0", State:"down"}, {Name:"active0", State:"up", PCI:"0000:01:00.1"},
         ],
         Networks: [
           {Interface:"idle0", VLAN:0, MTU:1500, Up:false, Addresses:[]},
@@ -913,7 +929,7 @@ const cards = Number(n),
       };
       const mockJoin = devices => {
         const row = devices.find(d => d.ID === Number(prepared[0]));
-        if (row) Object.assign(row, {Driver:"linux-managed",Hostname:"node-3.domain.tld",Snapshot:sample});
+        if (row) Object.assign(row, {Driver:"linux-ssh",AccessMethod:"join",ConnectionStatus:"connected",Hostname:"node-3.domain.tld",Snapshot:sample});
       };
       await mockView(view => mockJoin(view.Devices));
       await page.route("**/api/v1/devices", async route => {
@@ -931,16 +947,23 @@ const cards = Number(n),
       // Managed nodes outside the simulated fabric use the diagnostic clock.
       const diagURL = `**/api/v1/devices/${prepared[0]}/diagnostics`;
       const revision = (await current()).Revision;
-      let tick = 0;
+      let tick = 0, overview = false;
       await page.route(diagURL, async route => {
         const i = tick++;
+        const ports = [{...sample.Interfaces[0], State:"up", Counters:{
+          rx_bytes: String(9007199254740993n + BigInt(i)*312500n),
+          tx_bytes: i ? "1" : "100", np_cnp_sent: String(5*i), rp_cnp_handled: null,
+          rx_prio3_bytes: String(i*31250), tx_prio3_bytes: "0",
+        }}];
+        if (overview) {
+          ports.push({...sample.Interfaces[2], Counters:{
+            rx_bytes:String(625000*i), tx_bytes:String(312500*i),
+          }});
+          if (i % 2) ports.reverse();
+        }
         await route.fulfill({json: {
           Time: new Date(1700000000000 + i*2500).toISOString(), Revision: revision,
-          Interfaces: [{...sample.Interfaces[0], State:"up", Counters:{
-            rx_bytes: String(9007199254740993n + BigInt(i)*312500n),
-            tx_bytes: i ? "1" : "100", np_cnp_sent: String(5*i), rp_cnp_handled: null,
-            rx_prio3_bytes: String(i*31250), tx_prio3_bytes: "0",
-          }}],
+          Interfaces: ports,
         }});
       });
       await page.click('a[href$="tab=performance"]');
@@ -952,8 +975,24 @@ const cards = Number(n),
       assert.equal(await rates.locator(".series1 b").first().innerText(), "—");
       assert.match(await rates.innerText(), /CNP.*2 \/s/s);
       assert.match(await rates.innerText(), /100 kbit\/s/);
+      // One physical HCA, only one RDMA marker, and an unrelated idle port.
+      overview = true;
+      tick = 0;
       await page.click('a[href$="tab=overview"]');
-      await page.unroute(diagURL);
+      const hca = loc(".hcaSlot");
+      const total = hca.locator(".hcaTotal");
+      await total.filter({hasText:"3 Mbit/s"}).waitFor();
+      assert.equal(await hca.locator(".cardPort").count(), 2);
+      assert.equal(await hca.locator(".diagTrend").count(), 2);
+      assert.equal(await total.locator(".series1 b").innerText(), "—");
+      const rx = name => hca.locator(`[data-hca-port="${name}"] + .hcaTraffic .series0 b`);
+      assert.equal(await rx("enp1s0f0").innerText(), "1 Mbit/s");
+      assert.equal(await rx("active0").innerText(), "2 Mbit/s");
+      await total.locator(".series1 b").filter({hasText:"1 Mbit/s"}).waitFor();
+      // With a common scale, the faster port's line is higher in the SVG.
+      const heights = await hca.locator("path.series0").evaluateAll(nodes => nodes.map(n => n.getBBox().y));
+      assert(heights[0] > heights[1]);
+      assert.match(await hca.locator(".diagTrend title").last().textContent(), /2 Mbit\/s.*1 Mbit\/s/);
       // Simulate a new device, a saved policy, then a deliberately cleared one.
       const policyURL = `**/api/v1/network?id=${prepared[0]}&name=node-15-3`;
       const policy = {Revision: 0, Links: []};
@@ -963,6 +1002,7 @@ const cards = Number(n),
       });
       await page.click('a[href$="tab=network"]');
       await loc(".detailCard tbody tr").first().waitFor();
+      await page.unroute(diagURL);
       assert.match(await page.innerText(".detailCard tbody"), /bond1-roce.*VLAN 852.*9\.9\.9\.13\/24.*fd00::13\/64/s);
       assert.match(await page.innerText(".scanCounts"), /1 个 VLAN.*3 个地址/);
       const group = loc('.netRows [data-nic="bond1-roce"]');
@@ -1538,11 +1578,13 @@ const cards = Number(n),
       assert(await mgmt.isVisible());
       assert.equal(await delta("rx_errors").innerText(), "0");
       assert(Math.abs(samples[2] - samples[1] - 2000) < 650);
-      await page.click('.tabs a[href$="tab=overview"]');
-      await loc(".hcaGrid").waitFor();
+      await page.click('.tabs a[href$="tab=network"]');
+      await loc(".detailCard tbody tr").first().waitFor();
       await page.waitForTimeout(2150);
       assert.equal(samples.length, 3);
       await page.unroute(routePattern);
+      await page.click('.tabs a[href$="tab=overview"]');
+      await loc(".hcaGrid").waitFor();
     }
     assert.equal(await loc('.tabs a[href$="tab=lldp"]').count(), 0);
     await loc(".cardPort .peerLink")

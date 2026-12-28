@@ -230,7 +230,7 @@ func runCLI(args []string) error {
 	case "enroll":
 		return enroll(fs, args)
 	case "inspect":
-		mode := fs.String("driver", "", "linux-inventory, linux-ssh, fakenos, onyx-ssh, nxos-ssh or sonic-ssh")
+		mode := fs.String("driver", "", "linux-ssh, fakenos, onyx-ssh, nxos-ssh or sonic-ssh")
 		target := fs.String("target", "", "SSH host or alias, or host:port for FakeNOS")
 		if e := fs.Parse(args); e != nil {
 			return e

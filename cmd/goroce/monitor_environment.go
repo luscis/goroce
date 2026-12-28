@@ -185,7 +185,7 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 				x.Expected = group.expected[name][port].Expected
 				rows = append(rows, x)
 			}
-		} else if d.Snapshot != nil && d.Driver != enrolled {
+		} else if d.Snapshot != nil && d.ConnectionStatus != "pending" {
 			for _, nic := range d.Snapshot.Interfaces {
 				x := group.expected[name][nic.Name]
 				x.Name, x.Port, x.DeviceID, x.EnvironmentID = name, nic.Name, d.ID, id
@@ -200,7 +200,7 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 		// Unrelated inventory changes must not reset other ports. A renamed,
 		// moved or replaced device must never inherit a previous baseline.
 		old := p.devices[name]
-		if prev := p.byName[name]; prev != nil && old.ID == d.ID && old.Driver == d.Driver && old.Target == d.Target {
+		if prev := p.byName[name]; prev != nil && old.ID == d.ID && old.Driver == d.Driver && old.AccessMethod == d.AccessMethod && old.Target == d.Target {
 			before := map[string]metric{}
 			for _, x := range prev.latest[name] {
 				before[x.Port] = x
@@ -225,7 +225,7 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 		// The monitor only needs the device identity and revision after
 		// resolving the topology. Release the full inventory snapshots.
 		if d.ID != 0 {
-			devices[name] = asset{ID: d.ID, Revision: d.Revision, Driver: d.Driver, Target: d.Target}
+			devices[name] = asset{ID: d.ID, Revision: d.Revision, Driver: d.Driver, AccessMethod: d.AccessMethod, Target: d.Target}
 		}
 		group.latest[name] = rows
 		if len(rows) > 0 {

@@ -55,14 +55,13 @@ python3 examples/servers-2048.py --rails 8 > /tmp/goroce-2048.yaml
 ## 只读 Driver
 
 ```sh
-./goroce inspect -driver linux-inventory -target node-001
 ./goroce inspect -driver linux-ssh -target node-001
 ./goroce inspect -driver sonic-ssh -target leaf-a01
 ./goroce inspect -driver onyx-ssh -target onyx-leaf
 ./goroce inspect -driver nxos-ssh -target nexus-leaf
 ```
 
-`inspect` 必须指定 `-driver` 和 `-target`。以上示例使用本机 OpenSSH 配置中的主机别名。预先验证主机密钥，使用只读账号和非交互认证。`linux-inventory` 通过 Python 3 采集，无需在节点安装 GoRoCE。`linux-ssh` 要求远端的 `PATH` 中有 `goroce`。SONiC 适配器使用 `show interfaces counters` 并按列解析物理端口。
+`inspect` 必须指定 `-driver` 和 `-target`。以上示例使用本机 OpenSSH 配置中的主机别名。预先验证主机密钥，使用只读账号和非交互认证。`linux-ssh` 通过 Python 3 采集，无需在节点安装 GoRoCE。SONiC 适配器使用 `show interfaces counters` 并按列解析物理端口。
 
 CLI 输出统一的能力声明与端口快照。SSH 为单次采集，驱动已用模拟输出测试，尚未真机验证。Web 页面将接入设备及其快照与规划清单分开展示。
 
@@ -72,16 +71,20 @@ CLI 输出统一的能力声明与端口快照。SSH 为单次采集，驱动已
 
 实网使用 `./goroce serve -discover -db direct.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key`，替换为控制器管理 IP。Linux 同架构节点可直接拉取控制器自身程序。macOS 控制器或混合架构集群须按[上线手册](device-onboarding.md)准备 Linux 程序，并指定 `-node-bin-dir ./node-binaries`。
 
-1. **接入服务器**。使用「设置 → 凭据管理」中的共享 SSH 凭据直接添加。主动加入时在「服务器 → 签发节点脚本」下载，或在控制器执行 `./goroce invite -name node-001 -target 10.20.0.21`。将生成的 `node-001.py` 安全送达目标节点，以采集账号执行 `python3 ./node-001.py`。批量签发使用 `./goroce invite -file nodes.json`，每台节点独立脚本。
+1. **接入服务器**。在「服务器 → 新增服务器」选择「主动加入（推荐）」，保存管理地址后下载 Join 脚本。已有 SSH 凭据时也可选择「SSH 直连」，测试连接后保存并扫描。如需通过命令行签发 Join 脚本，在控制器执行 `./goroce invite -name node-001 -target 10.20.0.21`。将生成的 `node-001.py` 安全送达目标节点，以采集账号执行 `python3 ./node-001.py`。批量签发使用 `./goroce invite -file nodes.json`，每台节点独立脚本。
 2. **交换机注册**。在「交换机 → 新增交换机」填写名称、Driver 和 SSH 目标，保存并扫描。批量方式在控制器执行 `./goroce enroll -file switches.json -scan`。
 3. **核对接线**。在设备详情核对接口和 LLDP 邻居，改线后重扫两端，在「拓扑」点击「重新计算」。
 
 在「设置 → 凭据管理 → 新增凭据」选择「SSH 私钥」，可生成独立的 Ed25519 密钥，或上传、粘贴无口令的 OpenSSH / PEM 私钥。保存后下载对应公钥或复制导入命令，在目标设备授权后即可通过「已有凭据」绑定服务器和交换机。
 
-- `linux-enrolled` 使用 `./goroce enroll -file nodes.json` 预录入服务器。清单示例为 `[{"Name":"node-001","Target":"10.20.0.21"}]`。在服务器列表勾选待加入的节点，点击「下载 Join 脚本」，或执行 `./goroce invite -file nodes.json`。录入无需 SSH 凭据，网卡和 LLDP 邻居在注册后自动扫描。
+Linux 服务器统一使用 `Driver: "linux-ssh"`。接入方式 `AccessMethod` 可选 `join`（主动加入）或 `ssh`（SSH 直连）。控制器升级时自动迁移已有设备及其接入方式。旧版仅安装 probe 的节点需要 Python 3。
+
+设备清单的 `ConnectionStatus` 由控制器判断。等待注册时为 `pending`，尚未完成首次扫描为 `unverified`，最近一次完整扫描成功为 `connected`，失败为 `offline`。离线时保留上次成功的快照。
+
+- **预录入**。使用 `./goroce enroll -file nodes.json` 预录入服务器。清单示例为 `[{"Name":"node-001","Target":"10.20.0.21"}]`。在服务器列表勾选待加入的节点，点击「下载 Join 脚本」，或执行 `./goroce invite -file nodes.json`。录入无需 SSH 凭据，网卡和 LLDP 邻居在注册后自动扫描。
 - `Plan.Interfaces` 和 `Plan.Connections` 可选填[规划网卡与对端](../examples/enroll-nodes.json)。在「服务器 → 规划核对」对照采集结果，逐口确认修订。清单和扫描均不会自动覆盖已有规划。
-- `linux-managed` 绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。运行 `~/.local/bin/goroce join` 可重复检查 lldpd 和各 RoCE 端口的邻居，并通知控制器重扫本节点。仅检查本机时使用 `--local-only`。旧版节点须先执行一次新版升级脚本以启用通知。加上 `--install-lldpd` 后，程序按顺序检测 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令安装软件包，并通过 systemd 启用服务。
-- `linux-inventory` 通过 OpenSSH 远程运行只读 Python 3 代码，无需安装 probe。使用 `./goroce inspect -driver linux-inventory -target user@host`。读取设备网口、RDMA 映射、计数及优先级 3 统计。Linux 节点统一通过 lldpd 的 `lldpcli -f json0 show neighbors` 采集 LLDP。未收到邻居时不推断连接。
+- **主动加入**。控制器绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。运行 `~/.local/bin/goroce join` 可重复检查 lldpd 和各 RoCE 端口的邻居，并通知控制器重扫本节点。仅检查本机时使用 `--local-only`。旧版节点须先执行一次新版升级脚本以启用通知。加上 `--install-lldpd` 后，程序按顺序检测 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令安装软件包，并通过 systemd 启用服务。
+- **SSH 直连**。通过 OpenSSH 远程运行只读 Python 3 代码，无需安装 probe。使用 `./goroce inspect -driver linux-ssh -target user@host`。读取设备网口、RDMA 映射、计数及优先级 3 统计。Linux 节点统一通过 lldpd 的 `lldpcli -f json0 show neighbors` 采集 LLDP。未收到邻居时不推断连接。
 - `fakenos` 使用 SSH 交互终端，适配 FakeNOS 1.2.1 内置 cisco_nxos，读取 show interface status 和 show lldp neighbors。使用 `host:port`，在服务进程设置 GOROCE_FAKENOS_USER、GOROCE_FAKENOS_PASSWORD、GOROCE_FAKENOS_KNOWN_HOSTS。此样本仅验证命令交互及解析，无真实 PFC/ECN 计数。
 - 接入清单 API 为 `GET/POST /api/v1/devices`、`PUT/DELETE /api/v1/devices/{id}` 和 `POST /api/v1/devices/{id}/scan`。CLI 读写请求均携带 `Authorization: Bearer <token>`，设备字段为 Name、Driver、Target 和可选的 CredentialID。仅限可信本地单用户试验，扫描使用服务账户的 SSH 权限，勿对外代理。
 
@@ -178,6 +181,8 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 在服务器或交换机详情的「诊断」页，可以同时查看设备上报的所有接口、链路状态和 LLDP 邻居。已断开的接口默认折叠，展开后可查看历史增量。链路恢复时，接口自动移回主列表。有 `scan` 权限时，页面按设备采样周期读取诊断数据。首轮建立基线，此后显示相邻两次采样的差值。折线保留最近 30 个周期，优先显示收发字节数。展开「计数器」可查看各项累计值、增量和趋势。计数器缺失或归零时，该项增量显示为「—」。页面隐藏时浏览器暂停轮询，返回后重新建立基线。控制器的后台采集继续运行。实时采样不覆盖扫描快照。没有扫描权限时仅显示已保存的快照。
 
+在「服务器 → 概览 → HCA 分布」中，有 `scan` 权限的用户可查看每个物理网口最近 30 个采样周期的收发速率。蓝色实线表示接收（RX），绿色虚线表示发送（TX）。同卡网口共用纵轴刻度，悬停可查看采样时间和速率。多口卡还显示整卡收发合计。任一网口某个方向缺少有效数据时，该方向的合计显示「—」。
+
 服务器或交换机未纳入当前仿真采集范围时，详情页的「实时性能」使用诊断接口，无需加入仿真规划。具有 `scan` 权限的用户可以查看接口收发速率和最近 30 个周期的趋势。首轮建立基线，之后按计数器增量和实际时间差计算速率。缺失、重置或过期的计数器显示「—」。优先显示 RDMA 接口，并按设备上报情况列出优先级 3 流量、PFC、CNP、ECN 和重传。
 
 启用采集后，菜单「实时性能」旁的数字表示当前范围内尚未恢复的拥塞端口数。每个端口只计一次，采样中断时保留已触发的告警。数字大于 0 时标红，悬停可查看能判定拥塞的端口数。没有未恢复告警且所有采样均无效，或统计接口不可用时，显示「—」。
@@ -239,7 +244,7 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 交换机与服务器列表显示最近一次扫描的总数、已使用和空闲数量。点击设备名称进入概览，选择交换机端口查看链路状态和 LLDP 对端。服务器按物理卡标识、PCI 插槽或 RDMA 设备去重。同一卡任一端口在线即计入已使用，全部离线才计入空闲。无法确认的状态单独列出。链路离线仍可能有物理接线。
 
-Linux 服务器重新扫描后显示逻辑 CPU 数量和短时占用率、系统内存、已挂载本地可写文件系统的容量及挂载点。内存按 MemAvailable 计算可用量，磁盘按文件系统去重，空闲量含保留块。linux-ssh 的硬件采集需要目标机提供 Python 3，缺失时仍可读取原有 RDMA 快照。标有“仿真示例”的旧模拟节点使用示例硬件数据。
+Linux 服务器重新扫描后显示逻辑 CPU 数量和短时占用率、系统内存、已挂载本地可写文件系统的容量及挂载点。内存按 MemAvailable 计算可用量，磁盘按文件系统去重，空闲量含保留块。Linux 采集需要目标机提供 Python 3。标有“仿真示例”的旧模拟节点使用示例硬件数据。
 
 规划文件可选用 `serverdefaults` 设置默认服务器规格，或用单个主机的 `spec` 替换默认规格。字段为 `cpus`、`memorygib`、`diskgib` 和 `hcas`。规划使用量来自接线，缺少总容量时显示“—”。参见 [32 台服务器示例](../examples/lab-32x16.yaml)。
 

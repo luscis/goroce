@@ -16,7 +16,7 @@ func (m *monitor) savedBond(c change) (driver.BondState, error) {
 	}
 	defer tx.Rollback()
 	var lab int
-	if tx.QueryRow("SELECT coalesce(json_extract(snapshot,'$.BondLab'),0) FROM devices WHERE id=? AND name=? AND driver='linux-inventory'", c.NodeID, c.Name).Scan(&lab) != nil || lab != 1 {
+	if tx.QueryRow("SELECT coalesce(json_extract(snapshot,'$.BondLab'),0) FROM devices WHERE id=? AND name=? AND driver='linux-ssh' AND access_method='ssh'", c.NodeID, c.Name).Scan(&lab) != nil || lab != 1 {
 		return driver.BondState{}, fmt.Errorf("节点不支持仿真 Bond 变更")
 	}
 	return bondTarget(tx, c.NodeID, c.Name, c.BondAfter.Bond.Name, c.PolicyRevision)

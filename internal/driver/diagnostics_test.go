@@ -10,7 +10,7 @@ import (
 )
 
 func TestSampleInterfaces(t *testing.T) {
-	for _, mode := range []string{"linux-inventory", "linux-managed", "linux-ssh", "sonic-ssh"} {
+	for _, mode := range []string{"linux-ssh", "sonic-ssh"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			d := device{mode: mode, ssh: func(ctx context.Context, target, cmd string) ([]byte, error) {
@@ -54,7 +54,7 @@ func TestLinuxDiagnosticCounters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d := device{mode: "linux-inventory", ssh: func(ctx context.Context, target, cmd string) ([]byte, error) {
+	d := device{mode: "linux-ssh", ssh: func(ctx context.Context, target, cmd string) ([]byte, error) {
 		cmd = strings.ReplaceAll(cmd, "/sys/class/net", root)
 		cmd = strings.Replace(cmd, "def command(*args):", `def command(*args):
     assert args[0] in ("ethtool", "/usr/sbin/lldpcli")

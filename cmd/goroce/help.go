@@ -85,7 +85,7 @@ var topics = map[string]commandHelp{
 	"inspect": {
 		"inspect -driver DRIVER -target TARGET",
 		"Print device capabilities and a JSON snapshot without changing the inventory.",
-		"goroce inspect -driver linux-inventory -target collector@node-001\n  goroce inspect -driver onyx-ssh -target leaf-a0",
+		"goroce inspect -driver linux-ssh -target collector@node-001\n  goroce inspect -driver onyx-ssh -target leaf-a0",
 	},
 	"join": {
 		"join [--install-lldpd] [--local-only]",

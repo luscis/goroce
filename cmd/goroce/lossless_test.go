@@ -12,7 +12,7 @@ func TestLosslessVLAN(t *testing.T) {
 	snap := scenario{name: "lacp", cards: 2, bond: "802.3ad"}.fixtures()["node-1"].snap
 	snap.Networks = nil
 	raw, _ := json.Marshal(snap)
-	if _, err := i.db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES('node-1','linux-inventory','node-1',?)", raw); err != nil {
+	if _, err := i.db.Exec("INSERT INTO devices(name,driver,access_method,target,snapshot) VALUES('node-1','linux-ssh','ssh','node-1',?)", raw); err != nil {
 		t.Fatal(err)
 	}
 	url := "?id=1&name=node-1"

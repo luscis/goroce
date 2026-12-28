@@ -20,7 +20,7 @@ func TestBondTargets(t *testing.T) {
 	snap.Interfaces[1].Name = "enp1s0f1"
 	snap.Interfaces[1].PCI = "0000:01:00.1"
 	raw, _ := json.Marshal(snap)
-	if _, err := i.db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES('node-1','linux-inventory','node-1',?)", raw); err != nil {
+	if _, err := i.db.Exec("INSERT INTO devices(name,driver,access_method,target,snapshot) VALUES('node-1','linux-ssh','ssh','node-1',?)", raw); err != nil {
 		t.Fatal(err)
 	}
 	b := driver.Bond{Name: "bond0", Mode: "active-backup", Members: []string{"enp1s0f0", "enp1s0f1"}, Primary: "enp1s0f1", MIIMon: 100}
@@ -107,7 +107,7 @@ func TestBondLab(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(driver.Snapshot{BondLab: true, LLDP: "simulated", Interfaces: []driver.Interface{{Name: "eth0", Card: "card0"}, {Name: "eth1", Card: "card0"}}})
-	if _, err = db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES(?,'linux-inventory','sim',?)", node, raw); err != nil {
+	if _, err = db.Exec("INSERT INTO devices(name,driver,access_method,target,snapshot) VALUES(?,'linux-ssh','ssh','sim',?)", node, raw); err != nil {
 		t.Fatal(err)
 	}
 	p := networkPolicy{Bonds: []driver.Bond{b}, Links: []driver.Network{{Interface: b.Name, VLAN: 120, VLANDevice: "ipsan-0", Addresses: []string{"10.0.0.5/24"}}}}
@@ -192,7 +192,7 @@ func TestBondPairAPI(t *testing.T) {
 	i, h := testController(t)
 	snap := scenario{name: "pair", cards: 2}.fixtures()["node-1"].snap
 	raw, _ := json.Marshal(snap)
-	if _, err := i.db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES('node-1','linux-inventory','node-1',?)", raw); err != nil {
+	if _, err := i.db.Exec("INSERT INTO devices(name,driver,access_method,target,snapshot) VALUES('node-1','linux-ssh','ssh','node-1',?)", raw); err != nil {
 		t.Fatal(err)
 	}
 	const url = "?id=1&name=node-1"

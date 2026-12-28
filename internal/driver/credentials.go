@@ -58,7 +58,7 @@ func WithSSH(mode, address, user string, auth ...ssh.AuthMethod) (Driver, error)
 		return onyx{address, config}, nil
 	case "fakenos":
 		return fakeNOS{address, config}, nil
-	case "sonic-ssh", "linux-inventory", "linux-ssh":
+	case "sonic-ssh", LinuxSSH:
 		return sshDevice(mode, address, address, config), nil
 	default:
 		return nil, errors.New("unsupported SSH driver")

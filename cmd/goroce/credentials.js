@@ -336,7 +336,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
     return async (Name) => {
       const data = {
         Name,
-        Driver: f.Driver.value,
+        ...(server ? {Driver: "linux-ssh", AccessMethod: "ssh"} : {Driver: f.Driver.value}),
         Target: host.value.trim(),
       };
       if (f.Kind.value !== "local") {

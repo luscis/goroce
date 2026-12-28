@@ -2,13 +2,12 @@ package driver
 
 import (
 	"context"
-	"strings"
 	"testing"
 )
 
 func TestDrivers(t *testing.T) {
 	for _, a := range []struct{ mode, cmd, body, name string }{
-		{"linux-ssh", "goroce probe -count 1", `{"Time":"2026-12-27T12:00:00Z","Ports":[{"Device":"mlx5_0","Port":"1"}]}`, "mlx5_0/1"},
+		{"linux-ssh", pythonCommand(linuxHardware + "\n" + linuxInventory), `{"Interfaces":[{"Name":"eth0"}],"Hardware":{"CPUs":16,"CPUBusy":0,"MemTotal":1048576,"MemAvailable":0,"Disks":[{"Mount":"/","Total":4096,"Free":1024}]}}`, "eth0"},
 		{"sonic-ssh", "show interfaces counters", "IFACE  STATE   RX_OK   RX_BPS    TX_OK\nEthernet0  U   1,024   2.00 MB/s   0", "Ethernet0"},
 	} {
 		x, err := Open(a.mode, "device-01")
@@ -24,9 +23,6 @@ func TestDrivers(t *testing.T) {
 				return []byte(`{"Ethernet0":{"pfc_enable":"3,4"}}
                 {"Ethernet0|3":{"wred_profile":"lossless"}}
                 {"lossless":{"ecn":"ecn_all","green_min_threshold":"65536","green_max_threshold":"262144","green_drop_probability":"10"}}`), nil
-			}
-			if a.mode == "linux-ssh" && strings.HasPrefix(cmd, "python3 -c ") {
-				return []byte(`{"CPUs":16,"CPUBusy":0,"MemTotal":1048576,"MemAvailable":0,"Disks":[{"Mount":"/","Total":4096,"Free":1024}]}`), nil
 			}
 			if cmd != a.cmd || h != "device-01" {
 				t.Fatal(cmd, h)
@@ -52,6 +48,9 @@ func TestDrivers(t *testing.T) {
 	}
 	if _, e := Open("linux-ssh", "-bad"); e == nil {
 		t.Fatal("accepted invalid host")
+	}
+	if _, e := Open("linux-managed", "device-01"); e == nil {
+		t.Fatal("accepted Join state as driver")
 	}
 	if _, e := parseSONiC("unknown"); e == nil {
 		t.Fatal("accepted unsupported output")

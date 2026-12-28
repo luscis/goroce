@@ -15,7 +15,7 @@ func TestNavigationView(t *testing.T) {
 	_, h := testController(t)
 	qosCall(t, h, "GET", "navigation", "", nil, 401, nil)
 	label := "Stage"
-	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-1", Target: "node-1", Driver: enrolled, Environment: &label}, nil)
+	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-1", Target: "node-1", Driver: "linux-ssh", AccessMethod: accessJoin, Environment: &label}, nil)
 	var devices []asset
 	var groups []environment
 	scenarioCall(t, h, "GET", "devices", nil, &devices)
@@ -64,7 +64,7 @@ func TestEnvironmentTags(t *testing.T) {
 	const path = "topology/labels"
 	label := "预部署"
 	for _, name := range []string{"node-1", "node-2"} {
-		scenarioCall(t, h, "POST", "devices", deviceInput{Name: name, Target: name, Driver: enrolled, Environment: &label}, nil)
+		scenarioCall(t, h, "POST", "devices", deviceInput{Name: name, Target: name, Driver: "linux-ssh", AccessMethod: accessJoin, Environment: &label}, nil)
 	}
 	var groups []environment
 	scenarioCall(t, h, "GET", path, nil, &groups)
@@ -125,7 +125,7 @@ func TestCreateEnvironment(t *testing.T) {
 		}
 	}
 	check(created.Label, 0)
-	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-1", Target: "node-1", Driver: enrolled, Environment: &created.Label}, nil)
+	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-1", Target: "node-1", Driver: "linux-ssh", AccessMethod: accessJoin, Environment: &created.Label}, nil)
 	check(created.Label, 1)
 	put := func(body any, status int) {
 		t.Helper()

@@ -46,12 +46,14 @@ go build -o ./goroce ./cmd/goroce
 
 ### Linux 服务器
 
-| 驱动 | 适用场景 | 采集范围与要求 |
+| 接入方式 | 适用场景 | 操作 |
 | --- | --- | --- |
-| `linux-inventory` | SSH 直连，无需安装 GoRoCE | 通过 Python 3 和 iproute2 采集硬件、网卡、RDMA、Bond、VLAN、地址和无损参数。LLDP 邻居发现依赖 `lldpd` |
-| `linux-ssh` | 远端已安装 GoRoCE | 通过 `goroce probe` 读取 RDMA 端口和计数器，可用 Python 3 补充硬件信息 |
+| 主动加入（推荐） | 批量部署、长期管理、配置下发 | 保存管理地址，在节点执行 Join 脚本。注册成功后控制器通过 SSH 回连并自动扫描 |
+| SSH 直连 | 已有服务器、快速接入 | 选择凭据并测试连接。使用 `linux-ssh` 驱动，节点无需安装 GoRoCE |
 
-批量接入可使用 [Join 脚本](docs/device-onboarding.md#22-主动加入与批量分发)。预录入的 `linux-enrolled` 节点等待加入，注册成功后转为 `linux-managed`。控制器通过 SSH 回连并自动扫描，也可为已托管节点签发升级脚本。这两个标识由控制器管理，不能传给 `inspect`。跨主机 Join 需配置节点可达的 HTTPS 注册地址和证书。
+两种方式都通过 Python 3 和 iproute2 采集硬件、网卡、RDMA、Bond、VLAN、地址和无损参数。LLDP 邻居发现依赖 `lldpd`。
+
+批量接入可使用 [Join 脚本](docs/device-onboarding.md#22-主动加入与批量分发)。所有 Linux 服务器统一使用 `linux-ssh` 驱动。接入方式（`join` 或 `ssh`）和连接状态独立记录。控制器通过 SSH 回连并自动扫描，也可为已托管节点签发升级脚本。跨主机 Join 需配置节点可达的 HTTPS 注册地址和证书。
 
 ### 交换机
 
@@ -67,7 +69,7 @@ go build -o ./goroce ./cmd/goroce
 `inspect` 输出设备快照，不写入设备清单。请将示例中的 OpenSSH 别名替换为已核验主机公钥且可免交互登录的实际别名。FakeNOS 使用 `主机:端口`，凭据配置见[交换机准备](docs/device-onboarding.md#交换机准备)。
 
 ```sh
-./goroce inspect -driver linux-inventory -target node-001
+./goroce inspect -driver linux-ssh -target node-001
 ./goroce inspect -driver onyx-ssh -target leaf-a0
 ```
 
@@ -93,7 +95,7 @@ make verify
 ## 当前版本 · 1.0.1-beta
 
 - **交换机** · 真实设备只读。「无损参数 → 等价命令」可按端口预览 Onyx、NX-OS 命令或 SONiC 配置片段，控制器不会执行。NX-OS 驱动已通过模拟 SSH 会话测试，待真机验收。
-- **Linux 网卡** · 首批适配目标为 NVIDIA/Mellanox ConnectX-4 和 ConnectX-5，待真机验收。仅绑定凭据的 `linux-inventory` 和支持远程命令的 `linux-managed` 节点可下发[网卡无损配置](docs/device-onboarding.md#24-日常运维和网卡变更)或 [Bond 配置](docs/bonds.md)。执行前需单独授权、排空业务并确认。
+- **Linux 网卡** · 首批适配目标为 NVIDIA/Mellanox ConnectX-4 和 ConnectX-5，待真机验收。仅绑定凭据的直连节点和支持远程命令的主动加入节点可下发[网卡无损配置](docs/device-onboarding.md#24-日常运维和网卡变更)或 [Bond 配置](docs/bonds.md)。执行前需单独授权、排空业务并确认。
 
 ## 相关文档
 

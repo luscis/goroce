@@ -20,11 +20,6 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	enrolled = "linux-enrolled"
-	managed  = "linux-managed"
-)
-
 type controllerIdentity struct {
 	private ed25519.PrivateKey
 	signer  ssh.Signer

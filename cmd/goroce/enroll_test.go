@@ -5,16 +5,49 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"net"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 )
 
+func TestEnrollLegacyLinuxManifest(t *testing.T) {
+	_, h := syncController(t, ":memory:", nil)
+	web := httptest.NewServer(h)
+	defer web.Close()
+	dir := t.TempDir()
+	token, file := filepath.Join(dir, "token"), filepath.Join(dir, "nodes.json")
+	if err := os.WriteFile(token, []byte(scenarioToken), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, manifest := range []string{
+		`[{"Name":"node-1","Driver":"linux-inventory","Target":"host1"},{"Name":"node-2","Driver":"linux-enrolled","Target":"host2"}]`,
+		`[{"Name":"node-1","Driver":"linux-ssh","AccessMethod":"ssh","Target":"host1"},{"Name":"node-2","Driver":"linux-ssh","AccessMethod":"join","Target":"host2"}]`,
+	} {
+		if err := os.WriteFile(file, []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		port := strconv.Itoa(web.Listener.Addr().(*net.TCPAddr).Port)
+		if err := runCLI([]string{"enroll", "-port", port, "-token-file", token, "-file", file}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var list []asset
+	scenarioCall(t, h, "GET", "devices", nil, &list)
+	if len(list) != 2 || list[0].Driver != "linux-ssh" || list[1].Driver != "linux-ssh" ||
+		list[0].AccessMethod != accessSSH || list[1].AccessMethod != accessJoin || list[1].ConnectionStatus != "pending" {
+		t.Fatalf("unexpected migrated manifest: %+v", list)
+	}
+}
+
 func TestJoinScriptBinding(t *testing.T) {
 	i, h := testController(t)
-	input := deviceInput{Name: "node-15-3", Target: "worker", Driver: enrolled}
+	input := deviceInput{Name: "node-15-3", Target: "worker", Driver: "linux-ssh", AccessMethod: accessJoin}
 	scenarioCall(t, h, "POST", "devices", input, nil)
 	spec := nodeSpec{ID: 1, Name: "node-15-3", Target: "worker:22"}
 	for _, invalid := range []nodeSpec{{Name: "node-15-3", Target: "other"}, {Name: "other", Target: "worker"}, {ID: 2, Name: "node-15-3", Target: "worker"}} {
@@ -45,13 +78,17 @@ func TestPromoteConnectedServer(t *testing.T) {
 	// This SSH fixture accepts only the old Python command. The new collector
 	// must fail on its first attempt without discarding the last good snapshot.
 	addr := nodeSSH(t, host, i.signer.PublicKey(), false)
-	input := deviceInput{Name: "node-15-3", Target: addr, Driver: "linux-inventory", Credential: &credentialInput{Name: "shared", Kind: "controller", User: "collector"}}
+	input := deviceInput{Name: "node-15-3", Target: addr, Driver: "linux-ssh", Credential: &credentialInput{Name: "shared", Kind: "controller", User: "collector"}}
 	scenarioCall(t, h, "POST", "devices", input, nil)
+	// Switching to Join requires the signed registration flow. A device edit
+	// cannot discard the SSH binding or assert a completed Join.
+	join := deviceInput{Name: input.Name, Target: addr, Driver: "linux-ssh", AccessMethod: accessJoin}
+	qosCall(t, h, "PUT", "devices/1", scenarioToken, join, 403, nil)
 	for _, q := range []string{
 		`UPDATE devices SET snapshot='{"Interfaces":[{"Name":"eth0"}],"Neighbors":[{"Local":"eth0","Remote":"leaf"}]}'`,
 		`INSERT INTO network_policy VALUES('asset','1',1,'{}')`,
 		`INSERT INTO network_address VALUES('asset','10.10.1.1','1')`,
-		`INSERT INTO port_policy SELECT 'asset/1/linux-inventory/'||target,name,'eth0','{}' FROM devices`,
+		`INSERT INTO port_policy SELECT 'asset/1/linux-ssh/'||target,name,'eth0','{}' FROM devices`,
 	} {
 		if _, err := i.db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -104,15 +141,16 @@ func TestPromoteConnectedServer(t *testing.T) {
 		t.Fatal(result, err)
 	}
 	post(v, "", 401)
+	qosCall(t, h, "PUT", "devices/1", scenarioToken, input, 403, nil)
 	var list []asset
 	scenarioCall(t, h, "GET", "devices", nil, &list)
-	if len(list) != 1 || list[0].Driver != managed || list[0].CredentialID != 0 || list[0].Snapshot == nil || !list[0].Snapshot.BeforeJoin || len(list[0].Snapshot.Neighbors) != 1 {
+	if len(list) != 1 || list[0].Driver != "linux-ssh" || list[0].AccessMethod != accessJoin || list[0].CredentialID != 0 || list[0].Snapshot == nil || !list[0].Snapshot.BeforeJoin || len(list[0].Snapshot.Neighbors) != 1 {
 		t.Fatal("lost previous inventory", list)
 	}
 	for _, q := range []string{
 		"SELECT count(*) FROM network_policy WHERE asset=1",
 		"SELECT count(*) FROM network_address WHERE device='1'",
-		"SELECT count(*) FROM port_policy WHERE scope='asset/1/linux-managed/" + addr + "'",
+		"SELECT count(*) FROM port_policy WHERE scope='asset/1/linux-ssh/" + addr + "'",
 		"SELECT count(*) FROM ssh_credentials WHERE name='shared'",
 		"SELECT count(*) FROM operations WHERE action='device.add' AND status=200",
 		"SELECT count(*) FROM operations WHERE action='device.join' AND status=200",

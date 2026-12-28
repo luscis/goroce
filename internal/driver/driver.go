@@ -3,7 +3,6 @@ package driver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -87,7 +86,11 @@ type Interface struct {
 	RDMA                              *probe.Port `json:",omitempty"`
 }
 type runSSH func(context.Context, string, string) ([]byte, error)
+
+const LinuxSSH = "linux-ssh"
+
 type device struct {
+	installed    bool // Joined node with the versioned collector installed.
 	address      string
 	config       *ssh.ClientConfig
 	mode, target string
@@ -97,10 +100,14 @@ type device struct {
 var alias = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*@)?[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 func Open(mode, target string) (Driver, error) {
+	// Older inspect invocations use the former direct SSH name.
+	if mode == "linux-inventory" {
+		mode = LinuxSSH
+	}
 	switch mode {
 	case "fakenos":
 		return openFakeNOS(target)
-	case "linux-inventory", "linux-ssh", "sonic-ssh", "onyx-ssh", "nxos-ssh":
+	case LinuxSSH, "sonic-ssh", "onyx-ssh", "nxos-ssh":
 		if !alias.MatchString(target) {
 			return nil, fmt.Errorf("expected SSH config alias or hostname")
 		}
@@ -148,12 +155,8 @@ func (d device) snapshot(ctx context.Context, interfacesOnly bool) (Snapshot, er
 	if err := ctx.Err(); err != nil {
 		return snap, err
 	}
-	if d.mode == "linux-inventory" || d.mode == "linux-managed" || interfacesOnly && d.mode == "linux-ssh" {
-		s, err := d.inventory(ctx, interfacesOnly)
-		// Older linux-ssh targets without Python only support the RDMA probe.
-		if err == nil || d.mode != "linux-ssh" {
-			return s, err
-		}
+	if d.mode == LinuxSSH {
+		return d.inventory(ctx, interfacesOnly)
 	}
 	if d.mode == "sonic-ssh" {
 		b, e := d.ssh(ctx, d.target, "show interfaces counters")
@@ -169,27 +172,7 @@ func (d device) snapshot(ctx context.Context, interfacesOnly bool) (Snapshot, er
 		}
 		return snap, e
 	}
-	b, err := d.ssh(ctx, d.target, "goroce probe -count 1")
-	if err != nil {
-		return snap, err
-	}
-	var s probe.Sample
-	if err := json.Unmarshal(b, &s); err != nil {
-		return snap, err
-	}
-	if s.Time.IsZero() || s.Ports == nil {
-		return snap, fmt.Errorf("missing probe data")
-	}
-	snap.Time = s.Time
-	if !interfacesOnly {
-		// Older probe binaries only return RDMA ports. Hardware is optional.
-		snap.Hardware = d.hardware(ctx)
-	}
-	for i := range s.Ports {
-		p := &s.Ports[i]
-		snap.Interfaces = append(snap.Interfaces, Interface{Name: p.Device + "/" + p.Port, State: p.State, Counters: p.Counters, RDMA: p})
-	}
-	return snap, nil
+	return snap, fmt.Errorf("unknown driver %q", d.mode)
 }
 
 // SONiC aligns columns with two or more spaces. Preserve spaces within rates.

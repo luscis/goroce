@@ -28,6 +28,8 @@ var diagnosticsJS string
 var devicesJS string
 
 type asset struct {
+	AccessMethod         string              `json:",omitempty"`
+	ConnectionStatus     string              `json:",omitempty"`
 	DiagnosticIntervalMS int64               `json:",omitempty"`
 	Sync                 *syncStatus         `json:",omitempty"`
 	Environment          string              `json:",omitempty"`
@@ -62,17 +64,30 @@ type inventory struct {
 func inventoryHandler(db *sql.DB, next http.Handler, token string) (http.Handler, error) {
 	return inventory{db: db, open: driver.Open}.handler(next, token)
 }
+
 func (inv inventory) handler(next http.Handler, token string) (http.Handler, error) {
 	if inv.diagnosticsPool == nil {
 		inv.diagnosticsPool = newDiagnosticPool()
 	}
 	db := inv.db
 	db.SetMaxOpenConns(1)
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS devices (
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS devices (
  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
  driver TEXT NOT NULL,target TEXT NOT NULL,snapshot TEXT, revision INTEGER DEFAULT 0,
- UNIQUE(driver,target));
- CREATE TABLE IF NOT EXISTS environment_labels(anchor TEXT PRIMARY KEY,label TEXT NOT NULL);
+ access_method TEXT NOT NULL DEFAULT '', UNIQUE(driver,target));
+ CREATE TABLE IF NOT EXISTS port_policy(scope TEXT,device TEXT,port TEXT,body BLOB,PRIMARY KEY(scope,device,port));`)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrateLinuxAccess(tx); err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS environment_labels(anchor TEXT PRIMARY KEY,label TEXT NOT NULL);
  CREATE TRIGGER IF NOT EXISTS forget_environment AFTER DELETE ON devices BEGIN
  DELETE FROM environment_labels WHERE anchor='device:'||OLD.id;
  END;
@@ -88,7 +103,6 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  WHEN OLD.driver<>NEW.driver OR OLD.target<>NEW.target BEGIN DELETE FROM node_scans WHERE id=OLD.id; END;
  CREATE TABLE IF NOT EXISTS managed_nodes(id INTEGER PRIMARY KEY,username TEXT NOT NULL,host_key BLOB NOT NULL);
  CREATE TRIGGER IF NOT EXISTS forget_managed AFTER DELETE ON devices BEGIN DELETE FROM managed_nodes WHERE id=OLD.id; END;
- CREATE TABLE IF NOT EXISTS port_policy(scope TEXT,device TEXT,port TEXT,body BLOB,PRIMARY KEY(scope,device,port));
  CREATE TRIGGER IF NOT EXISTS cancel_pending AFTER INSERT ON devices BEGIN
  DELETE FROM invitations WHERE name=NEW.name OR target=NEW.target;
  END;
@@ -105,6 +119,9 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  UPDATE port_policy SET device=NEW.name WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND device=OLD.name;
  END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema)
 	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	if err := ensureOperationSources(db); err != nil {
@@ -277,7 +294,7 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 
 func readAssets(db inventoryQuery) ([]asset, error) {
 	rows, e := db.Query(`SELECT d.id,d.name,d.driver,d.target,d.snapshot,coalesce(c.credential,0),d.revision,p.body,
- coalesce(n.hostname,''),coalesce(s.attempted,0),coalesce(s.failed,0) FROM devices d
+ coalesce(n.hostname,''),coalesce(s.attempted,0),coalesce(s.failed,0),d.access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=d.id) FROM devices d
  LEFT JOIN device_sync s ON s.device=d.id
  LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_plans p ON p.device=d.id
  LEFT JOIN node_installs n ON n.id=d.id ORDER BY d.name`)
@@ -286,21 +303,24 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 	}
 	defer rows.Close()
 	out := []asset{}
-	type payload struct{ snapshot, plan []byte }
+	type payload struct {
+		snapshot, plan []byte
+		registered     bool
+	}
 	var payloads []payload
 	for rows.Next() {
 		var a asset
 		var b, plan []byte
 		var attempted int64
-		var failed bool
-		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname, &attempted, &failed) != nil {
+		var failed, registered bool
+		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname, &attempted, &failed, &a.AccessMethod, &registered) != nil {
 			return nil, fmt.Errorf("invalid asset")
 		}
 		if attempted > 0 {
 			a.Sync = &syncStatus{Attempted: time.UnixMilli(attempted).UTC(), Failed: failed}
 		}
 		out = append(out, a)
-		payloads = append(payloads, payload{b, plan})
+		payloads = append(payloads, payload{b, plan, registered})
 	}
 	if rows.Err() != nil {
 		return nil, rows.Err()
@@ -312,6 +332,7 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 			len(raw.plan) > 0 && json.Unmarshal(raw.plan, &a.Plan) != nil {
 			return nil, fmt.Errorf("invalid asset")
 		}
+		a.ConnectionStatus = a.connectionStatus(raw.registered)
 		if host := snapshotHostname(a.Snapshot); host != "" {
 			a.Hostname = host
 		}
@@ -331,6 +352,12 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	if !readInput(w, r, &a) {
 		return
 	}
+	mode, method, err := normalizeAccess(a.Driver, a.AccessMethod)
+	if err != nil || (method == accessJoin && (a.CredentialID != 0 || a.Credential != nil)) {
+		http.Error(w, "无效的接入方式或凭据", 400)
+		return
+	}
+	a.Driver, a.AccessMethod = mode, method
 	a.Name = strings.TrimSpace(a.Name)
 	if len(a.Name) > 253 {
 		http.Error(w, "invalid device", 400)
@@ -364,13 +391,14 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	var previous, target, oldName, hostname string
+	var previous, previousMethod, target, oldName, hostname string
+	var registered bool
 	var old int64
 	if r.Method == "PUT" {
-		if tx.QueryRow(`SELECT d.driver,d.target,coalesce(c.credential,0),d.name,
+		if tx.QueryRow(`SELECT d.driver,d.access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=d.id),d.target,coalesce(c.credential,0),d.name,
  coalesce(json_extract(d.snapshot,'$.Hostname'),json_extract(d.snapshot,'$.Hardware.Hostname'),n.hostname,'')
  FROM devices d LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_installs n ON n.id=d.id
- WHERE d.id=?`, r.PathValue("id")).Scan(&previous, &target, &old, &oldName, &hostname) != nil {
+ WHERE d.id=?`, r.PathValue("id")).Scan(&previous, &previousMethod, &registered, &target, &old, &oldName, &hostname) != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -379,12 +407,16 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if a.Driver == managed || previous == managed {
-		if previous != managed || a.Driver != managed || target != a.Target || bound {
+	if previous != "" && previousMethod != method && (previousMethod == accessJoin || method == accessJoin) {
+		http.Error(w, "请通过 Join 脚本切换接入方式", 403)
+		return
+	}
+	if registered {
+		if method != accessJoin || target != a.Target || bound {
 			http.Error(w, "托管节点仅支持修改名称", 403)
 			return
 		}
-	} else if a.Driver == enrolled {
+	} else if method == accessJoin {
 		addr, e := managementAddress(a.Target)
 		if e != nil {
 			http.Error(w, "请填写有效节点名和管理地址", 400)
@@ -401,14 +433,14 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-	} else if strings.HasPrefix(a.Driver, "linux-") && !i.legacy && (previous == enrolled || !strings.HasPrefix(previous, "linux-") || old != 0 || a.Target != target) {
+	} else if strings.HasPrefix(a.Driver, "linux-") && !i.legacy && (previousMethod != accessSSH || old != 0 || a.Target != target) {
 		http.Error(w, "请选择 SSH 凭据", 403)
 		return
 	} else if _, err := i.open(a.Driver, a.Target); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	if a.Driver == enrolled || (bound && strings.HasPrefix(a.Driver, "linux-")) {
+	if method == accessJoin || (bound && strings.HasPrefix(a.Driver, "linux-")) {
 		var conflict bool
 		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE driver LIKE 'linux-%' AND target=? AND id<>?)", a.Target, r.PathValue("id")).Scan(&conflict); err != nil {
 			http.Error(w, "数据库不可用", 500)
@@ -443,12 +475,12 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	}
 	var res sql.Result
 	if r.Method == "POST" {
-		res, err = tx.Exec("INSERT INTO devices(name,driver,target) VALUES(?,?,?)", a.Name, a.Driver, a.Target)
+		res, err = tx.Exec("INSERT INTO devices(name,driver,target,access_method) VALUES(?,?,?,?)", a.Name, a.Driver, a.Target, method)
 		if err == nil {
 			id, err = res.LastInsertId()
 		}
 	} else {
-		res, err = tx.Exec("UPDATE devices SET name=?,driver=?,target=?,snapshot=CASE WHEN driver=? AND target=? THEN snapshot END,revision=revision+1 WHERE id=?", a.Name, a.Driver, a.Target, a.Driver, a.Target, id)
+		res, err = tx.Exec("UPDATE devices SET name=?,driver=?,target=?,access_method=?,snapshot=CASE WHEN driver=? AND target=? THEN snapshot END,revision=revision+1 WHERE id=?", a.Name, a.Driver, a.Target, method, a.Driver, a.Target, id)
 	}
 	if err != nil {
 		http.Error(w, "设备名称或接入目标冲突", 409)
@@ -464,7 +496,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil && (previous != a.Driver || target != a.Target || old != a.CredentialID) {
-		err = setSyncTarget(tx, id, a.Driver != enrolled && permitted(r, "scan"))
+		err = setSyncTarget(tx, id, method != accessJoin && permitted(r, "scan"))
 	}
 	if err == nil && a.Environment != nil {
 		label := strings.TrimSpace(*a.Environment)
@@ -532,17 +564,19 @@ func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
 }
 func (i inventory) scanAsset(id string) (asset, int, error) {
 	var a asset
-	if i.db.QueryRow("SELECT id,driver,target,revision,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&a.ID, &a.Driver, &a.Target, &a.Revision, &a.CredentialID) != nil {
+	var registered bool
+	if i.db.QueryRow(`SELECT id,driver,target,revision,coalesce(credential,0),access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=devices.id)
+ FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?`, id).Scan(&a.ID, &a.Driver, &a.Target, &a.Revision, &a.CredentialID, &a.AccessMethod, &registered) != nil {
 		return a, 404, fmt.Errorf("找不到设备")
 	}
-	if a.Driver == enrolled {
+	if a.AccessMethod == accessJoin && !registered {
 		return a, 409, fmt.Errorf("请先在节点执行 Join 脚本，完成托管后自动扫描")
 	}
 	return a, 200, nil
 }
 
 func (i inventory) scanDriver(a asset) (driver.Driver, error) {
-	if a.Driver == managed {
+	if a.AccessMethod == accessJoin {
 		return i.openManaged(strconv.FormatInt(a.ID, 10), a.Target)
 	}
 	return i.openDevice(a.Driver, a.Target, a.CredentialID)

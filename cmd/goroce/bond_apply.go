@@ -48,12 +48,9 @@ func (i inventory) applyBond(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 409)
 		return
 	}
-	var mode, target string
-	var cid int64
-	var raw []byte
+	node, raw, ok := linuxWriteTarget(tx, id)
 	var snap driver.Snapshot
-	if tx.QueryRow("SELECT driver,target,snapshot,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&mode, &target, &raw, &cid) != nil ||
-		(mode != managed && (mode != "linux-inventory" || cid == 0)) || json.Unmarshal(raw, &snap) != nil || snap.BeforeJoin || snap.LLDP == "simulated" || snap.BondLab {
+	if !ok || json.Unmarshal(raw, &snap) != nil || snap.BeforeJoin || snap.LLDP == "simulated" || snap.BondLab {
 		http.Error(w, "只允许具有 SSH 凭据的真实 Linux 节点", 400)
 		return
 	}
@@ -67,12 +64,7 @@ func (i inventory) applyBond(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "配置数据库不可用", 500)
 		return
 	}
-	var dev driver.Driver
-	if mode == managed {
-		dev, err = i.openManaged(rawID, target)
-	} else {
-		dev, err = i.openDevice(mode, target, cid)
-	}
+	dev, err := i.scanDriver(node)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -81,7 +73,12 @@ func (i inventory) applyBond(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "控制器身份不可用", 409)
 		return
 	}
-	owner := fmt.Sprintf("%x/%d/%s/%s", i.signer.PublicKey().Marshal(), id, mode, target)
+	// Keep ownership of previously installed rollback files across the rename.
+	ownerMode := "linux-inventory"
+	if node.AccessMethod == accessJoin {
+		ownerMode = "linux-managed"
+	}
+	owner := fmt.Sprintf("%x/%d/%s/%s", i.signer.PublicKey().Marshal(), id, ownerMode, node.Target)
 	data := driver.BondRequest{
 		Action: req.Action, Revision: req.Revision, Target: goal,
 		PCI: map[string]string{}, Scope: fmt.Sprintf("%x", sha256.Sum256([]byte(owner))),

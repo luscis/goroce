@@ -51,16 +51,21 @@ const capacity = (() => {
       (s.Neighbors || []).map((n) => [n.Local, endpointLabel(n.Remote, n.Port)]),
     );
     const groups = new Map();
+    // A bonded HCA may expose its RDMA device on only one PCI function.
+    // Identify physical cards first, then include their other network ports.
+    const cardKey = i => i.Card || (i.PCI || i.RDMA?.PCI || "").replace(/\.\d+$/, "") ||
+      (i.RDMA && (i.RDMA.Device || i.Name));
+    if (server) {
+      for (const i of s.Interfaces) {
+        if (!i.RDMA || i.VirtualFunction) continue;
+        const key = cardKey(i);
+        if (!groups.has(key)) groups.set(key, { name: key, model: i.RDMA.Model, ports: [] });
+      }
+    }
     for (const i of s.Interfaces) {
-      if (server && !i.RDMA) continue;
-      const key = server
-        ? i.Card ||
-          (i.PCI || i.RDMA.PCI || "").replace(/\.\d+$/, "") ||
-          i.RDMA.Device ||
-          i.Name
-        : i.Name;
-      if (!groups.has(key))
-        groups.set(key, { name: key, model: i.RDMA?.Model, ports: [] });
+      const key = server ? cardKey(i) : i.Name;
+      if (server && (i.VirtualFunction || !groups.has(key))) continue;
+      if (!server) groups.set(key, { name: key, ports: [] });
       const link = state(i.State);
       groups.get(key).ports.push({
         name: i.Name,
@@ -275,7 +280,7 @@ const capacity = (() => {
   function card(c, peer) {
     return `<div class="hcaSlot ${c.status}"><div class="row"><strong>${icon("hca")}${esc(c.model || "HCA")}</strong><span>${labels[c.status]}</span></div>
       <small>${esc(c.name)}</small>
-      ${c.ports.map((p) => `<div class="cardPort ${p.status}"><i></i>${esc(p.name)}<small>${peer ? peer(p.name) : esc(p.peer || p.raw || labels[p.status])}</small></div>`).join("")}</div>`;
+      ${c.ports.map((p) => `<div class="cardPort ${p.status}" data-hca-port="${esc(p.name)}"><i></i>${esc(p.name)}<small>${peer ? peer(p.name) : esc(p.peer || p.raw || labels[p.status])}</small></div>`).join("")}</div>`;
   }
   function diagram(
     c,

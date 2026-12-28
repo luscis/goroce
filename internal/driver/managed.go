@@ -21,17 +21,15 @@ func Collect(ctx context.Context, out io.Writer) error {
 // Managed uses the host key bound at enrollment and never tries ambient
 // SSH credentials, agent forwarding, or the controller's ssh_config.
 func Managed(target, address, user string, host ssh.PublicKey, controller ssh.Signer, installed bool) Driver {
-	mode := "linux-inventory"
-	if installed {
-		mode = "linux-managed"
-	}
-	return sshDevice(mode, target, address, &ssh.ClientConfig{
+	d := sshDevice(LinuxSSH, target, address, &ssh.ClientConfig{
 		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(controller)},
 		// OpenSSH may offer several keys. Negotiate the one enrolled
 		// by Join before checking the exact public key.
 		HostKeyAlgorithms: []string{host.Type()},
 		HostKeyCallback:   ssh.FixedHostKey(host),
 	})
+	d.installed = installed
+	return d
 }
 
 func sshDevice(mode, target, address string, config *ssh.ClientConfig) device {

@@ -136,7 +136,7 @@ func (i inventory) accept(w http.ResponseWriter, r *http.Request) {
 	if id != 0 {
 		var user string
 		var pin []byte
-		err = tx.QueryRow(`SELECT d.driver='linux-managed',coalesce(m.username,''),m.host_key
+		err = tx.QueryRow(`SELECT m.id IS NOT NULL,coalesce(m.username,''),m.host_key
  FROM devices d LEFT JOIN managed_nodes m ON d.id=m.id WHERE d.id=?`, id).Scan(&upgrade, &user, &pin)
 		if err != nil {
 			http.Error(w, "Could not read the node identity.", 500)
@@ -195,26 +195,20 @@ func (i inventory) accept(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Node report or binary checksum mismatch. Run the script again.", 409)
 		return
 	}
-	if upgrade {
-		// No device insert or driver change to trigger invitation removal.
-		_, err = tx.Exec("DELETE FROM invitations WHERE hash=?", hash)
-	} else if id == 0 {
+	// Join no longer changes the driver. Explicitly consume the invitation,
+	// including when the device name and target remain unchanged.
+	_, err = tx.Exec("DELETE FROM invitations WHERE hash=?", hash)
+	if err == nil && id == 0 {
 		var res sql.Result
-		res, err = tx.Exec("INSERT INTO devices(name,driver,target) VALUES(?,?,?)", label, managed, target)
+		res, err = tx.Exec("INSERT INTO devices(name,driver,target,access_method) VALUES(?,'linux-ssh',?,'join')", label, target)
 		if err == nil {
 			id, err = res.LastInsertId()
 		}
-	} else {
-		// Move the QoS scope before the driver-change trigger removes the old one.
-		// The device update also consumes the invitation and invalidates in-flight scans.
-		_, err = tx.Exec(`UPDATE port_policy SET scope='asset/'||?||'/linux-managed/'||?
-   WHERE scope=(SELECT 'asset/'||id||'/'||driver||'/'||target FROM devices WHERE id=?)`, id, target, id)
+	} else if err == nil && !upgrade {
+		_, err = tx.Exec("DELETE FROM device_credentials WHERE device=?", id)
 		if err == nil {
-			_, err = tx.Exec("DELETE FROM device_credentials WHERE device=?", id)
-		}
-		if err == nil {
-			_, err = tx.Exec(`UPDATE devices SET driver=?, name=?, revision=revision+1,
-    snapshot=CASE WHEN snapshot IS NOT NULL THEN json_set(snapshot,'$.BeforeJoin',json('true')) END WHERE id=?`, managed, label, id)
+			_, err = tx.Exec(`UPDATE devices SET access_method='join',name=?,revision=revision+1,
+    snapshot=CASE WHEN snapshot IS NOT NULL THEN json_set(snapshot,'$.BeforeJoin',json('true')) END WHERE id=?`, label, id)
 		}
 	}
 	auditEntry(r).Target = fmt.Sprintf("%s #%d", label, id)
@@ -296,7 +290,7 @@ func joinCandidate(tx *sql.Tx, name, target string) (int64, error) {
 	var matches int
 	var id int64
 	err := tx.QueryRow(`SELECT count(*),coalesce(max(CASE WHEN name=? AND target=?
-     AND driver IN ('linux-enrolled','linux-inventory','linux-ssh','linux-managed') THEN id END),0)
+     AND driver='linux-ssh' THEN id END),0)
    FROM devices WHERE name=? COLLATE NOCASE OR (driver LIKE 'linux-%' AND target=?)`, name, target, name, target).Scan(&matches, &id)
 	if err != nil {
 		return 0, err

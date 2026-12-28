@@ -46,12 +46,14 @@ With `scan` permission, [Live performance](docs/usage.en.md#live-performance-by-
 
 ### Linux servers
 
-| Driver | When to use it | Data and requirements |
+| Connection method | When to use it | How to connect |
 | --- | --- | --- |
-| `linux-inventory` | Direct SSH access without installing GoRoCE | Uses Python 3 and iproute2 to collect hardware, NICs, RDMA, bonds, VLANs, addresses, and lossless settings. LLDP discovery requires `lldpd` |
-| `linux-ssh` | GoRoCE already installed on the host | Runs `goroce probe` for RDMA ports and counters. Python 3 provides additional hardware details |
+| Join (recommended) | Batch deployment and ongoing management | Save the management address and run the Join script on the node. The controller registers and scans it over SSH. |
+| Direct SSH | Existing servers with SSH access | Choose a credential and test the connection. The `linux-ssh` driver requires no GoRoCE installation on the node. |
 
-Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) for batch enrollment. A pending node starts as `linux-enrolled` and becomes `linux-managed` after registration. The controller connects back over SSH, scans the node automatically, and can issue upgrade scripts for managed nodes. Both identifiers are managed by the controller and unavailable to `inspect`. Remote Join requires an HTTPS registration address reachable from the nodes and a matching certificate.
+Both methods use Python 3 and iproute2 to collect hardware, NICs, RDMA, bonds, VLANs, addresses and lossless settings. LLDP discovery requires `lldpd`.
+
+Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) for batch enrollment. All Linux nodes use the `linux-ssh` driver. The controller records the connection method (`join` or `ssh`) and status separately. The controller connects back over SSH, scans the node automatically, and can issue upgrade scripts for managed nodes. Remote Join requires an HTTPS registration address reachable from the nodes and a matching certificate.
 
 ### Switches
 
@@ -67,7 +69,7 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 Use `inspect` to print a single snapshot without enrolling the device. Replace the example OpenSSH aliases with hosts configured for non-interactive login and verified host keys. FakeNOS takes a `host:port` target. See [local FakeNOS setup](docs/usage.en.md#test-locally-with-fakenos) for credentials.
 
 ```sh
-./goroce inspect -driver linux-inventory -target node-001
+./goroce inspect -driver linux-ssh -target node-001
 ./goroce inspect -driver onyx-ssh -target leaf-a0
 ```
 
@@ -97,7 +99,7 @@ just the two node programs. See the [release guide](docs/release.md).
 ## Current release · 1.0.1-beta
 
 - **Switches.** Access to physical switches is read-only. Under **Lossless settings → Equivalent commands**, preview per-port Onyx and NX-OS commands or SONiC configuration fragments. The controller never executes them. The NX-OS driver has passed simulated SSH tests and awaits hardware validation.
-- **Linux NICs.** The initial targets are NVIDIA/Mellanox ConnectX-4 and ConnectX-5. Hardware validation is pending. Applying [lossless settings](docs/usage.en.md#lossless-settings) or [bond configurations](docs/bonds.md) requires a `linux-inventory` node with bound credentials or a `linux-managed` node that allows remote commands. Obtain separate authorization, drain traffic, and confirm before applying changes.
+- **Linux NICs.** The initial targets are NVIDIA/Mellanox ConnectX-4 and ConnectX-5. Hardware validation is pending. Applying [lossless settings](docs/usage.en.md#lossless-settings) or [bond configurations](docs/bonds.md) requires a direct SSH node with bound credentials or a joined node that allows remote commands. Obtain separate authorization, drain traffic, and confirm before applying changes.
 
 ## Documentation
 

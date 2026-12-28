@@ -103,11 +103,8 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var mode, target string
-	var cid int64
-	var raw []byte
-	if tx.QueryRow("SELECT driver,target,snapshot,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&mode, &target, &raw, &cid) != nil ||
-		(mode != managed && (mode != "linux-inventory" || cid == 0)) {
+	node, raw, ok := linuxWriteTarget(tx, id)
+	if !ok {
 		http.Error(w, "仅支持使用 SSH 凭据接入的 Linux 采集节点", 400)
 		return
 	}
@@ -120,12 +117,7 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "配置数据库不可用", 500)
 		return
 	}
-	var dev driver.Driver
-	if mode == managed {
-		dev, err = i.openManaged(strconv.FormatInt(id, 10), target)
-	} else {
-		dev, err = i.openDevice(mode, target, cid)
-	}
+	dev, err := i.scanDriver(node)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return

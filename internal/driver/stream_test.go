@@ -58,7 +58,7 @@ func TestManagedDiagnosticStream(t *testing.T) {
 		defer ch.Close()
 		req := <-reqs
 		var payload struct{ Command string }
-		command := samplingCommand("linux-managed")
+		command := samplingCommand("linux-ssh")
 		if req == nil || req.Type != "exec" || ssh.Unmarshal(req.Payload, &payload) != nil || payload.Command != command {
 			return fmt.Errorf("unexpected collector")
 		}
@@ -94,15 +94,11 @@ func TestManagedDiagnosticStream(t *testing.T) {
 func TestDiagnosticCommandFrames(t *testing.T) {
 	for _, mode := range []string{"linux-ssh", "sonic-ssh"} {
 		t.Run(mode, func(t *testing.T) {
-			script := `python3() { return 1; }
-goroce() { echo probe-result; }
+			script := `python3() { if [ -z "$called" ]; then called=1; return 1; fi; echo interfaces-result; }
 show() { echo counters-result; }
 ` + samplingCommand(mode)
 			cmd := exec.Command("sh", "-c", script)
-			cmd.Stdin = strings.NewReader("sample\nprobe\n")
-			if mode == "sonic-ssh" {
-				cmd.Stdin = strings.NewReader("sample\nsample\n")
-			}
+			cmd.Stdin = strings.NewReader("sample\nsample\n")
 			data, err := cmd.Output()
 			if err != nil {
 				t.Fatal(err)
@@ -110,15 +106,15 @@ show() { echo counters-result; }
 			reader := bufio.NewReader(bytes.NewReader(data))
 			for n := 0; n < 2; n++ {
 				frame, err := readSample(reader)
-				if mode == "linux-ssh" && n == 0 {
+				if mode != "sonic-ssh" && n == 0 {
 					if err == nil {
 						t.Fatal("collector failure went unnoticed")
 					}
 					continue
 				}
 				want := "counters-result"
-				if mode == "linux-ssh" {
-					want = "probe-result"
+				if mode != "sonic-ssh" {
+					want = "interfaces-result"
 				}
 				if err != nil || strings.TrimSpace(string(frame)) != want {
 					t.Fatal(string(frame), err)

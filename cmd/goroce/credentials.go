@@ -40,6 +40,7 @@ type credentialInfo struct {
 	Name, User, Kind string
 }
 type deviceInput struct {
+	AccessMethod         string    `json:",omitempty"`
 	Environment          *string   `json:",omitempty"`
 	Plan                 *nodePlan `json:",omitempty"`
 	Name, Driver, Target string
@@ -352,7 +353,7 @@ func (i inventory) openDevice(mode, target string, id int64) (driver.Driver, err
 }
 
 func (a *deviceInput) validateSSH() error {
-	if a.CredentialID < 0 || (a.CredentialID != 0 && a.Credential != nil) || !slices.Contains([]string{"linux-inventory", "linux-ssh", "sonic-ssh", "onyx-ssh", "nxos-ssh", "fakenos"}, a.Driver) {
+	if a.CredentialID < 0 || (a.CredentialID != 0 && a.Credential != nil) || !slices.Contains([]string{driver.LinuxSSH, "sonic-ssh", "onyx-ssh", "nxos-ssh", "fakenos"}, a.Driver) {
 		return errors.New("无效的 SSH 驱动或凭据")
 	}
 	addr, err := managementAddress(a.Target)
@@ -379,8 +380,13 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "令牌没有此操作的权限", 403)
 		return
 	}
+	mode, method, err := normalizeAccess(a.Driver, a.AccessMethod)
+	if err != nil || method == accessJoin {
+		http.Error(w, "请选择 SSH 直连并填写凭据", 400)
+		return
+	}
+	a.Driver, a.AccessMethod = mode, method
 	var d driver.Driver
-	var err error
 	if a.CredentialID != 0 || a.Credential != nil {
 		if !permitted(r, "credentials") {
 			http.Error(w, "令牌没有此操作的权限", 403)
@@ -396,7 +402,7 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 			d, err = i.openDevice(a.Driver, a.Target, a.CredentialID)
 		}
 	} else {
-		if a.Driver != "sonic-ssh" && a.Driver != "onyx-ssh" && a.Driver != "nxos-ssh" && a.Driver != "fakenos" && !(i.legacy && (a.Driver == "linux-inventory" || a.Driver == "linux-ssh")) {
+		if a.Driver != "sonic-ssh" && a.Driver != "onyx-ssh" && a.Driver != "nxos-ssh" && a.Driver != "fakenos" && !(i.legacy && a.Driver == driver.LinuxSSH) {
 			http.Error(w, "请选择 SSH 凭据", 400)
 			return
 		}

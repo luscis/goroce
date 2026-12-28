@@ -147,7 +147,7 @@ function mountNodePlan(root, device, devices, request, popup, modal, refresh) {
     const current = { Name: name, ...nic, ...targets.get(name) };
     const actual = observed.get(name);
     const reports = peers.get(name) || [];
-    const canCopy = device.Driver === "linux-managed" && observed.size && snap.LLDP !== "simulated";
+    const canCopy = device.AccessMethod === "join" && device.ConnectionStatus !== "pending" && observed.size && snap.LLDP !== "simulated";
     const fields = [
       ["Name", tr("本端网卡", "Local NIC"), "enp1s0f0"],
       ["RDMA", tr("RDMA 设备", "RDMA device"), "mlx5_0"],

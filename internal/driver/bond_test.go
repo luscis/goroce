@@ -116,7 +116,7 @@ assert execute(req)==("verified",1) and len(actual)==4
 	if out, err := exec.Command("python3", "-c", program).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	d := device{mode: "linux-inventory", ssh: func(ctx context.Context, host, command string) ([]byte, error) {
+	d := device{mode: "linux-ssh", ssh: func(ctx context.Context, host, command string) ([]byte, error) {
 		if strings.Contains(command, "untrusted input") {
 			t.Fatal("unencoded command")
 		}

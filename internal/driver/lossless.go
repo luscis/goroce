@@ -21,7 +21,7 @@ type NICResult struct {
 func ApplyNIC(ctx context.Context, dev Driver, interfaces []Interface, tags map[string][]int, q QoS) (NICResult, error) {
 	var result NICResult
 	d, ok := dev.(device)
-	if !ok || (d.mode != "linux-inventory" && d.mode != "linux-managed") || q.Validate(false) != nil {
+	if !ok || d.mode != LinuxSSH || q.Validate(false) != nil {
 		return result, errors.New("仅支持使用 SSH 凭据接入的 Linux 采集节点")
 	}
 	type nic struct {

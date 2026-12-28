@@ -12,7 +12,7 @@ func TestDeviceLabels(t *testing.T) {
 		mode      string
 		good, bad []string
 	}{
-		{enrolled, []string{"node-001", "NODE-15-3", "Node-1-2-3"}, []string{"host.test", "node-a1", "NODE-", "[NODE-001]", "leaf-a0"}},
+		{"linux-ssh", []string{"node-001", "NODE-15-3", "Node-1-2-3"}, []string{"host.test", "node-a1", "NODE-", "[NODE-001]", "leaf-a0"}},
 		{"fakenos", []string{"leaf-a0", "SPINE-B0", "Core-001", "leaf-15-3"}, []string{"NODE-001", "spine-", "leaf-abc", "switch1"}},
 	} {
 		for _, label := range test.good {
@@ -27,14 +27,14 @@ func TestDeviceLabels(t *testing.T) {
 		}
 	}
 	_, api := testController(t)
-	qosCall(t, api, "POST", "devices", scenarioToken, deviceInput{Name: "worker", Driver: enrolled, Target: "node1"}, 400, nil)
+	qosCall(t, api, "POST", "devices", scenarioToken, deviceInput{Name: "worker", Driver: "linux-ssh", AccessMethod: accessJoin, Target: "node1"}, 400, nil)
 	qosCall(t, api, "POST", "join-scripts", scenarioToken, []nodeSpec{{Name: "worker", Target: "node1"}}, 400, nil)
-	scenarioCall(t, api, "POST", "devices", deviceInput{Name: "NODE-001", Driver: enrolled, Target: "node1"}, nil)
-	qosCall(t, api, "POST", "devices", scenarioToken, deviceInput{Name: "node-001", Driver: enrolled, Target: "node2"}, 409, nil)
+	scenarioCall(t, api, "POST", "devices", deviceInput{Name: "NODE-001", Driver: "linux-ssh", AccessMethod: accessJoin, Target: "node1"}, nil)
+	qosCall(t, api, "POST", "devices", scenarioToken, deviceInput{Name: "node-001", Driver: "linux-ssh", AccessMethod: accessJoin, Target: "node2"}, 409, nil)
 }
 
 func TestDefaultDeviceLabel(t *testing.T) {
-	for _, mode := range []string{"linux-inventory", "fakenos"} {
+	for _, mode := range []string{"linux-ssh", "fakenos"} {
 		t.Run(mode, func(t *testing.T) {
 			i, _ := testController(t)
 			i.legacy = true
@@ -58,7 +58,7 @@ func TestDefaultDeviceLabel(t *testing.T) {
 				t.Fatal(rows)
 			}
 			in.Name = "leaf-a0"
-			if mode == "linux-inventory" {
+			if mode == "linux-ssh" {
 				in.Name = "node-15-3"
 			}
 			scenarioCall(t, h, "PUT", "devices/1", in, nil)

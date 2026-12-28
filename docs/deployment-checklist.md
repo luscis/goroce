@@ -23,7 +23,7 @@
 
 | 步骤 | 操作 | 通过条件 |
 |---|---|---|
-| 1. 预录入 | 在控制器运行 `./goroce enroll -file nodes.json`，或在「新增服务器」选「先录入，等待 Join」 | 仅需 `Name`、`Target`。显示「已录入 · 待加入」，无需 SSH 凭据，`-scan` 跳过待加入节点 |
+| 1. 预录入 | 在控制器运行 `./goroce enroll -file nodes.json`，或在「新增服务器」选「主动加入（推荐）」 | 仅需 `Name`、`Target`。显示「已录入 · 待加入」，无需 SSH 凭据，`-scan` 跳过待加入节点 |
 | 2. 签发 | 在服务器列表勾选节点并点击「下载 Join 脚本」，或在控制器运行 `./goroce invite -file nodes.json` | 单台下载 `节点名.py`，多台下载 ZIP。每个脚本仅分发给对应节点，1 小时内单次使用，重签使旧脚本失效 |
 | 3. 注册 | 在目标节点以采集账号执行 `python3 ./node-001.py`，替换为实际文件名 | 先上报主机、系统、架构和 SSH 身份，再下载并校验程序，安装到 `~/.local/bin/goroce`，导入控制器公钥并完成注册 |
 | 4. 回连 | 核对脚本结果和「服务器」状态 | `Registered` 和 `Scan OK`，原设备 ID、规划不变，显示「已托管 · SSH」。若为「已登记 · 待回连」，检查 SSH 和程序路径，修复后重扫，勿重复执行已核销的脚本 |
@@ -32,7 +32,7 @@
 
 无需预录入时，可直接在「服务器 → 签发节点脚本」输入名称和管理地址，或运行 `./goroce invite -name node-001 -target 10.20.0.21`。脚本注册完成后创建设备记录。
 
-已有统一 SSH 信任时，也可以用 [`linux-inventory` 和已保存的凭据直接采集](device-onboarding.md#21-已有-ssh-信任时直接接入)。此时显示「已连接 · SSH」。后续可为名称和管理地址一致的服务器签发脚本，原地转为托管。成功后解除原凭据关联，保留共享凭据、网络目标和 QoS 配置。
+已有统一 SSH 信任时，也可以用 [`linux-ssh` 和已保存的凭据直接采集](device-onboarding.md#21-已有-ssh-信任时直接接入)。此时显示「已连接 · SSH」。后续可为名称和管理地址一致的服务器签发脚本，原地转为托管。成功后解除原凭据关联，保留共享凭据、网络目标和 QoS 配置。
 
 ### LLDP 与 RoCE 验收
 
@@ -130,7 +130,7 @@ pbcopy < "$token_file"
 ### 3. 逐台录入仿真服务器
 
 - 新 Linux 节点通过[节点脚本主动加入](device-onboarding.md#2-linux-节点上线)。以下流程只用于使用预置 SSH 别名的旧模拟器。临时控制面启动时显式指定 `-allow-legacy-ssh`，首批直录完成后移除开关并重启。日常扫描原有设备无需打开。
-- [ ] 仿真节点 node-001 的 Driver 为 linux-inventory，目标 sim-node-001 由 ssh_config 映射至 127.0.0.1 的 27017 端口。用下方 CLI 或 API 登记后打开[服务器](http://127.0.0.1:8080/servers)。
+- [ ] 仿真节点 node-001 的 Driver 为 linux-ssh，目标 sim-node-001 由 ssh_config 映射至 127.0.0.1 的 27017 端口。用下方 CLI 或 API 登记后打开[服务器](http://127.0.0.1:8080/servers)。
 - [ ] 从「更多 → 接口」核对 enp65s0f0、enp129s0f0、PCI、RDMA 端口、Bond 及成员状态。查看 LLDP 邻居，记录交换机名称和远端接口。此时不手填 Plane 或 Rail。
 - [ ] 接入其余服务器。只有服务器快照时，交换机互联尚未确认，拓扑显示待确认。
 
@@ -148,7 +148,7 @@ add_and_scan() {
     -d "$1" "$api" | python3 -c 'import sys,json;print(json.load(sys.stdin)["ID"])') || return 1
   device_request -X POST "$api/$id/scan"
 }
-add_and_scan '{"Name":"node-001","Driver":"linux-inventory","Target":"sim-node-001"}'
+add_and_scan '{"Name":"node-001","Driver":"linux-ssh","AccessMethod":"ssh","Target":"sim-node-001"}'
 ```
 
 CLI 调用相同的本机 API，默认并发 6 个扫描。共享实验机复扫建议使用 2 个并发。先执行服务器批次，检查快照后再继续下一步。

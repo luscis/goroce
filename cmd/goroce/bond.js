@@ -56,12 +56,7 @@ function mountBonds(form, ctx, links, onChange) {
   form.querySelector(".netRows").before(box);
   let goals = [],
     revision = 0;
-  const canRun =
-    !snap.BeforeJoin &&
-    (d.Driver === "linux-managed" ||
-      (d.Driver === "linux-inventory" &&
-        d.CredentialID &&
-        snap.LLDP !== "simulated"));
+  const canRun = canConfigureLinux(d);
   const byPort = new Map();
   for (const node of devices.filter((s) =>
     ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"].includes(s.Driver),

@@ -40,7 +40,7 @@ func TestLLDPOutsidePlan(t *testing.T) {
 			{Local: "Eth1/3", Remote: "NODE-2.DOMAIN.TLD.", Port: "enp1s0f1np1"},
 			{Local: "Eth1/7", Remote: "node-2", Port: "enp129s0f0"},
 		}}},
-		{Name: "NODE-15-2", Driver: "linux-managed", Snapshot: &driver.Snapshot{Hardware: &driver.Hardware{Hostname: "node-2.domain.tld"}, Neighbors: []driver.Neighbor{
+		{Name: "NODE-15-2", Driver: "linux-ssh", Snapshot: &driver.Snapshot{Hardware: &driver.Hardware{Hostname: "node-2.domain.tld"}, Neighbors: []driver.Neighbor{
 			{Local: "enp1s0f1np1", Remote: "switch-323f82", Port: "Eth1/3"},
 			{Local: "enp129s0f0", Remote: "switch-323f82", Port: "Eth1/7"},
 		}}},

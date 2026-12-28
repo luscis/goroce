@@ -61,7 +61,7 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sw := a.Driver == "onyx-ssh" || a.Driver == "nxos-ssh"
-	if !sw && a.Driver != managed && a.Driver != "linux-inventory" {
+	if !sw && a.Driver != driver.LinuxSSH {
 		http.Error(w, "当前驱动不支持无损参数回读", http.StatusBadRequest)
 		return
 	}

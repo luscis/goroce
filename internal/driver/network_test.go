@@ -65,7 +65,7 @@ assert networks(ports)[1]["ConnectedRoutes"] == []
 
 func TestManagedVLANMetadata(t *testing.T) {
 	calls := 0
-	d := device{mode: "linux-managed", ssh: func(_ context.Context, _, cmd string) ([]byte, error) {
+	d := device{mode: "linux-ssh", installed: true, ssh: func(_ context.Context, _, cmd string) ([]byte, error) {
 		calls++
 		if cmd == `"$HOME/.local/bin/goroce" collect` {
 			return []byte(`{"Interfaces":[],"Networks":[{"Interface":"bond1","VLAN":852,"MTU":5500},{"Interface":"bond2","VLAN":852},{"Interface":"bond3","VLAN":853}]}`), nil

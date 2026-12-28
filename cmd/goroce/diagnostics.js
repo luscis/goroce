@@ -2,18 +2,7 @@ function diagnosticPeriod(device) {
   return device.DiagnosticIntervalMS || (device.Driver === "onyx-ssh" ? 8000 : 2000);
 }
 
-function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = false) {
-  const grid = root.querySelector(".diagGrid");
-  const down = document.createElement("details");
-  down.className = "diagDown";
-  down.hidden = true;
-  down.innerHTML = '<summary></summary><div class="diagGrid"></div>';
-  grid.after(down);
-  const downGrid = down.querySelector(".diagGrid");
-  const status = root.querySelector("#diagStatus");
-  const timestamp = root.querySelector("#diagTime");
-  const period = diagnosticPeriod(device), limit = 30;
-  const cards = new Map();
+function diagnosticCharts(interfaceRates) {
   const number = new Intl.NumberFormat(uiLocale);
   const compact = new Intl.NumberFormat(uiLocale, { maximumFractionDigits: 2 });
   const format = (value) => value == null ? "—" : number.format(value);
@@ -35,11 +24,11 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
   }
 
   // Both directions use a common scale. Missing samples break the line.
-  function trend(history, keys, showTime = false) {
+  function trend(history, keys, showTime = false, ceiling = 1) {
     const series = keys.map((key) => history.map((point) => point.delta[key]));
     const values = series.flat().filter((n) => n != null).map(Number);
     if (!values.length) return "";
-    const max = Math.max(1, ...values);
+    const max = Math.max(ceiling, ...values);
     const step = 290 / Math.max(1, history.length - 1);
     const x = (i) => 292 - (history.length - 1 - i) * step;
     const paths = series.map((line, i) => {
@@ -64,6 +53,44 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
     return `<svg class="diagTrend" viewBox="0 0 294 60" preserveAspectRatio="none" aria-hidden="true">${paths.join("")}${tips}</svg>` + axis;
   }
 
+  function update(card, nic, time, seconds, selectedKeys) {
+    const identity = JSON.stringify([nic.PCI, nic.RDMA?.Device, nic.RDMA?.Port]);
+    if (!seconds || card.identity !== identity) {
+      card.identity = identity;
+      card.history = [];
+      card.previous = null;
+    }
+    const raw = nic.RDMA?.Counters ? { ...nic.Counters, ...nic.RDMA.Counters } : nic.Counters || {};
+    const keys = selectedKeys || Object.keys(raw);
+    const current = Object.create(null), delta = Object.create(null);
+    for (const key of keys) {
+      const value = raw[key], before = card.previous?.[key];
+      const n = current[key] = value == null ? null : BigInt(value);
+      if (n != null && before != null && n >= before)
+        delta[key] = interfaceRates ? Number(n - before) / seconds : n - before;
+    }
+    if (card.previous) {
+      card.history.push({ delta, time });
+      if (card.history.length > 30) card.history.shift();
+    }
+    if (time) card.previous = current;
+    return { keys, current, delta };
+  }
+  return { format, bytes, rate, trend, update };
+}
+
+function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = false) {
+  const grid = root.querySelector(".diagGrid");
+  const down = document.createElement("details");
+  down.className = "diagDown";
+  down.hidden = true;
+  down.innerHTML = '<summary></summary><div class="diagGrid"></div>';
+  grid.after(down);
+  const downGrid = down.querySelector(".diagGrid");
+  const status = root.querySelector("#diagStatus");
+  const timestamp = root.querySelector("#diagTime");
+  const { format, bytes, rate, trend, update } = diagnosticCharts(interfaceRates);
+  const cards = new Map();
   function renderRates(plot, card, current, rates) {
     const available = key => current[key] != null;
     const pair = [["rx_bytes", "tx_bytes"], ["rx_packets", "tx_packets"], ["RX_OK", "TX_OK"]]
@@ -90,21 +117,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
 
   function renderPort(card, nic, peers, time, seconds) {
     const rd = nic.RDMA;
-    const raw = { ...nic.Counters, ...rd?.Counters };
-    const keys = Object.keys(raw);
-    const current = Object.create(null), delta = Object.create(null);
-    for (const key of keys) {
-      const value = raw[key], before = card.previous?.[key];
-      const n = current[key] = value == null ? null : BigInt(value);
-      if (n != null && before != null && n >= before)
-        delta[key] = interfaceRates ? Number(n - before) / seconds : n - before;
-    }
-    if (card.previous) {
-      card.history.push({ delta, time });
-      if (card.history.length > limit) card.history.shift();
-    }
-    if (time) card.previous = current;
-
+    const { keys, current, delta } = update(card, nic, time, seconds);
     const state = capacity.state(nic.State);
     const group = state === "free" ? downGrid : grid;
     if (card.el.parentNode !== group) group.append(card.el);
@@ -173,12 +186,6 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
         card = { el, history: [] };
         cards.set(nic.Name, card);
       }
-      const identity = JSON.stringify([nic.PCI, nic.RDMA?.Device, nic.RDMA?.Port]);
-      if (card.identity !== identity) {
-        card.identity = identity;
-        card.history = [];
-        card.previous = null;
-      }
       renderPort(card, nic, peers, time, seconds);
     }
     const count = downGrid.childElementCount;
@@ -190,7 +197,61 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
   }
 
   if (device.Snapshot) render(device.Snapshot, false);
-  if (device.Driver === "linux-enrolled") {
+  watchDiagnosticSamples(device, status, signal, render);
+}
+
+function mountHCATraffic(grid, device, signal) {
+  const header = document.createElement("div");
+  header.className = "row hcaTrafficHeader";
+  header.innerHTML = `<span>${tr("网口流量趋势 · 同卡共用刻度", "Port traffic · Shared scale per HCA")}</span><small role="status"></small>`;
+  grid.before(header);
+  const status = header.querySelector("small");
+  const { rate, trend, update } = diagnosticCharts(true);
+  const keys = ["rx_bytes", "tx_bytes"];
+  const labels = rates => keys.map((key, i) =>
+    `<span class="series${i}">${i ? "TX" : "RX"} <b>${rate(key, rates[key])}</b></span>`).join("");
+  const cards = [...grid.querySelectorAll(".hcaSlot")].map(slot => {
+    const ports = [...slot.querySelectorAll("[data-hca-port]")].map(el => {
+      const plot = document.createElement("div");
+      plot.className = "hcaTraffic";
+      el.after(plot);
+      return { name: el.dataset.hcaPort, plot };
+    });
+    const total = document.createElement("div");
+    total.className = "hcaTotal";
+    if (ports.length > 1) slot.querySelector(".cardPort").before(total);
+    return { ports, total };
+  });
+
+  watchDiagnosticSamples(device, status, signal, (sample, live, seconds) => {
+    const time = live ? new Date(sample.Time).toLocaleTimeString(uiLocale, { hour12: false }) : null;
+    const byName = new Map(sample.Interfaces.map(nic => [nic.Name, nic]));
+    for (const { ports, total } of cards) {
+      const sum = { rx_bytes: 0, tx_bytes: 0 };
+      let ceiling = 1;
+      for (const port of ports) {
+        const nic = byName.get(port.name) || {};
+        const { delta } = update(port, nic, time, seconds, keys);
+        port.rates = delta;
+        for (const key of keys) {
+          // A partial sum can hide a missing port or counter reset.
+          sum[key] = sum[key] == null || delta[key] == null ? null : sum[key] + delta[key];
+          for (const point of port.history) ceiling = Math.max(ceiling, point.delta[key] ?? 0);
+        }
+      }
+      if (ports.length > 1) total.innerHTML = tr("合计", "Total") + labels(sum);
+      for (const port of ports) {
+        const chart = trend(port.history, keys, true, ceiling);
+        port.plot.innerHTML = `<div class="hcaRates">${labels(port.rates)}</div>` +
+          (chart || `<div class="diagEmpty">${tr("暂无连续采样", "Waiting for consecutive samples")}</div>`);
+      }
+    }
+  });
+}
+
+function watchDiagnosticSamples(device, status, signal, render) {
+  const period = diagnosticPeriod(device);
+  if (device.ConnectionStatus === "pending") {
     status.textContent = tr("等待节点完成加入", "Waiting for the node to join");
     return;
   }
@@ -220,13 +281,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
       }
       const now = Date.parse(sample.Time);
       if (sample.Stale) {
-        if (interfaceRates || now !== lastTime) {
-          for (const card of cards.values()) {
-            card.previous = null;
-            if (interfaceRates) card.history = [];
-          }
-          render(sample, false);
-        }
+        render(sample, false);
         lastTime = undefined;
         status.classList.add("failure");
         status.textContent = tr("显示上次成功采样，等待后台更新。", "Showing the last good sample. Waiting for an update.");
@@ -235,13 +290,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
       if (now === lastTime) return;
       const elapsed = now - lastTime;
       const consecutive = elapsed >= period / 2 && elapsed <= period * 1.5;
-      if (!consecutive) {
-        for (const card of cards.values()) {
-          card.previous = null;
-          card.history = [];
-        }
-      }
-      render(sample, true, elapsed / 1000);
+      render(sample, true, consecutive ? elapsed / 1000 : undefined);
       lastTime = now;
       status.classList.remove("failure");
       status.textContent = !sample.Interfaces.length

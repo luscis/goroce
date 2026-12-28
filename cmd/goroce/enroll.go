@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/luscis/goroce/internal/driver"
 )
 
 // enroll uses the same HTTP endpoints as the browser. Existing devices must match exactly.
@@ -73,10 +75,18 @@ func enroll(fs *flag.FlagSet, args []string) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for _, a := range wanted {
-		if a.Driver == "" && a.CredentialID == 0 {
-			a.Driver = enrolled
+		if a.Driver == "" {
+			a.Driver = driver.LinuxSSH
+			if a.AccessMethod == "" && a.CredentialID == 0 {
+				a.AccessMethod = accessJoin
+			}
 		}
-		if a.CredentialID > 0 || a.Driver == enrolled {
+		a.Driver, a.AccessMethod, err = normalizeAccess(a.Driver, a.AccessMethod)
+		if err != nil || a.AccessMethod == accessJoin && a.CredentialID != 0 {
+			return fmt.Errorf("invalid access method or credential for %s", a.Name)
+		}
+		pending := a.AccessMethod == accessJoin
+		if a.CredentialID > 0 || pending {
 			a.Target, err = managementAddress(a.Target)
 			if err != nil {
 				return err
@@ -86,10 +96,8 @@ func enroll(fs *flag.FlagSet, args []string) error {
 			a.Name = byTarget[a.Target]
 		}
 		if old, ok := names[a.Name]; ok {
-			if a.Driver == enrolled && old.Driver == managed && a.CredentialID == 0 {
-				a.Driver = managed
-			}
-			if old.Driver != a.Driver || old.Target != a.Target || (a.CredentialID != 0 && old.CredentialID != a.CredentialID) {
+			pending = old.ConnectionStatus == "pending"
+			if old.AccessMethod != a.AccessMethod || old.Driver != a.Driver || old.Target != a.Target || (a.CredentialID != 0 && old.CredentialID != a.CredentialID) {
 				return fmt.Errorf("conflict: %s", a.Name)
 			}
 			a.ID = old.ID
@@ -106,10 +114,13 @@ func enroll(fs *flag.FlagSet, args []string) error {
 			}
 		} else {
 			var result struct{ ID int64 }
-			if err = request("POST", "", deviceInput{Plan: a.Plan, Name: a.Name, Driver: a.Driver, Target: a.Target, CredentialID: a.CredentialID}, &result); err != nil {
+			if err = request("POST", "", deviceInput{Plan: a.Plan, Name: a.Name, Driver: a.Driver, AccessMethod: a.AccessMethod, Target: a.Target, CredentialID: a.CredentialID}, &result); err != nil {
 				return fmt.Errorf("%s: %w", a.Name, err)
 			}
 			a.ID = result.ID
+			if pending {
+				a.ConnectionStatus = "pending"
+			}
 			if a.Name == "" {
 				a.Name = pendingLabel(a.Target)
 			}
@@ -118,11 +129,11 @@ func enroll(fs *flag.FlagSet, args []string) error {
 		}
 		if a.Name == pendingLabel(a.Target) {
 			fmt.Printf("%d %s - awaiting hostname\n", a.ID, a.Target)
-			if a.Driver == enrolled {
+			if pending {
 				fmt.Printf("Run goroce invite -target %s\n", a.Target)
 				continue
 			}
-		} else if a.Driver == enrolled {
+		} else if pending {
 			fmt.Printf("%d %s · awaiting join (download the script in Servers or run goroce invite -name %s -target %s)\n", a.ID, a.Name, a.Name, a.Target)
 			continue
 		} else {

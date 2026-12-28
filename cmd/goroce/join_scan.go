@@ -54,7 +54,7 @@ func (i inventory) nodeScan(w http.ResponseWriter, r *http.Request) {
 	var id int64
 	var name string
 	err := i.db.QueryRowContext(r.Context(), `SELECT d.id,d.name FROM node_scans s
- JOIN devices d ON d.id=s.id WHERE s.hash=? AND d.driver='linux-managed'`, hash).Scan(&id, &name)
+ JOIN devices d ON d.id=s.id WHERE s.hash=? AND d.driver='linux-ssh' AND d.access_method='join'`, hash).Scan(&id, &name)
 	if err == sql.ErrNoRows {
 		http.Error(w, "Invalid node scan credential.", 401)
 		return
@@ -135,7 +135,7 @@ func (i inventory) retryLLDP(id string, hash []byte, stamp string) {
 	}
 	var valid int
 	if i.db.QueryRow(`SELECT 1 FROM devices d JOIN node_scans s ON d.id=s.id
- WHERE d.id=? AND s.hash=? AND d.driver='linux-managed' AND json_extract(d.snapshot,'$.Time')=?`, id, hash, stamp).Scan(&valid) == nil {
+ WHERE d.id=? AND s.hash=? AND d.driver='linux-ssh' AND d.access_method='join' AND json_extract(d.snapshot,'$.Time')=?`, id, hash, stamp).Scan(&valid) == nil {
 		i.snapshot(context.Background(), id)
 	}
 }

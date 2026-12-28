@@ -35,6 +35,9 @@ func TestInventory(t *testing.T) {
 	body := `{"Name":"node-001","Driver":"linux-inventory","Target":"demo"}`
 	call("POST", "", "cross-site", 403)
 	call("POST", "", body, 403)
+	invalid := `{"Name":"node-001","Driver":"linux-ssh","Target":"demo","CredentialID":1,"AccessMethod":"join"}`
+	call("POST", "", invalid, 400)
+	call("POST", "/test", invalid, 400)
 	body = strings.NewReplacer("linux-inventory", "sonic-ssh", "node-001", "leaf-a0").Replace(body)
 	call("POST", "", body, 200)
 	call("POST", "", body, 409)
@@ -44,6 +47,69 @@ func TestInventory(t *testing.T) {
 	}
 	call("DELETE", "/1", "", 204)
 	call("POST", "/1/scan", "", 404)
+}
+
+func TestMigrateLinuxAccess(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	start := func() {
+		t.Helper()
+		if _, err := inventoryHandler(db, http.NotFoundHandler(), "test-token"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
+	_, err = db.Exec(`
+ALTER TABLE devices DROP COLUMN access_method;
+INSERT INTO devices(id,name,driver,target) VALUES
+ (1,'node-1','linux-managed','joined:22'),(2,'node-2','linux-enrolled','pending:22'),(3,'node-3','linux-ssh','probe:22');
+INSERT INTO managed_nodes VALUES(1,'collector',x'01');
+INSERT INTO node_scans VALUES(1,x'02');
+INSERT INTO invitations VALUES(x'03','node-2','pending:22',123);
+INSERT INTO devices(id,name,driver,target,revision,snapshot) VALUES(8,'node-8','linux-inventory','host:22',5,'{"Interfaces":[]}');
+INSERT INTO device_credentials VALUES(8,3);
+INSERT INTO environment_labels VALUES('device:8','lab');
+INSERT INTO node_plans VALUES(8,'{}');
+INSERT INTO network_policy VALUES('asset','8',8,'{}');
+INSERT INTO network_address VALUES('asset','192.0.2.8','8');
+INSERT INTO port_policy VALUES('asset/8/linux-inventory/host:22','node-8','','{}');
+INSERT INTO device_sync(device,enabled) VALUES(8,0);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start()
+	start()
+	for _, query := range []string{
+		"SELECT count(*) FROM devices WHERE id=8 AND name='node-8' AND driver='linux-ssh' AND access_method='ssh' AND target='host:22' AND revision=6 AND snapshot IS NOT NULL",
+		"SELECT count(*) FROM devices WHERE id=1 AND driver='linux-ssh' AND access_method='join'",
+		"SELECT count(*) FROM devices WHERE id=2 AND driver='linux-ssh' AND access_method='join'",
+		"SELECT count(*) FROM devices WHERE id=3 AND driver='linux-ssh' AND access_method='ssh'",
+		"SELECT count(*) FROM managed_nodes WHERE id=1 AND username='collector'",
+		"SELECT count(*) FROM node_scans WHERE id=1 AND hash=x'02'",
+		"SELECT count(*) FROM invitations WHERE name='node-2' AND hash=x'03'",
+		"SELECT count(*) FROM device_credentials WHERE device=8 AND credential=3",
+		"SELECT count(*) FROM environment_labels WHERE anchor='device:8' AND label='lab'",
+		"SELECT count(*) FROM node_plans WHERE device=8",
+		"SELECT count(*) FROM network_policy WHERE asset=8",
+		"SELECT count(*) FROM network_address WHERE device='8'",
+		"SELECT count(*) FROM port_policy WHERE scope='asset/8/linux-ssh/host:22'",
+		"SELECT count(*) FROM device_sync WHERE device=8 AND enabled=0",
+	} {
+		var count int
+		if err := db.QueryRow(query).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("%s: count=%d err=%v", query, count, err)
+		}
+	}
+	if _, err = db.Exec("UPDATE devices SET target='other:22' WHERE id=8"); err != nil {
+		t.Fatal(err)
+	}
+	var remaining int
+	if err = db.QueryRow("SELECT count(*) FROM network_policy WHERE asset=8").Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("network replacement trigger missing after migration: count=%d err=%v", remaining, err)
+	}
 }
 
 func TestDeviceBearer(t *testing.T) {

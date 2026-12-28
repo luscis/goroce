@@ -347,8 +347,8 @@ func TestNodeQoSReadback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO devices(name,driver,target,snapshot,revision)
- VALUES ('node-1','linux-inventory','node-1','{}',4)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO devices(name,driver,access_method,target,snapshot,revision)
+ VALUES ('node-1','linux-ssh','ssh','node-1','{}',4)`); err != nil {
 		t.Fatal(err)
 	}
 	const url = "devices/1/qos"

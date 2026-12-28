@@ -29,8 +29,8 @@ func TestInterfaceDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO devices(name,driver,target,snapshot,revision)
- VALUES ('node-001','linux-inventory','test','{}',7)`); err != nil {
+	if _, err = db.Exec(`INSERT INTO devices(name,driver,access_method,target,snapshot,revision)
+ VALUES ('node-001','linux-ssh','ssh','test','{}',7)`); err != nil {
 		t.Fatal(err)
 	}
 	const path = "devices/1/diagnostics"

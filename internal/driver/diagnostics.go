@@ -39,22 +39,16 @@ func OpenInterfaceSampler(ctx context.Context, d Driver) (func() (Snapshot, erro
 	return func() (Snapshot, error) { return SampleInterfaces(ctx, d) }, nil
 }
 
-// The peer reads only fixed verbs. Never pass request data to a shell.
+// The peer accepts only a fixed sample request. Never pass request data to a shell.
 // Run each collector with closed stdin so it cannot consume the next request.
 func samplingCommand(mode string) string {
 	command := pythonCommand("interfaces_only = True\n" + linuxInventory)
 	if mode == "sonic-ssh" {
 		command = "show interfaces counters"
 	}
-	branches := "sample) " + command + " </dev/null ;;"
-	if mode == "linux-ssh" {
-		branches += "\nprobe) goroce probe -count 1 </dev/null ;;"
-	}
 	return `while IFS= read -r request; do
-case "$request" in
-` + branches + `
-*) exit 1 ;;
-esac
+[ "$request" = sample ] || exit 1
+` + command + ` </dev/null
 printf '\n__GOROCE_END__%d\n' "$?"
 done`
 }
@@ -79,13 +73,8 @@ func (d device) openSampler(ctx context.Context) (func() (Snapshot, error), erro
 		in, out = w, r
 	}
 	reader := bufio.NewReader(out)
-	// Reuse the one-shot parsers, including the legacy linux-ssh probe fallback.
-	d.ssh = func(_ context.Context, _, cmd string) ([]byte, error) {
-		verb := "sample\n"
-		if cmd == "goroce probe -count 1" {
-			verb = "probe\n"
-		}
-		if _, err := io.WriteString(in, verb); err != nil {
+	d.ssh = func(context.Context, string, string) ([]byte, error) {
+		if _, err := io.WriteString(in, "sample\n"); err != nil {
 			return nil, err
 		}
 		return readSample(reader)

@@ -22,7 +22,7 @@ switches = [
     for i in range(4)
 ]
 servers = [
-    dict(Name=f"node-{i:03}", Driver="linux-inventory", Target=f"sim-node-{i:03}")
+    dict(Name=f"node-{i:03}", Driver="linux-ssh", Target=f"sim-node-{i:03}")
     for i in range(1, 33)
 ]
 for kind, rows in [("servers", servers), ("switches", switches)]:

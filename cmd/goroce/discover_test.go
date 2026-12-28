@@ -12,7 +12,7 @@ func TestDiscoverBond(t *testing.T) {
 			if mode == "active-backup" {
 				second = "backup"
 			}
-			host := asset{Name: "host", Driver: "linux-inventory", Snapshot: &driver.Snapshot{
+			host := asset{Name: "host", Driver: "linux-ssh", Snapshot: &driver.Snapshot{
 				Interfaces: []driver.Interface{
 					{Name: "enp1s0f0", PCI: "0000:01:00.0", Bond: "bond0", BondMode: mode, MemberState: "active"},
 					{Name: "enp1s0f1", PCI: "0000:01:00.1", Bond: "bond0", BondMode: mode, MemberState: second}},
@@ -50,7 +50,7 @@ func TestDiscoverBond(t *testing.T) {
 }
 
 func TestDiscoverOnyxLabels(t *testing.T) {
-	host := asset{Name: "node-15-3", Driver: "linux-managed", Snapshot: &driver.Snapshot{Hostname: "node-3.example",
+	host := asset{Name: "node-15-3", Driver: "linux-ssh", Snapshot: &driver.Snapshot{Hostname: "node-3.example",
 		Interfaces: []driver.Interface{{Name: "eth0", Bond: "bond1", Card: "nic1"}},
 		Neighbors:  []driver.Neighbor{{Local: "eth0", Remote: "switch-323f82", Port: "Eth1/17"}}}}
 	leaf := asset{Name: "leaf-15", Driver: "onyx-ssh", Snapshot: &driver.Snapshot{Hostname: "switch-323f82",

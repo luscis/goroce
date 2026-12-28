@@ -63,7 +63,7 @@ assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]
 		t.Fatalf("%v %s", err, out)
 	}
 	on := true
-	d := device{mode: "linux-inventory", target: "example", ssh: func(ctx context.Context, target, cmd string) ([]byte, error) {
+	d := device{mode: "linux-ssh", target: "example", ssh: func(ctx context.Context, target, cmd string) ([]byte, error) {
 		if !strings.HasPrefix(cmd, "python3 -c ") || !strings.Contains(cmd, "main(") {
 			t.Fatal("missing fixed script")
 		}

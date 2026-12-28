@@ -135,7 +135,7 @@ function mountQoS(
   const observed = root.querySelector(".qosObserved>div");
   const useSaved = form.querySelector(".useSaved");
   const canRead = (switchRead || (server && id &&
-    ["linux-managed", "linux-inventory"].includes(device?.Driver))) &&
+    device?.Driver === "linux-ssh")) &&
     currentUser.Permissions.some((p) => p === "admin" || p === "scan");
   let deviceRead;
   function reading(i) {

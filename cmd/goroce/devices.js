@@ -1,3 +1,9 @@
+function canConfigureLinux(d) {
+  return d.Driver === "linux-ssh" && d.Snapshot && !d.Snapshot.BeforeJoin &&
+    d.Snapshot.LLDP !== "simulated" && d.ConnectionStatus !== "pending" &&
+    (d.AccessMethod === "join" || (d.AccessMethod === "ssh" && !!d.CredentialID));
+}
+
 function mountDevices(initial, signal, groups) {
   const modal = $("#popup"),
     body = $("#body"),
@@ -9,7 +15,7 @@ function mountDevices(initial, signal, groups) {
   let devices = [];
   const choices =
     path === "/servers"
-      ? ["linux-enrolled", "linux-inventory", "linux-ssh", "linux-managed"]
+      ? ["linux-ssh"]
       : ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"];
   function popup(symbol, title, html) {
     if (signal.aborted) return;
@@ -116,14 +122,18 @@ function mountDevices(initial, signal, groups) {
       : tr("等待采集主机名", "Awaiting hostname");
     return d.LabelWarning ? tr("编号不符合规范，示例 ", "Label does not follow the convention. Examples ") + examples : "";
   };
-  const waiting = (d) => d.Driver === "linux-enrolled";
-  const managed = (d) => d.Driver === "linux-managed";
-  const canJoin = (d) =>
-    isServer && credentials.allowed &&
-    (waiting(d) || managed(d) || (["linux-inventory", "linux-ssh"].includes(d.Driver) && !!d.CredentialID));
-  const joinLabel = (nodes) => nodes.every(managed)
+  const waiting = (d) => d.ConnectionStatus === "pending";
+  const joinedNode = (d) => d.AccessMethod === "join" && !waiting(d);
+  const accessLabel = tr("接入方式", "Connection method");
+  const methodName = (mode) => ({
+    join: tr("主动加入", "Join"),
+    ssh: tr("SSH 直连", "Direct SSH"),
+  }[mode] || mode);
+  const canJoin = (d) => isServer && credentials.allowed &&
+    (d.AccessMethod === "join" || (d.AccessMethod === "ssh" && !!d.CredentialID));
+  const joinLabel = (nodes) => nodes.every(joinedNode)
     ? tr("下载升级脚本", "Download upgrade script")
-    : nodes.some(managed) ? tr("下载 Join / 升级脚本", "Download Join / upgrade scripts")
+    : nodes.some(joinedNode) ? tr("下载 Join / 升级脚本", "Download Join / upgrade scripts")
     : tr("下载 Join 脚本", "Download Join script");
   const joinButton = (d) => canJoin(d)
     ? `<button data-join="${d.ID}">${glyph("key")}${joinLabel([d])}</button>`
@@ -139,14 +149,12 @@ function mountDevices(initial, signal, groups) {
   }
   function statusLabel(d) {
     if (waiting(d)) return tr("已录入 · 待加入", "Enrolled · Awaiting join");
-    if (d.Driver === "linux-managed")
-      return d.Snapshot && !d.Snapshot.BeforeJoin
-        ? tr("已托管 · SSH", "Managed · SSH")
-        : tr("已登记 · 待回连", "Registered · Awaiting SSH");
+    if (d.ConnectionStatus === "offline") return tr("离线 · 最近扫描失败", "Offline · Last scan failed");
     if (d.Snapshot?.LLDP === "simulated") return tr("Linux · 仿真示例", "Linux · Simulated");
-    if (isServer && d.CredentialID)
-      return d.Snapshot ? tr("已连接 · SSH", "Connected · SSH") : tr("已录入 · SSH", "Enrolled · SSH");
-    return d.Driver;
+    if (!d.AccessMethod) return d.Driver;
+    return methodName(d.AccessMethod) + " · " + (d.ConnectionStatus === "connected"
+      ? tr("已连接", "Connected")
+      : joinedNode(d) ? tr("待回连", "Awaiting SSH") : tr("待扫描", "Pending scan"));
   }
   function scripts(selection = []) {
     popup(
@@ -268,7 +276,15 @@ function mountDevices(initial, signal, groups) {
   }
   function edit(device) {
     const d = device || {};
-    const joined = d.Driver === "linux-managed";
+    const joined = joinedNode(d);
+    const modes = !isServer ? choices : device ? [d.AccessMethod] :
+      credentials.allowed ? ["join", "ssh"] : ["join"];
+    const optionName = (mode) => {
+      if (!device && mode === "join") return tr("主动加入（推荐）", "Join (recommended)");
+      if (mode === "nxos-ssh") return "Cisco Nexus 93180YC-FX3 · nxos-ssh";
+      if (mode === "onyx-ssh") return "NVIDIA Onyx · onyx-ssh";
+      return methodName(mode);
+    };
     const label = device ? d.Environment : groups.find(g => g.ID === params.get("environment"))?.Label;
     popup(
       device ? "edit" : "add",
@@ -289,14 +305,8 @@ function mountDevices(initial, signal, groups) {
   </div>
   ${d.Hostname ? `<small>${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
   ${environmentField(label, groups)}
-  <label>Driver<select name="Driver">${choices
-    .filter((m) => {
-      if (joined || waiting(d)) return m === d.Driver;
-      if (m === "linux-enrolled") return !device;
-      if (isServer && !device && !credentials.allowed) return false;
-      return m !== "linux-managed";
-    })
-    .map((m) => `<option value="${m}" ${m === d.Driver ? "selected" : ""}>${m === "linux-enrolled" ? tr("先录入，等待 Join", "Enroll for Join") : m === "nxos-ssh" ? "Cisco Nexus 93180YC-FX3 · nxos-ssh" : m === "onyx-ssh" ? "NVIDIA Onyx · onyx-ssh" : m}</option>`)
+  <label>${isServer ? accessLabel : "Driver"}<select name="${isServer ? "AccessMethod" : "Driver"}" aria-describedby="hint" ${device && isServer ? "disabled" : ""}>${modes
+    .map((m) => `<option value="${m}" ${m === (d.AccessMethod || d.Driver) ? "selected" : ""}>${optionName(m)}</option>`)
     .join("")}</select></label>
   <label>${tr("接入目标", "Management target")}<input required name="Target" ${joined ? "readonly" : ""} value="${esc(d.Target || "")}" placeholder="${tr("SSH 别名或 user@host，FakeNOS 使用 host:port", "SSH alias or user@host, host:port for FakeNOS")}"></label>
   ${joined ? "" : '<div class="authFields"></div>'}
@@ -304,12 +314,13 @@ function mountDevices(initial, signal, groups) {
     );
     const form = body.querySelector("form");
     const deviceName = bindDeviceLabel(form, d);
-    const preparing = () => form.elements.Driver.value === "linux-enrolled";
+    const selection = form.elements.AccessMethod || form.elements.Driver;
+    const preparing = () => !joined && selection.value === "join";
     let direct;
     const data = () => {
       const Name = deviceName();
       if (!joined && !preparing()) return direct(Name);
-      return { Name, Driver: form.elements.Driver.value, Target: form.elements.Target.value.trim() };
+      return { Name, Driver: "linux-ssh", AccessMethod: "join", Target: form.elements.Target.value.trim() };
     };
     modal.addEventListener(
       "close",
@@ -364,21 +375,17 @@ function mountDevices(initial, signal, groups) {
         } else if (!direct) direct = credentials.bind(form, d, isServer);
       }
       $("#hint").textContent = {
-        "linux-enrolled": tr(
-          "编号留空时在注册后使用主机名。下载 Join 脚本并在节点执行后，控制器将自动扫描网卡和 LLDP 邻居。",
-          "Save the name and management address. Run the Join script on the node to start scanning NICs and LLDP neighbors.",
+        join: tr(
+          "适合批量部署和长期管理。保存后下载 Join 脚本，在节点执行，注册成功后自动扫描。",
+          "For batch deployment and ongoing management. Save, download the Join script and run it on the node. Scanning starts after registration.",
         ),
-        "linux-managed": tr(
+        registered: tr(
           "管理地址和 SSH 主机公钥已绑定。更换节点请先下线旧设备。",
           "The management address and SSH host key are pinned. Retire this node before replacing it.",
         ),
-        "linux-inventory": tr(
-          "通过 SSH 和 Python 3 采集 CPU、内存、磁盘、网卡、RDMA 与接线发现信息。使用本机已信任的 SSH 主机。",
-          "Collect CPU, memory, disk, NIC, RDMA and LLDP data over SSH with Python 3. Use a trusted host.",
-        ),
-        "linux-ssh": tr(
-          "远端需提供 goroce probe，另用 Python 3 采集硬件规格。",
-          "The remote host needs goroce probe and Python 3 for hardware inventory.",
+        ssh: tr(
+          "适合已有服务器。使用 SSH 凭据和 Python 3 采集，无需安装 GoRoCE。可先测试连接，再保存并扫描。",
+          "For existing servers with SSH access and Python 3. No GoRoCE installation required. Test the connection before saving and scanning.",
         ),
         "nxos-ssh": tr(
           "Cisco Nexus 93180YC-FX3 · 通过 SSH 只读采集端口、计数器、LLDP、PFC 和队列策略。需要 NX-OS JSON 输出和查看 QoS 配置的权限。",
@@ -396,9 +403,9 @@ function mountDevices(initial, signal, groups) {
           "FakeNOS cisco_nxos 模拟器。可选择凭据或使用服务端环境变量。",
           "FakeNOS cisco_nxos simulator. Select credentials or use the controller environment.",
         ),
-      }[form.elements.Driver.value];
+      }[joined ? "registered" : selection.value];
     };
-    form.elements.Driver.onchange = hint;
+    selection.onchange = hint;
     hint();
     $("#cancel").onclick = () => modal.close();
     form.onsubmit = async (e) => {
@@ -416,7 +423,7 @@ function mountDevices(initial, signal, groups) {
         );
         modal.close();
         await load();
-        if (!waiting(input)) await scan(saved.ID);
+        if (input.AccessMethod !== "join" || joined) await scan(saved.ID);
       } catch (err) {
         if (modal.open)
           form.querySelector(".failure").textContent = err.message;
@@ -805,7 +812,7 @@ function mountDevices(initial, signal, groups) {
     $("#pageDesc").textContent =
       (labelNote(d) ? labelNote(d) + " · " : "") +
       (d.Hostname ? tr("主机名 ", "Hostname ") + d.Hostname + " · " : "") +
-      d.Driver +
+      methodName(d.AccessMethod || d.Driver) +
       " · " +
       d.Target +
       " · " +
@@ -876,10 +883,10 @@ function mountDevices(initial, signal, groups) {
                   .join(" / "),
               ],
             ),
-            [tr("驱动", "Driver"), d.Driver],
+            [isServer ? accessLabel : tr("驱动", "Driver"), methodName(d.AccessMethod || d.Driver)],
             ...(s?.ProductVersion ? [[tr("系统版本", "OS version"), (d.Driver === "nxos-ssh" ? "NX-OS " : "Onyx ") + s.ProductVersion]] : []),
             ...(s?.ProductModel ? [[tr("产品型号", "Product model"), s.ProductModel]] : []),
-            ...(isServer ? [[tr("节点接入", "Registration"), statusLabel(d)]] : []),
+            ...(isServer ? [[tr("驱动", "Driver"), d.Driver], [tr("连接状态", "Connection status"), statusLabel(d)]] : []),
             ...(s?.BeforeJoin ? [[tr("快照", "Snapshot"), tr("托管前采集，请检查 SSH 并重新扫描", "Captured before join. Check SSH and rescan.")]] : []),
             [
               tr("数据来源", "Data source"),
@@ -972,11 +979,7 @@ function mountDevices(initial, signal, groups) {
         name: d.Name,
         server: isServer,
         device: d,
-        writable:
-          (d.Driver === "linux-managed" && !s.BeforeJoin) ||
-          (d.Driver === "linux-inventory" &&
-            !!d.CredentialID &&
-            s.LLDP !== "simulated"),
+        writable: canConfigureLinux(d),
         request,
         interfaces: (isServer ? rdma : ports).map((i) => ({
           ...i,
@@ -984,7 +987,11 @@ function mountDevices(initial, signal, groups) {
         })),
       });
     }
-    if (tab === "diag" || interfaceRates) {
+    const hcaGrid = tab === "overview" && isServer && assets.querySelector(".hcaGrid");
+    if (hcaGrid) {
+      subscription = new AbortController();
+      mountHCATraffic(hcaGrid, d, subscription.signal);
+    } else if (tab === "diag" || interfaceRates) {
       subscription = new AbortController();
       mountDiagnostics(assets, d, portNeighbors, subscription.signal, interfaceRates);
     }
@@ -1330,7 +1337,7 @@ function mountDevices(initial, signal, groups) {
             ],
             list.map((d) => [
               `<input type="checkbox" data-select="${d.ID}" aria-label="${tr("选择", "Select")} ${esc(deviceLabel(d.Name))}">`,
-              `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}<small title="${esc(d.Driver)}">${esc(statusLabel(d))}</small>${planLink(d)}`,
+              `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}<small title="${esc(methodName(d.AccessMethod || d.Driver))}">${esc(statusLabel(d))}</small>${planLink(d)}`,
               esc(d.Hostname || "—"),
               ...capacity.cells(
                 capacity.observed(d.Snapshot, isServer),
@@ -1412,6 +1419,7 @@ function mountDevices(initial, signal, groups) {
         d.Hostname,
         d.Environment,
         d.Driver,
+        methodName(d.AccessMethod || d.Driver),
         statusLabel(d),
         d.Target,
         ...(d.Plan?.Interfaces || []).flatMap((n) => [n.Name, n.MAC, n.PCI, n.RDMA]),

@@ -145,7 +145,7 @@ func TestEnvironmentMonitor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, label := range []string{"甲 & A", "B"} {
-		_, err := inv.db.Exec(`INSERT INTO devices(name,target,driver,snapshot) VALUES(?,?,?,'{"Interfaces":[{"Name":"eth0"}]}')`, fmt.Sprintf("node-%d", id+1), label, []string{"linux-inventory", "onyx-ssh"}[id])
+		_, err := inv.db.Exec(`INSERT INTO devices(name,target,driver,access_method,snapshot) VALUES(?,?,?,?,'{"Interfaces":[{"Name":"eth0"}]}')`, fmt.Sprintf("node-%d", id+1), label, []string{"linux-ssh", "onyx-ssh"}[id], []string{"ssh", ""}[id])
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -12,7 +12,7 @@ import (
 func TestInspectRequiresDriverAndTarget(t *testing.T) {
 	for _, args := range [][]string{
 		{"inspect"},
-		{"inspect", "-driver", "linux-inventory"},
+		{"inspect", "-driver", "linux-ssh"},
 		{"inspect", "-target", "node-001"},
 	} {
 		err := runCLI(args)

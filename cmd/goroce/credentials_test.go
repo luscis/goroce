@@ -72,7 +72,7 @@ func TestSSHKeyCredentials(t *testing.T) {
 		if err := os.WriteFile(known, []byte(knownhosts.Line([]string{addr}, i.signer.PublicKey())+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		qosCall(t, h, "POST", "devices/test", scenarioToken, deviceInput{Name: "node-test", Driver: "linux-inventory", Target: addr, CredentialID: id}, 200, nil)
+		qosCall(t, h, "POST", "devices/test", scenarioToken, deviceInput{Name: "node-test", Driver: "linux-ssh", Target: addr, CredentialID: id}, 200, nil)
 		edit := credentialInput{Name: fmt.Sprintf("rename-%d", id), User: "collector", Kind: "key"}
 		qosCall(t, h, "PUT", path, scenarioToken, edit, 200, nil)
 		edit.Secret = original

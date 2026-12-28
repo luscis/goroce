@@ -40,7 +40,7 @@ func topologySnapshots(p fabric.Plan) []asset {
 		link(u.Leaf, port(u.LeafPort), u.Spine, port(u.SpinePort))
 	}
 	for _, h := range p.Hosts {
-		s := add(h.Name, "linux-inventory")
+		s := add(h.Name, "linux-ssh")
 		for i, c := range h.Connections {
 			s.Interfaces = append(s.Interfaces, driver.Interface{
 				Name: c.Netdev, Card: c.Card, RDMA: &probe.Port{Device: fmt.Sprintf("mlx5_%d", i)},

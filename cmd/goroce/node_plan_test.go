@@ -74,7 +74,7 @@ func TestPlanConfirmationOnlyChangesOnePort(t *testing.T) {
 	plan := func(p1, p2 string) *nodePlan {
 		return &nodePlan{Interfaces: []plannedInterface{{Name: "p1", RDMA: p1}, {Name: "p2", RDMA: p2}}}
 	}
-	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-15-3", Driver: enrolled, Target: "worker", Plan: plan("mlx5_0", "mlx5_1")}, nil)
+	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-15-3", Driver: "linux-ssh", AccessMethod: accessJoin, Target: "worker", Plan: plan("mlx5_0", "mlx5_1")}, nil)
 	var revision int64
 	edit := planEdit{Revision: &revision, ConfirmPort: "p1", Plan: plan("mlx5_2", "mlx5_3")}
 	qosCall(t, h, "PUT", "devices/1/plan", scenarioToken, edit, 409, nil)

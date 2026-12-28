@@ -67,7 +67,7 @@ func (s scenario) fixtures() map[string]*fixtureDevice {
 	spines := []*driver.Snapshot{sw("spine-a0"), sw("spine-b0")}
 	busy, avail := 37.5, uint64(48<<30)
 	for _, name := range []string{"node-1", "node-2"} {
-		host := add(name, "linux-inventory")
+		host := add(name, "linux-ssh")
 		host.Hardware = &driver.Hardware{CPUs: 16, CPUBusy: &busy, MemTotal: 64 << 30, MemAvailable: &avail, Disks: []driver.Disk{{Mount: "/", Total: 256 << 30, Free: 128 << 30}}}
 	}
 	for r := 0; r < s.cards; r++ {
@@ -169,7 +169,7 @@ func TestFabricScenarios(t *testing.T) {
 					t.Fatal("neighbor count", name)
 				}
 			}
-			for _, mode := range []string{"linux-inventory", "fakenos"} {
+			for _, mode := range []string{"linux-ssh", "fakenos"} {
 				for _, name := range keys(fixtures) {
 					if fixtures[name].mode != mode {
 						continue
@@ -182,7 +182,7 @@ func TestFabricScenarios(t *testing.T) {
 					ids[name] = saved.ID
 					scan(name)
 				}
-				if mode == "linux-inventory" {
+				if mode == "linux-ssh" {
 					partial := scenarioPlan(t, h)
 					if len(partial.Hosts) != 0 || len(partial.Switches) != 0 || len(partial.Issues) == 0 {
 						t.Fatal("inferred network before switch scan")
@@ -195,10 +195,10 @@ func TestFabricScenarios(t *testing.T) {
 				t.Fatal(len(assets))
 			}
 			for _, d := range assets {
-				if d.Driver == "linux-inventory" && len(d.BondPairs) != s.cards*(s.ports()-1) {
+				if d.Driver == "linux-ssh" && len(d.BondPairs) != s.cards*(s.ports()-1) {
 					t.Fatalf("%s unexpected dual-port cards: %+v", d.Name, d.BondPairs)
 				}
-				if d.Snapshot == nil || d.Driver == "linux-inventory" && (d.Snapshot.Hardware == nil || d.Snapshot.Hardware.CPUs != 16) {
+				if d.Snapshot == nil || d.Driver == "linux-ssh" && (d.Snapshot.Hardware == nil || d.Snapshot.Hardware.CPUs != 16) {
 					t.Fatal("snapshot", d.Name)
 				}
 			}

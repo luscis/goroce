@@ -22,7 +22,7 @@ type BondRequest struct {
 func ApplyBond(ctx context.Context, dev Driver, req BondRequest) (NICResult, error) {
 	var result NICResult
 	d, ok := dev.(device)
-	if !ok || (d.mode != "linux-managed" && d.mode != "linux-inventory") {
+	if !ok || d.mode != LinuxSSH {
 		return result, errors.New("需要已认证的 Linux 节点")
 	}
 	raw, err := json.Marshal(req)

@@ -52,7 +52,7 @@ func TestSyncCachedObservations(t *testing.T) {
 		return raw, failure
 	}
 	i, h := syncController(t, path, read)
-	scenarioCall(t, h, "POST", "devices", map[string]string{"Name": "node-001", "Driver": "linux-inventory", "Target": "node"}, nil)
+	scenarioCall(t, h, "POST", "devices", map[string]string{"Name": "node-001", "Driver": "linux-ssh", "Target": "node"}, nil)
 	ctx := context.Background()
 	run := func(full bool) {
 		t.Helper()
@@ -68,9 +68,12 @@ func TestSyncCachedObservations(t *testing.T) {
 		scenarioCall(t, h, "GET", "devices", nil, &list)
 		return list[0]
 	}
+	if node := get(); node.ConnectionStatus != "unverified" || node.AccessMethod != accessSSH || node.Driver != driver.LinuxSSH {
+		t.Fatalf("unexpected direct SSH identity: %+v", node)
+	}
 	run(true)
 	first := get()
-	if first.Snapshot == nil || first.Sync == nil || first.Sync.Failed || first.Revision != 1 {
+	if first.ConnectionStatus != "connected" || first.Snapshot == nil || first.Sync == nil || first.Sync.Failed || first.Revision != 1 {
 		t.Fatalf("first scan: %+v", first)
 	}
 	counter++
@@ -112,13 +115,13 @@ func TestSyncCachedObservations(t *testing.T) {
 	if !q.Cached || *q.Ports["enp1s0f0"].NP || reads != 6 {
 		t.Fatal("lost QoS cache on restart", q)
 	}
-	if a := get(); !a.Sync.Failed || !*a.Snapshot.Interfaces[0].QoS.NP || a.Revision != first.Revision {
+	if a := get(); a.ConnectionStatus != "offline" || !a.Sync.Failed || !*a.Snapshot.Interfaces[0].QoS.NP || a.Revision != first.Revision {
 		t.Fatal("failed refresh replaced snapshot", a)
 	}
 	failure = nil
 	raw.Neighbors = nil
 	run(true)
-	if a := get(); a.Sync.Failed || len(a.Snapshot.Neighbors) != 0 || a.Revision != first.Revision+1 {
+	if a := get(); a.ConnectionStatus != "connected" || a.Sync.Failed || len(a.Snapshot.Neighbors) != 0 || a.Revision != first.Revision+1 {
 		t.Fatal("recovery or topology revision", a)
 	}
 	scenarioCall(t, h, "DELETE", "devices/1", nil, nil)
@@ -148,7 +151,7 @@ func TestSyncScheduler(t *testing.T) {
 	for _, target := range []string{"leaf-a0", "leaf-a1"} {
 		scenarioCall(t, h, "POST", "devices", map[string]string{"Name": target, "Driver": "nxos-ssh", "Target": target}, nil)
 	}
-	scenarioCall(t, h, "POST", "devices", map[string]string{"Name": "node-001", "Driver": enrolled, "Target": "192.0.2.1"}, nil)
+	scenarioCall(t, h, "POST", "devices", map[string]string{"Name": "node-001", "Driver": "linux-ssh", "AccessMethod": accessJoin, "Target": "192.0.2.1"}, nil)
 	var key accessKey
 	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "registrar", "Days": 1, "Permissions": []string{"devices"}}, 201, &key)
 	qosCall(t, h, "POST", "devices", key.Token, map[string]string{"Name": "leaf-b0", "Driver": "nxos-ssh", "Target": "leaf-b0"}, 200, nil)

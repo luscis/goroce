@@ -27,7 +27,7 @@ const syncSchema = `
  DELETE FROM device_sync WHERE device=OLD.id;
  END;
  INSERT OR IGNORE INTO device_sync(device)
- SELECT id FROM devices WHERE driver='linux-managed' OR snapshot IS NOT NULL;`
+ SELECT id FROM devices WHERE id IN (SELECT id FROM managed_nodes) OR snapshot IS NOT NULL;`
 
 type syncStatus struct {
 	Attempted time.Time
@@ -76,7 +76,7 @@ type syncJob struct {
 func (i inventory) syncJobs(ctx context.Context) ([]syncJob, error) {
 	rows, err := i.db.QueryContext(ctx, `SELECT d.id,d.revision,d.driver,s.attempted
  FROM device_sync s JOIN devices d ON s.device=d.id
- WHERE s.enabled=1 AND d.driver<>'linux-enrolled' ORDER BY d.id`)
+ WHERE s.enabled=1 AND (d.access_method<>'join' OR d.id IN (SELECT id FROM managed_nodes)) ORDER BY d.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +230,7 @@ func setSyncTarget(tx *sql.Tx, id int64, enabled bool) error {
 // authenticated monitor samples instead of opening another SSH connection
 // every two seconds. Real devices always use their own diagnostic driver.
 func (i inventory) backgroundDiagnostics(ctx context.Context, a asset) (diagnosticSample, error) {
-	if m := i.syncer.lab; m != nil && a.Driver == "linux-inventory" {
+	if m := i.syncer.lab; m != nil && a.AccessMethod == accessSSH {
 		var name string
 		var raw []byte
 		if err := i.db.QueryRowContext(ctx, "SELECT name,snapshot FROM devices WHERE id=? AND revision=?", a.ID, a.Revision).Scan(&name, &raw); err != nil {

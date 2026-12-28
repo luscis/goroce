@@ -109,7 +109,7 @@ for i, (name, neighbors) in enumerate(ports.items()):
     devices.append(
         dict(
             Name=name,
-            Driver="linux-inventory" if server else "fakenos",
+            Driver="linux-ssh" if server else "fakenos",
             Target=alias if server else f"127.0.0.1:{sshport}",
         )
     )
