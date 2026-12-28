@@ -40,6 +40,7 @@ type credentialInfo struct {
 	Name, User, Kind string
 }
 type deviceInput struct {
+	Environment          *string   `json:",omitempty"`
 	Plan                 *nodePlan `json:",omitempty"`
 	Name, Driver, Target string
 	CredentialID         int64

@@ -7,6 +7,7 @@ let currentRoute, lifetime, pending, renderTab;
 
 function sameDetail(from, to) {
   if (!from || from.pathname !== to.pathname || !$(".detailNav")) return false;
+  if (from.searchParams.get("environment") !== to.searchParams.get("environment")) return false;
   const identity = (u) => ["id", "plan"].map((key) => u.searchParams.get(key));
   const [id, name] = identity(from),
     [nextID, nextName] = identity(to);
@@ -23,24 +24,63 @@ async function readRouteData(resource, signal) {
   return r.json();
 }
 
+function environmentPlan(fabric, members) {
+  const included = d => members.has(d.Name);
+  return {
+    ...fabric,
+    Switches: fabric.Switches.filter(included),
+    Hosts: fabric.Hosts.filter(included).map(h => ({
+      ...h, Connections: h.Connections.filter(c => members.has(c.Leaf)),
+    })),
+    Uplinks: fabric.Uplinks.filter(u => members.has(u.Leaf) && members.has(u.Spine)),
+  };
+}
+
+function mountEnvironment(groups, selected, devices, signal) {
+  $(".envBar")?.remove();
+  if (!groups.length) return;
+  const edit = tr("编辑标签", "Edit label");
+  const canEdit = selected && currentUser.Permissions.some(p => p === "admin" || p === "devices");
+  const bar = document.createElement("div");
+  bar.className = "envBar";
+  bar.innerHTML = `<select id="environment" aria-label="${tr("环境", "Environment")}">
+    <option value="">${tr("全部环境", "All environments")}</option>
+    ${groups.map(e => `<option value="${esc(e.ID)}"${e === selected ? " selected" : ""}>${esc(e.Conflict ? tr("标签冲突","Conflicting labels") : e.Label || e.Members[0])}</option>`).join("")}
+  </select>${canEdit ? `<button type="button" data-env-edit aria-label="${edit}" title="${edit}">${glyph("edit")}</button>` : ""}`;
+  $("#toggle").before(bar);
+  const selector = $("#environment");
+  selector.title = selector.selectedOptions[0].text;
+  if (canEdit) bar.querySelector("button").onclick = () => editEnvironment(selected, signal, devices);
+  selector.onchange = () => {
+    const url = new URL(location.pathname, location.href);
+    // An explicit empty value clears the scope inherited by internal links.
+    url.searchParams.set("environment", selector.value);
+    navigate(url);
+  };
+}
+
 async function navigate(url, mode = "push") {
+  const previous = new URLSearchParams(location.search).get("environment");
+  if (mode === "push" && previous && !url.searchParams.has("environment"))
+    url.searchParams.set("environment", previous);
   pending?.abort();
   pending = new AbortController();
   const { signal } = pending;
   const tabOnly = sameDetail(currentRoute, url);
-  let data, topology, traceEvent;
+  let data, topology, traceEvent, labels;
   $("#navigationError").textContent = "";
   const main = $("main");
   main.setAttribute("aria-busy", "true");
   try {
     if (!tabOnly) {
       const snapshot = url.searchParams.get("snapshot");
-      [data, topology, traceEvent] = await Promise.all([
+      [data, topology, traceEvent, labels] = await Promise.all([
         readRouteData("devices", signal),
         mode === "initial" ? null : readRouteData("topology", signal),
         url.pathname === "/topology" && /^\d+$/.test(snapshot)
           ? readRouteData("events/" + snapshot, signal).catch(() => null)
           : null,
+        readRouteData("topology/labels", signal),
       ]);
     }
   } catch (e) {
@@ -50,6 +90,7 @@ async function navigate(url, mode = "push") {
       return;
     }
     if (mode !== "initial") {
+      if ($("#environment")) $("#environment").value = previous || "";
       $("#navigationError").textContent = tr(
         "页面加载失败，请重试。",
         "Page could not load. Please try again.",
@@ -66,7 +107,10 @@ async function navigate(url, mode = "push") {
   }
   if (signal.aborted) return;
   document.querySelector("dialog.actionDialog[open]")?.close();
+  const selected = labels?.find(e => e.ID === url.searchParams.get("environment"));
+  if (labels && !selected) url.searchParams.delete("environment");
   if (mode === "push") history.pushState(null, "", url);
+  else if (url.href !== location.href) history.replaceState(null, "", url);
   currentRoute = url;
   if (tabOnly) {
     renderTab();
@@ -76,7 +120,15 @@ async function navigate(url, mode = "push") {
     if (topology) plan = topology.fabric;
     if (mode !== "initial")
       main.querySelector("section").replaceWith(pageTemplate.cloneNode(true));
-    renderDashboard(lifetime.signal, traceEvent, data);
+    mountEnvironment(labels || [], selected, data, lifetime.signal);
+    // The fullscreen canvas switches scope in place and needs the full graph.
+    if (selected) {
+      const members = new Set(selected.Members);
+      if (plan.Hosts.some(h => !members.has(h.Name)) || plan.Switches.some(s => !members.has(s.Name)))
+        $("#live")?.remove();
+      if (url.pathname !== "/topology") plan = environmentPlan(plan, members);
+    }
+    renderDashboard(lifetime.signal, traceEvent, data, labels, selected);
     renderTab = mountDevices(data, lifetime.signal);
     if (
       typeof mountLive === "function" &&

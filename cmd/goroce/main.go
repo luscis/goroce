@@ -357,6 +357,9 @@ func runCLI(args []string) error {
 		defer pool.close()
 		inv := inventory{diagnosticsPool: pool, db: store, open: driver.Open, legacy: *legacy, bins: bins,
 			login: login}
+		if !*auto {
+			inv.planned = &p
+		}
 		joinSrv, inv, err := inv.startJoin(*joinAddr, *keyPath, https)
 		if err != nil {
 			return err

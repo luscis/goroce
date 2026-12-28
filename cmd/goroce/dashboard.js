@@ -476,17 +476,118 @@ function liveTable(container, titles, rows, reset = false) {
   pages.liveRows = rows;
   pages.show(reset ? 0 : pages.page);
 }
-// Degree is measured on the complete graph, before applying display filters.
-// Keep inventory-only devices out of the link and path indexes.
+// Keep the physical observations outside the routing and congestion indexes.
+function fabricEdges() {
+  const result = new Set();
+  function add(a, port, b, remote) {
+    result.add(JSON.stringify([a, port, b, remote]));
+    result.add(JSON.stringify([b, remote, a, port]));
+  }
+  for (const c of access)
+    add(c.Name, netdev(c), c.Leaf, switchPort(c.Leaf, c.LeafPort));
+  for (const u of uplinks)
+    add(u.Leaf, switchPort(u.Leaf, u.LeafPort), u.Spine, switchPort(u.Spine, u.SpinePort));
+  return result;
+}
+
+function additionalCables(devices, assets) {
+  const seen = fabricEdges();
+  const cables = [];
+  for (const d of devices) {
+    for (const n of d.Snapshot?.Neighbors || []) {
+      const peer = d.LLDPPeers?.[n.Local];
+      if (!peer?.Reciprocal || !assets.has(peer.Name)) continue;
+      const other = assets.get(peer.Name);
+      // Orient switches before servers, then break ties by device label.
+      const server = d.Driver.startsWith("linux");
+      if (server !== other.Driver.startsWith("linux") ? server : d.Name > other.Name) continue;
+      const key = JSON.stringify([d.Name, n.Local, peer.Name, n.Port]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cables.push([{ name: d.Name, port: n.Local }, { name: peer.Name, port: n.Port }]);
+    }
+  }
+  const order = new Intl.Collator(undefined, { numeric: true });
+  return cables.sort(([a,b], [c,d]) => order.compare(a.name, c.name) ||
+    order.compare(b.name, d.name) || order.compare(a.port, c.port));
+}
+
+// Draw each port separately. The two columns reflect the cable endpoints,
+// without assigning a role, plane or rail to an unclassified device.
+function observedMap(cables, assets, focus, port, vertical) {
+  const sides = [new Map(), new Map()];
+  for (const cable of cables) cable.forEach((end, i) => {
+    if (!sides[i].has(end.name)) sides[i].set(end.name, []);
+    sides[i].get(end.name).push(end);
+  });
+  const gap = 16, step = vertical ? 24 : 116;
+  const span = Math.max(vertical ? 90 : 1152,
+    cables.length * step + (Math.max(...sides.map(s => s.size)) - 1) * gap);
+  const width = vertical ? 1200 : span + 48;
+  const height = vertical ? span + 78 : 324;
+  const url = (name, p) => '/topology?device=' + encodeURIComponent(name) +
+    (p ? '&amp;port=' + encodeURIComponent(p) : '');
+  const text = (x,y,value,size,color,anchor="middle") =>
+    `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${color}" style="font-size:${size}px">${esc(value)}</text>`;
+  let nodes = "", wires = "";
+  sides.forEach((side, i) => {
+    const pitch = (span - (side.size - 1) * gap) / cables.length;
+    let start = vertical ? 58 : 24;
+    for (const [name, ends] of side) {
+      const size = ends.length * pitch;
+      const x = vertical ? (i ? 800 : 24) : start;
+      const y = vertical ? start : (i ? 228 : 52);
+      const w = vertical ? 376 : size, h = vertical ? size : 78;
+      const cx = vertical ? x + (i ? 251 : 125) : x + w/2;
+      const cy = vertical ? y + h/2 : y + (i ? 55 : 24);
+      const color = assets.get(name).Driver.startsWith("linux") ? "#a5c9ff" : "#49daba";
+      const label = deviceLabel(name), max = Math.floor((vertical ? 198 : w-12) / 9);
+      const sub = vertical && h >= 52;
+      nodes += `<a href="${url(name)}"${name === focus && !port ? ' data-focus="true"' : ""}><title>${esc(label)}</title>
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${name === focus ? "#173a50" : "#12202e"}" stroke="${color}"/>
+        ${text(cx,cy+(sub ? -4 : 5),label.length > max ? label.slice(0,max-2)+"…]" : label,15,color)}
+        ${sub ? text(cx,cy+17,tr(ends.length+" 个接口",ends.length+" ports"),13,"#a3b9d1") : ""}</a>`;
+      ends.forEach((end,j) => {
+        const pos = start + (j + .5) * pitch;
+        const px = vertical ? (i ? x : x+w) : pos;
+        const py = vertical ? pos : (i ? y : y+h);
+        end.x = px;
+        end.y = py;
+        const active = name === focus && port === end.port;
+        const tx = px + (vertical ? (i ? 78 : -78) : 0);
+        const ty = py + (vertical ? 0 : i ? 19 : -19);
+        const limit = vertical ? 16 : 13;
+        nodes += `<a href="${url(name,end.port)}"${active ? ' data-focus="true"' : ""}><title>${esc(endpointLabel(name,end.port))}</title>
+          <rect x="${tx-(vertical ? 70 : 56)}" y="${ty-10}" width="${vertical ? 140 : 112}" height="20" rx="4" fill="${active ? "#285275" : "#1b3146"}"/>
+          ${text(tx,ty+5,end.port.length > limit ? end.port.slice(0,limit-1)+"…" : end.port,14,"#edf5ff")}</a>`;
+      });
+      start += size + gap;
+    }
+  });
+  for (const [a,b] of cables) {
+    const hot = [a,b].some(e => e.name === focus && (!port || e.port === port));
+    const mid = vertical ? "600" : "179";
+    const controls = vertical ? `${mid} ${a.y} ${mid} ${b.y}` : `${a.x} ${mid} ${b.x} ${mid}`;
+    const caption = endpointLabel(a.name,a.port)+" ↔ "+endpointLabel(b.name,b.port);
+    wires += `<a href="${url(a.name,a.port)}"><title>${esc(caption)}</title>
+      <path class="cable observed" d="M${a.x} ${a.y} C${controls} ${b.x} ${b.y}" fill="none" stroke="#49daba" stroke-width="${hot ? 3 : 2}" stroke-opacity="${hot ? 1 : focus ? .18 : .75}"/></a>`;
+  }
+  return `<svg class="observedMap" data-width="${width}" viewBox="0 0 ${width} ${height}">
+    ${text(width-24,31,tr("双向确认 · 未分配平面和轨道","Verified both ways · No plane or rail assigned"),14,"#a3b9d1","end")}
+    ${wires}${nodes}</svg>`;
+}
+
 function topologyNodes(devices) {
   const isolated = new Map();
   const linked = new Set(access.map((c) => c.Name));
   for (const [name, ports] of connections)
     if (ports.length) linked.add(name);
   const assets = new Map(devices.map((d) => [d.Name, d]));
+  const observed = additionalCables(devices, assets);
+  const extra = new Set(observed.flatMap(([a,b]) => [a.name, b.name]));
   const names = new Set([...byName.keys(), ...hosts.map((h) => h.Name), ...assets.keys()]);
   for (const name of names) {
-    if (linked.has(name)) continue;
+    if (linked.has(name) || extra.has(name)) continue;
     const d = assets.get(name);
     const sw = byName.has(name) || (d && !d.Driver.startsWith("linux"));
     const reason = !discovered
@@ -503,16 +604,49 @@ function topologyNodes(devices) {
       href: url + (d ? "?id=" + d.ID : "?plan=" + encodeURIComponent(name)),
     });
   }
-  return { isolated, names: [...names] };
+  return { isolated, names: [...names], assets, observed, extra, linked };
 }
 
-function renderDashboard(signal, traceEvent, devices) {
+function renderDashboard(signal, traceEvent, devices, environments = [], selectedEnv) {
   path = location.pathname;
   indexFabric();
-  const topology = path === "/topology" ? topologyNodes(devices) : null;
-  renderHeading(topology?.names.length);
+  const topology = topologyNodes(devices);
+  let members = selectedEnv && new Set(selectedEnv.Members);
+  const inScope = name => !members || members.has(name);
+  renderHeading(topology.names.filter(inScope).length);
+  if (selectedEnv || topology.observed.length) {
+    const { names, assets, observed } = topology;
+    const shown = names.filter(inScope);
+    const switchCount = shown.filter(name => byName.has(name) ||
+      (assets.has(name) && !assets.get(name).Driver.startsWith("linux"))).length;
+    const total = access.filter(c=>inScope(c.Name) && inScope(c.Leaf)).length +
+      uplinks.filter(u=>inScope(u.Leaf) && inScope(u.Spine)).length +
+      observed.filter(([a,b]) => inScope(a.name) && inScope(b.name)).length;
+    $('#navigation a[href="/switches"] em').textContent = switchCount;
+    $('#navigation a[href="/servers"] em').textContent = shown.length-switchCount;
+    $('#navigation a[href="/topology"] em').textContent = total;
+    if (path === "/topology" || (selectedEnv && !switches.length)) $("#stats").innerHTML = [
+      [1,tr("交换机","Switches"),switchCount],
+      [2,tr("服务器","Servers"),shown.length-switchCount],
+      ["link",tr("拓扑接线","Topology links"),total],
+      ["overview",tr("设备总数","Devices"),shown.length],
+    ].map(([symbol,title,value]) =>
+      `<article><small>${icon(symbol)}${title}</small><b>${value}</b></article>`).join("");
+  }
   const content = $("#content");
+  if (selectedEnv && !switches.some(s => inScope(s.Name))) {
+    $(".top small").textContent = "";
+    if (path === "/") {
+      $("#pageDesc").textContent = tr("查看接入设备和双向确认的 LLDP 接线。", "Enrolled devices and verified LLDP links.");
+      content.innerHTML = `<a href="/topology">${tr("查看拓扑接线", "View topology links")} ↗</a>`;
+      return;
+    }
+  }
   if (path === "/performance") {
+    if (selectedEnv && !$("#live")) {
+      content.innerHTML = `<div class="panel">${tr("当前环境暂无独立的性能采集数据。", "Separate telemetry is unavailable for this environment.")}</div>`;
+      return;
+    }
     if (!$("#live"))
       content.innerHTML = `<div class="panel"><h2>${icon("chart")}${tr("未启用性能采集", "Performance collection is off")}${panelNote(tr("此实例没有实时采样数据。", "No live telemetry is configured for this instance."))}</h2><p>${tr("请切换到启用性能采集的控制面。仿真实例可使用 -lab-dir 指定采集目录。", "Open a controller with telemetry enabled. For a simulator, configure the collector with -lab-dir.")}</p></div>`;
     return;
@@ -567,17 +701,24 @@ function renderDashboard(signal, traceEvent, devices) {
         "</div>",
     );
   } else if (path === "/topology") {
-    const { isolated, names } = topology;
-    const deviceOptions = names.map((name) => {
+    const { isolated, names, assets, observed, extra, linked } = topology;
+    const groups = (environments || []).map(e => {
+      const set = new Set(e.Members);
+      const cables = observed.filter(([a,b]) => set.has(a.name) && set.has(b.name));
+      return { ...e, set, cables };
+    }).sort((a,b) => b.cables.length-a.cables.length);
+    const deviceOptions = () => names.filter(inScope).map((name) => {
       if (isolated.has(name))
         return `<option value="${esc(name)}">${tr("游离", "Isolated")} · ${isolated.get(name).type} · ${esc(deviceLabel(name))}</option>`;
+      if (extra.has(name) && !linked.has(name))
+        return `<option value="${esc(name)}">LLDP · ${esc(deviceLabel(name))}</option>`;
       const role = topologyRoles[byName.get(name)?.Role ?? "node"];
       return `<option value="${esc(name)}">${role.code} · ${esc(deviceLabel(name))}</option>`;
     }).join("");
     const roleKey = Object.values(topologyRoles).filter((r) => cores || r !== topologyRoles.core)
       .map(({ code, name }) => `<span><b>${code}</b> = ${name}</span>`)
       .join("");
-    content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option>${deviceOptions}</select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
+    content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option></select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
  <div class="buttons" role="group" aria-label="${tr("拓扑视图", "Topology view")}"><button id="orientation">横向</button><button id="grouping" hidden>展开设备</button><button id="minus" aria-label="${tr("缩小", "Zoom out")}">${glyph("minus")}</button><output id="zoom"></output><button id="plus" aria-label="${tr("放大", "Zoom in")}">${glyph("add")}</button><button id="fit">${glyph("fit")}${tr("适应窗口", "Fit")}</button><button id="full">${glyph("full")}${tr("全屏", "Full screen")}</button></div></div>
  <div id="portFocus" hidden></div>
  <div class="roleKey"><strong>${tr("命名规范", "Device codes")}</strong>${roleKey}</div>
@@ -588,11 +729,60 @@ function renderDashboard(signal, traceEvent, devices) {
       detail = $("#detail");
     // Live samples and LLDP results can grow after the page has loaded.
     // Keep the diagram above them and the long port table below them.
-    if (discovered) {
-      $("#stats").after(canvas);
-      content.append($("#wires"));
-    }
+    $("#stats").after(canvas);
+    content.append($("#wires"));
     const query = new URLSearchParams(location.search);
+    const envSelector = $("#environment");
+    const isFullscreen = () => document.fullscreenElement === canvas || canvas.classList.contains("expanded");
+    const rail = $("#rail"), plane = $("#plane");
+    const railOptions = rail.innerHTML, planeOptions = plane.innerHTML;
+    let observedHere, activeSwitches, changedInFullscreen = false;
+    function scopeControls() {
+      observedHere = observed.filter(([a,b]) => inScope(a.name) && inScope(b.name));
+      activeSwitches = switches.filter(d => inScope(d.Name));
+      select.innerHTML = `<option value="">${tr("全部设备", "All devices")}</option>` + deviceOptions();
+      plane.innerHTML = planeOptions;
+      rail.innerHTML = railOptions;
+      for (const opt of [...plane.options])
+        if (opt.value && !activeSwitches.some(d=>d.Plane===opt.value)) opt.remove();
+      for (const opt of [...rail.options])
+        if (opt.value && !activeSwitches.some(d=>served.get(d.Name).has(opt.value))) opt.remove();
+      rail.hidden = plane.hidden = $(".roleKey").hidden = !activeSwitches.length;
+    }
+    scopeControls();
+    const changeEnvironment = envSelector?.onchange;
+    if (envSelector) envSelector.onchange = () => {
+      if (!isFullscreen()) return changeEnvironment();
+      envSelector.title = envSelector.selectedOptions[0].text;
+      // Removing the element that owns the Fullscreen API session exits
+      // fullscreen. Change only the scope and children of this canvas.
+      selectedEnv = groups.find(group=>group.ID===envSelector.value);
+      members = selectedEnv?.set;
+      changedInFullscreen = true;
+      expanded = false;
+      traceEvent = null;
+      query.delete("branch");
+      scopeControls();
+      choose("");
+    };
+    const groupByName = new Map((environments || []).flatMap(g=>g.Members.map(m=>[m,g.ID])));
+    const cross = (a,b) => groupByName.get(a) !== groupByName.get(b);
+    const boundary = observed.filter(([a,b])=>cross(a.name,b.name)).map(([a,b])=>[a.name,b.name])
+      .concat(access.filter(c=>cross(c.Name,c.Leaf)).map(c=>[c.Name,c.Leaf]),
+        uplinks.filter(u=>cross(u.Leaf,u.Spine)).map(u=>[u.Leaf,u.Spine]))
+      .filter(([a,b])=>inScope(a)||inScope(b));
+    if (boundary.length) {
+      const notice = document.createElement("small");
+      notice.className = "conflictNote";
+      notice.textContent = tr(`跨环境接线 ${boundary.length} 条，请核对`,`${boundary.length} cross-environment links to review`);
+      notice.title = boundary.map(([a,b])=>deviceLabel(a)+" ↔ "+deviceLabel(b)).join("\n");
+      $("#stats").before(notice);
+    }
+    if (selectedEnv || observed.length) {
+      if (!activeSwitches.length) {
+        $("#pageDesc").textContent = tr("按主机名和端口核对双向 LLDP 接线，点击接口定位对端。","Verified LLDP cables. Select a port to inspect its peer.");
+      }
+    }
     let focusPort = query.get("port") || "";
     let rank = Number(query.get("rank"));
     const ranking = query.has("rank") ? traceEvent?.Snapshot?.Ranking || [] : [];
@@ -651,8 +841,17 @@ function renderDashboard(signal, traceEvent, devices) {
       once: true,
     });
     function fullscreen() {
-      $("#full").innerHTML =
-        document.fullscreenElement || canvas.classList.contains("expanded")
+      const active = isFullscreen();
+      if (envSelector) {
+        if (active) canvas.querySelector(".tools .actions").prepend(envSelector);
+        else $(".envBar").prepend(envSelector);
+      }
+      if (!active && changedInFullscreen) {
+        changedInFullscreen = false;
+        // Update inventory, heading and path checks after leaving fullscreen.
+        navigate(new URL(location.href),"refresh");
+      }
+      $("#full").innerHTML = active
           ? glyph("exit") + tr("退出全屏", "Exit full screen")
           : glyph("full") + tr("全屏", "Full screen");
       resize();
@@ -683,18 +882,23 @@ function renderDashboard(signal, traceEvent, devices) {
       const n = select.value;
       const node = isolated.get(n);
       const rows = [];
-      const visible = (s) =>
+      const showObserved = !$("#rail").value && !$("#plane").value && !(focusPort && traceEvent);
+      const visible = (s) => inScope(s.Name) &&
         (!$("#rail").value ||
           (s.Rail
             ? s.Rail === $("#rail").value
             : served.get(s.Name).has($("#rail").value))) &&
         (!$("#plane").value || $("#plane").value === s.Plane);
-      const endpoints = n ? devicePorts(n, visible) : [];
+      const endpoints = n ? devicePorts(n, visible).filter(e=>inScope(e.target)) : [];
+      if (n && showObserved) for (const [a,b] of observedHere) {
+        const [self,peer] = a.name === n ? [a,b] : [b,a];
+        if (self.name === n) endpoints.push({local:self.port,target:peer.name,remote:peer.port,observed:true});
+      }
       const pinned = focusPort ? endpoints.find((e) => e.local === focusPort) : null;
       const branch = pinned && query.get("branch");
       const trace = branch
         ? n === traceEvent?.Name && focusPort === traceEvent.Port ? traceBranch(traceEvent, branch) : null
-        : pinned && ranking.length ? traceContributors(traceEvent, rank) : null;
+        : pinned && traceEvent && ranking.length ? traceContributors(traceEvent, rank) : null;
       const banner = $("#portFocus");
       banner.hidden = !focusPort && !node;
       banner.innerHTML = pinned
@@ -708,6 +912,14 @@ function renderDashboard(signal, traceEvent, devices) {
         info.textContent = tr("设备详情", "Device details");
         banner.textContent = `${deviceLabel(n)} · ${node.type} · ${node.reason}　`;
         banner.append(info);
+      } else if (n && extra.has(n) && assets.has(n) && !traceEvent) {
+        const d = assets.get(n);
+        banner.hidden = false;
+        if (!focusPort) banner.textContent = deviceLabel(n);
+        const info = document.createElement("a");
+        info.href = (d.Driver.startsWith("linux") ? "/servers" : "/switches") + "?id=" + d.ID;
+        info.textContent = tr("设备详情","Device details");
+        banner.append("　",info);
       } else if (branch) {
         const legend = document.createElement("span");
         legend.className = "traceLegend";
@@ -745,7 +957,11 @@ function renderDashboard(signal, traceEvent, devices) {
         back.textContent = tr("返回快照", "Back to snapshot");
         banner.append(back);
       }
-      for (const u of uplinks.filter((u) => visible(byName.get(u.Leaf))))
+      if (showObserved) for (const [a,b] of observedHere) {
+        if (n && ![a,b].some(e=>e.name===n && (!focusPort || e.port===focusPort))) continue;
+        rows.push(["—","LLDP",link(a.name),portHTML(a.port),link(b.name),portHTML(b.port)]);
+      }
+      for (const u of uplinks.filter((u) => visible(byName.get(u.Leaf)) && inScope(u.Spine)))
         if (trace ? trace.links.has(cableKey(u)) : matchesUplink(u, n, focusPort))
           rows.push([
             domain(byName.get(u.Leaf)),
@@ -755,7 +971,7 @@ function renderDashboard(signal, traceEvent, devices) {
             link(u.Spine),
             portHTML(switchPort(u.Spine, u.SpinePort)),
           ]);
-      for (const c of access.filter((c) => visible(c)))
+      for (const c of access.filter((c) => visible(c) && inScope(c.Leaf)))
         if (trace ? trace.links.has(cableKey(c)) : matchesAccess(c, n, focusPort))
           rows.push([
             domain(c),
@@ -769,25 +985,35 @@ function renderDashboard(signal, traceEvent, devices) {
         switches.some((s) => s.Plane === p && connections.get(s.Name).length && visible(s)),
       );
       let html = "";
-      if (isolated.size && !$("#rail").value && !$("#plane").value) {
-        const cards = [...isolated].map(([name, item]) =>
+      const waiting = [...isolated].filter(([key])=>inScope(key) && !assets.get(key)?.Environment);
+      if (waiting.length && !$("#rail").value && !$("#plane").value) {
+        const cards = waiting.map(([name, item]) =>
           `<a href="/topology?device=${encodeURIComponent(name)}" ${name === n ? 'aria-current="true"' : ""}>
             <strong>${esc(deviceLabel(name))}</strong><small>${item.type} · ${item.reason}</small>
           </a>`,
         );
-        html = `<div class="isolatedNodes"><h2>${tr("游离节点", "Isolated nodes")} · ${isolated.size}</h2>
+        html = `<div class="isolatedNodes"><h2>${tr("游离节点", "Isolated nodes")} · ${waiting.length}</h2>
           <div>${cards.join("")}</div></div>`;
       }
-      for (let i = 0; i < list.length; i += 2)
-        html += cableMap(
-          n,
-          $("#rail").value,
-          list.slice(i, i + 2),
-          expanded,
-          vertical,
-          focusPort,
-          trace,
-        );
+      let diagrams = "";
+      for (const group of groups.length ? groups : [{set:null,cables:observedHere}]) {
+        if (selectedEnv && group.ID !== selectedEnv.ID) continue;
+        const contains = name => !group.set || group.set.has(name);
+        if (n && !node && !contains(n)) continue;
+        const envSwitches = switches.filter(d=>contains(d.Name));
+        const envPlanes = list.filter(p=>envSwitches.some(d=>d.Plane===p && visible(d)));
+        const cables = showObserved ? group.cables : [];
+        if (!cables.length && !envPlanes.length && !(showObserved && group.Label)) continue;
+        if (group.Label && showObserved) {
+          const pending = group.Members.filter(name=>isolated.has(name));
+          if (pending.length) diagrams += `<div class="isolatedNodes"><h2>${tr("待接线","Awaiting wiring")} · ${pending.length}</h2><div>${pending.map(name=>`<a href="/topology?device=${encodeURIComponent(name)}" ${n===name?'aria-current="true"':""}>${deviceHTML(name)}<small>${isolated.get(name).type} · ${isolated.get(name).reason}</small></a>`).join("")}</div></div>`;
+        }
+        if (cables.length) diagrams += observedMap(cables,assets,n,focusPort,vertical);
+        const subset = {Switches:envSwitches,Hosts:hosts.filter(h=>contains(h.Name)),Uplinks:uplinks.filter(u=>contains(u.Leaf))};
+        for (let i=0;i<envPlanes.length;i+=2)
+          diagrams += cableMap(n,$("#rail").value,envPlanes.slice(i,i+2),expanded,vertical,focusPort,trace,subset);
+      }
+      html = diagrams + html;
       detail.innerHTML =
         html ||
         tr(
@@ -810,18 +1036,18 @@ function renderDashboard(signal, traceEvent, devices) {
         ? tr("分组总览", "Overview")
         : tr("展开设备", "Expand devices");
       $("#wires").innerHTML =
-        (n && !node ? portView(n, focusPort ? (pinned ? [pinned] : []) : endpoints) : "") +
-        `<div class="panel"><div class="row"><h2>${icon("link")}${discovered ? tr("物理链路", "Physical links") : tr("规划链路", "Planned links")} · ` +
+        (n && !node ? portView(n, focusPort ? (pinned ? [pinned] : []) : endpoints, assets.get(n)) : "") +
+        `<div class="panel"><div class="row"><h2>${icon("link")}${observedHere.length ? tr("拓扑接线","Topology links") : discovered ? tr("物理链路", "Physical links") : tr("规划链路", "Planned links")} · ` +
         rows.length +
         `${panelNote(tr("每条接线只计一次，显示当前筛选范围内的两端接口。", "One row per cable in the current filter, with both endpoints."))}</h2><input type="search" aria-label="${tr("查找端口", "Find port")}" placeholder="${tr("设备 / HCA / 端口", "Device / HCA / port")}"></div>` +
         table(
           english
-            ? ["Rail / plane", "Type", "Leaf", "Leaf port", "Peer", "Peer port"]
+            ? ["Rail / plane", "Type", "Device", "Local port", "Peer", "Peer port"]
             : [
                 "轨道 / 平面",
                 "类型",
-                "Leaf",
-                "Leaf 接口",
+                "设备",
+                "本端接口",
                 "对端设备",
                 "对端接口",
               ],
@@ -852,9 +1078,9 @@ function renderDashboard(signal, traceEvent, devices) {
       fitAll = false;
       resize();
     }
-    function choose(n) {
-      focusPort = "";
-      if (isolated.has(n)) {
+    function choose(n, port = "") {
+      focusPort = port;
+      if (isolated.has(n) || extra.has(n)) {
         $("#rail").value = "";
         $("#plane").value = "";
         expanded = false;
@@ -864,11 +1090,11 @@ function renderDashboard(signal, traceEvent, devices) {
         $("#rail").value = "";
       if (sw && $("#plane").value) $("#plane").value = sw.Plane;
       select.value = n;
-      history.replaceState(
-        null,
-        "",
-        n ? "/topology?device=" + encodeURIComponent(n) : "/topology",
-      );
+      const url = new URL("/topology",location.href);
+      if (n) url.searchParams.set("device",n);
+      if (port) url.searchParams.set("port",port);
+      if (selectedEnv) url.searchParams.set("environment",selectedEnv.ID);
+      history.replaceState(null,"",url);
       render();
     }
     select.onchange = () => choose(select.value);
@@ -896,13 +1122,10 @@ function renderDashboard(signal, traceEvent, devices) {
       const a = e.target.closest('a[href^="/topology?device="]');
       if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
       e.preventDefault();
-      choose(
-        new URL(a.getAttribute("href"), location.href).searchParams.get(
-          "device",
-        ),
-      );
+      const params = new URL(a.getAttribute("href"),location.href).searchParams;
+      choose(params.get("device"),params.get("port") || "");
     });
-    if (names.includes(focusName)) select.value = focusName;
+    if (names.includes(focusName) && inScope(focusName)) select.value = focusName;
     render();
   } else {
     const sw = path === "/switches";
@@ -1106,10 +1329,11 @@ function devicePorts(name, visible) {
           device: c,
         }));
 }
-function portView(name, endpoints) {
+function portView(name, endpoints, asset) {
   const sw = byName.get(name);
-  return `<div class="panel"><div class="row"><h2>${icon(sw ? 1 : "hca")}${esc(deviceLabel(name))}　·　${sw ? sw.Role.toUpperCase() : tr("服务器 HCA", "Server HCAs")}${panelNote(tr("从本端接口追踪到对端设备和接口。", "Trace a local port to its peer device and port."))}</h2><small>${endpoints.length}${tr(" 条物理链路", " physical links")}</small></div>
- <gr-pages><div class="portgrid ${endpoints.length > 12 ? "dense" : ""}">${endpoints.map((e) => `<div class="wire" style="--accent:${e.plane === "A" ? "#49daba" : "#b699ff"}">${domain(e.device)}<strong>${esc(e.local)}</strong><i></i>${link(e.target)}<small>${esc(e.remote)}</small></div>`).join("")}</div></gr-pages></div>`;
+  const isSwitch = sw || (asset && !asset.Driver.startsWith("linux"));
+  return `<div class="panel"><div class="row"><h2>${icon(isSwitch ? 1 : "hca")}${esc(deviceLabel(name))}　·　${sw ? sw.Role.toUpperCase() : isSwitch ? tr("交换机","Switch") : tr("服务器接口","Server interfaces")}${panelNote(tr("从本端接口追踪到对端设备和接口。", "Trace a local port to its peer device and port."))}</h2><small>${endpoints.length}${tr(" 条物理链路", " physical links")}</small></div>
+ <gr-pages><div class="portgrid ${endpoints.length > 12 ? "dense" : ""}">${endpoints.map((e) => `<div class="wire" style="--accent:${e.plane === "A" ? "#49daba" : "#b699ff"}">${e.observed ? "LLDP" : domain(e.device)}<strong>${esc(e.local)}</strong><i></i>${link(e.target)}<small>${esc(e.remote)}</small></div>`).join("")}</div></gr-pages></div>`;
 }
 function ranges(name, list) {
   const parts = [];
@@ -1124,7 +1348,7 @@ function ranges(name, list) {
       .join(", ") || "—"
   );
 }
-function cableMap(focus, rail, visible, expanded, vertical, focusPort, trace) {
+function cableMap(focus, rail, visible, expanded, vertical, focusPort, trace, plan) {
   // A single server can expose all its rails in one view, even on a large fabric.
   const selectedHost = trace ? undefined : plan.Hosts.find((h) => h.Name === focus);
   const focusHost =
@@ -1619,4 +1843,45 @@ function cableMap(focus, rail, visible, expanded, vertical, focusPort, trace) {
         );
   return `<div class="row"><small>${hint}</small><small>${uplinks.length}${tr(" 条上联", " uplinks")}　${access.length}${tr(" 条 HCA 接入", " HCA links")}</small></div>
   <svg viewBox="${vertical ? -before : 0} ${vertical ? 0 : -before} ${width + (vertical ? before + after : 0)} ${height + (vertical ? 0 : before + after)}" data-width="${width + (vertical ? before + after : 0)}" data-large="${count > columns}" data-layout="${vertical ? "vertical" : "horizontal"}" aria-label="${tr("轨道与平面物理接线", "Cabling by rail and plane")}">${backdrop}${normal}${bright}${boxes}</svg>`;
+}
+
+function environmentField(label, devices) {
+  const values = [...new Set(devices.map(d=>d.Environment).filter(Boolean))].sort();
+  return `<label>${tr("环境标签","Environment label")}<input name="Environment" list="environmentChoices" maxlength="48" value="${esc(label || "")}" placeholder="${tr("选择或输入，留空自动分组","Select or type, blank for automatic grouping")}"></label>
+    <datalist id="environmentChoices">${values.map(v=>`<option value="${esc(v)}"></option>`).join("")}</datalist>`;
+}
+
+function editEnvironment(group, signal, devices) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "envEditor";
+  dialog.innerHTML = `<form><h2>${tr("编辑环境标签","Edit environment label")}</h2>
+    <p>${group.Devices ? tr(`已选 ${group.Devices.length} 台设备，同标签设备归入同一环境。留空恢复自动分组。`,`Label ${group.Devices.length} selected devices. Leave blank for automatic grouping.`) : tr(`将应用到本组全部 ${group.Members.length} 台交换机和服务器。新接入的设备默认继承此标签。`,`Applies to all ${group.Members.length} devices. Newly connected devices inherit the label.`)}</p>
+    <small>${esc(group.Members.slice(0,4).map(deviceLabel).join(" · "))}${group.Members.length>4?" …":""}</small>
+    ${environmentField(group.Label,devices)}
+    <p class="failure" role="alert"></p><div class="buttons"><button type="button">${tr("取消","Cancel")}</button>
+    <button class="add" type="submit">${tr("保存","Save")}</button></div></form>`;
+  dialog.querySelector("button").onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector("form").onsubmit = async event => {
+    event.preventDefault();
+    const submit = dialog.querySelector("[type=submit]");
+    submit.disabled = true;
+    try {
+      const r = await account.request("/api/v1/topology/labels", {
+        method:"PUT", headers:{"Content-Type":"application/json"}, signal,
+        body: JSON.stringify({ID:group.ID, Devices:group.Devices, Count:group.Members.length, Label:dialog.querySelector("input").value.trim()}),
+      });
+      if (!r.ok) throw Error(await account.errorText(r));
+      dialog.close();
+      const url = new URL(location.href);
+      if (url.searchParams.has("environment")) url.searchParams.delete("environment");
+      if (!signal.aborted) navigate(url,"refresh");
+    } catch (err) {
+      dialog.querySelector("[role=alert]").textContent = err.message;
+      submit.disabled = false;
+    }
+  };
+  document.body.append(dialog);
+  signal.addEventListener("abort",()=>dialog.close(),{once:true});
+  dialog.showModal();
 }

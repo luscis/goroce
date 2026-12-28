@@ -287,6 +287,7 @@ function mountDevices(initial, signal) {
     <small id="labelHint"></small>
   </div>
   ${d.Hostname ? `<small>${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
+  ${environmentField(d.Environment,devices)}
   <label>Driver<select name="Driver">${choices
     .filter((m) => {
       if (joined || waiting(d)) return m === d.Driver;
@@ -405,6 +406,8 @@ function mountDevices(initial, signal) {
       button.disabled = true;
       try {
         const input = await data();
+        const label = form.elements.Environment.value.trim();
+        if (label !== (d.Environment || "")) input.Environment = label;
         const saved = await request(
           api + (d.ID ? "/" + d.ID : ""),
           d.ID ? "PUT" : "POST",
@@ -474,9 +477,14 @@ function mountDevices(initial, signal) {
   }
 
   function showReview() {
+    const env = params.get("environment");
+    const issues = env ? plan.Issues.filter(issue =>
+      neighborIndex.get(issue.split(" ", 1)[0])?.EnvironmentID === env
+    ) : plan.Issues;
+    if (!issues.length) return;
     const panel = document.createElement("details");
     panel.className = "panel discoveryIssues";
-    panel.innerHTML = `<summary>${icon("alert")}${tr("待确认", "Needs review")} · ${plan.Issues.length}${panelNote(tr("核对尚未扫描的设备和缺少邻居证据的接线。", "Review unscanned devices and unverified links."))}</summary>`;
+    panel.innerHTML = `<summary>${icon("alert")}${tr("待确认", "Needs review")} · ${issues.length}${panelNote(tr("核对尚未扫描的设备和缺少邻居证据的接线。", "Review unscanned devices and unverified links."))}</summary>`;
     $("#content").before(panel);
     const reasons = {
       "未扫描": tr("未扫描", "Not scanned"),
@@ -492,7 +500,7 @@ function mountDevices(initial, signal) {
       english
         ? ["Device", "Management address", "Port / card", "Reason"]
         : ["设备", "管理地址", "接口 / 物理卡", "待确认原因"],
-      () => plan.Issues.map((issue) => {
+      () => issues.map((issue) => {
         const key = Object.keys(reasons).find((k) => issue.endsWith(" " + k));
         const reason = key ? reasons[key] : issue;
         const subject = key ? issue.slice(0, -key.length - 1) : "";
@@ -994,6 +1002,14 @@ function mountDevices(initial, signal) {
       all.indeterminate = onPage > 0 && onPage < page.length;
       $("#selection").textContent =
         tr("已选 ", "Selected ") + n + " / " + list.length;
+      const tag = $("#tagDevices");
+      if (tag) {
+        tag.disabled = !n;
+        tag.onclick = () => editEnvironment({
+          Members: picked.map(d=>d.Name), Devices: picked.map(d=>d.ID),
+          Label: picked.every(d=>d.Environment===picked[0]?.Environment) ? picked[0]?.Environment || "" : "",
+        }, signal, devices);
+      }
       $("#batch").disabled = !n || picked.some(waiting);
       const issue = $("#scripts");
       if (issue) {
@@ -1069,6 +1085,18 @@ function mountDevices(initial, signal) {
   async function load() {
     const fresh = await request(api);
     if (signal.aborted) return;
+    // A full navigation here would abort the scan that follows enrollment.
+    if (fresh.length !== devices.length || fresh.some((d,i) => d.EnvironmentID !== devices[i]?.EnvironmentID || d.Name !== devices[i]?.Name)) {
+      const groups = await request("/api/v1/topology/labels");
+      const selected = groups.find(g => g.ID === params.get("environment"));
+      if (!selected && params.has("environment")) {
+        params.delete("environment");
+        const url = new URL(location.href);
+        url.searchParams.delete("environment");
+        history.replaceState(history.state, "", url);
+      }
+      mountEnvironment(groups, selected, fresh, signal);
+    }
     devices = fresh;
     render();
   }
@@ -1084,32 +1112,21 @@ function mountDevices(initial, signal) {
         if (peer) remoteIndex.set(n.Remote, peer);
       }
     }
+    const env = params.get("environment");
+    const visible = env ? devices.filter(d => d.EnvironmentID === env) : devices;
     if (path === "/") {
-      assets.innerHTML = `<div class="row panel strip"><h2>${icon(3)}${tr("接入设备", "Enrolled devices")}　${devices.length}${panelNote(tr("包括尚未确认接线的设备。", "Includes devices with unverified links."))}</h2><a href="/switches">${tr("交换机", "Switches")} <b>${devices.filter((d) => ["sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"].includes(d.Driver)).length}</b></a><a href="/servers">${tr("服务器", "Servers")} <b>${devices.filter((d) => d.Driver.startsWith("linux")).length}</b></a><a href="/topology">${icon("lldp")}${tr("接线发现 · 邻居记录", "LLDP reports")} <b>${devices.reduce((n, d) => n + (d.Snapshot?.Neighbors?.length || 0), 0)}</b></a><small>${tr("含模拟设备", "Includes simulated devices")}</small></div>`;
+      assets.innerHTML = `<div class="row panel strip"><h2>${icon(3)}${tr("接入设备", "Enrolled devices")}　${visible.length}${panelNote(tr("包括尚未确认接线的设备。", "Includes devices with unverified links."))}</h2><a href="/switches">${tr("交换机", "Switches")} <b>${visible.filter((d) => ["sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"].includes(d.Driver)).length}</b></a><a href="/servers">${tr("服务器", "Servers")} <b>${visible.filter((d) => d.Driver.startsWith("linux")).length}</b></a><a href="/topology">${icon("lldp")}${tr("接线发现 · 邻居记录", "LLDP reports")} <b>${visible.reduce((n, d) => n + (d.Snapshot?.Neighbors?.length || 0), 0)}</b></a>${env ? "" : `<small>${tr("含模拟设备", "Includes simulated devices")}</small>`}</div>`;
       return;
     }
     if (path === "/topology") {
-      const scanned = devices.filter((d) => d.Snapshot);
+      const scanned = visible.filter((d) => d.Snapshot);
       const servers = scanned.filter((d) => d.Driver.startsWith("linux"));
       const steps = discovered
         ? `<div class="row panel strip"><h2>${icon("lldp")}${tr("接线发现", "Cable discovery")}${panelNote(tr("改线后先扫描两端，再重新计算。", "Rescan both ends before recalculating."))}</h2><a href="/servers">${icon(2)} ① ${tr("服务器扫描", "Servers scanned")} <b>${servers.length}</b></a><a href="/switches">${icon(1)} ② ${tr("交换机扫描", "Switches scanned")} <b>${scanned.length - servers.length}</b></a><small>③ ${tr("物理链路", "Physical links")} ${access.length + uplinks.length}</small><small>④ ${planes.length} ${tr("个平面", "planes")} · ${rails.length} ${tr("条轨道", "rails")}</small><button id="recompute" title="${tr("根据最新扫描快照重新计算", "Recompute from current scans")}">${glyph("reload")}${tr("重新计算", "Recompute")}</button></div>`
         : "";
       assets.innerHTML = steps;
-      const known = new Set();
-      function addLink(a, port, b, remote) {
-        known.add(JSON.stringify([a, port, b, remote]));
-        known.add(JSON.stringify([b, remote, a, port]));
-      }
-      for (const c of access)
-        addLink(c.Name, netdev(c), c.Leaf, switchPort(c.Leaf, c.LeafPort));
-      for (const u of uplinks)
-        addLink(
-          u.Leaf,
-          switchPort(u.Leaf, u.LeafPort),
-          u.Spine,
-          switchPort(u.Spine, u.SpinePort),
-        );
-      const reports = devices.flatMap((d) =>
+      const known = fabricEdges();
+      const reports = visible.flatMap((d) =>
         (d.Snapshot?.Neighbors || []).map((n) => {
           const link = d.LLDPPeers?.[n.Local];
           const peer = neighborIndex.get(link?.Name) || null;
@@ -1122,8 +1139,8 @@ function mountDevices(initial, signal) {
       raw.className = "panel";
       raw.id = "neighborReports";
       const note = tr(
-        `按上报方向计数。按主机名和两端接口双向核对，${matchedCount} 条已匹配。当前拓扑单独核对是否包含该接线。`,
-        `Counted by direction. ${matchedCount} reports match by hostname and both ports in reverse. Topology membership is checked separately.`,
+        `按上报方向计数。按主机名和两端接口双向核对，${matchedCount} 条已匹配。Fabric 接线指已纳入规划或平面推导的链路，其他双向确认的接线单独绘制。`,
+        `Counted by direction. ${matchedCount} reports match by hostname and both ports in reverse. Verified links outside the fabric are drawn separately.`,
       );
       raw.innerHTML = `<summary>${icon("lldp")}${tr("接线发现 · 原始邻居记录", "Raw LLDP reports")} · ${reports.length}${panelNote(note)}</summary>`;
       discoveryList(
@@ -1131,8 +1148,8 @@ function mountDevices(initial, signal) {
         tr("搜索原始邻居记录", "Search raw LLDP reports"),
         tr("搜索设备、接口、邻居或匹配状态", "Search device, port, neighbor or status"),
         english
-          ? ["Device", "Local port", "Neighbor", "Remote port", "LLDP check", "Current topology", "Last scan"]
-          : ["设备", "本端接口", "邻居", "远端接口", "LLDP 核对", "当前拓扑", "最近扫描"],
+          ? ["Device", "Local port", "Neighbor", "Remote port", "LLDP check", "Fabric links", "Last scan"]
+          : ["设备", "本端接口", "邻居", "远端接口", "LLDP 核对", "Fabric 接线", "最近扫描"],
         () => reports
           .sort((a, b) => Number(a.matched) - Number(b.matched))
           .map(({ d, n, peer, included, matched, conflict }) => {
@@ -1162,7 +1179,7 @@ function mountDevices(initial, signal) {
           navigate(new URL(location.href), "refresh");
       return;
     }
-    const list = devices.filter((d) => choices.includes(d.Driver));
+    const list = visible.filter((d) => choices.includes(d.Driver));
     if (params.has("plan") && !discovered) {
       const name = params.get("plan");
       const device = isServer
@@ -1275,8 +1292,8 @@ function mountDevices(initial, signal) {
     const priorSearch = $("#deviceSearch")?.value ?? params.get("q") ?? "";
     const priorPage = assets.querySelector("gr-pages")?.page ?? 0;
     assets.innerHTML =
-      `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("勾选待加入的服务器可批量下载 Join 脚本，也可使用 SSH 凭据直接接入。", "Select servers to download Join scripts, or connect directly over SSH.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons"><button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button>${isServer && credentials.allowed ? `<button id="scripts">${glyph("key")}${tr("签发节点脚本", "Issue scripts")}</button>` : ""}<button id="add" class="add">${glyph("add")}${isServer ? tr("新增服务器", "Add server") : tr("新增交换机", "Add switch")}</button></div></div></div>
-      <div class="inventorySearch"><input id="deviceSearch" type="search" autocomplete="off" aria-label="${isServer ? tr("搜索服务器", "Search servers") : tr("搜索交换机", "Search switches")}" placeholder="${isServer ? tr("搜索设备编号、主机名、VLAN 或 IP", "Search device label, hostname, VLAN or IP") : tr("搜索名称、管理地址、接口或对端", "Search name, address, interface or peer")}"><small id="searchSummary" role="status"></small></div>` +
+      `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("勾选待加入的服务器可批量下载 Join 脚本，也可使用 SSH 凭据直接接入。", "Select servers to download Join scripts, or connect directly over SSH.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons">${currentUser.Permissions.some(p => ["devices","admin"].includes(p)) ? `<button id="tagDevices" disabled>${tr("环境标签","Environment label")}</button>` : ""}<button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button>${isServer && credentials.allowed ? `<button id="scripts">${glyph("key")}${tr("签发节点脚本", "Issue scripts")}</button>` : ""}<button id="add" class="add">${glyph("add")}${isServer ? tr("新增服务器", "Add server") : tr("新增交换机", "Add switch")}</button></div></div></div>
+      <div class="inventorySearch"><input id="deviceSearch" type="search" autocomplete="off" aria-label="${isServer ? tr("搜索服务器", "Search servers") : tr("搜索交换机", "Search switches")}" placeholder="${isServer ? tr("搜索环境、设备编号、主机名、VLAN 或 IP", "Search device label, hostname, VLAN or IP") : tr("搜索环境、名称、管理地址、接口或对端", "Search name, address, interface or peer")}"><small id="searchSummary" role="status"></small></div>` +
       (list.length
         ? table(
             [
@@ -1370,6 +1387,7 @@ function mountDevices(initial, signal) {
       fields: [
         d.Name,
         d.Hostname,
+        d.Environment,
         d.Driver,
         statusLabel(d),
         d.Target,
@@ -1508,7 +1526,7 @@ function mountDevices(initial, signal) {
       try {
         await request(api + "/" + d.ID, "DELETE");
         if (id) {
-          location.href = path;
+          navigate(new URL(path, location.href));
           return;
         }
         await load();

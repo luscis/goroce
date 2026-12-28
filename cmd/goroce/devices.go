@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/luscis/goroce/internal/driver"
+	"github.com/luscis/goroce/internal/fabric"
 	"io"
 	"net/http"
 	"strconv"
@@ -26,6 +27,8 @@ var diagnosticsJS string
 var devicesJS string
 
 type asset struct {
+	Environment          string              `json:",omitempty"`
+	EnvironmentID        string              `json:",omitempty"`
 	LLDPPeers            map[string]lldpPeer `json:",omitempty"`
 	PendingHostname      bool                `json:",omitempty"`
 	LabelWarning         string              `json:",omitempty"`
@@ -39,6 +42,7 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
+	planned         *fabric.Plan
 	diagnosticsPool *diagnosticPool
 	login           loginConfig
 	httpsAddr       string
@@ -63,6 +67,10 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
  driver TEXT NOT NULL,target TEXT NOT NULL,snapshot TEXT, revision INTEGER DEFAULT 0,
  UNIQUE(driver,target));
+ CREATE TABLE IF NOT EXISTS environment_labels(anchor TEXT PRIMARY KEY,label TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS forget_environment AFTER DELETE ON devices BEGIN
+ DELETE FROM environment_labels WHERE anchor='device:'||OLD.id;
+ END;
  CREATE TABLE IF NOT EXISTS invitations(hash BLOB PRIMARY KEY,name TEXT UNIQUE,target TEXT UNIQUE,expires INTEGER NOT NULL);
  CREATE TRIGGER IF NOT EXISTS forget_credential AFTER DELETE ON devices BEGIN DELETE FROM device_credentials WHERE device=OLD.id; END;
  CREATE TABLE IF NOT EXISTS join_reports(hash BLOB PRIMARY KEY,arch TEXT NOT NULL,report BLOB NOT NULL);
@@ -107,6 +115,8 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("POST /api/v1/lab/preview", record(db, "lab.plan", acl.require("qos", next.ServeHTTP)))
 	mux.HandleFunc("POST /api/v1/lab", record(db, "lab.control", next.ServeHTTP))
 	inv.credentialRoutes(mux, acl)
+	mux.HandleFunc("GET /api/v1/topology/labels", acl.require("", inv.environmentLabels))
+	mux.HandleFunc("PUT /api/v1/topology/labels", record(db, "device.environment", acl.require("devices", inv.environmentLabels)))
 	if inv.reg != nil {
 		mux.HandleFunc("GET /api/v1/join-scripts", acl.require("devices", inv.pending))
 		mux.HandleFunc("DELETE /api/v1/join-scripts/{name}", record(db, "device.revoke", acl.require("devices", inv.pending)))
@@ -211,13 +221,21 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	}), nil
 }
 func (i inventory) list(w http.ResponseWriter, r *http.Request) {
-	rows, e := i.db.Query(`SELECT d.id,d.name,d.driver,d.target,d.snapshot,coalesce(c.credential,0),d.revision,p.body,
+	out, _, err := i.readEnvironments(i.db)
+	if err != nil {
+		http.Error(w, "read failed", 500)
+		return
+	}
+	json.NewEncoder(w).Encode(out)
+}
+
+func readAssets(db inventoryQuery) ([]asset, error) {
+	rows, e := db.Query(`SELECT d.id,d.name,d.driver,d.target,d.snapshot,coalesce(c.credential,0),d.revision,p.body,
  coalesce(n.hostname,'') FROM devices d
  LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_plans p ON p.device=d.id
  LEFT JOIN node_installs n ON n.id=d.id ORDER BY d.name`)
 	if e != nil {
-		http.Error(w, "database unavailable", 500)
-		return
+		return nil, e
 	}
 	defer rows.Close()
 	out := []asset{}
@@ -227,8 +245,7 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname) != nil ||
 			len(b) > 0 && json.Unmarshal(b, &a.Snapshot) != nil ||
 			len(plan) > 0 && json.Unmarshal(plan, &a.Plan) != nil {
-			http.Error(w, "invalid asset", 500)
-			return
+			return nil, fmt.Errorf("invalid asset")
 		}
 		if host := snapshotHostname(a.Snapshot); host != "" {
 			a.Hostname = host
@@ -243,11 +260,10 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 		out = append(out, a)
 	}
 	if rows.Err() != nil {
-		http.Error(w, "read failed", 500)
-		return
+		return nil, rows.Err()
 	}
 	annotateLLDP(out)
-	json.NewEncoder(w).Encode(out)
+	return out, nil
 }
 func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	var a deviceInput
@@ -385,6 +401,14 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		if _, err = tx.Exec("DELETE FROM device_credentials WHERE device=?", id); err == nil && bound {
 			_, err = tx.Exec("INSERT INTO device_credentials(device,credential) VALUES(?,?)", id, a.CredentialID)
 		}
+	}
+	if err == nil && a.Environment != nil {
+		label := strings.TrimSpace(*a.Environment)
+		if !validEnvironment(label) {
+			http.Error(w, "Invalid environment label", 400)
+			return
+		}
+		err = setEnvironment(tx, memberKey(asset{ID: id}), label)
 	}
 	if err == nil && a.Plan != nil {
 		err = a.Plan.store(tx, id)

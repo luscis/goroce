@@ -453,6 +453,7 @@ const account = (() => {
     "session.logout": tr("退出登录", "Sign out"),
     "session.verify": tr("验证设备令牌", "Verify device token"),
     "device.add": tr("录入设备", "Add device"),
+    "device.environment": tr("修改环境标签", "Edit environment label"),
     "device.plan": tr("修订网卡与接线规划", "Update NIC and cabling plan"),
     "device.edit": tr("编辑设备", "Edit device"),
     "device.delete": tr("删除设备", "Delete device"),

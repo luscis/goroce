@@ -725,28 +725,67 @@ const cards = Number(n),
       await page.click("#popup [type=submit]");
       assert.equal((await batch).suggestedFilename(), "goroce-nodes.zip");
       await page.click("#close");
-      // Without any confirmed link, the whole inventory stays visible.
+      // Stage devices together before wiring, then return them to automatic grouping.
+      await page.click("#tagDevices");
+      await page.fill(".envEditor input", "Stage");
+      await page.click(".envEditor [type=submit]");
+      await loc(".brand #environment option").filter({hasText:"Stage"}).waitFor({state:"attached"});
+      await page.selectOption(".brand #environment", "label:Stage");
+      await loc(".brand [data-env-edit]").waitFor();
+      assert.equal(await loc("#assets [data-select]").count(), 2);
+      assert.equal(await loc("#environment").count(), 1);
+      await page.click('nav a[href="/switches"]');
+      await loc('nav a[href="/switches"][aria-current]').waitFor();
+      assert.equal(await loc("#assets [data-select]").count(), 0);
+      await page.click('nav a[href="/topology"]');
+      await loc("#detail .isolatedNodes").waitFor();
+      assert.equal(await page.inputValue(".brand #environment"), "label:Stage");
+      assert.equal(await loc("#canvas [data-env-edit],#canvas #environment").count(),0);
+      assert.equal(await loc("#detail .isolatedNodes a").count(),2);
+      assert.equal(await loc("#detail .cable").count(),0);
+      await page.click("#full");
+      await loc("#canvas #environment").waitFor();
+      const owner = await loc("#canvas").elementHandle();
+      await page.selectOption("#environment", "");
+      assert.equal(await loc("#detail .cable").count(), 5);
+      await page.selectOption("#environment", "label:Stage");
+      assert(await owner.evaluate(el => el.isConnected &&
+        (document.fullscreenElement === el || el.classList.contains("expanded"))));
+      assert.equal(await loc("#detail .cable").count(), 0);
+      await page.click("#full");
+      await loc(".brand #environment").waitFor();
+      assert.equal(await page.inputValue("#environment"), "label:Stage");
+      await page.click("[data-env-edit]");
+      await page.fill(".envEditor input","");
+      await page.click(".envEditor [type=submit]");
+      await loc("#environment option").filter({hasText:"Stage"}).waitFor({state:"detached"});
+      await go("/servers");
+      // Even without inferred planes, reciprocal LLDP cables are visible.
       await page.route("**/api/v1/topology", route => route.fulfill({
         json: { source: "discovered", fabric: { Hosts: [], Switches: [], Uplinks: [] } },
       }), { times: 1 });
       await page.click('nav a[href="/topology"]');
       const isolated = loc("#detail .isolatedNodes");
       await isolated.waitFor();
-      assert.equal(await isolated.locator("a").count(), 7);
-      assert.equal(await loc("#detail .cable").count(), 0);
+      assert.equal(await isolated.locator("a").count(), 2);
+      assert.equal(await loc("#detail .cable.observed").count(), 5);
+      assert.equal(await loc(".observedMap text").filter({ hasText: /LLDP 实测接线|Observed LLDP links/ }).count(), 0);
       await page.click("#recompute");
-      await loc("#detail .cable").first().waitFor({ state: "attached" });
-      assert.equal(await isolated.locator("a").count(), 3);
+      await loc("#detail .cable.access").first().waitFor({ state: "attached" });
+      assert.equal(await isolated.locator("a").count(), 2);
       assert.match(await isolated.innerText(), /\[NODE-15-3\]\s+服务器 · 未扫描/);
-      assert.match(await isolated.innerText(), /\[LEAF-B0\]\s+交换机 · 接线待确认/);
       assert.equal(await loc("#stats article:last-child b").innerText(), "7");
-      assert.equal(await loc("#detail .cable").count(), 3);
+      assert.equal(await loc("#detail .cable.observed").count(), 2);
+      assert.equal(await loc("#detail .cable").count(), 5);
       await page.selectOption("#plane", "A");
       assert.equal(await isolated.count(), 0);
+      assert.equal(await loc("#detail .cable.observed").count(),0);
       await page.selectOption("#device", "leaf-b0");
       assert.equal(await page.inputValue("#plane"), "");
       assert.match(await loc("#portFocus a").getAttribute("href"), /^\/switches\?id=/);
-      assert.equal(await loc("#wires tbody tr").count(), 0);
+      assert.equal(await loc("#wires tbody tr").count(), 2);
+      await loc(".observedMap a[href*='port=Eth1%2F1'] rect").first().click();
+      assert.equal(await loc("#wires tbody tr").count(), 1);
       await isolated.locator('a[href$="device=node-15-3"]').click();
       assert.equal(await page.inputValue("#device"), "node-15-3");
       assert.equal(await loc("#portFocus a").getAttribute("href"), "/servers?id=" + prepared[0]);
