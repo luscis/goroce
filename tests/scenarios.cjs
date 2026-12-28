@@ -82,20 +82,25 @@ const cards = Number(n),
           await art.goto("/goroce.svg#login");
           const playback = await art.evaluate(() => {
             const animations = document.getAnimations();
-            const hop = animations.find(a => a.animationName === "hop");
-            hop.pause();
-            const centers = [0, 350, 700, 1050, 1400].map(time => {
-              hop.currentTime = time;
-              const box = document.querySelector(".cube").getBoundingClientRect();
-              return box.x + box.width / 2;
+            animations.forEach(a => a.pause());
+            const frames = [0, 2300, 5000, 7300, 10000].map(time => {
+              animations.forEach(a => { a.currentTime = time; });
+              return Array.from(document.querySelectorAll("#core > *"), layer => {
+                const { x, y } = layer.getBoundingClientRect();
+                return { x, y };
+              });
             });
             const end = Math.max(...animations.map(a => a.effect.getComputedTiming().endTime));
-            return { centers, end };
+            return { frames, end };
           });
-          const [start, leftX, middle, rightX, finish] = playback.centers;
-          assert(leftX < start && rightX > start);
-          assert.equal(start, middle);
-          assert.equal(start, finish);
+          const [start, open, closed, reopened, finish] = playback.frames;
+          const [lower, center, upper] = open;
+          assert(upper.x < center.x && upper.y < start[2].y);
+          assert(lower.x > center.x && lower.y > start[0].y);
+          assert.deepEqual(center, start[1]);
+          assert.deepEqual(reopened, open);
+          assert.deepEqual(closed, start);
+          assert.deepEqual(finish, start);
           assert.equal(playback.end, 10000);
           await art.emulateMedia({ reducedMotion: "reduce" });
           assert.equal(await art.evaluate(() => document.getAnimations().length), 0);
