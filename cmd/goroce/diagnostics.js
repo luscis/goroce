@@ -27,7 +27,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
 
   function rate(key, value) {
     if (value == null) return "—";
-    if (key.endsWith("_packets") || key.endsWith("_OK")) return compact.format(value) + " pkt/s";
+    if (key.endsWith("_packets") || key.endsWith("_ecn_marks") || key.endsWith("_OK")) return compact.format(value) + " pkt/s";
     if (!key.endsWith("_bytes")) return compact.format(value) + " /s";
     const bits = value * 8;
     const power = Math.min(4, Math.floor(Math.log10(Math.max(1, bits)) / 3));
@@ -74,6 +74,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
       [tr("错误", "Errors"), "rx_errors", "tx_errors"],
       [tr("优先级 3", "Priority 3"), "rx_prio3_bytes", "tx_prio3_bytes"],
       ["PFC 3", "rx_prio3_pause", "tx_prio3_pause"],
+      ["ECN", "rx_ecn_marks", "tx_ecn_marks"],
       ["CNP", "rp_cnp_handled", "np_cnp_sent", [tr("处理", "Handled"), tr("发送", "Sent")]],
       ["RoCE", "np_ecn_marked_roce_packets", "roce_adp_retrans", ["ECN", tr("重传", "Retransmits")]],
     ].filter(([,rx,tx]) => available(rx) || available(tx));

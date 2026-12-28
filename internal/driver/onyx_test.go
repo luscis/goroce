@@ -29,6 +29,7 @@ const onyxCounts = `Eth1/17:
     9,007,199,254,740,993    bytes
     5      packets of 64 bytes
     4      error packets
+    3      ECN marked packets
   Tx:
     789    bytes
     88     packets
@@ -111,7 +112,7 @@ func TestOnyxSwitch(t *testing.T) {
 			t.Fatal(s)
 		}
 		counters := s.Interfaces[1].Counters
-		for name, want := range map[string]uint64{"rx_bytes": 9007199254740993, "rx_packets": 30, "tx_bytes": 789, "tx_packets": 88, "tx_ecn_marks": 11, "tx_dropped": 5, "rx_errors": 4, "tx_pause_packets": 19} {
+		for name, want := range map[string]uint64{"rx_bytes": 9007199254740993, "rx_packets": 30, "tx_bytes": 789, "tx_packets": 88, "rx_ecn_marks": 3, "tx_ecn_marks": 11, "tx_dropped": 5, "rx_errors": 4, "tx_pause_packets": 19} {
 			if counters[name] == nil || *counters[name] != want {
 				t.Fatal(name, counters)
 			}

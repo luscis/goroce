@@ -23,6 +23,8 @@ const eventQuery = `SELECT e.id, e.data,
      AND coalesce(json_extract(CAST(n.data AS TEXT), '$.ClearedCongestion'), 1) = 1
      THEN n.at END
    FROM events n WHERE n.device=e.device AND n.port=e.port AND n.id>e.id
+     AND json_extract(CAST(n.data AS TEXT), '$.EnvironmentID') IS json_extract(CAST(e.data AS TEXT), '$.EnvironmentID')
+     AND json_extract(CAST(n.data AS TEXT), '$.DeviceID') IS json_extract(CAST(e.data AS TEXT), '$.DeviceID')
      AND json_extract(CAST(n.data AS TEXT), '$.Valid') = 1
      AND (json_extract(CAST(n.data AS TEXT), '$.Congested') = 0
        OR coalesce(json_extract(CAST(n.data AS TEXT), '$.Snapshot.At'), n.at) = n.at)
@@ -53,7 +55,7 @@ func (m *monitor) readEvent(row interface{ Scan(...any) error }) (archivedEvent,
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, x := range m.latest[event.Name] {
-		if x.Port == event.Port && x.Valid && x.Congested && (x.EventID == id ||
+		if x.EnvironmentID == event.EnvironmentID && x.DeviceID == event.DeviceID && x.Port == event.Port && x.Valid && (x.Physical == nil || x.Physical.CongestionKnown) && x.Congested && (x.EventID == id ||
 			(x.Snapshot != nil && event.Snapshot != nil && x.Snapshot.At.Equal(event.Snapshot.At))) {
 			event.CongestionState = "active"
 			break

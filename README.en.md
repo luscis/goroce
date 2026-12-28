@@ -9,7 +9,7 @@ GoRoCE is a self-hosted RoCE network automation and diagnostics platform for dat
 ## When to use GoRoCE
 
 - **Bring a cluster online.** Group servers and switches by environment and review plans by rail and plane. The topology shows links confirmed by LLDP at both ends, even in a fabric without a spine.
-- **Investigate performance issues.** Follow a NIC to its switch port and check changes in traffic, drops, and errors. In the lab, trace congestion alerts to affected paths and possible upstream sources.
+- **Investigate performance issues.** Check port rates, drops, and PFC events by environment in **Live performance**. **All environments** combines the results. Each environment has its own congestion detection and path analysis.
 - **Verify changes.** Plan bonds, VLANs, MTUs, and IP addresses. Compare ECN and PFC targets with device readings. Rehearse approval, execution, and rollback in the lab and review the audit log.
 
 ## Explore a dual-plane fabric
@@ -40,6 +40,8 @@ The controller continues [collecting data in the background](docs/usage.en.md#de
 
 Use `-sync-interval` for full scans, `-diagnostic-interval` for diagnostic sampling, and `-sync-parallel` to limit concurrent reads (six devices by default). Set `-sync-interval 0` to disable background collection and read diagnostics and QoS on demand.
 
+With `scan` permission, [Live performance](docs/usage.en.md#live-performance-by-environment) shows background samples from enrolled devices. The monitor tracks received ECN marks on HCAs and separate RX and TX marks on Onyx ports. Without queue depth, new marks in three consecutive valid intervals trigger a persistent congestion alert.
+
 ## Supported drivers
 
 ### Linux servers
@@ -55,7 +57,7 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 
 | Driver | Platform | LLDP | Ports and lossless settings |
 | --- | --- | --- | --- |
-| `onyx-ssh` | NVIDIA Onyx 3.10 | Yes | State, speed, counters, PFC for priority 3, and ECN for the mapped traffic class. Requires `enable` access |
+| `onyx-ssh` | NVIDIA Onyx 3.10 | Yes | State, speed, RX and TX counters including ECN marked packets when available, priority 3 PFC and ECN settings for the mapped traffic class. Requires `enable` access |
 | `nxos-ssh` | Cisco Nexus 93180YC-FX3 in standalone NX-OS mode | Yes | State, speed, counters, PFC for CoS 3, and egress ECN for QoS group 3. Requires JSON output and access to QoS policies |
 | `sonic-ssh` | SONiC | No | State and counters. With access to QoS tables, reads priority 3 PFC and the green WRED curve for queue 3 |
 | `fakenos` | FakeNOS `cisco_nxos` simulator | Yes | Check port state and cabling and rehearse changes in the [integration lab](tests/lab/README.md) |

@@ -95,6 +95,9 @@ var live string
 func handler(p fabric.Plan) http.Handler       { return web(p, false) }
 func web(p fabric.Plan, lab bool) http.Handler { return serveView(p, lab, nil) }
 func serveView(p fabric.Plan, lab bool, db *sql.DB) http.Handler {
+	return consoleView(p, lab, db, lab)
+}
+func consoleView(p fabric.Plan, lab bool, db *sql.DB, monitoring bool) http.Handler {
 	current := func() (fabric.Plan, error) {
 		if db == nil {
 			return p, nil
@@ -153,10 +156,10 @@ func serveView(p fabric.Plan, lab bool, db *sql.DB) http.Handler {
 			if err := tpl.Execute(w, struct {
 				User identity
 				fabric.Plan
-				Lab        bool
-				Discovered bool
-				Build      string
-			}{who, p, lab, db != nil, "GoRoCE " + version + " · " + runtime.Version() + " · " + runtime.GOOS + "/" + runtime.GOARCH}); err != nil {
+				Lab, Monitoring bool
+				Discovered      bool
+				Build           string
+			}{who, p, lab, monitoring && permitted(r, "scan"), db != nil, "GoRoCE " + version + " · " + runtime.Version() + " · " + runtime.GOOS + "/" + runtime.GOARCH}); err != nil {
 				log.Print(err)
 			}
 		})
@@ -354,7 +357,7 @@ func runCLI(args []string) error {
 				}
 			}
 		}
-		var ui http.Handler = serveView(p, *lab != "", source)
+		var ui http.Handler = consoleView(p, *lab != "", source, *syncInterval > 0 || *lab != "")
 		if *keyPath == "" {
 			*keyPath = *db + ".controller-key"
 		}
@@ -386,8 +389,14 @@ func runCLI(args []string) error {
 		if _, err = store.Exec(credentialSchema); err != nil {
 			return err
 		}
-		if *lab != "" {
-			ui, err = startLab(*lab, inv, p, ui)
+		if *lab != "" || inv.syncer != nil {
+			inv.performance = newMonitor(store)
+			inv.performance.partitions = &monitorPartitions{}
+			if *lab != "" {
+				ui, err = startLab(*lab, inv, p, ui)
+			} else {
+				ui, err = inv.performance.routes(fabric.Plan{}, ui)
+			}
 			if err != nil {
 				return err
 			}
@@ -395,6 +404,13 @@ func runCLI(args []string) error {
 		api, err := inv.handler(ui, token)
 		if err != nil {
 			return err
+		}
+		if inv.performance != nil {
+			stop, err := inv.performance.startPartitions(inv)
+			if err != nil {
+				return err
+			}
+			defer stop()
 		}
 		if inv.syncer != nil {
 			stop := inv.startSync()

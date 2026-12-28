@@ -45,6 +45,7 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
+	performance     *monitor
 	syncer          *deviceSync
 	planned         *fabric.Plan
 	diagnosticsPool *diagnosticPool
@@ -112,6 +113,18 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux := http.NewServeMux()
 	acl := accessControl{db: db, admin: token, sessions: &sessions{active: make(map[[32]byte]loginSession)}}
 	acl.routes(mux)
+	if inv.performance != nil {
+		serve := acl.require("scan", func(w http.ResponseWriter, r *http.Request) {
+			if err := inv.performance.refreshPartitions(inv); err != nil {
+				http.Error(w, "Monitor environments unavailable", 503)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		for _, path := range []string{"performance", "performance/stream", "performance/congestion", "events", "events/{id}"} {
+			mux.HandleFunc("GET /api/v1/"+path, serve)
+		}
+	}
 	// Default deny, including HTML with the embedded fabric and all monitoring endpoints.
 	mux.Handle("/", acl.require("", next.ServeHTTP))
 	mux.HandleFunc("GET /login", inv.login.page)

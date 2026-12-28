@@ -365,9 +365,9 @@ footer{padding:10px 0 0}
 <main>
 <div class="top"><div><h1></h1><p id="pageDesc"></p></div><div class="actions"><small>{{if .Discovered}}接线发现{{else}}{{.Name}}{{end}} · {{if .Discovered}}实网推导{{else}}规划视图{{end}}</small><div class="buttons" role="group" aria-label="页面操作"><button id="reload">刷新</button></div></div></div>
 <p class="failure" role="alert" id="navigationError"></p>
-<section><div id="stats"></div>{{if .Lab}}<div id="live" class="panel"></div>{{end}}<div id="assets"></div><div id="content"></div></section>
+<section><div id="stats"></div>{{if and .Lab .Monitoring}}<div id="live" class="panel"></div>{{end}}<div id="assets"></div><div id="content"></div></section>
 </main>
-<script>let plan={{.Plan}}; const currentUser={{.User}}; const buildInfo={{.Build}};const english=localStorage.getItem("goroce.language")==="en";const tr=(zh,en)=>english?en:zh;const uiLocale=tr("zh-CN","en-US"); const discovered={{.Discovered}};</script>
+<script>let plan={{.Plan}}; const currentUser={{.User}}; const buildInfo={{.Build}};const english=localStorage.getItem("goroce.language")==="en";const tr=(zh,en)=>english?en:zh;const uiLocale=tr("zh-CN","en-US"); const discovered={{.Discovered}};const labMode={{.Lab}};</script>
 <script src="/capacity.js"></script>
 <dialog id="popup"><div class="row"><h2 id="caption"></h2><div class="buttons"><button id="copy">复制 JSON</button><button id="close">关闭</button></div></div><div id="body"></div></dialog>
 <script src="/dashboard.js"></script>
@@ -378,6 +378,6 @@ footer{padding:10px 0 0}
 <script src="/credentials.js"></script>
 <script src="/access.js"></script>
 <script src="/devices.js"></script>
-{{if .Lab}}<script src="/live.js"></script>{{end}}
+{{if .Monitoring}}<script src="/live.js"></script>{{end}}
 <script src="/navigation.js"></script>
 </html>

@@ -287,8 +287,8 @@ function renderHeading(deviceCount, scope) {
       "Manage switches, LLDP neighbors and counters.",
     ),
     "/performance": tr(
-      "查看全网端口吞吐、拥塞和丢包，按事件追踪异常。",
-      "Track port throughput, congestion, drops and events across the fabric.",
+      "按环境查看端口吞吐、拥塞和丢包，按事件追踪异常。",
+      "Track port throughput, congestion, drops and events by environment.",
     ),
     "/topology": tr(
       "按轨道和平面查看物理接线，选择设备可高亮链路并核对两端接口。",
@@ -691,20 +691,16 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     $(".top small").textContent = "";
   }
   if (path === "/performance") {
-    if (selectedEnv && !$("#live")) {
-      content.innerHTML = `<div class="panel">${tr("当前环境暂无独立的性能采集数据。", "Separate telemetry is unavailable for this environment.")}</div>`;
-      return;
-    }
     if (!$("#live"))
-      content.innerHTML = `<div class="panel"><h2>${icon("chart")}${tr("未启用性能采集", "Performance collection is off")}${panelNote(tr("此实例没有实时采样数据。", "No live telemetry is configured for this instance."))}</h2><p>${tr("请切换到启用性能采集的控制面。仿真实例可使用 -lab-dir 指定采集目录。", "Open a controller with telemetry enabled. For a simulator, configure the collector with -lab-dir.")}</p></div>`;
+      content.innerHTML = `<div class="panel"><h2>${icon("chart")}${tr("性能采集不可用", "Performance unavailable")}</h2><p>${tr("请确认已启用后台采集，并且当前账号具有扫描权限。", "Check that background collection is enabled and you have scan permission.")}</p></div>`;
     return;
   }
   const focusName = new URLSearchParams(location.search).get("device") || "";
   if (path === "/") {
     if (typeof showOverviewCongestion === "function") {
       $("#stats").insertAdjacentHTML("beforebegin",
-        `<a hidden id="overviewCongestion" href="/performance?alerts=congestion&environment=">
-          ${icon("bell")}<span></span>${tr("查看全网告警", "View fabric alerts")} ↗</a>`);
+        `<a hidden id="overviewCongestion" href="/performance?alerts=congestion">
+          ${icon("bell")}<span></span>${tr("查看拥塞告警", "View congestion alerts")} ↗</a>`);
       showOverviewCongestion();
     }
     renderResources(content);

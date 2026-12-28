@@ -34,6 +34,7 @@ type contribution struct {
 }
 
 type congestionSnapshot struct {
+	Observation              *portObservation `json:",omitempty"`
 	LinkGbps, RXGbps, TXGbps float64
 	LegacySpeed              bool   `json:",omitempty"`
 	NICSource                string `json:",omitempty"`
@@ -72,7 +73,7 @@ func (x metric) freeze() *congestionSnapshot {
 
 func (x metric) window(end time.Time, seconds float64, rank bool) *congestionSnapshot {
 	s := &congestionSnapshot{
-		At: end, Queue: x.Queue, Depth: x.Depth, P99: x.P99, ECN: x.ECN, Peer: x.Peer, Remote: x.Remote,
+		Observation: x.Physical, At: end, Queue: x.Queue, Depth: x.Depth, P99: x.P99, ECN: x.ECN, Peer: x.Peer, Remote: x.Remote,
 		LinkGbps: x.LinkGbps, RXGbps: x.RX, TXGbps: x.TX,
 	}
 	s.Seconds = seconds

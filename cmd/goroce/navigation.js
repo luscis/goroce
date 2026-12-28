@@ -177,7 +177,7 @@ async function navigate(url, mode = "push") {
       [view, traceEvent] = await Promise.all([
         readRouteData("navigation", signal),
         url.pathname === "/topology" && /^\d+$/.test(snapshot)
-          ? readRouteData("events/" + snapshot, signal).catch(() => null)
+          ? readRouteData("events/" + snapshot + "?environment=" + encodeURIComponent(url.searchParams.get("environment") || ""), signal).catch(() => null)
           : null,
       ]);
     }
@@ -205,7 +205,7 @@ async function navigate(url, mode = "push") {
   document.querySelector("dialog.actionDialog[open]")?.close();
   const {Devices: data = [], Environments: labels} = view || {};
   const selected = labels?.find(e => e.ID === url.searchParams.get("environment"));
-  if (labels && !selected) url.searchParams.delete("environment");
+  if (labels && !selected && url.pathname !== "/performance") url.searchParams.delete("environment");
   if (mode === "push") history.pushState(null, "", url);
   else if (url.href !== location.href) history.replaceState(null, "", url);
   currentRoute = url;
@@ -221,17 +221,20 @@ async function navigate(url, mode = "push") {
     // The fullscreen canvas switches scope in place and needs the full graph.
     if (selected) {
       const members = new Set(selected.Members);
-      if (plan.Hosts.some(h => !members.has(h.Name)) || plan.Switches.some(s => !members.has(s.Name)))
+      if (url.pathname !== "/performance" && (plan.Hosts.some(h => !members.has(h.Name)) || plan.Switches.some(s => !members.has(s.Name))))
         $("#live")?.remove();
       if (url.pathname !== "/topology") plan = environmentPlan(plan, members);
     }
+    if (typeof mountLive === "function" && url.pathname === "/performance" && !$("#live"))
+      $("#content").insertAdjacentHTML("beforebegin", '<div id="live" class="panel"></div>');
+    window.dispatchEvent(new Event("monitor-scope"));
     renderDashboard(lifetime.signal, traceEvent, data, labels, selected);
     renderTab = mountDevices(data, lifetime.signal, labels || []);
     if (
       typeof mountLive === "function" &&
       ["/performance", "/topology"].includes(path)
     )
-      mountLive(data, lifetime.signal);
+      mountLive(data, lifetime.signal, labels);
   }
   if (mode !== "initial") {
     window.scrollTo(0, 0);

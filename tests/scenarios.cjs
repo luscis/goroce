@@ -21,7 +21,7 @@ const cards = Number(n),
           "-v",
           "-count=1",
           "-run",
-          "^Test(FabricScenarios|CongestionTraceLocations)$",
+          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor)$",
           "./cmd/goroce",
         ],
         {
@@ -94,6 +94,39 @@ const cards = Number(n),
     }
     await go("/performance");
     await signIn();
+    if (scenario === "monitor") {
+      const check = async (env, count, name) => {
+        await loc("#congestionCount.hot").filter({hasText: new RegExp("^" + count + "$")}).waitFor();
+        await loc("#metrics tbody tr").filter({hasText: name}).first().waitFor();
+        assert.equal(await loc("#metrics tbody tr").count(), count);
+        assert((await loc("#metrics").innerText()).includes("1.00 / 2.00 Gbps"));
+        assert(await loc("#ops").isHidden());
+        await page.click("#history > summary");
+        await loc("#log tbody tr").filter({hasText: name}).first().waitFor();
+        assert.equal(await loc("#log tbody tr").count(), count);
+        assert.equal(new URL(page.url()).searchParams.get("environment") || "", env);
+      };
+      await check("", 2, "NODE-1");
+      await page.click("#environment");
+      await page.click('[data-env-id="label:甲 & A"]');
+      await check("label:甲 & A", 1, "NODE-1");
+      assert.match(await page.innerText("#metrics"), /HCA RX \+20 · 2\.50 pkt\/s · 20\.00%/);
+      await page.click("#log [data-impact]");
+      await loc("dialog.snapshot .alertReason").filter({hasText: "新增 ECN 标记"}).waitFor();
+      assert.match(await page.innerText("dialog.snapshot .alertRates"), /HCA RX · ECN\s*\+20/);
+      await page.click(".snapshotClose");
+      await page.click("#environment");
+      await page.click('[data-env-id="label:B"]');
+      await check("label:B", 1, "NODE-2");
+      assert.match(await page.innerText("#metrics"), /交换机 RX \+2 · 0\.25 pkt\/s · 2\.00%/);
+      assert.match(await page.innerText("#log"), /交换机 TX \+20 · 2\.50 pkt\/s · 20\.00%/);
+      await page.click("#log [data-impact]");
+      await loc("dialog.snapshot .alertRates").filter({hasText:"交换机 TX · ECN"}).waitFor();
+      assert.match(await page.innerText("dialog.snapshot"), /累计 60/);
+      await page.click(".snapshotClose");
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (scenario === "trace") {
       const counts = "**/api/v1/performance/congestion";
       await page.route(counts, route => route.fulfill({

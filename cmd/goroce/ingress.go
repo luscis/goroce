@@ -83,6 +83,10 @@ func (a *traceAnalysis) commonEnd(output endpoint) time.Time {
 
 func (idx *pathIndex) trace(s *congestionSnapshot, batch map[string][]metric, name string, hot int) {
 	x := batch[name][hot]
+	// A receiver observing upstream marks is not a congested egress.
+	if o := s.Observation; o != nil && (!o.Bytes || o.MarkSource != "" && o.MarkSource != "tx_ecn_marks") {
+		return
+	}
 	out := endpoint{name, x.Port}
 	a := traceAnalysis{idx: idx, s: s, batch: batch, root: name, flows: map[string]*transferMatrix{}}
 	s.AnalysisAt = s.At
