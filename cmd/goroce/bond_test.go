@@ -110,7 +110,7 @@ func TestBondLab(t *testing.T) {
 	if _, err = db.Exec("INSERT INTO devices(name,driver,target,snapshot) VALUES(?,'linux-inventory','sim',?)", node, raw); err != nil {
 		t.Fatal(err)
 	}
-	p := networkPolicy{Bonds: []driver.Bond{b}, Links: []driver.Network{{Interface: b.Name, VLAN: 120, Addresses: []string{"10.0.0.5/24"}}}}
+	p := networkPolicy{Bonds: []driver.Bond{b}, Links: []driver.Network{{Interface: b.Name, VLAN: 120, VLANDevice: "ipsan-0", Addresses: []string{"10.0.0.5/24"}}}}
 	qosCall(t, h, "PUT", "network?id=1&name=node-1", scenarioToken, p, 200, nil)
 	req := map[string]any{"Action": "plan", "NodeID": 1, "Name": node, "Port": "eth0", "Bond": b.Name, "Revision": 1}
 	const preview = "lab/bond/preview"
@@ -121,7 +121,7 @@ func TestBondLab(t *testing.T) {
 	mu.Unlock()
 	var c change
 	qosCall(t, h, "POST", preview, scenarioToken, req, 200, &c)
-	if c.State != "pending" || c.BondBefore == nil || !c.BondBefore.Bond.Remove || !reflect.DeepEqual(c.BondAfter.Bond, b) {
+	if c.State != "pending" || c.BondBefore == nil || !c.BondBefore.Bond.Remove || !reflect.DeepEqual(c.BondAfter.Bond, b) || c.BondAfter.Links[0].VLANDevice != "ipsan-0" {
 		t.Fatal(c)
 	}
 	act := func(action, actor string, code int) {

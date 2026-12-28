@@ -25,13 +25,13 @@ func TestEnrollPlanIsolation(t *testing.T) {
 		}
 		return runCLI(append([]string{"enroll", "-port", strings.TrimPrefix(web.URL, "http://127.0.0.1:"), "-file", manifest, "-token-file", token}, args...))
 	}
-	add := `[{"Name":"n","Target":"10.0.0.1","Plan":{"Connections":[{"Local":"eth0","Remote":"leaf1","Port":"Eth1/1"}]}}]`
+	add := `[{"Name":"node-001","Target":"10.0.0.1","Plan":{"Connections":[{"Local":"eth0","Remote":"leaf1","Port":"Eth1/1"}]}}]`
 	for _, bad := range []string{
 		strings.Replace(add, "Plan", "Snapshot", 1),
 		strings.Replace(add, "Connections", "Neighbours", 1),
 		strings.Replace(add, "Eth1/1", "", 1),
-		`[{"Name":"n","Target":"10.0.0.1","Plan":{"Interfaces":[{"Name":"p1"},{"Name":"p1"}]}}]`,
-		`[{"Name":"n","Target":"10.0.0.1","Plan":{"Interfaces":[{"Name":"p1","MAC":"bad"}]}}]`,
+		`[{"Name":"node-001","Target":"10.0.0.1","Plan":{"Interfaces":[{"Name":"p1"},{"Name":"p1"}]}}]`,
+		`[{"Name":"node-001","Target":"10.0.0.1","Plan":{"Interfaces":[{"Name":"p1","MAC":"bad"}]}}]`,
 		strings.Replace(add, `"Connections":`, `"Interfaces":[{"Name":"p1"}],"Connections":`, 1),
 	} {
 		if run(bad) == nil {
@@ -74,7 +74,7 @@ func TestPlanConfirmationOnlyChangesOnePort(t *testing.T) {
 	plan := func(p1, p2 string) *nodePlan {
 		return &nodePlan{Interfaces: []plannedInterface{{Name: "p1", RDMA: p1}, {Name: "p2", RDMA: p2}}}
 	}
-	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "worker", Driver: enrolled, Target: "worker", Plan: plan("mlx5_0", "mlx5_1")}, nil)
+	scenarioCall(t, h, "POST", "devices", deviceInput{Name: "node-15-3", Driver: enrolled, Target: "worker", Plan: plan("mlx5_0", "mlx5_1")}, nil)
 	var revision int64
 	edit := planEdit{Revision: &revision, ConfirmPort: "p1", Plan: plan("mlx5_2", "mlx5_3")}
 	qosCall(t, h, "PUT", "devices/1/plan", scenarioToken, edit, 409, nil)

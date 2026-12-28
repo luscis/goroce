@@ -32,14 +32,14 @@ func TestInventory(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	body := `{"Name":"demo","Driver":"linux-inventory","Target":"demo"}`
+	body := `{"Name":"node-001","Driver":"linux-inventory","Target":"demo"}`
 	call("POST", "", "cross-site", 403)
 	call("POST", "", body, 403)
-	body = strings.Replace(body, "linux-inventory", "sonic-ssh", 1)
+	body = strings.NewReplacer("linux-inventory", "sonic-ssh", "node-001", "leaf-a0").Replace(body)
 	call("POST", "", body, 200)
 	call("POST", "", body, 409)
-	call("PUT", "/1", strings.Replace(body, "demo", "host01", 1), 200)
-	if !strings.Contains(call("GET", "", "", 200), "host01") {
+	call("PUT", "/1", strings.Replace(body, "leaf-a0", "core-15-3", 1), 200)
+	if !strings.Contains(call("GET", "", "", 200), "core-15-3") {
 		t.Fatal("edit missing")
 	}
 	call("DELETE", "/1", "", 204)

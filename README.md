@@ -23,6 +23,18 @@ go build -o ./goroce ./cmd/goroce
 
 打开[本地控制台](http://127.0.0.1:8080/login)，按「获取初始令牌」的提示登录。在「拓扑」中选择 `sender-01`，查看它的两张网卡如何分别连接到 A、B 两个平面。
 
+## 制作 Linux 发布包
+
+在仓库根目录使用 GNU Make。需要 Go 1.23 或更新版本、tar 以及 sha256sum 或 shasum。`make test` 还需要 Python 3。
+
+```sh
+make test
+make release
+make verify
+```
+
+`dist/` 包含 AMD64 和 ARM64 两个控制器压缩包及 `SHA256SUMS`。按控制器架构选包，每个包均含两种架构的节点程序。解压后启动时加 `-node-bin-dir ./node-binaries`。只更新节点程序可执行 `make node-binaries`。详见[节点接入与分发](docs/device-onboarding.md)。
+
 ## 仿真验证
 
 - **拓扑计算** · 从双卡双平面到 512 张网卡，验证多轨道、链路聚合、接线冲突和恢复。

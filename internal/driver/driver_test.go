@@ -17,6 +17,9 @@ func TestDrivers(t *testing.T) {
 		}
 		d := x.(device)
 		d.ssh = func(ctx context.Context, h, cmd string) ([]byte, error) {
+			if a.mode == "sonic-ssh" && cmd == "hostname" {
+				return []byte("rack-Switch01\n"), nil
+			}
 			if a.mode == "sonic-ssh" && cmd == sonicQoSCommand {
 				return []byte(`{"Ethernet0":{"pfc_enable":"3,4"}}
                 {"Ethernet0|3":{"wred_profile":"lossless"}}
@@ -39,7 +42,7 @@ func TestDrivers(t *testing.T) {
 		}
 		if a.mode == "sonic-ssh" {
 			q := s.Interfaces[0].QoS
-			if q == nil || q.PFC == nil || !*q.PFC || q.Marking == nil || !*q.Marking || q.MinKiB != 64 || q.MaxKiB != 256 || q.Probability != 10 {
+			if s.Hostname != "rack-Switch01" || q == nil || q.PFC == nil || !*q.PFC || q.Marking == nil || !*q.Marking || q.MinKiB != 64 || q.MaxKiB != 256 || q.Probability != 10 {
 				t.Fatal(q)
 			}
 		}

@@ -113,7 +113,7 @@ func tokenCommand(args []string) error {
 	if err := resetToken(path); err != nil {
 		return err
 	}
-	fmt.Printf("已写入新的管理员令牌文件 %s，请重启对应的 GoRoCE 控制面。\n", path)
+	fmt.Printf("New administrator token written to %s. Restart the corresponding GoRoCE controller.\n", path)
 	return nil
 }
 

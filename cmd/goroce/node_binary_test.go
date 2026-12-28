@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -42,7 +43,16 @@ func TestNodeDownloadBinding(t *testing.T) {
 	}
 	call("/binary", 401)
 	report.Arch = "arm64"
-	call("/check", 503)
+	if msg := string(call("/check", 503)); !strings.Contains(msg, "Missing goroce-linux-arm64") || !strings.Contains(msg, "-node-bin-dir") {
+		t.Fatalf("unexpected missing binary message: %s", msg)
+	}
+	// An unavailable binary must leave the original invitation usable.
+	arm := []byte("arm64 test binary")
+	i.bins["arm64"] = nodeBinary{arm, fmt.Sprintf("%x", sha256.Sum256(arm))}
+	call("/check", 200)
+	if !bytes.Equal(call("/binary", 200), arm) {
+		t.Fatal("wrong ARM64 binary")
+	}
 	report.Arch = "../invalid"
 	call("/check", 400)
 	report.Arch = "amd64"

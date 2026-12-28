@@ -8,7 +8,8 @@ ConditionPathExists=/opt/goroce-lab/lab.db
 WorkingDirectory=/opt/goroce-lab
 EnvironmentFile=/opt/goroce-lab/env
 Environment=GOROCE_LAB_SSH=1
-ExecStart=/opt/goroce-lab/goroce serve -token-file /opt/goroce-lab/device.token -port 18082 -db lab.db -lab-dir .
+Environment=GOROCE_SSH_KNOWN_HOSTS=/opt/goroce-lab/known
+ExecStart=/opt/goroce-lab/goroce serve -token-file /opt/goroce-lab/device.token -port 18082 -db lab.db -lab-dir . -node-bin-dir /opt/goroce-lab/node-binaries
 Restart=on-failure
 RestartSec=10
 UMask=0077

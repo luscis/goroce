@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
@@ -24,6 +26,37 @@ var qosJS string
 // A traffic priority is independent from PFC and from the physical queue.
 // The current simulator and collectors only cover priority 3.
 const labPriority = 3
+
+// Read the node without replacing the inventory snapshot or the saved policy.
+func (i inventory) readNodeQoS(w http.ResponseWriter, r *http.Request) {
+	a, d, code, err := i.openScan(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), code)
+		return
+	}
+	if a.Driver != managed && a.Driver != "linux-inventory" {
+		http.Error(w, "当前驱动不支持节点无损参数回读", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	s, err := d.Snapshot(ctx)
+	if err != nil {
+		http.Error(w, connectionError(err).Error(), http.StatusBadGateway)
+		return
+	}
+	ports := make(map[string]*driver.QoS)
+	for _, nic := range s.Interfaces {
+		if nic.RDMA != nil {
+			ports[nic.Name] = nic.QoS
+		}
+	}
+	json.NewEncoder(w).Encode(struct {
+		Revision int64
+		Time     time.Time
+		Ports    map[string]*driver.QoS
+	}{a.Revision, time.Now().UTC(), ports})
+}
 
 type policy struct {
 	RDMAPriority *int

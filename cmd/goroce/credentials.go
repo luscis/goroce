@@ -72,7 +72,11 @@ func readInput(w http.ResponseWriter, r *http.Request, v any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
-		http.Error(w, "无效的请求内容", 400)
+		if r.URL.Path == "/api/v1/join" || r.URL.Path == "/api/v1/join/check" {
+			http.Error(w, "Invalid Join request body.", 400)
+		} else {
+			http.Error(w, "无效的请求内容", 400)
+		}
 		return false
 	}
 	return true

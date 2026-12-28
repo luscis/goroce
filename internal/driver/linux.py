@@ -43,13 +43,38 @@ def qos(net):
     return config or None
 
 
+def connected_routes():
+    try:
+        rows = json.loads(command("ip", "-j", "-4", "route", "show"))
+    except ValueError:
+        return {}
+    routes = {}
+    if not isinstance(rows, list):
+        return routes
+    for row in rows:
+        if not isinstance(row, dict) or row.get("protocol") != "kernel":
+            continue
+        if row.get("scope") != "link" or row.get("gateway") or row.get("dst") == "default":
+            continue
+        dev, dst, src = (row.get(k) for k in ("dev", "dst", "prefsrc"))
+        if not all(isinstance(v, str) and v for v in (dev, dst, src)):
+            continue
+        route = {"Destination": dst, "Source": src}
+        entries = routes.setdefault(dev, [])
+        if route not in entries:
+            entries.append(route)
+    return routes
+
+
 def networks(interfaces):
     # Keep logical devices out of the physical HCA and cable counts.
     try:
-        rows = json.loads(command("ip", "-j", "-d", "address", "show"))
-        parents = {i.get("Bond") or i["Name"] for i in interfaces}
+        metadata_only = interfaces is None
+        rows = json.loads(command("ip", "-j", "-d", "link" if metadata_only else "address", "show"))
+        parents = {i.get("Bond") or i["Name"] for i in interfaces or []}
         names = {r["ifindex"]: r["ifname"] for r in rows}
         result = []
+        routes = None
         for row in rows:
             name = row["ifname"]
             vid = 0
@@ -59,8 +84,20 @@ def networks(interfaces):
                 vid = info.get("info_data", {}).get("id")
                 if not isinstance(vid, int) or not 1 <= vid <= 4094:
                     continue
-            if name not in parents:
+            if metadata_only and not vid:
                 continue
+            if not metadata_only and name not in parents:
+                continue
+            metadata = {}
+            if vid:
+                device = row["ifname"]
+                metadata["VLANDevice"] = device
+                if routes is None:
+                    routes = connected_routes()
+                metadata["ConnectedRoutes"] = routes.get(device, [])
+                alias = row.get("ifalias") or read(pathlib.Path("/sys/class/net") / device / "ifalias")
+                if alias:
+                    metadata["Alias"] = alias
             addresses = [
                 "{}/{}".format(a["local"], a["prefixlen"])
                 for a in row.get("addr_info", [])
@@ -68,12 +105,17 @@ def networks(interfaces):
             ]
             result.append(dict(Interface=name, VLAN=vid, MTU=row.get("mtu", 0),
                                Up="UP" in row["flags"] if "flags" in row else None,
-                               Addresses=addresses))
+                               Addresses=addresses, **metadata))
         return result
     except (ValueError, KeyError, TypeError, AttributeError):
         return []
 
 
+if globals().get("vlan_metadata_only"):
+    print(json.dumps(networks(None)))
+    raise SystemExit(0)
+
+interfaces_only = globals().get("interfaces_only", False)
 interfaces = []
 bonds = {}
 for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
@@ -87,6 +129,8 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         for k in (
             "rx_bytes",
             "tx_bytes",
+            "rx_packets",
+            "tx_packets",
             "rx_dropped",
             "tx_dropped",
             "rx_errors",
@@ -181,7 +225,7 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
                 key, _, value = line.strip().partition(":")
                 if key.startswith(("rx_prio3_", "tx_prio3_")):
                     counters[key] = number(value.strip())
-    if "RDMA" in row:
+    if "RDMA" in row and not interfaces_only:
         row["QoS"] = qos(net)
     interfaces.append(row)
 
@@ -232,4 +276,7 @@ def lldp_neighbors():
 
 
 neighbors, status = lldp_neighbors()
-print(json.dumps(dict(Interfaces=interfaces, Bonds=list(bonds.values()), Networks=networks(interfaces), Neighbors=neighbors, LLDP=status, Hardware=hardware())))
+snapshot = dict(Interfaces=interfaces, Neighbors=neighbors, LLDP=status)
+if not interfaces_only:
+    snapshot.update(Bonds=list(bonds.values()), Networks=networks(interfaces), Hardware=hardware())
+print(json.dumps(snapshot))

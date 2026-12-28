@@ -3,7 +3,10 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -31,7 +34,7 @@ func testNodeBinaries() map[string]nodeBinary {
 	fixture := []byte(`#!/bin/sh
 case "$1" in
 version) echo 'GoRoCE test' ;;
-join) echo 'Join diagnostics ran' ;;
+join) [ "$2" = "--local-only" ] || exit 1; echo 'Join diagnostics ran' ;;
 *) exit 1 ;;
 esac
 `)
@@ -40,6 +43,11 @@ esac
 
 func testController(t *testing.T) (inventory, http.Handler) {
 	t.Helper()
+	return testControllerWithHTTPS(t, nil, "")
+}
+
+func testControllerWithHTTPS(t *testing.T, https *http.Server, addr string) (inventory, http.Handler) {
+	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -47,12 +55,17 @@ func testController(t *testing.T) (inventory, http.Handler) {
 	t.Cleanup(func() { db.Close() })
 	path := filepath.Join(t.TempDir(), "control.controller-key")
 	i := inventory{db: db, open: driver.Open, bins: testNodeBinaries()}
-	srv, i, err := i.startJoin("127.0.0.1:0", path)
+	srv, i, err := i.startJoin(addr, path, https)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	t.Cleanup(func() { srv.Close() })
+	if srv != nil {
+		t.Cleanup(func() { srv.Close() })
+	}
+	if https != nil && (addr == "" || addr == https.Addr) && srv != nil {
+		t.Fatal("unexpected extra registration listener")
+	}
 	key, err := controllerKey(path)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +83,7 @@ func testController(t *testing.T) (inventory, http.Handler) {
 
 // Exercise key authentication, host pinning, and command execution over a
 // real SSH connection with a simulated Linux inventory as command output.
-func nodeSSH(t *testing.T, host ssh.Signer, controller ssh.PublicKey, installed bool) string {
+func nodeSSH(t *testing.T, host ssh.Signer, controller ssh.PublicKey, installed bool, additional ...ssh.Signer) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -84,6 +97,9 @@ func nodeSSH(t *testing.T, host ssh.Signer, controller ssh.PublicKey, installed 
 		}
 		return nil, nil
 	}}
+	for _, key := range additional {
+		config.AddHostKey(key)
+	}
 	config.AddHostKey(host)
 	go func() {
 		for {
@@ -130,6 +146,30 @@ func nodeSSH(t *testing.T, host ssh.Signer, controller ssh.PublicKey, installed 
 	return l.Addr().String()
 }
 
+func TestManagedSSHMultipleHostKeys(t *testing.T) {
+	i, _ := testController(t)
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	host, _ := ssh.NewSignerFromKey(key)
+	alt, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := ssh.NewSignerFromKey(alt)
+	addr := nodeSSH(t, host, i.signer.PublicKey(), true, other)
+	scan := func(pinned ssh.PublicKey) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := driver.Managed(addr, addr, "collector", pinned, i.signer, true).Snapshot(ctx)
+		return err
+	}
+	if err := scan(host.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	if err := scan(i.signer.PublicKey()); err == nil {
+		t.Fatal("accepted a different Ed25519 host key")
+	}
+}
+
 func TestLegacyManaged(t *testing.T) {
 	i, h := testController(t)
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
@@ -154,12 +194,19 @@ func TestLegacyManaged(t *testing.T) {
 }
 
 func TestScriptOnboarding(t *testing.T) {
-	t.Run("direct", func(t *testing.T) { testScriptOnboarding(t, false) })
-	t.Run("enrolled", func(t *testing.T) { testScriptOnboarding(t, true) })
+	t.Run("direct", func(t *testing.T) { testScriptOnboarding(t, false, false) })
+	t.Run("enrolled", func(t *testing.T) { testScriptOnboarding(t, true, false) })
+	t.Run("sharedHTTPS", func(t *testing.T) { testScriptOnboarding(t, true, true) })
 }
 
-func testScriptOnboarding(t *testing.T, prepare bool) {
-	i, h := testController(t)
+func testScriptOnboarding(t *testing.T, prepare, shared bool) {
+	var i inventory
+	var h http.Handler
+	if shared {
+		i, h = sharedController(t)
+	} else {
+		i, h = testController(t)
+	}
 	web := httptest.NewServer(h)
 	defer web.Close()
 	home := t.TempDir()
@@ -175,6 +222,8 @@ func testScriptOnboarding(t *testing.T, prepare bool) {
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Log(string(out))
+		} else if !bytes.Contains(out, []byte("python3 ./")) || !bytes.Contains(out, []byte("single use")) {
+			t.Fatal("missing English Join instructions")
 		}
 		return err
 	}
@@ -214,20 +263,23 @@ func testScriptOnboarding(t *testing.T, prepare bool) {
 	} else if err := issue("-name", "node-1", "-target", addr); err != nil {
 		t.Fatal(err)
 	}
-	script := filepath.Join(home, "node-1.sh")
+	script := filepath.Join(home, "node-1.py")
 	contents, err := os.ReadFile(script)
 	if err != nil || bytes.Contains(contents, []byte(scenarioToken)) || bytes.Contains(contents, []byte("planned-leaf")) {
 		t.Fatal("missing or unsafe script")
 	}
 	// Simulate the target OS only. Exercise the issued script, pinned HTTPS,
 	// download, checksum, local install, and SSH callback on any test host.
-	linux := strings.NewReplacer(
+	simulateLinux := strings.NewReplacer(
 		`pathlib.Path("/etc/os-release").read_text()`, `"ID=debian\nVERSION_ID=12"`,
 		`os.uname().machine`, `"x86_64"`, `os.uname().nodename`, `"worker1"`, `sys.platform`, `"linux"`,
-	).Replace(string(contents))
-	run := func(body string) (string, error) {
-		cmd := exec.Command("sh", "-s", "--", path)
-		cmd.Stdin = strings.NewReader(body)
+	)
+	linux := simulateLinux.Replace(string(contents))
+	run := func(body string, args ...string) (string, error) {
+		if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("python3", append([]string{script, path}, args...)...)
 		cmd.Env = append(os.Environ(), "HOME="+home)
 		msg, err := cmd.CombinedOutput()
 		return string(msg), err
@@ -252,8 +304,8 @@ binding["SHA256"] = "bad"`, 1)
 	if b, err := os.ReadFile(dst); err != nil || !bytes.Equal(b, i.bins["amd64"].data) {
 		t.Fatal("incorrect node binary")
 	}
-	if _, err := run(linux); err == nil {
-		t.Fatal("invitation reused")
+	if out, err := run(linux, "--install-lldpd"); err == nil || !strings.Contains(out, "~/.local/bin/goroce join --install-lldpd") || strings.Contains(out, "Join diagnostics ran") {
+		t.Fatalf("expected a used invitation to direct the user to local setup: %v %s", err, out)
 	}
 	b, err := os.ReadFile(filepath.Join(home, ".ssh", "authorized_keys"))
 	if err != nil || bytes.Count(b, []byte("GoRoCE-controller")) != 1 {
@@ -293,13 +345,145 @@ binding["SHA256"] = "bad"`, 1)
 		if devices[0].Plan.Connections[0].Remote != "leaf1" || devices[0].Snapshot.Neighbors[0].Remote != "leaf1" {
 			t.Fatal("correction did not persist")
 		}
-		qosCall(t, h, "POST", "join-scripts", scenarioToken, []nodeSpec{{Name: "node-1", Target: addr}}, 409, nil)
+		qosCall(t, h, "POST", "join-scripts", scenarioToken, []nodeSpec{{ID: 2, Name: "node-1", Target: addr}}, 409, nil)
+	}
+	// Use the actual file produced by the Python installer and exercise both
+	// the dedicated listener and the console's shared HTTPS listener.
+	scanFile := filepath.Join(home, ".local", "share", "goroce", "scan.json")
+	if info, err := os.Stat(scanFile); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("scan configuration must be private", err)
+	}
+	before, err := os.ReadFile(scanFile)
+	var cfg invitation
+	if err != nil || json.Unmarshal(before, &cfg) != nil || len(cfg.Token) != 43 || bytes.Contains(contents, []byte(cfg.Token)) || bytes.Contains(before, []byte(scenarioToken)) {
+		t.Fatal("missing or reused scan credential")
+	}
+	revision := func() int64 {
+		var rev int64
+		if err := i.db.QueryRow("SELECT revision FROM devices WHERE id=1").Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+	rev := revision()
+	if err := notifyJoinScan(home); err != nil || revision() != rev+1 {
+		t.Fatal("notification did not refresh the device exactly once", err)
+	}
+	var audits int
+	if err := i.db.QueryRow("SELECT count(*) FROM operations WHERE action='device.scan' AND actor='node' AND channel='node' AND status=204").Scan(&audits); err != nil || audits != 1 {
+		t.Fatal("missing scan audit record", err)
+	}
+	scanRequest := func(path, body, token string, code int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/v1/join/scan"+path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		i.joinHandler().ServeHTTP(w, r)
+		if w.Code != code || bytes.Contains(w.Body.Bytes(), []byte("Interfaces")) {
+			t.Fatal("unexpected scan response", w.Code)
+		}
+	}
+	scanRequest("?id=2", "", cfg.Token, 400)
+	scanRequest("", `{"ID":2}`, cfg.Token, 400)
+	scanRequest("", "", strings.Repeat("z", 43), 401)
+	i.reg.applyLock.Lock()
+	err = notifyJoinScan(home)
+	i.reg.applyLock.Unlock()
+	if err == nil || revision() != rev+1 {
+		t.Fatal("scan during apply")
+	}
+	stale := sha256.Sum256([]byte(cfg.Token))
+	var stamp string
+	if err := i.db.QueryRow("SELECT json_extract(snapshot,'$.Time') FROM devices WHERE id=1").Scan(&stamp); err != nil {
+		t.Fatal(err)
+	}
+	i.retryLLDP("1", stale[:], stamp)
+	i.retryLLDP("1", stale[:], stamp)
+	if revision() != rev+2 {
+		t.Fatal("stale retry superseded a newer scan")
+	}
+	// A newly issued script upgrades the same node, even across OS releases.
+	// Simulate a release change before starting the next download.
+	updated := bytes.Replace(i.bins["amd64"].data, []byte("GoRoCE test"), []byte("GoRoCE next"), 1)
+	i.bins["amd64"] = nodeBinary{updated, fmt.Sprintf("%x", sha256.Sum256(updated))}
+	if err := issue("-name", "node-1", "-target", addr, "-out", "upgrade.py"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := os.ReadFile(filepath.Join(home, "upgrade.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgrade := strings.Replace(simulateLinux.Replace(string(next)), "VERSION_ID=12", "VERSION_ID=13", 1)
+	other, _, _ := ed25519.GenerateKey(rand.Reader)
+	otherHost, _ := ssh.NewPublicKey(other)
+	if err := os.WriteFile(path, ssh.MarshalAuthorizedKey(otherHost), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(upgrade); err == nil || !strings.Contains(out, "fingerprint does not match") || strings.Contains(out, "Join diagnostics ran") {
+		t.Fatalf("unexpected host key mismatch result: %v %s", err, out)
+	}
+	if err := os.WriteFile(path, ssh.MarshalAuthorizedKey(host.PublicKey()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wrongUser := strings.Replace(upgrade, "User=account.pw_name", "User='anotheruser_' + account.pw_name", 1)
+	if out, err := run(wrongUser); err == nil || !strings.Contains(out, "original SSH collection user") {
+		t.Fatalf("unexpected collection user mismatch result: %v %s", err, out)
+	}
+	if before, err := os.ReadFile(dst); err != nil || bytes.Equal(before, updated) {
+		t.Fatal("failed preflight changed the node binary")
+	}
+	if out, err := run(upgrade, "--install-lldpd"); err != nil || !strings.Contains(out, "Upgraded 1 Scan OK") {
+		t.Fatalf("upgrade failed: %v %s", err, out)
+	}
+	scanRequest("", "", cfg.Token, 401)
+	if err := notifyJoinScan(home); err != nil {
+		t.Fatal("upgraded node cannot request scan", err)
+	}
+	if after, err := os.ReadFile(dst); err != nil || !bytes.Equal(after, updated) {
+		t.Fatal("upgrade did not install the new binary")
+	}
+	if keys, err := os.ReadFile(filepath.Join(home, ".ssh", "authorized_keys")); err != nil || !bytes.Equal(keys, b) {
+		t.Fatal("upgrade changed SSH authorization")
+	}
+	if _, err := run(upgrade); err == nil {
+		t.Fatal("upgrade invitation reused")
+	}
+	var version, digest string
+	if err := i.db.QueryRow("SELECT version,sha256 FROM node_installs WHERE id=1").Scan(&version, &digest); err != nil || version != "13" || digest != i.bins["amd64"].digest {
+		t.Fatal("incorrect upgrade record", err)
+	}
+	scenarioCall(t, h, "GET", "devices", nil, &devices)
+	if len(devices) != 1 || devices[0].ID != 1 || devices[0].Driver != managed || (prepare && (devices[0].Plan == nil || len(devices[0].Plan.Connections) != 1 || devices[0].Plan.Connections[0].Remote != "leaf1")) {
+		t.Fatal("upgrade changed the enrolled device or plan")
 	}
 	scenarioCall(t, h, "POST", "devices/1/scan", nil, nil)
 	scenarioCall(t, h, "DELETE", "devices/1", nil, nil)
+	if err := notifyJoinScan(home); err == nil || !strings.Contains(err.Error(), "rejected") {
+		t.Fatal("deleted node could still request scans", err)
+	}
 	var count int
-	if err := i.db.QueryRow("SELECT (SELECT count(*) FROM node_installs)+(SELECT count(*) FROM join_reports)+(SELECT count(*) FROM node_plans)").Scan(&count); err != nil || count != 0 {
+	if err := i.db.QueryRow("SELECT (SELECT count(*) FROM node_scans)+(SELECT count(*) FROM node_installs)+(SELECT count(*) FROM join_reports)+(SELECT count(*) FROM node_plans)").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphaned node data", err)
+	}
+	// The management target is deliberately an IP, different from the
+	// reported hostname. A nonstandard default label should only warn.
+	if prepare {
+		scenarioCall(t, h, "POST", "devices", deviceInput{Driver: enrolled, Target: addr}, nil)
+	}
+	if err := issue("-target", addr); err != nil {
+		t.Fatal(err)
+	}
+	auto, err := os.ReadFile(filepath.Join(home, "join.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(simulateLinux.Replace(string(auto))); err != nil || !strings.Contains(out, "WARNING: Device label") || !strings.Contains(out, "Scan OK") {
+		t.Fatalf("default label: %v %s", err, out)
+	}
+	devices = nil
+	scenarioCall(t, h, "GET", "devices", nil, &devices)
+	if len(devices) != 1 || devices[0].Name != "worker1" || devices[0].Hostname != "worker1" || devices[0].LabelWarning == "" {
+		t.Fatal("missing hostname default or warning", devices)
 	}
 	batch := filepath.Join(home, "batch.json")
 	if err = os.WriteFile(batch, []byte(`[{"Name":"node-2","Target":"node-2"},{"Name":"node-3","Target":"node-3"}]`), 0600); err != nil {
@@ -313,7 +497,7 @@ binding["SHA256"] = "bad"`, 1)
 		t.Fatal(err)
 	}
 	defer z.Close()
-	if len(z.File) != 2 || z.File[0].Name != "node-2.sh" || z.File[1].Name != "node-3.sh" {
+	if len(z.File) != 2 || z.File[0].Name != "node-2.py" || z.File[1].Name != "node-3.py" {
 		t.Fatal("bad archive")
 	}
 	scenarioCall(t, h, "DELETE", "join-scripts/node-2", nil, nil)
@@ -339,15 +523,15 @@ func TestCredentialLifecycle(t *testing.T) {
 	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "reader", "Days": 1, "Permissions": []string{"devices", "scan"}}, 201, &token)
 	qosCall(t, h, "GET", "credentials", token.Token, nil, 403, nil)
 	c := credentialInput{Name: "rack", User: "collector", Kind: "password", Secret: "test-unique-password"}
-	a := deviceInput{Name: "leaf1", Driver: "sonic-ssh", Target: "leaf1", Credential: &c}
+	a := deviceInput{Name: "leaf-a1", Driver: "sonic-ssh", Target: "leaf1", Credential: &c}
 	qosCall(t, h, "POST", "devices", token.Token, a, 403, nil)
 	qosCall(t, h, "POST", "devices/test", token.Token, a, 403, nil)
 	qosCall(t, h, "POST", "devices", scenarioToken, a, 200, nil)
 	a.Credential = nil
 	a.CredentialID = 1
-	a.Name, a.Target = "leaf2", "leaf2"
+	a.Name, a.Target = "leaf-a2", "leaf2"
 	qosCall(t, h, "POST", "devices", scenarioToken, a, 200, nil)
-	qosCall(t, h, "PUT", "devices/2", token.Token, deviceInput{Name: "leaf2", Target: "x", Driver: "sonic-ssh"}, 403, nil)
+	qosCall(t, h, "PUT", "devices/2", token.Token, deviceInput{Name: "leaf-a2", Target: "x", Driver: "sonic-ssh"}, 403, nil)
 	qosCall(t, h, "DELETE", "credentials/1", scenarioToken, nil, 409, nil)
 	var listed struct{ Items []credentialInfo }
 	qosCall(t, h, "GET", "credentials", scenarioToken, nil, 200, &listed)
@@ -390,7 +574,7 @@ func TestDirectSSH(t *testing.T) {
 	addr := nodeSSH(t, host, i.signer.PublicKey(), false)
 	known := filepath.Join(t.TempDir(), "known_hosts")
 	t.Setenv("GOROCE_SSH_KNOWN_HOSTS", known)
-	a := deviceInput{Name: "node-test", Driver: "linux-inventory", Target: addr, Credential: &credentialInput{Name: "test", Kind: "controller", User: "collector"}}
+	a := deviceInput{Name: "node-15-3", Driver: "linux-inventory", Target: addr, Credential: &credentialInput{Name: "test", Kind: "controller", User: "collector"}}
 	qosCall(t, h, "POST", "devices/test", scenarioToken, a, 400, nil)
 	writeHost := func(pub ssh.PublicKey) {
 		if err := os.WriteFile(known, []byte(knownhosts.Line([]string{addr}, pub)+"\n"), 0600); err != nil {

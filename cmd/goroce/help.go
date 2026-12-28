@@ -17,12 +17,12 @@ Controller
   serve     Start the console and API for discovery or a planned fabric
   check     Validate a topology YAML file and count devices and uplinks
   token     Locate or reset the administrator token
-  invite    Issue one-time scripts for Linux nodes to register themselves
+  invite    Issue one-time scripts to register or upgrade Linux nodes
   enroll    Prepare Linux nodes for join or add SSH devices from JSON
   inspect   Read a local or remote device snapshot as JSON
 
 Linux node
-  join      Check local RoCE ports, lldpd and neighbors without registering
+  join      Check local RoCE ports and request a scan of this registered node
   probe     Sample RDMA ports and counters
   collect   Print a hardware, interface and neighbor snapshot as JSON
 
@@ -50,7 +50,7 @@ var topics = map[string]commandHelp{
 		`goroce serve -discover -db direct.db -port 8080
   goroce serve -inventory examples/pilot.yaml -db plan.db
   goroce serve -db plan.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key
-  goroce serve -discover -db direct.db -join-addr 10.20.0.10:8443 -node-bin-dir ./node-binaries`,
+  goroce serve -discover -db direct.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key -node-bin-dir ./node-binaries`,
 	},
 	"check": {
 		"check -inventory FILE",
@@ -74,7 +74,7 @@ var topics = map[string]commandHelp{
 	},
 	"invite": {
 		"invite (-target HOST[:PORT] [-name NAME] | -file FILE) [options]",
-		"Issue one single-use registration script per Linux node, valid for one hour.\nTransfer each script securely and run it as the collection user on that node.\nThe script downloads GoRoCE, runs join checks and completes registration.",
+		"Issue a Python 3 script per Linux node, valid once for one hour.\nTransfer each script securely and run it as the collection user on that node.\nManaged nodes verify the registered SSH host key before upgrading GoRoCE.",
 		"goroce invite -name node-001 -target 10.20.0.21\n  goroce invite -file nodes.json -out nodes.zip",
 	},
 	"enroll": {
@@ -88,8 +88,8 @@ var topics = map[string]commandHelp{
 		"goroce inspect\n  goroce inspect -driver linux-inventory -target collector@node-001",
 	},
 	"join": {
-		"join [--install-lldpd]",
-		"Check lldpd and list RoCE ports and LLDP neighbors on this Linux node.\nRunning join alone does not register the node. For first-time registration,\nrun the script issued by goroce invite. Service changes require admin privileges.",
+		"join [--install-lldpd] [--local-only]",
+		"Check lldpd and list RoCE ports and LLDP neighbors on this Linux node.\nRegistered nodes request a controller scan unless --local-only is set.\nFor first-time registration or to enable scans on older installations,\nrun the Python 3 script issued by goroce invite. Service changes require admin privileges.",
 		"goroce join\n  goroce join --install-lldpd",
 	},
 	"probe": {

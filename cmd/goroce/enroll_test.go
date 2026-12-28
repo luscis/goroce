@@ -14,10 +14,10 @@ import (
 
 func TestJoinScriptBinding(t *testing.T) {
 	i, h := testController(t)
-	input := deviceInput{Name: "worker", Target: "worker", Driver: enrolled}
+	input := deviceInput{Name: "node-15-3", Target: "worker", Driver: enrolled}
 	scenarioCall(t, h, "POST", "devices", input, nil)
-	spec := nodeSpec{ID: 1, Name: "worker", Target: "worker:22"}
-	for _, invalid := range []nodeSpec{{Name: "worker", Target: "other"}, {Name: "other", Target: "worker"}, {ID: 2, Name: "worker", Target: "worker"}} {
+	spec := nodeSpec{ID: 1, Name: "node-15-3", Target: "worker:22"}
+	for _, invalid := range []nodeSpec{{Name: "node-15-3", Target: "other"}, {Name: "other", Target: "worker"}, {ID: 2, Name: "node-15-3", Target: "worker"}} {
 		qosCall(t, h, "POST", "join-scripts", scenarioToken, []nodeSpec{invalid}, 409, nil)
 	}
 	var token accessKey
@@ -45,7 +45,7 @@ func TestPromoteConnectedServer(t *testing.T) {
 	// This SSH fixture accepts only the old Python command. The new collector
 	// must fail on its first attempt without discarding the last good snapshot.
 	addr := nodeSSH(t, host, i.signer.PublicKey(), false)
-	input := deviceInput{Name: "worker", Target: addr, Driver: "linux-inventory", Credential: &credentialInput{Name: "shared", Kind: "controller", User: "collector"}}
+	input := deviceInput{Name: "node-15-3", Target: addr, Driver: "linux-inventory", Credential: &credentialInput{Name: "shared", Kind: "controller", User: "collector"}}
 	scenarioCall(t, h, "POST", "devices", input, nil)
 	for _, q := range []string{
 		`UPDATE devices SET snapshot='{"Interfaces":[{"Name":"eth0"}],"Neighbors":[{"Local":"eth0","Remote":"leaf"}]}'`,
@@ -57,7 +57,7 @@ func TestPromoteConnectedServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, _ := json.Marshal([]nodeSpec{{ID: 1, Name: "worker", Target: addr}})
+	data, _ := json.Marshal([]nodeSpec{{ID: 1, Name: "node-15-3", Target: addr}})
 	issue := func() invitation {
 		r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/v1/join-scripts", bytes.NewReader(data))
 		r.Header.Set("Authorization", "Bearer "+scenarioToken)
@@ -66,11 +66,18 @@ func TestPromoteConnectedServer(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatalf("cannot issue: %d", w.Code)
 		}
+		if w.Header().Get("Content-Disposition") != `attachment; filename="node-15-3.py"` ||
+			!strings.HasPrefix(w.Body.String(), "#!/usr/bin/env python3\n") {
+			t.Fatal("expected a standalone Python 3 download")
+		}
 		_, rest, _ := strings.Cut(w.Body.String(), "v = json.loads(r'''")
 		raw, _, _ := strings.Cut(rest, "'''")
 		var v invitation
 		if err := json.Unmarshal([]byte(raw), &v); err != nil {
 			t.Fatal(err)
+		}
+		if v.Controller != i.reg.info.Controller || v.Controller != w.Header().Get("X-GoRoCE-Join") {
+			t.Fatal("script and listener disagree on the registration address")
 		}
 		return v
 	}

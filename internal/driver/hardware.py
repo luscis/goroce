@@ -23,7 +23,7 @@ def cpu_ticks():
 
 def hardware():
     before = cpu_ticks()
-    info = dict(CPUs=os.cpu_count())
+    info = dict(CPUs=os.cpu_count(), Hostname=os.uname().nodename)
     for line in proc("cpuinfo"):
         key, _, value = line.partition(":")
         if key.strip() in ("model name", "Hardware"):

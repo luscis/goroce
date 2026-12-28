@@ -38,8 +38,14 @@ def layers(state):
     result = {name: {}}
     for row in state["Links"] or []:
         tag = row["VLAN"]
-        dev = f"{name}.{tag}" if tag else name
-        require(len(dev) <= 15 and row["Interface"] == name)
+        require(row["Interface"] == name and 0 <= tag <= 4094)
+        dev = name
+        if tag:
+            dev = row.get("VLANDevice") or f"{name}.{tag}"
+            require(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}", dev))
+            require(dev != "lo" and dev not in result and dev not in members(state))
+        else:
+            require(not row.get("VLANDevice"))
         result[dev] = row
     return result
 

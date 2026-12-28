@@ -21,10 +21,10 @@ type nodeSpec struct {
 func invite(fs *flag.FlagSet, args []string) error {
 	tokenFile := fs.String("token-file", "", "Controller API token file")
 	port := fs.Int("port", 8080, "Local controller API port")
-	name := fs.String("name", "", "Node name (default management host)")
+	name := fs.String("name", "", "Device label such as NODE-001 (default node hostname)")
 	target := fs.String("target", "", "Management hostname or IP with optional SSH port")
 	file := fs.String("file", "", "JSON file containing an array of Name and Target entries")
-	out := fs.String("out", "", "Output path (default <node>.sh or goroce-nodes.zip)")
+	out := fs.String("out", "", "Output path (default <node>.py or goroce-nodes.zip)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -44,19 +44,19 @@ func invite(fs *flag.FlagSet, args []string) error {
 		if *target == "" {
 			return fmt.Errorf("specify -target or -file")
 		}
-		if *name == "" {
-			*name, _, _ = strings.Cut(*target, ":")
-		}
 		nodes = []nodeSpec{{Name: *name, Target: *target}}
 	}
 	suffix := ".zip"
 	defaultName := "goroce-nodes.zip"
 	if len(nodes) == 1 {
-		if !nodeName.MatchString(nodes[0].Name) {
-			return fmt.Errorf("invalid node name")
+		if nodes[0].Name != "" && !usableHostname(nodes[0].Name) {
+			return fmt.Errorf("invalid device label")
 		}
-		suffix = ".sh"
+		suffix = ".py"
 		defaultName = nodes[0].Name + suffix
+		if nodes[0].Name == "" {
+			defaultName = "join.py"
+		}
 	}
 	if *out == "" {
 		*out = defaultName
@@ -97,8 +97,7 @@ func invite(fs *flag.FlagSet, args []string) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/octet-stream" {
-		msg, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-		return fmt.Errorf("%s %s", res.Status, msg)
+		return cliResponseError(res)
 	}
 	if _, err = io.Copy(f, res.Body); err != nil {
 		return err
@@ -113,14 +112,14 @@ func invite(fs *flag.FlagSet, args []string) error {
 	}
 	complete = true
 	addr := res.Header.Get("X-GoRoCE-Join")
-	fmt.Printf("%s · %d 台 · %s · 单次有效，1 小时内使用\n", *out, len(nodes), addr)
+	fmt.Printf("%s - nodes: %d - %s - single use, expires in 1 hour\n", *out, len(nodes), addr)
 	if strings.HasPrefix(addr, "127.") || strings.HasPrefix(addr, "[::1]") {
-		fmt.Println("仅本机可达。远程节点请设置 serve -join-addr 并重新签发。")
+		fmt.Println("Loopback only. Set -https-addr or -join-addr on the controller and reissue for remote nodes.")
 	}
 	if len(nodes) == 1 {
-		fmt.Printf("在目标节点以采集账号执行 sh ./%s\n", filepath.Base(*out))
+		fmt.Printf("Run as the collection user on the node: python3 ./%s\n", filepath.Base(*out))
 	} else {
-		fmt.Println("解压后将对应脚本发到各节点，执行 sh ./节点名.sh")
+		fmt.Println("Extract the archive and distribute one script per node. Run python3 ./NODE.py on each node.")
 	}
 	return nil
 }

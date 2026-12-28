@@ -199,7 +199,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       root.innerHTML = `<div class="keyList"><div class="keyItem">
       <strong>${kinds.controller} · Ed25519</strong><div class="publicKey"></div>
       <details><summary>${tr("主动加入的节点 · 主机指纹", "Registered nodes · Host fingerprints")} · ${Managed.length}</summary>
-      ${Managed.map((n) => `<p>${esc(deviceLabel(n.Name))} · ${esc(n.User)}@${esc(n.Target)}<br><small>${n.Arch ? esc([deviceLabel(n.Hostname), n.Distro + " " + n.Version, n.Arch].join(" · ")) + "<br>" : ""}${esc(n.Fingerprint)}</small></p>`).join("")}</details></div>
+      ${Managed.map((n) => `<p>${esc(deviceLabel(n.Name))} · ${esc(n.User)}@${esc(n.Target)}<br><small>${n.Arch ? esc([tr("注册主机名 ", "Registered hostname ") + n.Hostname, n.Distro + " " + n.Version, n.Arch].join(" · ")) + "<br>" : ""}${esc(n.Fingerprint)}</small></p>`).join("")}</details></div>
       <div class="row"><strong>SSH · ${Items.length}</strong><button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div><div role="alert"></div>
       ${Items.map(
         (

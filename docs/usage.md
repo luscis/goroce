@@ -20,7 +20,7 @@ go build -o ./goroce ./cmd/goroce
 
 本地控制台包含 [Dashboard](http://127.0.0.1:8080/)、[交换机](http://127.0.0.1:8080/switches)、[服务器](http://127.0.0.1:8080/servers)、[轨道与平面拓扑](http://127.0.0.1:8080/topology)、[实时性能](http://127.0.0.1:8080/performance) 和 [拓扑 JSON](http://127.0.0.1:8080/api/v1/topology)。管理页面默认仅监听回环地址。首次访问先[登录](http://127.0.0.1:8080/login)，[获取或重置管理员令牌](#设备管理令牌)。页面和数据接口均须认证。清单通过校验后替换 SQLite 中唯一一份规划。重启时省略 `-inventory` 读取上次规划。示例含 3 台服务器、6 台交换机，端口编号从 1 开始。每台主机的 card 字段应填写稳定的物理卡标识，同名的不同端口视为同一张卡。
 
-如需从管理网直接访问，在原有 `serve` 参数后追加 `-https-addr 192.168.236.167:8082 -tls-cert /path/server.crt -tls-key /path/server.key`。将示例 IP 换成控制器的实际管理 IP，证书的 IP SAN 须包含该地址。使用受信任的证书访问 `https://192.168.236.167:8082/login`。实验室使用自签名证书时，先通过可信渠道核对证书指纹。该入口复用控制台认证、权限与审计。原有 `-port` 对应的本地 HTTP 入口和 `-join-addr` 对应的节点注册入口保持独立。更换证书后重启服务。
+如需从管理网直接访问，在原有 `serve` 参数后追加 `-https-addr 192.168.236.167:8082 -tls-cert /path/server.crt -tls-key /path/server.key`。将示例 IP 换成控制器的实际管理 IP，证书的 IP SAN 须包含该地址。使用受信任的证书访问 `https://192.168.236.167:8082/login`。实验室使用自签名证书时，先通过可信渠道核对证书指纹。该入口复用控制台认证、权限与审计。控制台与 Join 默认共用管理网 HTTPS 地址和证书。节点以一次性令牌注册，管理接口仍需控制台权限。`-port` 保留本地 HTTP 入口。显式指定不同的 `-join-addr` 可单独监听注册请求。切换地址或证书后，重启服务并重新签发待加入节点的脚本。
 
 在有 RDMA 设备的 Linux 主机上运行 `./goroce probe -count 30 -interval 1s`。每次向标准输出写一行 JSON，包含设备、端口、GID 对应的网口和原始累计计数。缺失计数显示为 null，未知型号显示为 UNKNOWN。仅按 PCI ID 初步识别，不代表已通过真机兼容性验证。
 
@@ -66,9 +66,9 @@ python3 examples/servers-2048.py --rails 8 > /tmp/goroce-2048.yaml
 
 ## 录入设备与 LLDP 发现
 
-实网使用 `./goroce serve -discover -db direct.db -join-addr 10.20.0.10:8443`，替换为控制器管理 IP。Linux 同架构节点可直接拉取控制器自身程序。macOS 控制器或混合架构集群须按[上线手册](device-onboarding.md)准备 Linux 程序，并指定 `-node-bin-dir ./node-binaries`。
+实网使用 `./goroce serve -discover -db direct.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key`，替换为控制器管理 IP。Linux 同架构节点可直接拉取控制器自身程序。macOS 控制器或混合架构集群须按[上线手册](device-onboarding.md)准备 Linux 程序，并指定 `-node-bin-dir ./node-binaries`。
 
-1. **接入服务器**。使用「设置 → 凭据管理」中的共享 SSH 凭据直接添加。主动加入时在「服务器 → 签发节点脚本」下载，或在控制器执行 `./goroce invite -name node-001 -target 10.20.0.21`。将生成的 `node-001.sh` 安全送达目标节点，以采集账号执行 `sh ./node-001.sh`。批量签发使用 `./goroce invite -file nodes.json`，每台节点独立脚本。
+1. **接入服务器**。使用「设置 → 凭据管理」中的共享 SSH 凭据直接添加。主动加入时在「服务器 → 签发节点脚本」下载，或在控制器执行 `./goroce invite -name node-001 -target 10.20.0.21`。将生成的 `node-001.py` 安全送达目标节点，以采集账号执行 `python3 ./node-001.py`。批量签发使用 `./goroce invite -file nodes.json`，每台节点独立脚本。
 2. **交换机注册**。在「交换机 → 新增交换机」填写名称、Driver 和 SSH 目标，保存并扫描。批量方式在控制器执行 `./goroce enroll -file switches.json -scan`。
 3. **核对接线**。在设备详情核对接口和 LLDP 邻居，改线后重扫两端，在「拓扑」点击「重新计算」。
 
@@ -76,7 +76,7 @@ python3 examples/servers-2048.py --rails 8 > /tmp/goroce-2048.yaml
 
 - `linux-enrolled` 使用 `./goroce enroll -file nodes.json` 预录入服务器。清单示例为 `[{"Name":"node-001","Target":"10.20.0.21"}]`。在服务器列表勾选待加入的节点，点击「下载 Join 脚本」，或执行 `./goroce invite -file nodes.json`。录入无需 SSH 凭据，网卡和 LLDP 邻居在注册后自动扫描。
 - `Plan.Interfaces` 和 `Plan.Connections` 可选填[规划网卡与对端](../examples/enroll-nodes.json)。在「服务器 → 规划核对」对照采集结果，逐口确认修订。清单和扫描均不会自动覆盖已有规划。
-- `linux-managed` 绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。运行 `~/.local/bin/goroce join` 可重复检查 lldpd 和各 RoCE 端口的邻居。CentOS Stream 9、Debian 可选 `--install-lldpd` 安装并启动服务。
+- `linux-managed` 绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。运行 `~/.local/bin/goroce join` 可重复检查 lldpd 和各 RoCE 端口的邻居，并通知控制器重扫本节点。仅检查本机时使用 `--local-only`。旧版节点须先执行一次新版升级脚本以启用通知。加上 `--install-lldpd` 后，程序按顺序检测 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令安装软件包，并通过 systemd 启用服务。
 - `linux-inventory` 通过 OpenSSH 远程运行只读 Python 3 代码，无需安装 probe。使用 `./goroce inspect -driver linux-inventory -target user@host`。读取设备网口、RDMA 映射、计数及优先级 3 统计。Linux 节点统一通过 lldpd 的 `lldpcli -f json0 show neighbors` 采集 LLDP。未收到邻居时不推断连接。
 - `fakenos` 使用 SSH 交互终端，适配 FakeNOS 1.2.1 内置 cisco_nxos，读取 show interface status 和 show lldp neighbors。使用 `host:port`，在服务进程设置 GOROCE_FAKENOS_USER、GOROCE_FAKENOS_PASSWORD、GOROCE_FAKENOS_KNOWN_HOSTS。此样本仅验证命令交互及解析，无真实 PFC/ECN 计数。
 - 接入清单 API 为 `GET/POST /api/v1/devices`、`PUT/DELETE /api/v1/devices/{id}` 和 `POST /api/v1/devices/{id}/scan`。CLI 读写请求均携带 `Authorization: Bearer <token>`，设备字段为 Name、Driver、Target 和可选的 CredentialID。仅限可信本地单用户试验，扫描使用服务账户的 SSH 权限，勿对外代理。
@@ -144,7 +144,9 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 输入管理员令牌或已签发的授权令牌后，浏览器返回原页面。同一浏览器的标签页通过 HttpOnly、SameSite=Strict 会话 Cookie 共享登录状态，令牌明文不写入浏览器存储。服务端每次请求检查权限。会话最长 8 小时，令牌到期、撤销、从左下角设置退出或服务重启时失效。控制台仅供可信本机使用。不同端口使用独立会话名称，浏览器仍会把同主机 Cookie 发送到该主机的其他端口。使用仿真预览不会获得审批或执行权限。
 
-「实时性能」汇总全网端口、拥塞告警、事件和仿真变更。未启用采集的实例显示采集状态。服务器与交换机详情各有「实时性能」标签，仅订阅当前页面所需的实时视图，切到「诊断」查看最近扫描。端口可按设备、接口、对端、平面或状态搜索。事件在最近 100 条全网记录中按设备、接口、时间或告警类型搜索，设备详情只展示本设备的匹配结果。关键词以空格分隔。
+「实时性能」汇总全网端口、拥塞告警、事件和仿真变更。未启用采集的实例显示采集状态。服务器与交换机详情各有「实时性能」标签，仅订阅当前页面所需的实时视图。端口可按设备、接口、对端、平面或状态搜索。事件在最近 100 条全网记录中按设备、接口、时间或告警类型搜索，设备详情只展示本设备的匹配结果。关键词以空格分隔。
+
+在服务器或交换机详情的「诊断」页，可以同时查看设备上报的所有接口、链路状态和 LLDP 邻居。已断开的接口默认折叠，展开后可查看历史增量。链路恢复时，接口自动移回主列表。有 `scan` 权限时，页面每 2 秒采样一次。首轮建立基线，此后显示相邻两次采样的差值。折线保留最近 30 个周期，优先显示收发字节数。展开「计数器」可查看各项累计值、增量和趋势。计数器缺失或归零时，该项增量显示为「—」。切到后台时暂停采样，返回后重新建立基线。实时采样不覆盖扫描快照。没有扫描权限时仅显示已保存的快照。
 
 启用采集后，菜单「实时性能」旁的数字表示全网尚未恢复的拥塞端口数。每个端口只计一次，采样中断时保留已触发的告警。数字大于 0 时标红，悬停可查看有效采样端口数。没有未恢复告警且所有采样均无效，或统计接口不可用时，显示「—」。
 
@@ -205,6 +207,8 @@ Linux 服务器重新扫描后显示逻辑 CPU 数量和短时占用率、系统
 
 ## 网卡、VLAN 和地址
 
+「添加配置」中填写 VLAN ID 后，可指定 VLAN 设备名称（`VLANDevice`），例如 `ipsan-0`。留空时按 `父接口.VLAN ID` 命名，例如 `bond1-roce.852`。名称在同一服务器内唯一，限 1–15 个英文字母、数字、下划线、点或短横线，首字符不能是点或短横线。默认名称过长时需自行指定短名称。未打标签的接口不填写此项。保存只更新目标，另行下发 Bond 时才使用目标名称创建 VLAN 子接口。
+
 在服务器详情的「网络接口」中查看物理口、HCA 和 Bond 成员，并为物理网卡或 Bond 主接口添加配置。非无损接口的 VLAN 留空表示不打标签，标签范围是 1–4094。同一父接口可添加多条不同的 VLAN 记录。每条记录可独立设置管理状态、MTU，以及逗号分隔的 IPv4/IPv6 CIDR 地址。Linux inventory 和已更新的托管节点通过 `ip -j -d address show` 读取最近的网络配置。未采集到数据时显示无回读。
 
 目标保存在本地 SQLite 中，不修改设备。每份规划内部、已接入服务器之间分别检查重复 IP，当前按单一地址空间校验，不区分 VRF。检查范围限已保存的目标。GET 和 PUT 使用 `/api/v1/network?id=5&name=node-001` 或 `/api/v1/network?plan=dual-plane-2048-8rail&name=node-001`。使用具备 network 权限的会话或令牌提交上次读取的 Revision 以及完整 Links 数组。VLAN 为 0 表示不打标签，MTU 为 0、Up 为 null 分别表示保持对应设置。清空目标传空数组。版本或其他服务器的目标地址冲突返回 409，保留旧记录。
@@ -215,6 +219,7 @@ Linux 服务器重新扫描后显示逻辑 CPU 数量和短时占用率、系统
 
 进入交换机或服务器详情的 **无损参数** 页签，设置整台设备的 RDMA 优先级、ECN 和可选 PFC。可按接口核对 LLDP 对端、实际回读与已保存目标。RDMA 优先级（UP）取值 0–7，默认 3。选择优先级不会自动开启 PFC，也不会修改 DSCP 或硬件队列映射。当前采集和仿真使用 DSCP 26、优先级 3、队列 3 的基线。其他优先级只保存目标，核对显示未知。
 
+- 有 `scan` 权限时，打开已托管节点或 Linux inventory 节点的「无损参数」页及点击「重新读取」都会从节点读取优先级 3 的 NP、RP 和 PFC。页面分别显示当前值、读取时间和已保存目标。各卡值不一致或缺少回读时，核对下方逐口明细再选择。回读不保存目标，也不下发配置。
 - 同一节点的所有 RoCE 网卡共用 NP 通知和 RP 响应设置，包含 Bond 的各个 RDMA 成员口。Linux inventory 尝试读取 [MLNX_EN 的 ECN sysfs 开关](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58)和 [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html) 的优先级 3 状态。
 - 交换机统一配置 ECN 标记开关、Kmin 和 Kmax（KiB）及标记概率（1–100%）。RDMA / ECN 和 PFC 分别选择优先级和端口。未选 RDMA / ECN 的端口关闭 ECN 标记。未选 PFC 的端口保留原有 PFC 配置。复制当前 RDMA 端口选择只复制一次，之后两组选择互不影响。SONiC 驱动尝试读取 [QoS 表](https://github.com/sonic-net/sonic-buildimage/blob/master/files/build_templates/qos_config.j2) 中端口的 PFC 掩码、队列 3 对应的 WRED 绿色曲线。缺失、不支持或不能精确表示为 KiB 的参数显示为未知。
 - PFC 默认保持原配置。显式选择开启或关闭才设置所选优先级的 PFC 目标。配置状态和 PFC 帧计数分别展示。

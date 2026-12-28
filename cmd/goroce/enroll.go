@@ -50,7 +50,7 @@ func enroll(fs *flag.FlagSet, args []string) error {
 		}
 		if a.Plan != nil {
 			if err := a.Plan.validate(); err != nil {
-				return fmt.Errorf("%s: %w", a.Name, err)
+				return fmt.Errorf("%s: %s", a.Name, cliMessages.Replace(err.Error()))
 			}
 		}
 	}
@@ -63,8 +63,10 @@ func enroll(fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	names := map[string]asset{}
+	byTarget := map[string]string{}
 	for _, a := range existing {
 		names[a.Name] = a
+		byTarget[a.Target] = a.Name
 	}
 	var failures atomic.Int32
 	sem := make(chan struct{}, *parallel)
@@ -79,6 +81,9 @@ func enroll(fs *flag.FlagSet, args []string) error {
 			if err != nil {
 				return err
 			}
+		}
+		if a.Name == "" {
+			a.Name = byTarget[a.Target]
 		}
 		if old, ok := names[a.Name]; ok {
 			if a.Driver == enrolled && old.Driver == managed && a.CredentialID == 0 {
@@ -105,13 +110,24 @@ func enroll(fs *flag.FlagSet, args []string) error {
 				return fmt.Errorf("%s: %w", a.Name, err)
 			}
 			a.ID = result.ID
+			if a.Name == "" {
+				a.Name = pendingLabel(a.Target)
+			}
 			names[a.Name] = a
+			byTarget[a.Target] = a.Name
 		}
-		if a.Driver == enrolled {
+		if a.Name == pendingLabel(a.Target) {
+			fmt.Printf("%d %s - awaiting hostname\n", a.ID, a.Target)
+			if a.Driver == enrolled {
+				fmt.Printf("Run goroce invite -target %s\n", a.Target)
+				continue
+			}
+		} else if a.Driver == enrolled {
 			fmt.Printf("%d %s · awaiting join (download the script in Servers or run goroce invite -name %s -target %s)\n", a.ID, a.Name, a.Name, a.Target)
 			continue
+		} else {
+			fmt.Printf("%d %s\n", a.ID, a.Name)
 		}
-		fmt.Printf("%d %s\n", a.ID, a.Name)
 		if !*scan {
 			continue
 		}
@@ -155,8 +171,7 @@ func localAPI(port int, token string) func(string, string, any, any) error {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
-			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
-			return fmt.Errorf("%s %s", resp.Status, msg)
+			return cliResponseError(resp)
 		}
 		if resp.StatusCode == 204 {
 			return nil

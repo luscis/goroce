@@ -421,6 +421,15 @@ h2>.panelNote, #live h2>.panelNote, summary>.panelNote {
 summary>.panelNote { margin:3px 0 0 37px }
 #live summary>.panelNote { margin-top:3px }
 .network .netCounts { align-self:flex-start }
+.network .netCurrent { display:block;margin-top:6px;overflow-wrap:anywhere }
+.netLine .netCurrent { grid-column:1/-1;margin-top:0 }
+.netLine .netCurrent[hidden] { display:none }
+.netRoutes { grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline }
+.netRoutes:empty { display:none }
+.netRoutes code { font-size:12px;overflow-wrap:anywhere;white-space:normal }
+.unusedNICs { min-width:0;margin-top:8px }
+.unusedNICs > summary { padding:8px 0 }
+.unusedNICs fieldset { margin-top:10px }
 #navigationError:empty { display:none }
 #navigationError { padding:12px 0 }
 html { scrollbar-gutter:stable }
@@ -614,3 +623,72 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 #detail .cable.congestedLink { stroke-width:5;stroke:#ff9e48 }
 #detail .cable:is(.contributorLink,.congestedLink):hover { stroke:#fff }
 .snapshot a.txPath:hover :is(.pathHost,.pathHops) { color:var(--blue);text-decoration:underline }
+
+/* Interface diagnostics */
+.diagGrid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,450px),1fr));
+  gap:14px;
+  align-items:start;
+  margin-top:12px;
+}
+.diagPort {
+  padding:14px 16px;
+  min-width:0;
+  border:1px solid var(--edge);
+  border-radius:10px;
+  background:var(--inset);
+  overflow-wrap:anywhere;
+}
+.diagInfo { overflow:auto }
+.diagInfo strong .portName { font-weight:600;font-size:15px }
+.diagPeer { font-size:13px;margin:5px 0 2px;color:var(--secondary) }
+.diagState { font-size:12px;color:var(--secondary) }
+.diagState::before {
+  content:"";display:inline-block;margin-right:6px;
+  height:7px;width:7px;border-radius:50%;background:currentColor;
+}
+.diagState.used { color:var(--good) }
+.diagState.free { color:var(--warning) }
+.diagPlot { margin-top:14px;color:var(--muted);font-size:13px }
+.diagPlot b { font-size:15px;font-weight:600 }
+.diagTrend { display:block;width:100%;height:76px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round }
+.diagPlot .diagTrend,.diagEmpty {
+  margin-top:6px;
+  background:linear-gradient(var(--line) 1px,transparent 1px) 0 50%/100% 40%;
+}
+.diagEmpty { text-align:center;line-height:76px;font-size:12px }
+.diagPort .series0 { color:var(--blue) }
+.diagPort .series1 { color:var(--plane-a) }
+.diagTrend path { stroke:currentColor }
+.diagTrend .series1 { stroke-dasharray:5 3 }
+.diagPort details { margin-top:12px;border-top:1px solid var(--line);padding-top:10px }
+.diagPort .tableScroll { margin-top:8px }
+.diagPort td .diagTrend { min-width:72px;height:24px;stroke-width:1.5 }
+.diagPort :is(td,th):not(:first-child) { text-align:right }
+.diagDown { margin-top:14px;border-top:1px solid var(--line);padding-top:12px }
+.diagDown > summary { padding:4px 0 }
+.diagGrid:empty { display:none }
+
+/* Keep field help on the control row even when a label wraps. */
+.qos { container-type:inline-size }
+.qos .qosFields {
+  --fields:2;
+  grid-template-columns:repeat(var(--fields),minmax(150px,1fr)) minmax(220px,2fr);
+  grid-template-rows:auto auto;
+  row-gap:6px;
+}
+.qos .qosFields.single { --fields:1 }
+.qos .qosFields.thresholds { --fields:4 }
+.qos .qosFields > label { grid-row:1/3;grid-template-rows:subgrid;align-items:center }
+.qos .qosFields > small { grid-area:2/-2;align-self:center }
+@container (max-width:960px) {
+  .qos .qosFields.thresholds { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .qos .qosFields.thresholds > label { grid-row:auto;grid-template-rows:1fr auto }
+  .qos .qosFields.thresholds > small { grid-area:auto/1/auto/-1 }
+}
+@container (max-width:640px) {
+  .qos .qosFields,.qos .qosFields.thresholds { grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));row-gap:10px }
+  .qos .qosFields > label { grid-row:auto;grid-template-rows:1fr auto }
+  .qos .qosFields > small { grid-area:auto/1/auto/-1 }
+}

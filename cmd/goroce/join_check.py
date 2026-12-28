@@ -1,7 +1,6 @@
 # Local diagnostics. No invitation or controller credentials are required.
 import json
 import os
-import pathlib
 import shutil
 import subprocess
 import sys
@@ -39,20 +38,15 @@ def check_lldpd():
         return
     if not install:
         if not installed or not running:
-            print("LLDP unavailable. Run goroce join --install-lldpd to install and enable lldpd.")
+            print("LLDP unavailable. After registration, run ~/.local/bin/goroce join --install-lldpd.")
         return
     if not installed:
-        release = {}
-        for line in pathlib.Path("/etc/os-release").read_text().splitlines():
-            key, _, val = line.partition("=")
-            release[key] = val.strip().strip('"').strip("'")
-        if release.get("ID") == "debian":
-            admin("apt-get", "update")
-            admin("apt-get", "install", "-y", "lldpd")
-        elif release.get("ID") == "centos" and release.get("VERSION_ID", "").split(".")[0] == "9":
-            admin("dnf", "install", "-y", "lldpd")
-        else:
-            raise SystemExit("Install lldpd and enable lldpd.service before onboarding")
+        manager = next((name for name in ("yum", "dnf", "apt-get", "apt") if shutil.which(name)), None)
+        if not manager:
+            raise SystemExit("No supported package manager found (yum, dnf, apt-get or apt). Install lldpd manually.")
+        if manager in ("apt-get", "apt"):
+            admin(manager, "update")
+        admin(manager, "install", "-y", "lldpd")
     if not running or not enabled:
         admin("systemctl", "enable", "--now", "lldpd.service")
         print("lldpd: enabled and started")
@@ -65,6 +59,9 @@ def check_lldpd():
 
 def show_roce(executable):
     snapshot = json.loads(subprocess.check_output([str(executable), "collect"], timeout=20))
+    def print_row(fields):
+        print("  ".join("".join(c if c.isprintable() else "?" for c in str(field)) for field in fields))
+
     readable = snapshot.get("LLDP") == "lldpcli"
     print("lldpcli:", "readable" if readable else "unavailable (check service, socket permissions and JSON)")
     peers = {}
@@ -73,23 +70,32 @@ def show_roce(executable):
     print("RoCE interfaces")
     print("NETDEV  RDMA/PORT  STATE  MAC  BOND  LLDP NEIGHBOR / PORT")
     count = matched = 0
+    parents = set()
     for nic in snapshot["Interfaces"]:
         rdma = nic.get("RDMA") or {}
         if rdma.get("LinkLayer") != "Ethernet":
             continue
         count += 1
         name = nic["Name"]
+        parents.add(nic.get("Bond") or name)
         if name in peers:
             matched += 1
         neighbor = ", ".join(peers.get(name, [])) or ("no neighbor" if readable else "LLDP unavailable")
         row = [name, rdma["Device"] + "/" + str(rdma["Port"]), nic.get("State") or "-",
                nic.get("MAC") or "-", nic.get("Bond") or "-", neighbor]
         # LLDP text is supplied by the neighboring device.
-        print("  ".join("".join(c if c.isprintable() else "?" for c in field) for field in row))
+        print_row(row)
     if not count:
         print("No Ethernet RDMA interfaces found")
     elif readable and matched < count:
-        print("Some RoCE ports have no LLDP neighbor yet. Rescan after the next switch advertisement.")
+        print("Some RoCE ports have no LLDP neighbor yet. Waiting for a switch advertisement.")
+    networks = [n for n in snapshot.get("Networks") or []
+                if n["Interface"] in parents and (n.get("VLAN") or n.get("Addresses"))]
+    if networks:
+        print("NIC/BOND  VLAN  MTU  IP ADDRESSES  VLAN DEVICE  ALIAS")
+        for n in networks:
+            print_row([n["Interface"], n.get("VLAN") or "untagged", n.get("MTU") or "-",
+                       ", ".join(n.get("Addresses") or []) or "-", n.get("VLANDevice") or "-", n.get("Alias") or "-"])
 
 
 check_lldpd()

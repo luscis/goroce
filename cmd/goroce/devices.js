@@ -64,13 +64,25 @@ function mountDevices(initial, signal) {
       '<p class="failure">' + esc(e.message) + "</p>",
     );
   }
+  const isServer = path === "/servers";
+  const examples = isServer ? "NODE-001 / NODE-15-3" : "LEAF-A0 / SPINE-B0 / CORE-15-3";
+  const labelNote = (d) => {
+    if (d.PendingHostname) return d.Hostname
+      ? tr("主机名重复或不可用，请填写编号", "Hostname unavailable or in use. Set a device label.")
+      : tr("等待采集主机名", "Awaiting hostname");
+    return d.LabelWarning ? tr("编号不符合规范，示例 ", "Label does not follow the convention. Examples ") + examples : "";
+  };
   const waiting = (d) => d.Driver === "linux-enrolled";
+  const managed = (d) => d.Driver === "linux-managed";
   const canJoin = (d) =>
     isServer && credentials.allowed &&
-    (waiting(d) || (["linux-inventory", "linux-ssh"].includes(d.Driver) && !!d.CredentialID));
-  const joinLabel = tr("下载 Join 脚本", "Download Join script");
+    (waiting(d) || managed(d) || (["linux-inventory", "linux-ssh"].includes(d.Driver) && !!d.CredentialID));
+  const joinLabel = (nodes) => nodes.every(managed)
+    ? tr("下载升级脚本", "Download upgrade script")
+    : nodes.some(managed) ? tr("下载 Join / 升级脚本", "Download Join / upgrade scripts")
+    : tr("下载 Join 脚本", "Download Join script");
   const joinButton = (d) => canJoin(d)
-    ? `<button data-join="${d.ID}">${glyph("key")}${joinLabel}</button>`
+    ? `<button data-join="${d.ID}">${glyph("key")}${joinLabel([d])}</button>`
     : "";
   function planLink(d) {
     if (!d.Plan?.Interfaces?.length) return "";
@@ -95,15 +107,15 @@ function mountDevices(initial, signal) {
   function scripts(selection = []) {
     popup(
       "key",
-      selection.length ? joinLabel : tr("批量签发节点脚本", "Issue node scripts"),
+      selection.length ? joinLabel(selection) : tr("批量签发节点脚本", "Issue node scripts"),
       `<form>
     <small class="joinAddr"></small>
-    <label>${selection.length ? tr("已选服务器", "Selected servers") : tr("每行填写节点名和管理地址，用空格分隔", "One node name and address per line, separated by a space")}
+    <label>${selection.length ? tr("已选服务器", "Selected servers") : tr("每行填写设备编号和管理地址。仅填地址时默认使用主机名", "One label and address per line. Enter just the address to use the hostname")}
     <textarea name="nodes" ${selection.length ? "readonly" : ""} rows="${Math.min(6,selection.length || 6)}" required spellcheck="false" placeholder="node-001 10.20.0.21&#10;node-002 10.20.0.22:2222"></textarea></label>
-    <small>${tr("每台节点一个 .sh 文件，多台打包为 ZIP。脚本包含控制器公钥及一次性凭据，1 小时内有效。重新签发会使旧脚本失效。请通过可信渠道分发。", "One .sh per node, zipped for multiple nodes. Each contains the controller public key and a one-hour, single-use token. Reissuing invalidates earlier scripts. Distribute securely.")}</small>
+    <small>${tr("每台节点一个 .py 文件，多台打包为 ZIP。脚本包含控制器公钥及一次性凭据，1 小时内有效。重新签发会使旧脚本失效。请通过可信渠道分发。", "One .py per node, zipped for multiple nodes. Each contains the controller public key and a one-hour, single-use token. Reissuing invalidates earlier scripts. Distribute securely.")}</small>
     ${selection.some((d) => d.CredentialID) ? `<small>${tr("注册成功后，节点将使用控制器密钥。原 SSH 凭据会解除关联，共享凭据仍会保留。", "Registration switches the node to the controller key. The shared SSH credential stays available for other devices.")}</small>` : ""}
-    <small>${tr("在节点以采集账号执行 sh 节点名.sh。脚本上报系统和 SSH 身份，从控制器下载并校验 GoRoCE，安装到 ~/.local/bin，列出 RoCE 网卡和 LLDP 邻居，并导入控制器公钥。", "Run sh NODE.sh as the collection user. It reports OS and SSH identity, downloads and verifies GoRoCE from the controller, installs it in ~/.local/bin, lists RoCE ports and LLDP peers, and adds the controller key.")}</small>
-    <small>${tr("默认仅检查 lldpd。加 --install-lldpd 可安装并启用服务，需要管理员权限。", "Checks lldpd by default. Add --install-lldpd to install and enable it with administrator privileges.")}</small>
+    <small>${tr("用原采集账号执行 python3 ./设备编号.py。首次加入会导入控制器公钥。已托管节点先核对 SSH 主机密钥指纹，再更新 ~/.local/bin/goroce，保留原有 SSH 授权和设备规划。", "Run python3 ./NODE.py as the collection user. First-time setup adds the controller key. Upgrades verify the registered SSH host key fingerprint and update ~/.local/bin/goroce, preserving SSH access and device plans.")}</small>
+    <small>${tr("可加 --install-lldpd 安装并启用服务，需要管理员权限。脚本用过后可执行 ~/.local/bin/goroce join --install-lldpd。", "Add --install-lldpd to install and enable the service with administrator privileges. After using the script, run ~/.local/bin/goroce join --install-lldpd locally.")}</small>
     <p role="status"></p><p class="failure"></p><button class="add" type="submit">${tr("生成并下载", "Generate and download")}</button><div class="pending"></div></form>`,
     );
     const form = body.querySelector("form");
@@ -126,7 +138,7 @@ function mountDevices(initial, signal) {
           : tr("控制器缺少节点程序，请配置 -node-bin-dir", "No node binary. Set -node-bin-dir."));
         const box = form.querySelector(".pending");
         box.innerHTML =
-          `<div class="row"><strong>${tr("待加入", "Pending")} · ${Items.length}</strong><button type="button" id="refreshPending">${tr("刷新", "Refresh")}</button></div>` +
+          `<div class="row"><strong>${tr("待执行脚本", "Pending scripts")} · ${Items.length}</strong><button type="button" id="refreshPending">${tr("刷新", "Refresh")}</button></div>` +
           Items.map(
             (n) =>
               `<div class="row"><span>${esc(deviceLabel(n.Name))} · ${esc(n.Target)}<small>${tr("到期 ", "Expires ")}${new Date(n.Expires * 1000).toLocaleString(uiLocale)}</small></span><button type="button" class="danger" data-cancel-script="${esc(n.Name)}">${tr("撤销", "Revoke")}</button></div>`,
@@ -169,7 +181,7 @@ function mountDevices(initial, signal) {
         .split(/\n+/)
         .map((line) => {
           const [Name, ...rest] = line.trim().split(/\s+/);
-          return { Name, Target: rest.join(" ") };
+          return rest.length ? { Name, Target: rest.join(" ") } : { Name: "", Target: Name };
         });
       const btn = form.querySelector("button");
       btn.disabled = true;
@@ -184,7 +196,7 @@ function mountDevices(initial, signal) {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(await r.blob());
         a.download =
-          batch.length === 1 ? batch[0].Name + ".sh" : "goroce-nodes.zip";
+          batch.length === 1 ? (batch[0].Name || "join") + ".py" : "goroce-nodes.zip";
         a.click();
         await pending();
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
@@ -219,7 +231,9 @@ function mountDevices(initial, signal) {
           ? tr("新增服务器", "Add server")
           : tr("新增交换机", "Add switch"),
       `<form>
-  <label>${tr("设备名称", "Device name")}<input required maxlength="100" name="Name" value="${esc(d.Name || "")}"></label>
+  <label>${tr("设备编号", "Device label")}<input maxlength="100" name="Name" placeholder="${tr("留空使用主机名", "Leave blank to use hostname")}" value="${esc(d.PendingHostname ? "" : d.Name || "")}"></label>
+  <small>${tr("编号示例 ", "Examples ")}${examples}</small>
+  ${d.Hostname ? `<small>${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
   <label>Driver<select name="Driver">${choices
     .filter((m) => {
       if (joined || waiting(d)) return m === d.Driver;
@@ -234,6 +248,13 @@ function mountDevices(initial, signal) {
   <p id="hint"></p><div role="status"></div><p class="failure"></p><div class="actions"><button type="button" id="cancel">${glyph("close")}${tr("取消", "Cancel")}</button>${joined ? "" : `<button type="button" id="testConnection">${tr("测试连接", "Test connection")}</button>`}<button class="add" type="submit">${glyph("save")}${tr("保存并扫描", "Save and scan")}</button></div></form>`,
     );
     const form = body.querySelector("form");
+    const label = form.elements.Name;
+    label.oninput = () => {
+      const value = label.value.trim();
+      const pattern = isServer ? /^NODE-[0-9]+(-[0-9]+)*$/i : /^(LEAF|SPINE|CORE)-([A-Z][0-9]+|[0-9]+(-[0-9]+)*)$/i;
+      label.setCustomValidity(value && value !== d.Name && !pattern.test(value)
+        ? tr("编号不符合规范，示例 ", "Use a label such as ") + examples : "");
+    };
     const preparing = () => form.elements.Driver.value === "linux-enrolled";
     let direct;
     const data = () => {
@@ -294,7 +315,7 @@ function mountDevices(initial, signal) {
       }
       $("#hint").textContent = {
         "linux-enrolled": tr(
-          "仅保存名称和管理地址。下载 Join 脚本并在节点执行后，控制器将自动扫描网卡和 LLDP 邻居。",
+          "编号留空时在注册后使用主机名。下载 Join 脚本并在节点执行后，控制器将自动扫描网卡和 LLDP 邻居。",
           "Save the name and management address. Run the Join script on the node to start scanning NICs and LLDP neighbors.",
         ),
         "linux-managed": tr(
@@ -459,11 +480,26 @@ function mountDevices(initial, signal) {
   }
   function interfaceTable(s, configure = false) {
     const peers = portNeighbors(s);
-    return table(
+    const networks = new Map();
+    for (const n of s.Networks || []) {
+      if (!n.VLAN && !n.Addresses?.length) continue;
+      if (!networks.has(n.Interface)) networks.set(n.Interface, []);
+      const vlan = n.VLAN ? "VLAN " + esc(n.VLAN) : tr("未打标签", "Untagged");
+      const ips = n.Addresses?.map(esc).join("<br>") || "—";
+      const identity = vlanIdentity(n);
+      networks.get(n.Interface).push(`<div><small>${vlan}${identity ? " · " + esc(identity) : ""}</small>${ips}</div>`);
+    }
+    function networkCell(i) {
+      const rows = networks.get(i.Bond || i.Name);
+      if (!rows) return "—";
+      return (i.Bond ? `<b>${esc(i.Bond)}</b>` : "") + rows.join("");
+    }
+    const render = (ports) => table(
       [
         ...(configure ? [tr("选择", "Select")] : []),
         tr("接口", "Interface"),
         tr("状态", "Status"),
+        ...(isServer ? [tr("VLAN / IP 地址", "VLAN / IP addresses")] : []),
         tr("接线发现 · 对端设备 / 端口", "LLDP peer / port"),
         ...(configure ? ["LLDP", "LACP", "VLAN", "MAC", tr("操作", "Actions")] : ["MAC"]),
         ...(isServer
@@ -476,12 +512,13 @@ function mountDevices(initial, signal) {
             ]
           : []),
       ],
-      (s.Interfaces || []).map((i) => [
+      ports.map((i) => [
         ...(configure
           ? [`<input type="checkbox" data-pick-port aria-label="${tr("选择", "Select")} ${esc(i.Name)}">`]
           : []),
         portHTML(i.Name),
         esc(i.State || tr("未知", "Unknown")),
+        ...(isServer ? [networkCell(i)] : []),
         peers(i.Name),
         ...(configure ? Array(3).fill('<div data-port-value>—</div>') : []),
         esc(i.MAC || "—"),
@@ -515,22 +552,36 @@ function mountDevices(initial, signal) {
           : []),
       ]),
     );
+    const ports = s.Interfaces || [];
+    if (!isServer) return render(ports);
+    const neighbors = new Set((s.Neighbors || []).map(n => n.Local));
+    const visible = [], unused = [];
+    for (const nic of ports) {
+      const idle = nic.State === "down" && !nic.Bond && !networks.has(nic.Name) && !neighbors.has(nic.Name);
+      (idle ? unused : visible).push(nic);
+    }
+    if (!unused.length) return render(ports);
+    return (visible.length ? render(visible) : "") +
+      `<details class="unusedNICs"><summary>${tr("未连接且未配置的网卡", "Disconnected, unconfigured NICs")} · ${unused.length}</summary>${render(unused)}</details>`;
   }
-  function highlightInterface(ports, port) {
+  function highlightInterface(port) {
     if (!port) return;
-    const pages = assets.querySelector(".detailCard gr-pages");
-    if (!pages) return;
-    const index = ports.findIndex((i) => i.Name === port);
-    if (index < 0) {
+    const tables = [...assets.querySelectorAll(".detailCard gr-pages")];
+    if (!tables.length) return;
+    const pages = tables.find(t => t.rows.some(row => row.querySelector(".portName")?.textContent === port));
+    if (!pages) {
       const note = document.createElement("p");
       note.className = "failure";
       note.textContent =
         port +
         " · " +
         tr("当前快照未发现此接口", "Interface not found in the latest scan");
-      pages.before(note);
+      tables[0].before(note);
       return;
     }
+    const folded = pages.closest(".unusedNICs");
+    if (folded) folded.open = true;
+    const index = pages.rows.findIndex(row => row.querySelector(".portName")?.textContent === port);
     pages.show(Math.floor(index / pageSize));
     const row = pages.rows[index];
     row.setAttribute("aria-current", "true");
@@ -538,7 +589,6 @@ function mountDevices(initial, signal) {
       if (row.isConnected) row.scrollIntoView({ block: "nearest" });
     });
   }
-  const isServer = path === "/servers";
   function specs(s) {
     // Legacy lab endpoints simulate RDMA and LLDP only. Keep the example
     // profile separate from collected snapshots and raw JSON.
@@ -638,12 +688,8 @@ function mountDevices(initial, signal) {
       "Review the management target, driver and last successful scan.",
     ),
     diag: tr(
-      "选择接口，检查链路状态、邻居和计数器。",
-      "Select an interface to inspect link state, neighbors and counters.",
-    ),
-    chart: tr(
-      "显示最近一次扫描的累计值，缺失项标为不可用。",
-      "Cumulative counters from the last scan. Missing values are unavailable.",
+      "每 2 秒采样一次，折线显示最近 30 个周期的增量。展开计数器查看累计值和增量明细。",
+      "Sampled every 2 seconds. Lines show changes over the last 30 intervals. Expand counters for totals and deltas.",
     ),
   };
   const card = (symbol, title, html, note = "") =>
@@ -682,6 +728,8 @@ function mountDevices(initial, signal) {
     $("h1").innerHTML =
       `<a href="${path}">← ${active.title}</a> ${icon(path === "/servers" ? 2 : 1)} ${esc(deviceLabel(d.Name))}`;
     $("#pageDesc").textContent =
+      (labelNote(d) ? labelNote(d) + " · " : "") +
+      (d.Hostname ? tr("主机名 ", "Hostname ") + d.Hostname + " · " : "") +
       d.Driver +
       " · " +
       d.Target +
@@ -708,7 +756,7 @@ function mountDevices(initial, signal) {
                 "Review device details, interfaces and LLDP neighbors.",
               ));
     document.title = deviceLabel(d.Name) + " · GoRoCE";
-    $(".top small").textContent = tr("设备 ID　", "Device ID ") + d.ID;
+    $(".top small").textContent = tr("记录 ID　", "Record ID ") + d.ID;
     const rdma = ports.filter((i) => i.RDMA);
     const up = ports.filter((i) => capacity.state(i.State) === "used").length;
     const metrics = [
@@ -731,6 +779,8 @@ function mountDevices(initial, signal) {
           "info",
           tr("设备信息", "Device information"),
           `<dl>${[
+            [tr("设备编号", "Device label"), d.PendingHostname ? "—" : deviceLabel(d.Name)],
+            [tr("主机名", "Hostname"), d.Hostname || "—"],
             [tr("接入目标", "Management target"), d.Target],
             ...(!isServer
               ? [
@@ -792,8 +842,6 @@ function mountDevices(initial, signal) {
         "<p>Scan the device to view details.</p>",
       );
     else if (interfacesTab) html = interfaceTable(s, !isServer);
-    else if (tab === "diag")
-      html = `<div class="row"><label>${tr("接口", "Interface")} <select id="iface">${ports.map((i, j) => `<option value="${j}" ${i === rdma[0] ? "selected" : ""}>${esc(i.Name)}</option>`).join("")}</select></label><small>${tr("最近快照", "Last snapshot")} · ${esc(new Date(s.Time).toLocaleString(uiLocale))}</small></div><div id="result"></div>`;
     if (interfacesTab)
       html = card(
         "view",
@@ -801,14 +849,13 @@ function mountDevices(initial, signal) {
         html,
         tr(ports.length + " 个接口", "Interfaces: " + ports.length),
       );
-    else if (tab === "diag") {
-      html =
-        card(
-          "diag",
-          tr("接口诊断", "Interface diagnostics"),
-          html.replace('<div id="result"></div>', ""),
-        ) + '<div id="result"></div>';
-    }
+    else if (tab === "diag")
+      html = card(
+        "diag",
+        tr("接口诊断", "Interface diagnostics"),
+        '<p id="diagStatus" role="status"></p><div class="diagGrid"></div>',
+        '<span id="diagTime"></span>',
+      );
     assets.innerHTML =
       detailNav(
         tabs,
@@ -822,7 +869,7 @@ function mountDevices(initial, signal) {
       mountNodePlan(assets.querySelector(".detailpage"), d, devices, request, popup, modal, load);
     if (tab === "ports" && !isServer && ports.length)
       mountSwitchPorts(assets.querySelector(".detailCard"), d, request, popup, modal, !!live);
-    if (interfacesTab) highlightInterface(ports, params.get("port"));
+    if (interfacesTab) highlightInterface(params.get("port"));
     if (tab === "performance" && live && !html) {
       assets.querySelector(".detailpage").append(live);
       live.hidden = false;
@@ -850,6 +897,7 @@ function mountDevices(initial, signal) {
         id: d.ID,
         name: d.Name,
         server: isServer,
+        device: d,
         writable:
           (d.Driver === "linux-managed" && !s.BeforeJoin) ||
           (d.Driver === "linux-inventory" &&
@@ -862,67 +910,9 @@ function mountDevices(initial, signal) {
         })),
       });
     }
-    if ($("#iface")) {
-      const render = () => {
-        const nic = ports[$("#iface").value];
-        if (!nic) {
-          $("#result").textContent = tr(
-            "无可用接口",
-            "No interfaces available",
-          );
-          return;
-        }
-        const stats = { ...nic.Counters, ...nic.RDMA?.Counters };
-        const notes = [];
-        if (/^(down|d|notconnect|xcvrAbsen)$/i.test(nic.State))
-          notes.push(
-            tr(
-              "接口未连接，无法验证业务流量。",
-              "Link down. Traffic cannot be verified.",
-            ),
-          );
-        if (nic.RDMA)
-          notes.push(
-            "RDMA " + esc(nic.RDMA.State) + " · " + esc(nic.RDMA.Model),
-          );
-        if (!s.LLDP || s.LLDP === "unavailable")
-          notes.push(tr("接线发现不可用。", "LLDP discovery is unavailable."));
-        else if (!s.Neighbors?.some((n) => n.Local === nic.Name))
-          notes.push(
-            tr(
-              "该接口暂无接线发现记录。",
-              "No LLDP neighbor reported on this interface.",
-            ),
-          );
-        const pairs = Object.entries(stats);
-        $("#result").innerHTML = card(
-          "chart",
-          esc(nic.Name) + " · " + esc(nic.State),
-          (notes.length ? "<p>" + notes.join("　") + "</p>" : "") +
-            (pairs.length
-              ? table(
-                  [
-                    tr("计数器", "Counter"),
-                    tr("累计值", "Cumulative value"),
-                    tr("可用性", "Availability"),
-                  ],
-                  pairs.map(([k, v]) => [
-                    esc(k),
-                    v == null ? "—" : esc(v),
-                    v == null
-                      ? tr("缺失", "Missing")
-                      : tr("已读取", "Available"),
-                  ]),
-                )
-              : tr(
-                  "<p>此驱动未提供该接口的计数器。</p>",
-                  "<p>This driver does not report counters for this interface.</p>",
-                )),
-          tr(pairs.length + " 项计数器", "Counters: " + pairs.length),
-        );
-      };
-      $("#iface").onchange = render;
-      render();
+    if (tab === "diag") {
+      subscription = new AbortController();
+      mountDiagnostics(assets, d, portNeighbors, subscription.signal);
     }
   }
   function bindSelection(list) {
@@ -946,7 +936,7 @@ function mountDevices(initial, signal) {
       const issue = $("#scripts");
       if (issue) {
         issue.disabled = !picked.every(canJoin);
-        issue.innerHTML = glyph("key") + (n ? joinLabel : tr("签发节点脚本", "Issue scripts"));
+        issue.innerHTML = glyph("key") + (n ? joinLabel(picked) : tr("签发节点脚本", "Issue scripts"));
         issue.onclick = () => scripts(picked);
       }
     }
@@ -1212,12 +1202,13 @@ function mountDevices(initial, signal) {
     const priorPage = assets.querySelector("gr-pages")?.page ?? 0;
     assets.innerHTML =
       `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("勾选待加入的服务器可批量下载 Join 脚本，也可使用 SSH 凭据直接接入。", "Select servers to download Join scripts, or connect directly over SSH.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons"><button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button>${isServer && credentials.allowed ? `<button id="scripts">${glyph("key")}${tr("签发节点脚本", "Issue scripts")}</button>` : ""}<button id="add" class="add">${glyph("add")}${isServer ? tr("新增服务器", "Add server") : tr("新增交换机", "Add switch")}</button></div></div></div>
-      <div class="inventorySearch"><input id="deviceSearch" type="search" autocomplete="off" aria-label="${isServer ? tr("搜索服务器", "Search servers") : tr("搜索交换机", "Search switches")}" placeholder="${tr("搜索名称、管理地址、接口或对端", "Search name, address, interface or peer")}"><small id="searchSummary" role="status"></small></div>` +
+      <div class="inventorySearch"><input id="deviceSearch" type="search" autocomplete="off" aria-label="${isServer ? tr("搜索服务器", "Search servers") : tr("搜索交换机", "Search switches")}" placeholder="${isServer ? tr("搜索设备编号、主机名、VLAN 或 IP", "Search device label, hostname, VLAN or IP") : tr("搜索名称、管理地址、接口或对端", "Search name, address, interface or peer")}"><small id="searchSummary" role="status"></small></div>` +
       (list.length
         ? table(
             [
               `<input type="checkbox" id="all" aria-label="${tr("全选本页设备", "Select all devices on this page")}" title="${tr("全选本页设备", "Select all devices on this page")}">`,
-              tr("设备 / 接入目标", "Device / target"),
+              tr("设备编号 / 接入目标", "Device label / target"),
+              tr("主机名", "Hostname"),
               ...capacity.titles(isServer),
               ...(isServer ? [tr("接口", "Interface")] : []),
               tr("接线发现", "LLDP neighbors"),
@@ -1226,7 +1217,8 @@ function mountDevices(initial, signal) {
             ],
             list.map((d) => [
               `<input type="checkbox" data-select="${d.ID}" aria-label="${tr("选择", "Select")} ${esc(deviceLabel(d.Name))}">`,
-              `<a href="${path}?id=${d.ID}">${deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small><small title="${esc(d.Driver)}">${esc(statusLabel(d))}</small>${planLink(d)}`,
+              `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}<small title="${esc(d.Driver)}">${esc(statusLabel(d))}</small>${planLink(d)}`,
+              esc(d.Hostname || "—"),
               ...capacity.cells(
                 capacity.observed(d.Snapshot, isServer),
                 isServer,
@@ -1303,6 +1295,7 @@ function mountDevices(initial, signal) {
       name: d.Name.toLowerCase(),
       fields: [
         d.Name,
+        d.Hostname,
         d.Driver,
         statusLabel(d),
         d.Target,
@@ -1321,7 +1314,7 @@ function mountDevices(initial, signal) {
           n.Remote,
           n.Port,
         ]),
-        ...(d.Snapshot?.Networks || []).flatMap((n) => n.Addresses || []),
+        ...(d.Snapshot?.Networks || []).flatMap((n) => [n.Interface, n.VLANDevice, n.Alias, n.VLAN ? "VLAN " + n.VLAN : "", ...(n.Addresses || [])]),
       ]
         .join(" ")
         .toLowerCase(),

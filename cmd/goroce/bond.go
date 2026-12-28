@@ -216,7 +216,7 @@ func bondTarget(tx *sql.Tx, id int64, name, bond string, revision int64) (driver
 	if err = d.bondParents(p.Bonds); err != nil {
 		return state, err
 	}
-	if _, err = p.validate(d.network); err != nil {
+	if _, err = p.validate(d); err != nil {
 		return state, err
 	}
 	for _, b := range p.Bonds {
@@ -230,9 +230,6 @@ func bondTarget(tx *sql.Tx, id int64, name, bond string, revision int64) (driver
 	for _, l := range p.Links {
 		if l.Interface != bond {
 			continue
-		}
-		if l.VLAN > 0 && len(bond+"."+strconv.Itoa(l.VLAN)) > 15 {
-			return state, fmt.Errorf("VLAN 子接口名称超过 15 位")
 		}
 		state.Links = append(state.Links, l)
 	}

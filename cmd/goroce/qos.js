@@ -23,7 +23,7 @@ function qosText(q, server, desired = false) {
 // One profile per device. Switch RDMA/ECN and PFC scopes are independent.
 function mountQoS(
   root,
-  { id, name, server, interfaces, request, writable = false },
+  { id, name, server, interfaces, device, request, writable = false },
 ) {
   if (!interfaces.length) {
     root.textContent = server
@@ -60,21 +60,21 @@ function mountQoS(
     `<div class="maskGrid">${interfaces.map((i) => `<label title="${esc([i.Name, i.peer].filter(Boolean).join(" · "))}"><input type="checkbox" name="${key}" value="${esc(i.Name)}" aria-label="${esc(i.Name)} ${label}"><span>${esc(i.Name.slice(skip))}</span></label>`).join("")}</div>`;
   root.innerHTML = `<form class="qos">
  <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(server ? tr("配置节点的 RDMA 优先级、拥塞响应和优先级流控。", "Set RDMA priority, congestion response and priority flow control.") : tr("选择交换机端口，分别设置 ECN 标记与 PFC 流控。", "Select ports and configure ECN marking and PFC independently."))}</h2><small>RoCEv2</small></div>
- <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div><div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div></div></div>
+ <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${server && id ? `<div><small>${tr("节点回读 · 优先级 3", "Node readback · priority 3")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${server && id ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
  <fieldset><legend>${icon("overview")}${tr("RDMA 流量分类", "RDMA traffic classification")}</legend>
- <div class="actions"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<select name="RDMAPriority">${priorities}</select></label>
+ <div class="qosFields single"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<select name="RDMAPriority">${priorities}</select></label>
  <small>${tr("指定 RoCE 流量所属的优先级，不会自动开启 PFC 或修改 DSCP、队列映射。", "Set the priority for RoCE traffic. This leaves PFC, DSCP and queue mappings unchanged.")}<br><span class="priorityHint"></span></small></div></fieldset>
  <fieldset><legend>${icon("diag")}${tr("显式拥塞通知（ECN）", "Explicit congestion notification (ECN)")}</legend>
  ${
    server
-     ? `<div class="qosFields"><label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP">${onOff}</select></label>
- <label>${tr("RP · 发送端响应 CNP", "RP · Sender responds to CNPs")}<select name="RP">${onOff}</select></label></div>
- <small>${tr("NP 收到拥塞标记后通知发送端，RP 收到通知后调整发送速率。", "The receiver reports congestion marks to the sender, which then adjusts its transmission rate.")}</small>`
-     : `<div class="qosFields"><label>${tr("队列标记", "Queue marking")}<select name="Marking">${onOff}</select></label>
+     ? `<div class="qosFields"><label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP" required><option value="" disabled></option>${onOff}</select></label>
+ <label>${tr("RP · 发送端响应 CNP", "RP · Sender responds to CNPs")}<select name="RP" required><option value="" disabled></option>${onOff}</select></label>
+ <small>${tr("NP 收到拥塞标记后通知发送端，RP 收到通知后调整发送速率。", "The receiver reports congestion marks to the sender, which then adjusts its transmission rate.")}</small></div>`
+     : `<div class="qosFields thresholds"><label>${tr("队列标记", "Queue marking")}<select name="Marking">${onOff}</select></label>
  <label>${tr("Kmin · 起始阈值 (KiB)", "Kmin · Start threshold (KiB)")}<input name="MinKiB" type="number" min="0" max="1073741823" required></label>
  <label>${tr("Kmax · 结束阈值 (KiB)", "Kmax · End threshold (KiB)")}<input name="MaxKiB" type="number" min="1" max="1073741824" required></label>
- <label>${tr("标记概率 (%)", "Marking probability (%)")}<input name="Probability" type="number" min="1" max="100" required></label></div>
- <small>${tr("起始阈值须低于结束阈值。请按设备队列和缓冲能力填写。", "Kmin must be below Kmax. Use thresholds appropriate for the device queues and buffers.")}</small>`
+ <label>${tr("标记概率 (%)", "Marking probability (%)")}<input name="Probability" type="number" min="1" max="100" required></label>
+ <small>${tr("起始阈值须低于结束阈值。请按设备队列和缓冲能力填写。", "Kmin must be below Kmax. Use thresholds appropriate for the device queues and buffers.")}</small></div>`
  }
  </fieldset>
 
@@ -87,7 +87,7 @@ function mountQoS(
  <small>${tr("选中端口共用 RDMA 优先级和 ECN 参数。未选端口关闭 ECN 标记，不改变 PFC。", "Selected ports share RDMA priority and ECN settings. Unselected ports disable ECN marking and retain their PFC settings.")}</small></fieldset>`
  }
  <fieldset><legend>${icon("tune")}${tr("优先级流量控制（PFC）· 可选", "Priority flow control (PFC) · Optional")}</legend>
- <div class="actions"><label><span class="pfcTarget"></span><select name="PFC"><option value="">${tr("保持原配置", "Keep current settings")}</option>${onOff}</select></label>
+ <div class="qosFields${server ? " single" : ""}"><label><span class="pfcTarget"></span><select name="PFC"><option value="">${tr("保持原配置", "Keep current settings")}</option>${onOff}</select></label>
  ${server ? "" : `<label class="pfcPriority">${tr("PFC 优先级", "PFC priority")}<select name="PFCPriority">${priorities}</select></label>`}
  <small>${tr("拥塞时允许对端暂停该优先级的流量。请核对链路两端的优先级映射和缓冲配置。", "Allows a peer to pause this traffic priority during congestion. Check priority mappings and buffers at both ends.")}</small></div>
  ${
@@ -129,6 +129,44 @@ function mountQoS(
       .map((c) => c.value)
       .sort();
   const observed = root.querySelector(".qosObserved>div");
+  const useSaved = form.querySelector(".useSaved");
+  const canReadNode = server && id &&
+    ["linux-managed", "linux-inventory"].includes(device?.Driver) &&
+    currentUser.Permissions.some((p) => p === "admin" || p === "scan");
+  let nodeRead;
+  function reading(i) {
+    if (nodeRead) return nodeRead.Ports[i.Name];
+    return samples.get(i.Name)?.QoS || i.QoS;
+  }
+  function nodeSettings() {
+    const values = {}, labels = {};
+    for (const key of ["NP", "RP", "PFC"]) {
+      const ports = interfaces.map((i) => reading(i)?.[key]);
+      const known = new Set(ports.filter((v) => v != null));
+      if (known.size === 1 && ports.every((v) => v != null)) values[key] = ports[0];
+      labels[key] = known.size > 1 ? tr("各卡不一致", "Mixed")
+        : values[key] == null ? tr("未知", "Unknown")
+        : values[key] ? tr("开启", "On") : tr("关闭", "Off");
+    }
+    show(".nodeCurrent", Object.entries(labels).map(([k, v]) => k + " " + v).join(" · "));
+    const source = nodeRead
+      ? tr("节点实时回读", "Live node read")
+      : canReadNode ? tr("回读失败，显示上次扫描", "Read failed. Showing last scan")
+      : tr("上次扫描", "Last scan");
+    const when = new Date(nodeRead?.Time || device.Snapshot.Time).toLocaleString(uiLocale);
+    show(".nodeSource", source + " · " + when);
+    for (const key of ["NP", "RP"])
+      fields[key].options[0].textContent = labels[key] + tr("，请选择", " · choose");
+    // PFC changes require an explicit choice, even when every NIC agrees.
+    fields.PFC.options[0].textContent = tr("保持原配置", "Keep current settings") +
+      " · " + tr("当前", "Current: ") + labels.PFC;
+    return values;
+  }
+  function fillNode(q, priority) {
+    fields.RDMAPriority.value = String(priority);
+    for (const key of ["NP", "RP", "PFC"])
+      fields[key].value = q?.[key] == null ? "" : q[key] ? "on" : "off";
+  }
   let revision = 0,
     seq = 0,
     savedPriority = 3,
@@ -175,9 +213,7 @@ function mountQoS(
       interfaces.map((i) => {
         const sample = samples.get(i.Name);
         const actual =
-            savedPriority === 3 && savedPfcPriority === 3
-              ? sample?.QoS || i.QoS
-              : null,
+            savedPriority === 3 && savedPfcPriority === 3 ? reading(i) : null,
           goal = effective(i.Name);
         const keys = Object.keys(goal || {});
         if (goal?.Marking && !goal.MinKiB) keys.push("MinKiB");
@@ -205,7 +241,7 @@ function mountQoS(
         return [
           esc(i.Name),
           esc(i.peer || "—"),
-          esc(qosText(actual, server)),
+          esc(qosText(server ? reading(i) : actual, server)),
           !goal
             ? "—"
             : server
@@ -303,7 +339,8 @@ function mountQoS(
     }
     if (apply)
       apply.disabled =
-        !saved || priority !== 3 || !!form.dataset.dirty || !revision;
+        !saved || priority !== 3 || !!form.dataset.dirty || !revision ||
+        !nodeRead || savedPriority !== priority || JSON.stringify(value()) !== JSON.stringify(saved);
     preview.disabled =
       !saved ||
       priority !== savedPriority ||
@@ -331,19 +368,37 @@ function mountQoS(
   }
   async function load() {
     const run = ++seq;
+    form.inert = true;
     submit.disabled = true;
+    if (apply) apply.disabled = true;
+    if (useSaved) {
+      useSaved.hidden = true;
+      show(".nodeCurrent", tr("正在读取节点配置…", "Reading node settings…"));
+      show(".nodeSource", "");
+    }
     preview.hidden = true;
     observed.innerHTML = "";
     show(".saved", "—");
     show(".scope", "");
     status(tr("读取中…", "Loading…"));
     try {
-      const [policy, live] = await Promise.all([
+      const [policy, live, fresh] = await Promise.all([
         request(endpoint),
         isLab ? request("/api/v1/performance").catch(() => null) : null,
+        canReadNode ? request(`/api/v1/devices/${id}/qos`).catch(() => null) : null,
       ]);
       if (run !== seq) return;
+      if (fresh && (fresh.Revision !== device.Revision ||
+          Object.keys(fresh.Ports).length !== interfaces.length ||
+          interfaces.some((i) => !Object.hasOwn(fresh.Ports, i.Name))))
+        throw Error(tr("节点或网卡已变更，请刷新并重新扫描。", "Node or NICs changed. Refresh and rescan."));
+      nodeRead = fresh;
       samples = new Map((live?.[name] || []).map((p) => [p.Port, p]));
+      if (server && !fresh && samples.size) {
+        const ports = Object.fromEntries(interfaces.map((i) => [i.Name, samples.get(i.Name)?.QoS]));
+        if (Object.values(ports).some(Boolean))
+          nodeRead = { Ports: ports, Time: live[name][0].Time };
+      }
       saved = policy.QoS;
       syncPFC(policy);
       delete form.dataset.dirty;
@@ -357,20 +412,24 @@ function mountQoS(
             ? enabled.includes(el.value)
             : linked(interfaces[i])),
       );
-      const reads = interfaces.map((i) => samples.get(i.Name)?.QoS || i.QoS);
-      const same =
-        reads.length &&
-        reads.every((v) => JSON.stringify(v) === JSON.stringify(reads[0]));
-      const q = saved || (same ? reads[0] : null);
       render();
-      for (const key of server ? ["NP", "RP"] : ["Marking"])
-        fields[key].value = q?.[key] === false ? "off" : "on";
-      if (!server) {
+      if (useSaved) {
+        const current = nodeSettings();
+        if (saved && (savedPriority !== 3 || !nodeRead)) fillNode(saved, savedPriority);
+        else fillNode({ NP: current.NP, RP: current.RP }, 3);
+        useSaved.hidden = !saved;
+      } else if (server) {
+        fillNode(saved || { NP: true, RP: true }, savedPriority);
+      } else {
+        const reads = interfaces.map(reading);
+        const same = reads.every((v) => JSON.stringify(v) === JSON.stringify(reads[0]));
+        const q = saved || (same ? reads[0] : null);
+        fields.Marking.value = q?.Marking === false ? "off" : "on";
         fields.MinKiB.value = q?.Marking ? (q.MinKiB ?? 0) : "";
         fields.MaxKiB.value = q?.MaxKiB ?? "";
         fields.Probability.value = q?.Probability ?? "";
+        fields.PFC.value = saved?.PFC == null ? "" : saved.PFC ? "on" : "off";
       }
-      fields.PFC.value = saved?.PFC == null ? "" : saved.PFC ? "on" : "off";
 
       submit.disabled = false;
       update();
@@ -385,9 +444,20 @@ function mountQoS(
             : tr("尚未保存", "Not saved"),
       );
     } catch (e) {
-      if (run === seq) status(e.message);
+      if (run === seq) {
+        if (useSaved) show(".nodeCurrent", e.message);
+        status(e.message);
+      }
+    } finally {
+      if (run === seq) form.inert = false;
     }
   }
+  if (useSaved) useSaved.onclick = () => {
+    fillNode(saved, savedPriority);
+    delete form.dataset.dirty;
+    update();
+    status(tr("已载入保存的目标", "Saved target loaded"));
+  };
   form.oninput = () => {
     form.dataset.dirty = "1";
     update();
@@ -486,12 +556,13 @@ function mountQoS(
         );
         if (result.Refreshed) {
           const devices = await request("/api/v1/devices");
-          const fresh =
-            devices.find((d) => d.ID === id)?.Snapshot?.Interfaces || [];
-          for (const nic of interfaces)
-            nic.QoS = fresh.find((i) => i.Name === nic.Name)?.QoS;
-          render();
+          const latest = devices.find((d) => d.ID === id);
+          if (latest) {
+            device.Revision = latest.Revision;
+            device.Snapshot = latest.Snapshot;
+          }
         }
+        await load();
         status(
           tr("已回读核验 · 修改项 ", "Verified · Changes ") +
             result.Changed +

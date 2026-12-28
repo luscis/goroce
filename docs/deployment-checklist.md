@@ -12,9 +12,9 @@
 ### 控制器与节点准备
 
 - [ ] 按[上线手册](device-onboarding.md#1-控制器准备)构建控制器。独立发现模式用 `-discover`，不能同时指定 `-inventory`。升级前备份 SQLite 数据库，另行保管匹配的控制器私钥，默认是 `<db>.controller-key`。
-- [ ] 控制台与管理 API 仅监听回环地址。节点要能访问控制器的 HTTPS 注册入口，控制器要能回连节点的 SSH 端口。远程注册设置 `-join-addr 管理IP:端口`，默认的 `127.0.0.1:0` 只适合本机或经隧道使用。
+- [ ] 配置 `-https-addr 管理IP:8082`、`-tls-cert` 和 `-tls-key`，控制台、管理 API 和 Join 共用 HTTPS 入口。确认节点能通过 TLS 1.3 访问该地址，控制器能回连节点的 SSH 端口。需要独立注册入口时才指定不同的 `-join-addr`。
 - [ ] 在「服务器 → 签发节点脚本」核对注册地址和 Linux 架构。Linux 同架构控制器可分发自身程序。macOS 或混合架构环境按需构建 `goroce-linux-amd64`、`goroce-linux-arm64`，启动时指定 `-node-bin-dir ./node-binaries`。
-- [ ] 准备 CentOS Stream 9 或 Debian 节点、专用采集账号、Python 3、iproute2、RDMA 驱动、SSH 和可读的 Ed25519 主机公钥。核对交换机端口是否发送 LLDP 通告。
+- [ ] 准备 Linux 节点、专用采集账号、Python 3、iproute2、RDMA 驱动、SSH 和可读的 Ed25519 主机公钥。核对交换机端口是否发送 LLDP 通告。
 - [ ] 用 `./goroce token path -port 8080` 定位令牌文件。登录后核对左下角用户与权限。预录入和修订规划需要 `devices`，签发脚本还需要 `credentials`，手动扫描需要 `scan`，查看审计需要 `audit`。
 
 ### 预录入与托管
@@ -24,8 +24,8 @@
 | 步骤 | 操作 | 通过条件 |
 |---|---|---|
 | 1. 预录入 | 在控制器运行 `./goroce enroll -file nodes.json`，或在「新增服务器」选「先录入，等待 Join」 | 仅需 `Name`、`Target`。显示「已录入 · 待加入」，无需 SSH 凭据，`-scan` 跳过待加入节点 |
-| 2. 签发 | 在服务器列表勾选节点并点击「下载 Join 脚本」，或在控制器运行 `./goroce invite -file nodes.json` | 单台下载 `节点名.sh`，多台下载 ZIP。每个脚本仅分发给对应节点，1 小时内单次使用，重签使旧脚本失效 |
-| 3. 注册 | 在目标节点以采集账号执行 `sh ./node-001.sh`，替换为实际文件名 | 先上报主机、系统、架构和 SSH 身份，再下载并校验程序，安装到 `~/.local/bin/goroce`，导入控制器公钥并完成注册 |
+| 2. 签发 | 在服务器列表勾选节点并点击「下载 Join 脚本」，或在控制器运行 `./goroce invite -file nodes.json` | 单台下载 `节点名.py`，多台下载 ZIP。每个脚本仅分发给对应节点，1 小时内单次使用，重签使旧脚本失效 |
+| 3. 注册 | 在目标节点以采集账号执行 `python3 ./node-001.py`，替换为实际文件名 | 先上报主机、系统、架构和 SSH 身份，再下载并校验程序，安装到 `~/.local/bin/goroce`，导入控制器公钥并完成注册 |
 | 4. 回连 | 核对脚本结果和「服务器」状态 | `Registered` 和 `Scan OK`，原设备 ID、规划不变，显示「已托管 · SSH」。若为「已登记 · 待回连」，检查 SSH 和程序路径，修复后重扫，勿重复执行已核销的脚本 |
 | 5. 接入交换机 | 「交换机 → 新增交换机 → 保存并扫描」，或在控制器运行 `./goroce enroll -file switches.json -scan -parallel 2` | 核对端口状态和驱动能力。目前 `sonic-ssh` 不采集 LLDP，完整互联推导需要交换机侧邻居证据 |
 | 6. 验收 | 「服务器 → 规划核对」逐口复核，再到「拓扑 → 重新计算」 | 分别核对规划差异、实际接线、平面和轨道。记录未解决项及原因 |
@@ -36,8 +36,8 @@
 
 ### LLDP 与 RoCE 验收
 
-- [ ] 节点脚本默认检查 `lldpd`。需要同时安装和启用时，首次执行改用 `sh ./node-001.sh --install-lldpd`，需要管理员权限。若 `lldpad.service` 或 `lldpad.socket` 活跃，程序跳过服务变更，先核对 DCBX 管理方。
-- [ ] 注册后用采集账号运行 `~/.local/bin/goroce join`，核对服务安装、运行、开机启用、读取权限以及各 RoCE 口的网卡名、RDMA 端口、MAC、Bond 和邻居。单独运行 `join` 只做本地检查，不注册也不更新控制器快照。
+- [ ] 节点脚本默认检查 `lldpd`。需要同时安装和启用时，首次执行改用 `python3 ./node-001.py --install-lldpd`，需要管理员权限。若 `lldpad.service` 或 `lldpad.socket` 活跃，程序跳过服务变更，先核对 DCBX 管理方。
+- [ ] 注册后用采集账号运行 `~/.local/bin/goroce join`，核对服务安装、运行、开机启用、读取权限以及各 RoCE 口的网卡名、RDMA 端口、MAC、Bond 和邻居。确认出现 `Controller scan OK`，并核对控制器快照时间。只做本地检查时使用 `join --local-only`。
 - [ ] `LLDP unavailable` 时以同一账号检查 `/usr/sbin/lldpcli -f json0 show neighbors`。出现 `no neighbor` 时检查对端通告并等待一个周期。登记和 SSH 采集成功后仍需单独验收接线。排障后在控制器重扫。
 
 ## 规划核对与人工确认

@@ -126,11 +126,11 @@ func TestTopologyLLDP(t *testing.T) {
 		devices := scenario{cards: 2}.fixtures()
 		list := fixtureAssets(devices)
 		before := infer(list)
-		spine := &devices["spine-b"].snap
+		spine := &devices["spine-b0"].snap
 		reports := spine.Neighbors
 		spine.Neighbors = nil
 		partial := infer(list)
-		if len(partial.Switches) != 2 || len(partial.Uplinks) != 1 || partial.Uplinks[0].Spine != "spine-a" || len(partial.Hosts) != 2 || len(partial.Issues) != 4 {
+		if len(partial.Switches) != 2 || len(partial.Uplinks) != 1 || partial.Uplinks[0].Spine != "spine-a0" || len(partial.Hosts) != 2 || len(partial.Issues) != 4 {
 			t.Fatalf("unexpected partial topology: %+v", partial)
 		}
 		for _, h := range partial.Hosts {

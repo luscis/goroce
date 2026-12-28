@@ -334,3 +334,44 @@ func TestQoSChange(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeQoSReadback(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	node := scenario{name: "dual", cards: 2}.fixtures()["node-1"]
+	inv := inventory{db: db, open: func(mode, target string) (driver.Driver, error) { return node, nil }}
+	h, err := inv.handler(http.NotFoundHandler(), scenarioToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO devices(name,driver,target,snapshot,revision)
+ VALUES ('node-1','linux-inventory','node-1','{}',4)`); err != nil {
+		t.Fatal(err)
+	}
+	const url = "devices/1/qos"
+	qosCall(t, h, "GET", url, "", nil, 401, nil)
+	var key accessKey
+	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "reader", "Days": 1, "Permissions": []string{"qos"}}, 201, &key)
+	qosCall(t, h, "GET", url, key.Token, nil, 403, nil)
+	for _, enabled := range []bool{true, false} {
+		node.snap.Interfaces[0].QoS = &driver.QoS{NP: &enabled, PFC: &enabled}
+		var got struct {
+			Revision int64
+			Ports    map[string]*driver.QoS
+		}
+		scenarioCall(t, h, "GET", url, nil, &got)
+		q := got.Ports["enp1s0f0"]
+		if got.Revision != 4 || len(got.Ports) != 2 || q == nil || q.NP == nil || *q.NP != enabled ||
+			q.PFC == nil || *q.PFC != enabled || q.RP != nil || got.Ports["enp2s0f0"] != nil {
+			t.Fatalf("incorrect observation: %+v", got)
+		}
+	}
+	var snapshot string
+	var policies int
+	if err = db.QueryRow("SELECT snapshot, (SELECT count(*) FROM port_policy) FROM devices").Scan(&snapshot, &policies); err != nil || snapshot != "{}" || policies != 0 {
+		t.Fatalf("read changed inventory or target: %v %s %d", err, snapshot, policies)
+	}
+}

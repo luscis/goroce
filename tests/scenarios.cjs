@@ -213,12 +213,38 @@ const cards = Number(n),
       );
     }
     async function configureQoS(server) {
+      if (server) {
+        let reads = 0;
+        await page.route("**/api/v1/devices/*/qos", async (route) => {
+          const result = await (await route.fetch()).json();
+          for (const [i, name] of Object.keys(result.Ports).entries())
+            result.Ports[name] = { NP: reads > 0 && i === 0, RP: true, PFC: true };
+          reads++;
+          await route.fulfill({ json: result });
+        }, { times: 2 });
+      }
       await page.click('a[href$="tab=qos"]');
       await loc(".qos [type=submit]:enabled").waitFor();
       await checkTitleIcons();
       assert.equal(await page.inputValue(".qos [name=PFC]"), "");
       assert.equal(await page.innerText('a[href$="tab=qos"]'), "无损参数");
       const priority = ".qos [name=RDMAPriority]";
+      if (server) {
+        assert.match(await page.innerText(".nodeCurrent"), /NP 关闭.*RP 开启.*PFC 开启/);
+        assert.equal(await page.inputValue(".qos [name=NP]"), "off");
+        await page.click(".qos .refresh");
+        await loc(".nodeCurrent").filter({ hasText: "各卡不一致" }).waitFor();
+        assert.equal(await page.inputValue(".qos [name=NP]"), "");
+        await page.selectOption(".qos [name=NP]", "on");
+      }
+      const helpLayout = await loc(".qosFields").evaluateAll((rows) => rows.map((row) => {
+        const hint = row.querySelector("small").getBoundingClientRect();
+        const controls = [...row.querySelectorAll("select,input")].map(el => el.getBoundingClientRect());
+        return controls.every(c => hint.left >= c.right
+          ? Math.abs(hint.top + hint.height / 2 - c.top - c.height / 2) < 1
+          : hint.top >= c.bottom);
+      }));
+      assert.deepEqual(helpLayout, [true, true, true]);
       const up = server ? "0" : "7";
       assert.equal(await page.inputValue(priority), "3");
       assert.equal(await loc(priority + " option").count(), 8);
@@ -647,10 +673,10 @@ const cards = Number(n),
       const download = page.waitForEvent("download");
       await page.click("#popup [type=submit]");
       const file = await download;
-      assert.equal(file.suggestedFilename(), "node-3.sh");
+      assert.equal(file.suggestedFilename(), "node-3.py");
       let raw = "";
       for await (const chunk of await file.createReadStream()) raw += chunk;
-      assert(raw.startsWith("#!/usr/bin/env bash"));
+      assert(raw.startsWith("#!/usr/bin/env python3"));
       assert(raw.includes(keyText.trim()));
       assert(!raw.includes(process.env.SCENARIO_TOKEN));
       const revoke = loc('[data-cancel-script="node-3"]');
@@ -661,10 +687,14 @@ const cards = Number(n),
       await page.click("#close");
       // Enroll without SSH, then issue one script or a selection as a ZIP.
       const prepared = [];
-      for (const name of ["worker-1", "worker-2"]) {
+      for (const name of ["node-15-3", "node-15-4"]) {
         await page.click("#add");
         assert.equal(await page.inputValue("#popup [name=Driver]"), "linux-enrolled");
         assert(await loc("#testConnection").isHidden());
+        const field = loc("#popup [name=Name]");
+        assert(await field.evaluate((e) => e.checkValidity()));
+        await field.fill("bad-id");
+        assert.equal(await field.evaluate((e) => e.checkValidity()), false);
         await page.fill("#popup [name=Name]", name);
         await page.fill("#popup [name=Target]", name);
         await page.click("#popup [type=submit]");
@@ -674,10 +704,10 @@ const cards = Number(n),
         prepared.push(await row.locator("[data-join]").getAttribute("data-join"));
       }
       await page.click(`[data-join="${prepared[0]}"]`);
-      assert.equal(await page.inputValue("[name=nodes]"), "worker-1 worker-1:22");
+      assert.equal(await page.inputValue("[name=nodes]"), "node-15-3 node-15-3:22");
       const single = page.waitForEvent("download");
       await page.click("#popup [type=submit]");
-      assert.equal((await single).suggestedFilename(), "worker-1.sh");
+      assert.equal((await single).suggestedFilename(), "node-15-3.py");
       await page.click("#close");
       for (const id of prepared) await page.check(`[data-select="${id}"]`);
       assert(await loc("#batch").isDisabled());
@@ -698,7 +728,7 @@ const cards = Number(n),
       await page.click("#recompute");
       await loc("#detail .cable").first().waitFor({ state: "attached" });
       assert.equal(await isolated.locator("a").count(), 3);
-      assert.match(await isolated.innerText(), /\[WORKER-1\]\s+服务器 · 未扫描/);
+      assert.match(await isolated.innerText(), /\[NODE-15-3\]\s+服务器 · 未扫描/);
       assert.match(await isolated.innerText(), /\[LEAF-B0\]\s+交换机 · 接线待确认/);
       assert.equal(await loc("#stats article:last-child b").innerText(), "7");
       assert.equal(await loc("#detail .cable").count(), 3);
@@ -708,8 +738,8 @@ const cards = Number(n),
       assert.equal(await page.inputValue("#plane"), "");
       assert.match(await loc("#portFocus a").getAttribute("href"), /^\/switches\?id=/);
       assert.equal(await loc("#wires tbody tr").count(), 0);
-      await isolated.locator('a[href$="device=worker-1"]').click();
-      assert.equal(await page.inputValue("#device"), "worker-1");
+      await isolated.locator('a[href$="device=node-15-3"]').click();
+      assert.equal(await page.inputValue("#device"), "node-15-3");
       assert.equal(await loc("#portFocus a").getAttribute("href"), "/servers?id=" + prepared[0]);
       await page.click("#portFocus a");
       await loc(".detailNav [data-join]").waitFor();
@@ -737,18 +767,94 @@ const cards = Number(n),
       // Simulate a completed join for the comparison UI. Keep plan writes on the real API.
       const sample = {
         LLDP: "lldpcli", Time: new Date().toISOString(),
-        Interfaces: [{Name:"enp1s0f0", RDMA:{Device:"mlx5_0"}, PCI:"0000:01:00.0"}],
+        Interfaces: [
+          {Name:"enp1s0f0", Bond:"bond1-roce", RDMA:{Device:"mlx5_0"}, PCI:"0000:01:00.0"},
+          {Name:"idle0", State:"down"}, {Name:"active0", State:"up"},
+        ],
+        Networks: [
+          {Interface:"idle0", VLAN:0, MTU:1500, Up:false, Addresses:[]},
+          {Interface:"bond1-roce", VLAN:0, MTU:5500, Addresses:["fe80::13/64"]},
+          {Interface:"bond1-roce", VLAN:852, VLANDevice:"storage", Alias:"RoCE <A>", ConnectedRoutes:[{Destination:"9.9.9.0/24",Source:"9.9.9.13"}], MTU:5500, Up:true, Addresses:["9.9.9.13/24","fd00::13/64"]},
+        ],
         Neighbors: [],
       };
       await page.route("**/api/v1/devices", async (route) => {
         const response = await route.fetch();
         const json = await response.json();
         const row = json.find(d => d.ID === Number(prepared[0]));
-        if (row) Object.assign(row, {Driver:"linux-managed",Snapshot:sample});
+        if (row) Object.assign(row, {Driver:"linux-managed",Hostname:"node-3.domain.tld",Snapshot:sample});
         await route.fulfill({response, json});
       });
       await page.reload();
       await loc(".nodePlan tbody").filter({ hasText: "未发现邻居" }).waitFor();
+      assert.match(await loc(".detailNav [data-join]").innerText(), /下载升级脚本/);
+      await page.click(".detailNav [data-join]");
+      await loc("form").filter({hasText: "SSH 主机密钥指纹"}).waitFor();
+      await page.click("#close");
+      assert.match(await page.innerText("#pageDesc"), /node-3\.domain\.tld/);
+      // Simulate a new device, a saved policy, then a deliberately cleared one.
+      const policyURL = `**/api/v1/network?id=${prepared[0]}&name=node-15-3`;
+      const policy = {Revision: 0, Links: []};
+      await page.route(policyURL, route => {
+        assert.equal(route.request().method(), "GET");
+        return route.fulfill({json: policy});
+      });
+      await page.click('a[href$="tab=network"]');
+      await loc(".detailCard tbody tr").first().waitFor();
+      assert.match(await page.innerText(".detailCard tbody"), /bond1-roce.*VLAN 852.*9\.9\.9\.13\/24.*fd00::13\/64/s);
+      assert.match(await page.innerText(".scanCounts"), /1 个 VLAN.*3 个地址/);
+      const group = loc('.netRows [data-nic="bond1-roce"]');
+      await group.locator(".netLine").waitFor();
+      assert.equal(await group.locator("[name=VLANDevice]").inputValue(), "storage");
+      assert.match(await group.locator(".netLine .netCurrent").innerText(), /storage.*RoCE <A>/);
+      assert.match(await group.innerText(), /父接口 bond1-roce/);
+      assert.equal(await group.locator(".netRoutes code").innerText(), "9.9.9.0/24 dev storage proto kernel scope link src 9.9.9.13");
+      assert.match(await page.innerText(".netActual"), /storage.*RoCE <A>/);
+      assert.match(await page.innerText(".detailCard tbody"), /storage.*RoCE <A>/);
+      assert(await loc(".detailCard .unusedNICs tbody tr").isHidden());
+      assert.match(await page.innerText(".detailCard .unusedNICs summary"), /1/);
+      assert(await loc(".netActual .unusedNICs tbody tr").isHidden());
+      const folded = loc(".netRows .unusedNICs");
+      assert.match(await folded.locator("summary").innerText(), /2.*UP 1/);
+      assert(await folded.locator('[data-nic="idle0"]').isHidden());
+      await folded.locator("summary").click();
+      assert.equal(await folded.locator("fieldset:visible").count(), 2);
+      assert.match(await page.innerText(".netCounts"), /扫描预填.*1 个 VLAN.*2 个地址/);
+      assert.equal(await group.locator("[name=VLAN]").inputValue(), "852");
+      assert.equal(await group.locator("[name=MTU]").inputValue(), "5500");
+      assert.equal(await group.locator("[name=Up]").inputValue(), "up");
+      assert.equal(await group.locator("[name=Addresses]").inputValue(), "9.9.9.13/24, fd00::13/64");
+      assert.equal(await loc("form.network").getAttribute("data-dirty"), null);
+      assert.doesNotMatch(await page.innerText(".netActual"), /匹配/);
+      await group.locator("[name=VLAN]").fill("853");
+      assert.equal(await group.locator("[name=VLANDevice]").inputValue(), "");
+      assert.equal(await group.locator("[name=VLANDevice]").getAttribute("placeholder"), "bond1-roce.853");
+      assert(await group.locator(".netLine .netCurrent").isHidden());
+      assert.equal(await group.locator(".netRoutes").textContent(), "");
+      await folded.locator('[data-nic="idle0"] .addNet').click();
+      assert(await loc('.netRows > [data-nic="idle0"] .netLine').isVisible());
+      policy.Revision = 1;
+      policy.Links = [{Interface:"bond1-roce", VLAN:852, Up:false, MTU:9000, Addresses:["10.0.0.1/24"]}];
+      await page.click(".network .reread");
+      await loc(".netSave [role=status]").filter({hasText:"版本 1"}).waitFor();
+      assert.equal(await group.locator("[name=Addresses]").inputValue(), "10.0.0.1/24");
+      assert.equal(await group.locator("[name=Up]").inputValue(), "down");
+      assert.match(await group.innerText(), /VLAN 852.*9\.9\.9\.13\/24/);
+      assert.match(await page.innerText(".netActual"), /有差异/);
+      policy.Revision = 2;
+      policy.Links = [];
+      await page.click(".network .reread");
+      await loc(".netSave [role=status]").filter({hasText:"版本 2"}).waitFor();
+      assert.equal(await group.locator(".netLine").count(), 0);
+      assert.match(await group.innerText(), /VLAN 852/);
+      const idlePort = new URL(page.url());
+      idlePort.searchParams.set("port", "idle0");
+      await go(idlePort.pathname + idlePort.search);
+      await loc('.detailCard .unusedNICs tr[aria-current="true"]').waitFor();
+      sample.Interfaces.length = 1;
+      await page.unroute(policyURL);
+      await page.click('a[href$="tab=planning"]');
+      await loc(".nodePlan tbody").waitFor();
       sample.Neighbors.push({Local:"enp1s0f0",Remote:"real-leaf",Port:"Eth1/5"});
       sample.Interfaces.push({Name:"enp2s0f0", RDMA:{Device:"mlx5_1"}});
       sample.Neighbors.push({Local:"enp2s0f0",Remote:"other-leaf",Port:"Eth1/7"});
@@ -794,7 +900,7 @@ const cards = Number(n),
       // Dismiss from the detail page, then confirm from the inventory menu.
       const remove = loc(`[data-delete="${prepared[0]}"]`);
       await remove.click();
-      assert.match(await decision.innerText(), /\[WORKER-1\].*采集快照.*SSH/s);
+      assert.match(await decision.innerText(), /\[NODE-15-3\].*采集快照.*SSH/s);
       assert(await decision.locator("[data-cancel]:focus").isVisible());
       await page.keyboard.press("Escape");
       await decision.waitFor({ state: "hidden" });
@@ -812,7 +918,7 @@ const cards = Number(n),
       assert.equal(await current(), undefined);
       await go("/servers?id=" + prepared[1]);
       await page.click(".detailNav [data-delete]");
-      assert.match(await decision.innerText(), /\[WORKER-2\]/);
+      assert.match(await decision.innerText(), /\[NODE-15-4\]/);
       await accept.click();
       await page.waitForURL("/servers");
       assert(!(await inventory()).some(d => d.ID === Number(prepared[1])));
@@ -836,7 +942,7 @@ const cards = Number(n),
       assert.match(await page.innerText(".discoveryIssues [role=status]"), /没有匹配/);
       await review.fill("");
       assert((await loc(".discoveryIssues tbody tr").count()) > 1);
-      await add("/switches", "spine-b", "fakenos");
+      await add("/switches", "spine-b0", "fakenos");
       await page.click("#add");
       await page.selectOption("#popup [name=Kind]", "saved");
       await loc("#popup [name=CredentialID] option")
@@ -846,6 +952,8 @@ const cards = Number(n),
       await page.selectOption("#popup [name=KeySource]", "upload");
       await page.setInputFiles("#popup [name=KeyFile]", keyFile);
       await page.fill("#popup [name=Name]", "switch-test");
+      assert.equal(await loc("#popup [name=Name]").evaluate((e) => e.checkValidity()), false);
+      await page.fill("#popup [name=Name]", "core-15-3");
       await page.fill("#popup [name=Target]", "switch-test");
       await page.fill("#popup [name=Profile]", "switch-key");
       await page.fill("#popup [name=User]", "collector");
@@ -940,7 +1048,7 @@ const cards = Number(n),
     assert.deepEqual(await loc("#canvas .roleKey span").allTextContents(), [
       "H = node", "L = Leaf", "S = Spine",
     ]);
-    for (const [name, code] of [["node-1", "H"], ["leaf-a0", "L"], ["spine-a", "S"]]) {
+    for (const [name, code] of [["node-1", "H"], ["leaf-a0", "L"], ["spine-a0", "S"]]) {
       assert.equal(await loc(`#device option[value="${name}"]`).textContent(), `${code} · [${name.toUpperCase()}]`);
     }
     await page.click("#orientation");
@@ -952,7 +1060,7 @@ const cards = Number(n),
       .evaluate((svg) => {
         const y = (name) =>
           svg.querySelector('a[href$="device=' + name + '"] rect').getBBox().y;
-        return ["spine-a", "leaf-a0", "node-1", "leaf-b0", "spine-b"].map(y);
+        return ["spine-a0", "leaf-a0", "node-1", "leaf-b0", "spine-b0"].map(y);
       });
     assert(
       layout.every((y, i) => !i || y > layout[i - 1]),
@@ -1166,8 +1274,8 @@ const cards = Number(n),
     }
     await impact.locator(".snapshotMeta .topologyPort").click();
     await loc("#portFocus").waitFor();
-    assert.equal(await page.inputValue("#device"), "spine-b");
-    assert.equal(await page.innerText("#portFocus"), "[SPINE-B] · Eth1/1 ↔ [LEAF-B0] · Eth1/16");
+    assert.equal(await page.inputValue("#device"), "spine-b0");
+    assert.equal(await page.innerText("#portFocus"), "[SPINE-B0] · Eth1/1 ↔ [LEAF-B0] · Eth1/16");
     assert.equal(await loc('#detail .cable[stroke-opacity="1"]').count(), 1);
     assert.equal(await loc("#wires tbody tr").count(), 1);
     await page.click("#reset");
@@ -1189,7 +1297,7 @@ const cards = Number(n),
     await page.fill("#deviceSearch", "");
     assert.match(await server.innerText(), /16 线程.*64 GiB.*256 GiB/s);
     assert.deepEqual(
-      (await server.locator("td").allInnerTexts()).slice(5, 8).map(Number),
+      (await server.locator("td").allInnerTexts()).slice(6, 9).map(Number),
       [cards, cards, 0],
     );
     await server.locator("a").first().click();
@@ -1201,6 +1309,56 @@ const cards = Number(n),
     await page.click(".mounts summary");
     assert.match(await page.innerText(".mounts"), /128 GiB/);
     assert.equal((await page.innerText('a[href$="tab=diag"]')).trim(), "诊断");
+    if (scenario === "eight") {
+      const routePattern = "**/api/v1/devices/*/diagnostics";
+      const samples = [];
+      await page.route(routePattern, async (route) => {
+        const result = await (await route.fetch()).json();
+        const tick = samples.length;
+        samples.push(Date.now());
+        result.Time = new Date(1700000000000 + 2000 * tick).toISOString();
+        result.Interfaces[0].Counters = {
+          rx_bytes: String(9007199254740992n + BigInt(tick)),
+          tx_bytes: String(1024 * tick),
+          rx_errors: tick ? "0" : "3",
+          tx_errors: null,
+        };
+        result.Interfaces.push({ Name: "mgmt0", State: tick < 2 ? "down" : "up", Counters: {} });
+        if (tick % 2) result.Interfaces.reverse();
+        await route.fulfill({ json: result });
+      });
+      await page.click('.tabs a[href$="tab=diag"]');
+      const nic = loc(".diagPort").filter({ hasText: "enp1s0f0" });
+      await loc("#diagStatus").filter({ hasText: "已建立基线" }).waitFor();
+      assert.equal(await loc(".diagPort").count(), cards * ports + 1);
+      const down = loc(".diagDown");
+      const mgmt = loc(".diagPort").filter({ hasText: "mgmt0" });
+      assert.equal(await loc(".diagPort:visible").count(), cards * ports);
+      assert.match(await down.innerText(), /Down.*1/);
+      await down.locator(":scope > summary").click();
+      assert.match(await mgmt.innerText(), /down.*未上报/s);
+      assert.match(await nic.innerText(), /LEAF-A0.*Eth1\/1/s);
+      await nic.locator("summary").click();
+      const delta = (key) => nic.locator("tbody tr").filter({ hasText: key }).locator("td").nth(2);
+      assert.equal(await delta("rx_bytes").innerText(), "—");
+      await nic.locator(".diagPlot .diagTrend").waitFor();
+      assert(await mgmt.isVisible());
+      await down.locator(":scope > summary").click();
+      assert.equal(await delta("rx_bytes").innerText(), "1");
+      assert.equal(await delta("tx_bytes").innerText(), "1,024");
+      assert.equal(await delta("rx_errors").innerText(), "—");
+      assert.equal(await delta("tx_errors").innerText(), "—");
+      await nic.locator('.diagPlot path[d*="L"]').first().waitFor({ state: "attached" });
+      assert(await down.isHidden());
+      assert(await mgmt.isVisible());
+      assert.equal(await delta("rx_errors").innerText(), "0");
+      assert(Math.abs(samples[2] - samples[1] - 2000) < 650);
+      await page.click('.tabs a[href$="tab=overview"]');
+      await loc(".hcaGrid").waitFor();
+      await page.waitForTimeout(2150);
+      assert.equal(samples.length, 3);
+      await page.unroute(routePattern);
+    }
     assert.equal(await loc('.tabs a[href$="tab=lldp"]').count(), 0);
     await loc(".cardPort .peerLink")
       .filter({ hasText: "leaf-a0" })
@@ -1221,7 +1379,7 @@ const cards = Number(n),
     await selectedNeighbor.waitFor();
     assert.match(
       await selectedNeighbor.innerText(),
-      /enp1s0f0.*\[LEAF-A0\].*Eth1\/1/,
+      /enp1s0f0.*\[LEAF-A0\].*Eth1\/1/s,
     );
     await selectedNeighbor.locator(".peerLink").click();
     await loc("h1").filter({ hasText: "[LEAF-A0]" }).waitFor();
@@ -1285,7 +1443,8 @@ const cards = Number(n),
       await loc(".netRows fieldset").first().getAttribute("data-nic"),
       ports === 2 && scenario !== "pair" ? "bond0" : "enp1s0f0",
     );
-    await loc(".addNet").first().click();
+    assert.equal(await loc(".netLine").count(), parents);
+    assert.deepEqual(await loc(".netLine [name=VLAN]").evaluateAll(ns => ns.map(n => n.value)), Array(parents).fill("120"));
     await page.fill(".netLine [name=VLAN]", "4095");
     assert.equal(
       await loc("form.network").evaluate((f) => f.checkValidity()),
@@ -1295,10 +1454,17 @@ const cards = Number(n),
     await page.fill(".netLine [name=MTU]", "9000");
     await page.selectOption(".netLine [name=Up]", "up");
     await page.fill(".netLine [name=Addresses]", "10.22.0.1/24, fd10::1/64");
-    for (let n = 1; n < parents; n++) {
-      await loc(".addNet").nth(n).click();
-      await loc(".netLine [name=VLAN]").nth(n).fill("120");
-    }
+    const firstParent = loc(".netRows fieldset").first();
+    const parentName = await firstParent.getAttribute("data-nic");
+    await firstParent.locator(".addNet").click();
+    const extra = firstParent.locator(".netLine").last();
+    const dev = extra.locator("[name=VLANDevice]");
+    assert(await dev.isDisabled());
+    await extra.locator("[name=VLAN]").fill("852");
+    assert.equal(await dev.getAttribute("placeholder"), parentName + ".852");
+    await dev.fill("ipsan-0");
+    await extra.locator("[name=VLAN]").fill("853");
+    assert.equal(await dev.inputValue(), "ipsan-0");
     await page.click("form.network [type=submit]");
     await loc("form.network [role=status]")
       .getByText("已保存", { exact: false })
@@ -1306,6 +1472,8 @@ const cards = Number(n),
     await page.reload({ waitUntil: "domcontentloaded" });
     await loc("form.network [type=submit]:enabled").waitFor();
     assert.equal(await page.inputValue(".netLine [name=VLAN]"), "120");
+    assert.equal(await page.inputValue(".netLine [name=VLANDevice]"), parentName + ".120");
+    assert.equal(await dev.inputValue(), "ipsan-0");
     assert.equal(
       await page.inputValue(".netLine [name=Addresses]"),
       "10.22.0.1/24, fd10::1/64",
@@ -1374,21 +1542,21 @@ const cards = Number(n),
     await go("/switches");
     const leaf = loc("#assets tbody tr").filter({ hasText: "leaf-a0" }).first();
     await leaf.waitFor();
-    await page.fill("#deviceSearch", "[spine-a]");
+    await page.fill("#deviceSearch", "[spine-a0]");
     assert.equal(
       await loc("#assets tbody tr:visible")
         .first()
         .locator("a")
         .first()
         .innerText(),
-      "[SPINE-A]",
+      "[SPINE-A0]",
     );
     await page.fill("#deviceSearch", "LEAF-A0 node-1");
     assert.equal(await loc("#assets tbody tr:visible").count(), 1);
     await page.fill("#deviceSearch", "");
     const used = 2 * ports + 1;
     assert.deepEqual(
-      (await leaf.locator("td").allInnerTexts()).slice(2, 5).map(Number),
+      (await leaf.locator("td").allInnerTexts()).slice(3, 6).map(Number),
       [16, used, 16 - used],
     );
     await leaf.locator("a").first().click();

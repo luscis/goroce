@@ -64,7 +64,7 @@ func (s scenario) fixtures() map[string]*fixtureDevice {
 		i.State = "connected"
 		a.Neighbors = append(a.Neighbors, driver.Neighbor{Local: i.Name, Remote: b.Target, Port: remote})
 	}
-	spines := []*driver.Snapshot{sw("spine-a"), sw("spine-b")}
+	spines := []*driver.Snapshot{sw("spine-a0"), sw("spine-b0")}
 	busy, avail := 37.5, uint64(48<<30)
 	for _, name := range []string{"node-1", "node-2"} {
 		host := add(name, "linux-inventory")
@@ -211,7 +211,7 @@ func TestFabricScenarios(t *testing.T) {
 			}
 			for _, sw := range plan.Switches {
 				plane := "A"
-				if strings.HasPrefix(sw.Name, "leaf-b") || sw.Name == "spine-b" {
+				if strings.HasPrefix(sw.Name, "leaf-b") || sw.Name == "spine-b0" {
 					plane = "B"
 				}
 				if sw.Plane != plane || sw.Ports != 16 {
@@ -247,7 +247,7 @@ func TestFabricScenarios(t *testing.T) {
 				t.Fatal(err)
 			}
 			inv.bins = testNodeBinaries()
-			joinServer, inv, err := inv.startJoin("127.0.0.1:0", t.TempDir()+"/controller-key")
+			joinServer, inv, err := inv.startJoin("", t.TempDir()+"/controller-key", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -266,8 +266,8 @@ func TestFabricScenarios(t *testing.T) {
 			exerciseAlerts(t, m, ui, s)
 			if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
 				if s.name == "dual" {
-					// The UI re-adds spine-b.
-					scenarioCall(t, ui, "DELETE", fmt.Sprintf("devices/%d", ids["spine-b"]), nil, nil)
+					// The UI re-adds spine-b0.
+					scenarioCall(t, ui, "DELETE", fmt.Sprintf("devices/%d", ids["spine-b0"]), nil, nil)
 				}
 				scenarioBrowser(t, ui, s.name, strconv.Itoa(s.cards), strconv.Itoa(s.ports()))
 			}
@@ -387,7 +387,7 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 				count++
 				if x.Name == leaf && x.Port == uplink {
 					sawUplink = true
-					if !x.IsSwitch || x.Plane != "B" || x.Expected != "spine-b Eth1/1" || x.Status != wantUplink || x.Congested != (wantUplink == "持续拥塞") {
+					if !x.IsSwitch || x.Plane != "B" || x.Expected != "spine-b0 Eth1/1" || x.Status != wantUplink || x.Congested != (wantUplink == "持续拥塞") {
 						t.Fatalf("tick %d uplink got %+v want %s", tick, x, wantUplink)
 					}
 				} else if x.Name == node && x.Port == port {
@@ -477,7 +477,7 @@ func scenarioBrowser(t *testing.T, ui http.Handler, scenario, arg1, arg2 string)
 	t.Helper()
 	server := httptest.NewServer(ui)
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	script, err := filepath.Abs("../../tests/scenarios.cjs")
 	if err != nil {

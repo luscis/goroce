@@ -28,7 +28,10 @@ func Managed(target, address, user string, host ssh.PublicKey, controller ssh.Si
 	return device{mode, target, func(ctx context.Context, _, command string) ([]byte, error) {
 		return runCommand(ctx, address, &ssh.ClientConfig{
 			User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(controller)},
-			HostKeyCallback: ssh.FixedHostKey(host),
+			// OpenSSH may offer several keys. Negotiate the one enrolled
+			// by Join before checking the exact public key.
+			HostKeyAlgorithms: []string{host.Type()},
+			HostKeyCallback:   ssh.FixedHostKey(host),
 		}, command)
 	}}
 }

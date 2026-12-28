@@ -85,16 +85,29 @@ assert execute(req)==("verified",1)
 assert execute(req)==("verified",0)
 assert any("10.0.0.4/24" in spec for spec in actual.values())
 assert any("mode=802.3ad,miimon=100,xmit_hash_policy=layer3+4,lacp_rate=fast" in spec for spec in actual.values())
+def names():
+    return {s[s.index("ifname")+1] for s in actual.values()}
+assert "bond0.120" in names()
+for bad in ("eth0","bond0","lo","bad/name","0123456789abcdef"):
+    try:
+        layers(dict(Bond=bond,Links=[dict(net,VLANDevice=bad)]))
+    except ValueError:
+        continue
+    raise AssertionError(bad)
+net.update(VLANDevice="ipsan-0")
 fail=True
 req.update(Revision=2)
 bond.update(Mode="active-backup",Primary="eth1",MIIMon=250)
 assert execute(req)==("rolled_back",0)
+assert "bond0.120" in names() and "ipsan-0" not in names()
 assert any("mode=802.3ad,miimon=100,xmit_hash_policy=layer3+4,lacp_rate=fast" in spec for spec in actual.values())
 fail=False
 assert execute(req)==("verified",1)
 assert any("mode=active-backup,miimon=250,primary=eth1" in spec for spec in actual.values())
+assert "ipsan-0" in names() and "bond0.120" not in names()
 req.update(Action="rollback")
 assert execute(req)==("verified",1)
+assert "bond0.120" in names() and "ipsan-0" not in names()
 req.update(Action="apply",Revision=3,Target=dict(Bond=dict(Name="bond0",Remove=True)))
 assert execute(req)==("verified",1) and not actual
 req.update(Action="rollback")

@@ -16,6 +16,7 @@ function bondSummary(state) {
     ...(state.Links || []).map((l) =>
       [
         l.VLAN ? "VLAN " + l.VLAN : tr("无标签", "Untagged"),
+        l.VLAN ? l.VLANDevice || l.Interface + "." + l.VLAN : "",
         l.MTU ? "MTU " + l.MTU : "",
         l.Up == null ? "" : l.Up ? "UP" : "DOWN",
         ...(l.Addresses || []),

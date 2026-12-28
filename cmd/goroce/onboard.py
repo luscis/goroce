@@ -1,10 +1,15 @@
-#!/usr/bin/env bash
-set -eu
-umask 077
+#!/usr/bin/env python3
 # Run as the node's SSH collection account. This file contains a single-use token.
-python3 -I -u - "$@" <<'GOROCE'
-import argparse, base64, fcntl, hashlib, http.client, json, os, pathlib, pwd, ssl
-import subprocess, sys, tempfile
+import os
+import sys
+
+# Keep local files beside the download from shadowing standard library modules.
+if not sys.flags.isolated:
+    os.execv(sys.executable, [sys.executable, "-I", "-u", os.path.abspath(__file__), *sys.argv[1:]])
+os.umask(0o077)
+
+import argparse, base64, fcntl, hashlib, http.client, json, pathlib, pwd, ssl
+import subprocess, tempfile
 
 v = json.loads(r'''__INVITATION__''')
 parser = argparse.ArgumentParser(prog="join")
@@ -25,13 +30,19 @@ if sys.platform != "linux" or not arch:
     raise SystemExit("Expected Linux x86_64 or aarch64")
 data = dict(User=account.pw_name, HostKey=" ".join(host[:2]), Hostname=os.uname().nodename,
             Distro=release.get("ID", "linux"), Version=release.get("VERSION_ID", "unknown"), Arch=arch)
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-ctx.load_verify_locations(cadata=base64.b64decode(v["Certificate"]))
+certificate = base64.b64decode(v["Certificate"])
+ctx = ssl.create_default_context()
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+ctx.load_verify_locations(cadata=certificate)
+ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
 
 
 def call(path, output=None):
     c = http.client.HTTPSConnection(v["Controller"], context=ctx, timeout=120)
     try:
+        c.connect()
+        if c.sock.getpeercert(binary_form=True) != certificate:
+            raise SystemExit("Controller certificate changed. Request a new Join script.")
         headers = {"Authorization": "Bearer " + v["Token"]}
         if output is None:
             headers["Content-Type"] = "application/json"
@@ -61,7 +72,11 @@ def call(path, output=None):
 binding = call("/check")
 if (binding["Name"], binding["Target"]) != (v["Name"], v["Target"]):
     raise SystemExit("Registration target mismatch")
-print(v["Name"], v["Target"], account.pw_name, v["Fingerprint"], data["Distro"], data["Version"], arch)
+upgrade = binding.get("Upgrade", False)
+label = binding.get("Label", v["Name"])
+print("Upgrade" if upgrade else "Join", "[" + label.upper() + "]", "hostname", data["Hostname"], v["Target"], account.pw_name, "controller", v["Fingerprint"], data["Distro"], data["Version"], arch)
+if binding.get("LabelWarning"):
+    print("WARNING: Device label does not follow the naming convention. Use NODE-001 or NODE-15-3.")
 bindir = home / ".local" / "bin"
 bindir.mkdir(mode=0o700, parents=True, exist_ok=True)
 binary = bindir / "goroce"
@@ -73,26 +88,40 @@ with tempfile.TemporaryDirectory(dir=str(bindir)) as staging:
     version = subprocess.check_output([str(tmp), "version"], timeout=10).decode().strip()
     if not version.startswith("GoRoCE "):
         raise SystemExit("Unexpected GoRoCE executable")
-    check = [str(tmp), "join"]
+    check = [str(tmp), "join", "--local-only"]
     if args.install_lldpd:
         check.append("--install-lldpd")
     subprocess.run(check, stdin=subprocess.DEVNULL, check=True)
     os.replace(tmp, binary)
 print("Installed", version, binary)
 data["SHA256"] = binding["SHA256"]
-folder = home / ".ssh"
-folder.mkdir(mode=0o700, exist_ok=True)
-if folder.is_symlink():
-    raise SystemExit("Unexpected SSH directory")
-folder.chmod(0o700)
-fd = os.open(str(folder / "authorized_keys"), os.O_RDWR|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW, 0o600)
-with os.fdopen(fd, "a+b") as keys:
-    fcntl.flock(keys, fcntl.LOCK_EX)
-    os.fchmod(fd, 0o600)
-    keys.seek(0)
-    pub = v["PublicKey"].encode()
-    if not any(pub in line and not line.lstrip().startswith(b"#") for line in keys):
-        keys.write(b"\nrestrict " + pub + b" GoRoCE-controller\n")
-result = call("")
-print("Registered", result["ID"], "Scan OK" if result["Ready"] else "Check SSH and rescan in GoRoCE")
-GOROCE
+if not upgrade:
+    folder = home / ".ssh"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink():
+        raise SystemExit("Unexpected SSH directory")
+    folder.chmod(0o700)
+    fd = os.open(str(folder / "authorized_keys"), os.O_RDWR|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a+b") as keys:
+        fcntl.flock(keys, fcntl.LOCK_EX)
+        os.fchmod(fd, 0o600)
+        keys.seek(0)
+        pub = v["PublicKey"].encode()
+        if not any(pub in line and not line.lstrip().startswith(b"#") for line in keys):
+            keys.write(b"\nrestrict " + pub + b" GoRoCE-controller\n")
+# Stage private storage before consuming the invitation. Never save the
+# invitation itself or a management API credential on the node.
+state = home / ".local" / "share" / "goroce"
+state.mkdir(mode=0o700, parents=True, exist_ok=True)
+if state.is_symlink() or state.stat().st_uid != os.getuid():
+    raise SystemExit("Unexpected GoRoCE state directory")
+state.chmod(0o700)
+with tempfile.TemporaryDirectory(dir=str(state)) as staging:
+    result = call("")
+    cfg = pathlib.Path(staging) / "scan.json"
+    cfg.write_text(json.dumps(dict(Controller=v["Controller"], Certificate=v["Certificate"],
+                                   Token=result["ScanToken"])))
+    os.replace(cfg, state / "scan.json")
+print("Upgraded" if upgrade else "Registered", result["ID"], "Scan OK" if result["Ready"] else "Check SSH and rescan in GoRoCE")
+if result.get("Retry"):
+    print("Waiting for LLDP neighbors. The controller will rescan in 35 seconds.")

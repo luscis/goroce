@@ -20,7 +20,7 @@ go build -o ./goroce ./cmd/goroce
 
 By default, the console listens only on the loopback interface. [Retrieve or reset the administrator token](#device-management-tokens), then [sign in](http://127.0.0.1:8080/login). Both the web pages and the data API require authentication.
 
-For direct management access, append `-https-addr 192.168.236.167:8082 -tls-cert /path/server.crt -tls-key /path/server.key` to the existing `serve` options. Use the controller’s management IP and a trusted certificate with that IP in its SAN. Open `https://192.168.236.167:8082/login` with your address. For a self-signed lab certificate, verify its fingerprint through a trusted channel first. The HTTPS listener shares the console’s authentication, permissions and audit log. Local HTTP (`-port`) and node registration (`-join-addr`) stay separate. Restart the service after replacing the certificate.
+For direct management access, append `-https-addr 192.168.236.167:8082 -tls-cert /path/server.crt -tls-key /path/server.key` to the existing `serve` options. Use the controller’s management IP and a trusted certificate with that IP in its SAN. Open `https://192.168.236.167:8082/login` with your address. For a self-signed lab certificate, verify its fingerprint through a trusted channel first. The HTTPS listener shares the console’s authentication, permissions and audit log. Join shares the HTTPS address and certificate by default. A single-use invitation authorizes only node registration. Local HTTP remains on `-port`. Set a different `-join-addr` only for a separate registration listener. After changing the address or certificate, restart and reissue pending scripts.
 
 [Dashboard](http://127.0.0.1:8080/) · [Switches](http://127.0.0.1:8080/switches) · [Servers](http://127.0.0.1:8080/servers) · [Rail and plane topology](http://127.0.0.1:8080/topology) · [Live performance](http://127.0.0.1:8080/performance) · [Topology JSON](http://127.0.0.1:8080/api/v1/topology)
 
@@ -73,9 +73,9 @@ In the plan, set `netdev` to the host interface name, such as `enp65s0f0`, and `
 
 ## Enroll devices and discover LLDP neighbors
 
-For a live network, run `./goroce serve -discover -db direct.db -join-addr 10.20.0.10:8443` with the controller's management IP in place of `10.20.0.10`. See the [onboarding guide](device-onboarding.md).
+For a live network, run `./goroce serve -discover -db direct.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key` with the controller's management IP in place of `10.20.0.10`. See the [onboarding guide](device-onboarding.md).
 
-1. **Add a server.** Select a shared SSH profile from **Settings → Credentials**, or generate a script under **Servers → Issue scripts**. Run `./goroce invite -name node-001 -target 10.20.0.21` on the controller, securely transfer the file and run `sh ./node-001.sh` as the collection user on the node. Use `./goroce invite -file nodes.json` for a batch.
+1. **Add a server.** Select a shared SSH profile from **Settings → Credentials**, or generate a script under **Servers → Issue scripts**. Run `./goroce invite -name node-001 -target 10.20.0.21` on the controller, securely transfer the file and run `python3 ./node-001.py` as the collection user on the node. Use `./goroce invite -file nodes.json` for a batch.
 2. **Register a switch.** Under **Switches → Add switch**, enter the name, driver, and SSH target, then select **Save and scan**. To enroll a batch, run `./goroce enroll -file switches.json -scan` on the controller.
 3. **Verify cabling.** Check the interfaces and LLDP neighbors on each device's details page. After a cabling change, rescan both ends and select **Topology → Recompute**.
 
@@ -83,7 +83,7 @@ In **Settings → Credentials → Add credential**, choose **SSH private key**. 
 
 - `linux-enrolled` Run `./goroce enroll -file nodes.json` with entries such as `[{"Name":"node-001","Target":"10.20.0.21"}]`. Select the servers and choose **Download Join script**, or run `./goroce invite -file nodes.json`. Enrollment requires no SSH credentials. The controller scans NICs and LLDP neighbors after registration.
 - Use `Plan.Interfaces` and `Plan.Connections` for [expected NICs and peers](../examples/enroll-nodes.json). Under **Servers → Plan review**, compare the plan with the latest scan and confirm each correction per port. Neither a rescan nor a repeated import overwrites an existing plan.
-- `linux-managed` pins the SSH host key supplied by the node. Each script contains a single-use token valid for one hour. The node needs Python 3 and SSH. The script reports host and OS details, downloads the matching Linux binary from the controller, verifies its SHA-256 digest and installs it as `~/.local/bin/goroce`. Linux controllers serve their own architecture by default. For macOS or mixed architectures, supply `-node-bin-dir ./node-binaries` with Linux builds. Run `~/.local/bin/goroce join` to check lldpd and list RoCE ports and peers again. Add `--install-lldpd` on CentOS Stream 9 or Debian to install and enable the service.
+- `linux-managed` pins the SSH host key supplied by the node. Each script contains a single-use token valid for one hour. The node needs Python 3 and SSH. The script reports host and OS details, downloads the matching Linux binary from the controller, verifies its SHA-256 digest and installs it as `~/.local/bin/goroce`. Linux controllers serve their own architecture by default. For macOS or mixed architectures, supply `-node-bin-dir ./node-binaries` with Linux builds. Run `~/.local/bin/goroce join` to check lldpd, list RoCE peers and request a controller scan of this node. Use `--local-only` to skip the notification. Older installations need a new upgrade script to provision the scan credential. Add `--install-lldpd` to install the package using the first available command (`yum`, `dnf`, `apt-get`, `apt`) and enable the service with systemd.
 - `linux-inventory` runs read-only Python 3 code over OpenSSH without installing a probe. Run `./goroce inspect -driver linux-inventory -target user@host` to read network interfaces, RDMA mappings, counters, and priority 3 statistics. Linux LLDP discovery uses `lldpd` and `lldpcli -f json0 show neighbors`. It infers links only when it receives neighbor data.
 - `fakenos` uses an interactive SSH terminal with the `cisco_nxos` profile bundled in FakeNOS 1.2.1. It runs `show interface status` and `show lldp neighbors`. Specify the target as `host:port` and set `GOROCE_FAKENOS_USER`, `GOROCE_FAKENOS_PASSWORD`, and `GOROCE_FAKENOS_KNOWN_HOSTS` in the service environment. This sample tests command interaction and parsing only. It has no real PFC or ECN counters.
 
@@ -170,7 +170,9 @@ Sign in with an administrator or access token to return to the page you requeste
 
 Sessions last up to 8 hours. A session ends when the token expires or is revoked, you sign out from the lower-left settings menu, or the service restarts. Use the console only on a trusted local machine. Each port has a distinct session cookie name, but browsers still send cookies to other ports on the same host. Previewing a lab change grants no approval or execution privileges.
 
-**Live performance** summarizes ports, congestion alerts, events, and simulated changes across the fabric. Instances with collection disabled show the collection status. On a server or switch details page, the **Live performance** tab subscribes only to the live data needed for that view. Open **Diagnostics** to see the latest scan.
+**Live performance** summarizes ports, congestion alerts, events, and simulated changes across the fabric. Instances with collection disabled show the collection status. On a server or switch details page, the **Live performance** tab subscribes only to the live data needed for that view.
+
+Open **Diagnostics** on a server or switch to see every reported interface, its link state and LLDP neighbors. Down interfaces are collapsed by default and return to the main list when their links recover. With `scan` permission, the page samples every 2 seconds. The first sample sets a baseline. Each subsequent sample shows the change since the previous one. Charts retain 30 intervals and show received and transmitted bytes when available. Expand **Counters** for individual totals, deltas and trends. A dash indicates a missing or reset counter. Sampling pauses in the background and resumes with a fresh baseline. Live reads leave the saved scan intact. Users without scan permission see the saved scan only.
 
 With collection enabled, the **Live performance** menu badge counts ports with unresolved congestion across the fabric. Each port counts once. Missing samples keep existing alerts open. A positive count appears in red. Hover over the badge to check sample coverage. A dash means the count is unavailable or there are no valid samples and no open alerts.
 
@@ -232,6 +234,8 @@ The `network` permission allows saving targets locally and previewing simulated 
 
 Open **Interfaces** on a server's details page to inspect physical ports, HCAs, and bond members. Add settings to a physical network interface or a bond master. For interfaces without lossless settings, leave the VLAN blank for untagged traffic or enter a VLAN ID from 1 to 4094. A parent interface can have multiple entries with distinct VLANs. Each entry has its own administrative state, MTU, and comma-separated list of IPv4 or IPv6 addresses in CIDR notation.
 
+After entering a VLAN ID, specify a VLAN device name (`VLANDevice`) such as `ipsan-0`, or leave it blank to use `parent.VLAN_ID`, for example `bond1-roce.852`. Choose a unique name on the server using 1–15 ASCII letters, digits, underscores, dots or hyphens. The first character cannot be a dot or hyphen. Supply a shorter name if the default exceeds the limit. Omit this field for untagged interfaces. Saving updates the target only. Applying a bond uses the target names for its VLAN interfaces.
+
 The Linux inventory driver and updated managed nodes use `ip -j -d address show` to read the current network configuration. The console indicates when no data is available.
 
 GoRoCE saves desired settings in local SQLite and leaves device configuration unchanged. It checks for duplicate IP addresses within each plan and separately across enrolled servers. The check covers saved settings only and treats all VRFs as a single address space.
@@ -248,6 +252,8 @@ To save changes, use a session or token with `network` permission. Send the last
 Each lossless NIC or bond requires an active VLAN (1–4094). Provision VLANs on the node first. Explicitly applying a saved priority 3 policy to an authenticated Linux inventory node checks mlx5 NICs, configures DSCP trust, ECN, CNP DSCP 48, ToS 106 and optional PFC, then verifies readback. Drain traffic before applying. Hardware validation is pending.
 
 Open **Lossless settings** on a switch or server's details page to configure device-wide RDMA priority, ECN, and optional PFC. Compare each interface's LLDP peer and observed settings with the saved configuration.
+
+With `scan` permission, opening **Lossless settings** on a managed or Linux inventory node or clicking **Reload** reads priority 3 NP, RP and PFC directly from the node. The page shows the read time and saved target separately. Check the per-interface readings for mixed or missing values. Reading settings leaves the saved target and device configuration unchanged.
 
 RDMA user priority (UP) ranges from 0 to 7 and defaults to 3. Selecting a priority leaves PFC, DSCP, and hardware queue mappings unchanged. Collection and simulation currently use a baseline of DSCP 26, priority 3, and queue 3. GoRoCE saves other priorities but reports their comparison status as unknown.
 

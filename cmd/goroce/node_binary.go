@@ -66,12 +66,12 @@ func (i inventory) downloadNode(w http.ResponseWriter, r *http.Request) {
 	err := i.db.QueryRowContext(r.Context(), `SELECT j.arch FROM join_reports j
  JOIN invitations i ON j.hash=i.hash WHERE i.hash=? AND i.expires>?`, hash, time.Now().Unix()).Scan(&arch)
 	if err != nil {
-		http.Error(w, "请先上报节点信息，并确认邀请仍有效", 401)
+		http.Error(w, "Run the Join preflight with a valid invitation before downloading.", 401)
 		return
 	}
 	bin, ok := i.bins[arch]
 	if !ok {
-		http.Error(w, "控制器缺少对应的节点程序", 503)
+		http.Error(w, "The node binary is unavailable on the controller. Check -node-bin-dir.", 503)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

@@ -61,8 +61,9 @@ func readCLI(r io.Reader, expected string) (string, string, error) {
 
 // NXSession is owned by one poller. Reconnect after a timeout or incomplete response.
 type NXSession struct {
-	conn net.Conn
-	run  func(string) (string, error)
+	hostname string
+	conn     net.Conn
+	run      func(string) (string, error)
 }
 
 func (n *NXSession) Close() error { return n.conn.Close() }
@@ -143,7 +144,7 @@ func (f fakeNOS) connect(ctx context.Context) (*NXSession, error) {
 		return data, e
 	}
 	ready = true
-	return &NXSession{conn: conn, run: run}, nil
+	return &NXSession{conn: conn, run: run, hostname: strings.TrimRight(base, "#>")}, nil
 }
 func (f fakeNOS) Snapshot(ctx context.Context) (Snapshot, error) {
 	s := Snapshot{Target: f.addr, Time: time.Now().UTC()}
@@ -156,6 +157,7 @@ func (f fakeNOS) Snapshot(ctx context.Context) (Snapshot, error) {
 	defer session.Close()
 	stop := context.AfterFunc(ctx, func() { session.Close() })
 	defer stop()
+	s.Hostname = session.hostname
 	run := session.run
 	raw, err := run("show interface status")
 	if err != nil {

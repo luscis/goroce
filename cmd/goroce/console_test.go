@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/tls"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
@@ -55,5 +57,64 @@ func TestManagementHTTPS(t *testing.T) {
 	r := httptest.NewRequest("GET", "https://192.0.2.1/", nil)
 	if consoleOrigin(r, "192.0.2.1:443") != "https://192.0.2.1" || consoleOrigin(r, "") != "" {
 		t.Fatal("default TLS port origin mismatch")
+	}
+}
+
+// Exercise the same TLS listener for login, preflight, download and registration.
+func sharedController(t *testing.T) (inventory, http.Handler) {
+	t.Helper()
+	fixture := httptest.NewTLSServer(http.NotFoundHandler())
+	defer fixture.Close()
+	web := httptest.NewUnstartedServer(nil)
+	web.TLS = fixture.TLS.Clone()
+	web.Config.Addr = web.Listener.Addr().String()
+	web.Config.TLSConfig = web.TLS
+	i, h := testControllerWithHTTPS(t, web.Config, "")
+	web.Config.Handler = h
+	web.StartTLS()
+	t.Cleanup(web.Close)
+	if i.reg.info.Controller != web.Config.Addr || !bytes.Equal(i.reg.info.Certificate, web.Certificate().Raw) {
+		t.Fatal("join address or certificate differs from the console")
+	}
+	return i, h
+}
+
+func TestJoinListenerSelection(t *testing.T) {
+	i, h := sharedController(t)
+	base := "https://" + i.httpsAddr
+	for _, tc := range []struct {
+		url    string
+		token  string
+		status int
+	}{
+		{base + "/login", "", 200},
+		{base + "/api/v1/join-scripts", "", 401},
+		{base + "/api/v1/join-scripts", scenarioToken, 200},
+		{base + "/api/v1/join/binary", scenarioToken, 401},
+		{"http://127.0.0.1:8080/api/v1/join/binary", scenarioToken, 404},
+	} {
+		r := httptest.NewRequest("GET", tc.url, nil)
+		if r.TLS != nil {
+			r.TLS.Version = tls.VersionTLS13
+		}
+		if tc.token != "" {
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%s got %d want %d", tc.url, w.Code, tc.status)
+		}
+	}
+	fixture := httptest.NewTLSServer(http.NotFoundHandler())
+	defer fixture.Close()
+	web := &http.Server{Addr: "192.0.2.1:8082", TLSConfig: fixture.TLS}
+	same, _ := testControllerWithHTTPS(t, web, web.Addr)
+	if same.reg.info.Controller != web.Addr {
+		t.Fatal("explicit matching addresses should share HTTPS")
+	}
+	separate, _ := testControllerWithHTTPS(t, web, "127.0.0.1:0")
+	if separate.reg.info.Controller == web.Addr || separate.httpsAddr != web.Addr {
+		t.Fatal("explicit separate listener ignored")
 	}
 }

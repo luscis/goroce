@@ -52,7 +52,7 @@ func operationSource(r *http.Request, action string) (string, string) {
 	}
 	_, cookieErr := r.Cookie(browserCookie(r, "", 0).Name)
 	switch {
-	case action == "device.join":
+	case action == "device.join" || r.URL.Path == "/api/v1/join/scan":
 		return source, "node"
 	case (action == "session.login" && r.Header.Get("X-GoRoCE-Session") == "cookie") ||
 		(cookieErr == nil && r.Header.Get("Authorization") == ""):

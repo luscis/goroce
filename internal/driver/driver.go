@@ -30,6 +30,7 @@ type Disk struct {
 }
 
 type Hardware struct {
+	Hostname     string `json:",omitempty"`
 	CPUModel     string
 	CPUs         int
 	CPUBusy      *float64
@@ -38,16 +39,27 @@ type Hardware struct {
 	Disks        []Disk
 }
 
+// ConnectedRoute is an IPv4 kernel route with link scope on a scanned VLAN.
+type ConnectedRoute struct {
+	Destination string
+	Source      string
+}
+
 // Network describes an untagged parent or one of its VLANs. Zero MTU is unmanaged.
 type Network struct {
 	Interface string
 	VLAN      int
-	MTU       int
-	Up        *bool
-	Addresses []string
+	// The kernel name and ifalias describe a scanned VLAN, not its parent.
+	VLANDevice      string           `json:",omitempty"`
+	Alias           string           `json:",omitempty"`
+	ConnectedRoutes []ConnectedRoute `json:",omitempty"`
+	MTU             int
+	Up              *bool
+	Addresses       []string
 }
 
 type Snapshot struct {
+	Hostname   string    `json:",omitempty"`
 	BeforeJoin bool      `json:",omitempty"`
 	Bonds      []Bond    `json:",omitempty"`
 	BondLab    bool      `json:",omitempty"`
@@ -112,12 +124,28 @@ func (d device) Capabilities() Capabilities {
 	return c
 }
 func (d device) Snapshot(ctx context.Context) (Snapshot, error) {
+	return d.snapshot(ctx, false)
+}
+
+// SampleInterfaces avoids hardware and policy discovery on the polling path.
+func SampleInterfaces(ctx context.Context, d Driver) (Snapshot, error) {
+	if dev, ok := d.(device); ok {
+		return dev.snapshot(ctx, true)
+	}
+	return d.Snapshot(ctx)
+}
+
+func (d device) snapshot(ctx context.Context, interfacesOnly bool) (Snapshot, error) {
 	snap := Snapshot{Target: d.target, Time: time.Now().UTC(), Interfaces: []Interface{}}
 	if err := ctx.Err(); err != nil {
 		return snap, err
 	}
-	if d.mode == "linux-inventory" || d.mode == "linux-managed" {
-		return d.inventory(ctx)
+	if d.mode == "linux-inventory" || d.mode == "linux-managed" || interfacesOnly && d.mode == "linux-ssh" {
+		s, err := d.inventory(ctx, interfacesOnly)
+		// Older linux-ssh targets without Python only support the RDMA probe.
+		if err == nil || d.mode != "linux-ssh" {
+			return s, err
+		}
 	}
 	if d.mode == "sonic-ssh" {
 		b, e := d.ssh(ctx, d.target, "show interfaces counters")
@@ -125,8 +153,11 @@ func (d device) Snapshot(ctx context.Context) (Snapshot, error) {
 			return snap, e
 		}
 		snap.Interfaces, e = parseSONiC(string(b))
-		if e == nil {
+		if e == nil && !interfacesOnly {
 			d.sonicQoS(ctx, snap.Interfaces)
+			if host, err := d.ssh(ctx, d.target, "hostname"); err == nil {
+				snap.Hostname = strings.TrimSpace(string(host))
+			}
 		}
 		return snap, e
 	}
@@ -148,7 +179,7 @@ func (d device) Snapshot(ctx context.Context) (Snapshot, error) {
 		return snap, fmt.Errorf("missing probe data")
 	}
 	snap.Time = s.Time
-	if d.mode == "linux-ssh" {
+	if d.mode == "linux-ssh" && !interfacesOnly {
 		// Older probe binaries only return RDMA ports. Hardware is optional.
 		snap.Hardware = d.hardware(ctx)
 	}

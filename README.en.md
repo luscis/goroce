@@ -23,6 +23,22 @@ go build -o ./goroce ./cmd/goroce
 
 Open the [local console](http://127.0.0.1:8080/login) and follow **Get your initial token** to sign in. In **Topology**, select `sender-01` to see how its two NICs connect to planes A and B.
 
+## Build Linux releases
+
+Use GNU Make, Go 1.23 or later, tar and either sha256sum or shasum.
+The test suite also requires Python 3.
+
+```sh
+make test
+make release
+make verify
+```
+
+Choose the archive in `dist/` for your controller's CPU. Both packages
+include AMD64 and ARM64 node binaries. Start the extracted controller
+with `-node-bin-dir ./node-binaries`. Use `make node-binaries` to build
+just the two node programs. See the [release guide](docs/release.md).
+
 ## Lab validation
 
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.

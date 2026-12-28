@@ -42,7 +42,7 @@
 
 ## 初始化
 
-在 Linux Docker 主机创建私有目录 /opt/goroce-lab，权限 0700。复制本目录的 Python 脚本及 Linux 版本的 goroce 到该目录，进入目录执行。需要 Docker Compose、Python 3、ssh-keygen 和 OpenSSH 客户端。脚本使用 UID 1001 运行容器，由 root 初始化挂载卷的权限。所有端口只发布在本机回环地址。
+在 Linux Docker 主机创建私有目录 /opt/goroce-lab，权限 0700。在仓库根目录执行 `make release` 和 `make verify`，选择与控制器架构匹配的包。复制本目录的 Python 脚本、解压后的 `goroce` 和完整的 `node-binaries/` 到该目录，进入目录执行。需要 Docker Compose、Python 3、ssh-keygen 和 OpenSSH 客户端。脚本使用 UID 1001 运行容器，由 root 初始化挂载卷的权限。所有端口只发布在本机回环地址。
 
 ```sh
 umask 077
@@ -64,12 +64,16 @@ sleep 3
 ./goroce enroll -file devices.json -scan -port 18082
 kill "$pid"
 wait "$pid" || true
-GOROCE_LAB_SSH=1 ./goroce serve -port 18082 -db lab.db -lab-dir .
+GOROCE_LAB_SSH=1 ./goroce serve -port 18082 -db lab.db -lab-dir . -node-bin-dir ./node-binaries
 ```
 
 旧 Docker 节点没有 join 命令，首次录入时临时使用 `-allow-legacy-ssh`。录入后启动常驻服务时移除该开关。新 Linux 节点按[节点上线与交换机注册](../../docs/device-onboarding.md)操作。
 
+实验室 systemd 服务通过 `GOROCE_SSH_KNOWN_HOSTS=/opt/goroce-lab/known` 指定直连凭据使用的 SSH 主机公钥文件，服务进程无需设置 `HOME`。手动启动时可在 `serve` 前执行 `export GOROCE_SSH_KNOWN_HOSTS="$PWD/known"`。测试连接时填写实际地址和端口，例如仿真节点 `node-003` 使用 `127.0.0.1:27019`。接入其他设备前须通过可信渠道核验主机公钥。重新运行 `setup.py` 会重建 `known`，请先备份额外的已核验记录。
+
 服务首次启动生成私有设备管理令牌文件 device.token，CLI 通过 Bearer 认证调用设备 API。新终端需重新设置 GOROCE_TOKEN_FILE 或传入 `-token-file /opt/goroce-lab/device.token`。首次启动等容器就绪，扫描失败可重跑 enroll。命令先 GET /api/v1/devices，按名称核对 Driver 与 Target，缺失时 POST 创建，然后并发调用 POST /api/v1/devices/{id}/scan。命令不打开数据库。规划清单独立导入，不会自动创建资产。实际 167 环境复用已有 Python 3.13 容器镜像和独立依赖挂载，运行服务为 goroce-lab，数据目录为 /opt/goroce-lab。
+
+167 的 systemd 服务给 `serve` 添加 `-https-addr 192.168.236.167:8082 -tls-cert /opt/goroce-lab/console-tls/server.crt -tls-key /opt/goroce-lab/console-tls/server.key`。控制台和 Join 共用 8082，省略 `-join-addr`。其他部署请替换为实际管理地址和对应的证书。更新并重启服务后重新签发脚本，确认下载页面显示该地址。将文件交给对应节点的采集账号，执行 `python3 ./节点名.py`。管理控制台端口和节点的 SSH 端口各自独立。
 
 ## 观测
 

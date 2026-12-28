@@ -28,7 +28,7 @@
     <text y="310">设备名、驱动、接入目标</text>
   </g>
   <g text-anchor="middle">
-    <text x="560" y="112" class="blue">节点主动加入 · HTTPS 8443</text>
+    <text x="560" y="112" class="blue">节点主动加入 · HTTPS 8082</text>
     <path d="M759 132H361" stroke="#5ed5ff" stroke-width="3" marker-end="url(#incoming)"/>
     <text x="560" y="161">上报系统及 SSH 身份 · 拉取并校验程序</text>
     <text x="560" y="217" class="green">控制器回连 · SSH 22</text>
@@ -40,7 +40,7 @@
   </g>
   <g transform="translate(795 120)">
     <text class="h">Linux 节点</text>
-    <text class="blue" y="38">sh ./node-001.sh</text>
+    <text class="blue" y="38">python3 ./node-001.py</text>
     <text y="78">运行 join · 检查 lldpd</text>
     <text y="114">RoCE 网口 · LLDP 邻居</text>
     <text class="h" y="232">交换机</text>

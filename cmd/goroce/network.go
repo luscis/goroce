@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -44,16 +45,39 @@ type networkPolicy struct {
 	Links    []driver.Network
 }
 
-func (p *networkPolicy) validate(available map[string]bool) (map[netip.Addr]bool, error) {
+var vlanDeviceName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$`)
+
+func vlanDevice(link driver.Network) string {
+	if link.VLAN != 0 && link.VLANDevice == "" {
+		return link.Interface + "." + strconv.Itoa(link.VLAN)
+	}
+	return link.VLANDevice
+}
+
+func (p *networkPolicy) validate(d policyDevice) (map[netip.Addr]bool, error) {
 	addresses := map[netip.Addr]bool{}
 	type key struct {
 		nic string
 		tag int
 	}
 	used := map[key]bool{}
+	reserved := map[string]bool{"lo": true}
+	for _, nic := range d.nics {
+		reserved[nic.Name] = true
+		reserved[nic.Bond] = true
+	}
+	observed := map[string]key{}
+	for _, link := range d.observed {
+		if link.VLANDevice != "" {
+			observed[link.VLANDevice] = key{link.Interface, link.VLAN}
+		}
+	}
 	for i := range p.Links {
 		link := &p.Links[i]
-		if !available[link.Interface] || link.Interface == "" {
+		if link.Alias != "" || len(link.ConnectedRoutes) > 0 {
+			return nil, fmt.Errorf("VLAN 别名和直连路由为只读扫描信息")
+		}
+		if !d.network[link.Interface] || link.Interface == "" {
 			return nil, fmt.Errorf("请选择本机网卡或 Bond 主接口")
 		}
 		if link.VLAN < 0 || link.VLAN > 4094 {
@@ -64,6 +88,20 @@ func (p *networkPolicy) validate(available map[string]bool) (map[netip.Addr]bool
 			return nil, fmt.Errorf("%s 的 VLAN 重复，请合并到同一条配置", link.Interface)
 		}
 		used[k] = true
+		if link.VLAN == 0 && link.VLANDevice != "" {
+			return nil, fmt.Errorf("指定 VLAN 设备名称时须填写 VLAN ID")
+		}
+		if link.VLAN > 0 {
+			name := vlanDevice(*link)
+			if !vlanDeviceName.MatchString(name) {
+				return nil, fmt.Errorf("VLAN 设备名称须为 1–15 位字母、数字、下划线、点或短横线，不能以点或短横线开头，请指定有效名称")
+			}
+			owner, exists := observed[name]
+			if reserved[name] || d.network[name] || d.ports[name] || (exists && owner != k) {
+				return nil, fmt.Errorf("VLAN 设备名称 %s 已被占用", name)
+			}
+			reserved[name] = true
+		}
 		if link.MTU != 0 && (link.MTU < 68 || link.MTU > 65535) {
 			return nil, fmt.Errorf("MTU 须在 68–65535 之间")
 		}
@@ -153,10 +191,15 @@ func (i inventory) network(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	ips, err := next.validate(d.network)
+	ips, err := next.validate(d)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
+	}
+	// Store resolved names on new writes. Keep older revisions unchanged
+	// because the node compares their exact contents during rollback.
+	for i, link := range next.Links {
+		next.Links[i].VLANDevice = vlanDevice(link)
 	}
 	qos, e := d.read(tx)
 	if e != nil {

@@ -266,7 +266,9 @@ M0–M3 可分批换卡完成三组测试。两代分别验收端口发现、PFC
 
 ![节点主动加入与交换机注册](images/device-onboarding.svg)
 
-控制器将管理 API 与节点注册 HTTPS 入口分开监听。管理员使用 Bearer 令牌调用 `POST /api/v1/join-scripts`，为指定管理地址签发 1 小时有效的单次注册脚本。节点调用 `POST /api/v1/join/check` 上报主机、系统、架构及 SSH 身份并核对绑定。随后通过 `GET /api/v1/join/binary` 拉取对应的 Linux 构建，校验 SHA-256，运行本地 lldpd 和 RoCE 邻居检查，安装程序并写入受限控制器公钥。最后调用 `POST /api/v1/join` 确认上报信息与安装摘要。SQLite 在同一事务中消费邀请并创建设备，库中仅保存邀请凭据摘要。控制器随后主动 SSH 回连，采集失败保留设备供重试。Dashboard 通过 `GET /api/v1/join-scripts` 查看待加入节点，通过设备列表核对首次采集状态。
+管理 API 与节点注册默认共用 HTTPS 入口，也可配置独立的注册监听地址。管理员使用 Bearer 令牌调用 `POST /api/v1/join-scripts`，为指定管理地址签发 1 小时有效的单次注册脚本。节点调用 `POST /api/v1/join/check` 上报主机、系统、架构及 SSH 身份并核对绑定。随后通过 `GET /api/v1/join/binary` 拉取对应的 Linux 构建，校验 SHA-256，运行本地 lldpd 和 RoCE 邻居检查，安装程序并写入受限控制器公钥。最后调用 `POST /api/v1/join` 确认上报信息与安装摘要。SQLite 在同一事务中消费邀请并创建设备，库中仅保存邀请凭据摘要。控制器随后主动 SSH 回连，采集失败保留设备供重试。Dashboard 通过 `GET /api/v1/join-scripts` 查看待加入节点，通过设备列表核对首次采集状态。
+
+注册或升级时，控制器在事务中为该节点轮换单独的扫描凭据，数据库仅保存摘要。此后 `goroce join` 在本地检查完成后，通过固定证书的 HTTPS 连接发送空请求 `POST /api/v1/join/scan`。控制器根据凭据查找唯一托管设备，使用原 SSH 绑定重扫并记录审计。接口不接收指定目标或上传快照，也不返回采集内容。首次扫描后若 LLDP 可读且有在线 RoCE 端口未发现邻居，控制器等待 35 秒再尝试一次。设备删除、凭据轮换或快照更新会取消这次补扫。
 
 交换机通过控制器 `POST /api/v1/devices` 录入，控制器使用设备驱动和预置凭据发起采集。已登记的设备统一通过 `POST /api/v1/devices/{id}/scan` 重扫。详见[节点上线与交换机注册操作手册](device-onboarding.md)。
 

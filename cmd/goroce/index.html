@@ -263,7 +263,7 @@ gr-pages{display:block;min-width:0;scroll-margin-top:16px}
 .detailNav .actionIcon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
 .detailpage{min-width:0}
 .detailpage .panel,.detailpage.panel,.specCard,.detailCard{border:1px solid #363d46;background:#191c20;border-radius:10px;margin:0}
-.detailpage,.detailpage .specs,.detailpage #result{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.detailpage,.detailpage .specs{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 .detailpage .specs{margin:0}
 .detailpage .detailCard>.row:first-child,.specCard>.row:first-child{background:#20242a;border-color:#343b45}
 .detailpage dl{grid-template-columns:minmax(80px,135px) minmax(0,1fr);margin:0;padding:0 3px;gap:0 14px;font-size:13px}
@@ -274,7 +274,6 @@ gr-pages{display:block;min-width:0;scroll-margin-top:16px}
 .detailpage .qos{margin:0}
 #body>.specs,#body>.detailCard{margin-bottom:12px}
 #body .specCard+.specCard{margin-top:12px}
-#result p+gr-pages{margin-top:12px}
 #live>details{border:1px solid #323a43;background:#14171b;border-radius:8px;padding:7px 13px}
 #live>details[open]>summary{padding-bottom:11px;margin-bottom:12px;border-bottom:1px solid #303740;color:#c9ebff}
 #live>details>summary{font-weight:550}
@@ -294,13 +293,13 @@ section:has(.detailNav) .discoveryIssues{display:none}
 .netRows fieldset{min-width:0;border:1px solid #3f4853;background:#14181d;border-radius:8px;margin:0;padding:10px 14px}
 .netRows legend{font-size:14px;font-weight:600;color:#94d6ff;padding:0 6px}
 .network .row{flex-wrap:wrap;gap:10px}
-.netLine{display:grid;grid-template-columns:105px 121px 110px minmax(180px,1fr) auto;gap:12px;align-items:end;margin:12px 0 4px}
-.netLine label{display:grid;gap:6px;font-size:12px;min-width:0;color:#c1cbd5}
+.netLine{display:grid;grid-template-columns:90px minmax(135px,1fr) 121px 92px minmax(190px,2fr) auto;gap:12px;align-items:end;margin:12px 0 4px}
+.netLine label,.netDevice{display:grid;gap:6px;font-size:12px;min-width:0;color:#c1cbd5}
 .netLine input,.netLine select{min-width:0;width:100%;background:#0e1114}
 .network .netSave{margin:12px 0}
 .network [role=status]{overflow-wrap:anywhere}
 .netObserved{margin-top:14px}
-@container(max-width:680px){.netLine{grid-template-columns:1fr 1fr}.netLine label:nth-child(4){grid-row:3;grid-column:1/-1}}
+@container(max-width:810px){.netLine{grid-template-columns:repeat(2,minmax(0,1fr))}.netLine .netAddresses{grid-column:1/-1}.netLine .removeNet{justify-self:start}}
 footer{padding:10px 0 0}
 #settings{width:100%;text-align:left;background:transparent;border:1px solid transparent;padding:8px;gap:8px;min-width:0}
 #settings:hover,body:has(#settingsMenu:popover-open) #settings{background:#1d2126}

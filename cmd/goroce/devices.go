@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -18,15 +19,21 @@ import (
 //go:embed node_plan.js
 var nodePlanJS string
 
+//go:embed diagnostics.js
+var diagnosticsJS string
+
 //go:embed devices.js
 var devicesJS string
 
 type asset struct {
+	PendingHostname      bool   `json:",omitempty"`
+	LabelWarning         string `json:",omitempty"`
 	Revision             int64
 	Plan                 *nodePlan `json:",omitempty"`
 	ID                   int64
 	CredentialID         int64 `json:",omitempty"`
 	Name, Driver, Target string
+	Hostname             string `json:",omitempty"`
 	Snapshot             *driver.Snapshot
 	BondPairs            []bondPair `json:",omitempty"`
 }
@@ -57,6 +64,10 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS forget_report AFTER DELETE ON invitations BEGIN DELETE FROM join_reports WHERE hash=OLD.hash; END;
  CREATE TABLE IF NOT EXISTS node_installs(id INTEGER PRIMARY KEY,hostname TEXT,distro TEXT,version TEXT,arch TEXT,sha256 TEXT);
  CREATE TRIGGER IF NOT EXISTS forget_install AFTER DELETE ON devices BEGIN DELETE FROM node_installs WHERE id=OLD.id; END;
+ CREATE TABLE IF NOT EXISTS node_scans(id INTEGER PRIMARY KEY, hash BLOB UNIQUE NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS forget_node_scan AFTER DELETE ON devices BEGIN DELETE FROM node_scans WHERE id=OLD.id; END;
+ CREATE TRIGGER IF NOT EXISTS revoke_node_scan AFTER UPDATE OF driver,target ON devices
+ WHEN OLD.driver<>NEW.driver OR OLD.target<>NEW.target BEGIN DELETE FROM node_scans WHERE id=OLD.id; END;
  CREATE TABLE IF NOT EXISTS managed_nodes(id INTEGER PRIMARY KEY,username TEXT NOT NULL,host_key BLOB NOT NULL);
  CREATE TRIGGER IF NOT EXISTS forget_managed AFTER DELETE ON devices BEGIN DELETE FROM managed_nodes WHERE id=OLD.id; END;
  CREATE TABLE IF NOT EXISTS port_policy(scope TEXT,device TEXT,port TEXT,body BLOB,PRIMARY KEY(scope,device,port));
@@ -99,6 +110,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("GET /devices.js", acl.require("", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		io.WriteString(w, nodePlanJS)
+		io.WriteString(w, diagnosticsJS)
 		io.WriteString(w, devicesJS)
 	}))
 
@@ -127,6 +139,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	}))
 	mux.HandleFunc("POST /api/v1/qos/apply", record(db, "config.apply", acl.require("apply", inv.applyNIC)))
 	mux.HandleFunc("GET /api/v1/qos", acl.require("", inv.qos))
+	mux.HandleFunc("GET /api/v1/devices/{id}/qos", acl.require("scan", inv.readNodeQoS))
 	mux.HandleFunc("PUT /api/v1/qos", record(db, "config.qos", acl.require("qos", inv.qos)))
 	mux.HandleFunc("GET /api/v1/devices", acl.require("", inv.list))
 	mux.HandleFunc("POST /api/v1/devices/auth", record(db, "session.verify", acl.require("", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
@@ -134,8 +147,13 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("PUT /api/v1/devices/{id}", record(db, "device.edit", acl.require("devices", inv.save)))
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", record(db, "device.delete", acl.require("devices", inv.remove)))
 	mux.HandleFunc("PUT /api/v1/devices/{id}/plan", record(db, "device.plan", acl.require("devices", inv.editNodePlan)))
+	mux.HandleFunc("GET /api/v1/devices/{id}/diagnostics", acl.require("scan", inv.diagnostics))
 	mux.HandleFunc("POST /api/v1/devices/{id}/scan", record(db, "device.scan", acl.require("scan", inv.scan)))
 	// Exclude concurrent edits while an explicit hardware write is in progress.
+	var join http.Handler
+	if inv.httpsAddr != "" && inv.reg != nil && inv.reg.info.Controller == inv.httpsAddr {
+		join = inv.joinHandler()
+	}
 	applyLock := new(sync.RWMutex)
 	if inv.reg != nil {
 		applyLock = &inv.reg.applyLock
@@ -156,6 +174,16 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 		}
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Cache-Control", "no-store")
+		// Only the HTTPS join endpoints accept invitation tokens. Script
+		// issuance and the console stay behind their normal permissions.
+		if join != nil && r.TLS != nil && (r.URL.Path == "/api/v1/join" || strings.HasPrefix(r.URL.Path, "/api/v1/join/")) {
+			if r.TLS.Version < tls.VersionTLS13 {
+				http.Error(w, "node registration requires TLS 1.3", http.StatusForbidden)
+				return
+			}
+			join.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Content-Type", "application/json")
 		}
@@ -178,8 +206,10 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	}), nil
 }
 func (i inventory) list(w http.ResponseWriter, r *http.Request) {
-	rows, e := i.db.Query(`SELECT id,name,driver,target,snapshot,coalesce(credential,0),revision,p.body FROM devices
- LEFT JOIN device_credentials c ON c.device=id LEFT JOIN node_plans p ON p.device=id ORDER BY name`)
+	rows, e := i.db.Query(`SELECT d.id,d.name,d.driver,d.target,d.snapshot,coalesce(c.credential,0),d.revision,p.body,
+ coalesce(n.hostname,'') FROM devices d
+ LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_plans p ON p.device=d.id
+ LEFT JOIN node_installs n ON n.id=d.id ORDER BY d.name`)
 	if e != nil {
 		http.Error(w, "database unavailable", 500)
 		return
@@ -189,11 +219,18 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var a asset
 		var b, plan []byte
-		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan) != nil ||
+		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname) != nil ||
 			len(b) > 0 && json.Unmarshal(b, &a.Snapshot) != nil ||
 			len(plan) > 0 && json.Unmarshal(plan, &a.Plan) != nil {
 			http.Error(w, "invalid asset", 500)
 			return
+		}
+		if host := snapshotHostname(a.Snapshot); host != "" {
+			a.Hostname = host
+		}
+		a.PendingHostname = a.Name == pendingLabel(a.Target)
+		if !a.PendingHostname {
+			a.LabelWarning = labelWarning(a.Driver, a.Name)
 		}
 		if a.Snapshot != nil && strings.HasPrefix(a.Driver, "linux-") {
 			a.BondPairs = bondPairs(a.Snapshot.Interfaces)
@@ -211,7 +248,8 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	if !readInput(w, r, &a) {
 		return
 	}
-	if strings.TrimSpace(a.Name) == "" || len(a.Name) > 100 || a.Driver == "linux-local" {
+	a.Name = strings.TrimSpace(a.Name)
+	if len(a.Name) > 253 || a.Driver == "linux-local" {
 		http.Error(w, "invalid device", 400)
 		return
 	}
@@ -243,10 +281,13 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	var previous, target string
+	var previous, target, oldName, hostname string
 	var old int64
 	if r.Method == "PUT" {
-		if tx.QueryRow("SELECT driver,target,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", r.PathValue("id")).Scan(&previous, &target, &old) != nil {
+		if tx.QueryRow(`SELECT d.driver,d.target,coalesce(c.credential,0),d.name,
+ coalesce(json_extract(d.snapshot,'$.Hostname'),json_extract(d.snapshot,'$.Hardware.Hostname'),n.hostname,'')
+ FROM devices d LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_installs n ON n.id=d.id
+ WHERE d.id=?`, r.PathValue("id")).Scan(&previous, &target, &old, &oldName, &hostname) != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -262,7 +303,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if a.Driver == enrolled {
 		addr, e := managementAddress(a.Target)
-		if e != nil || !nodeName.MatchString(a.Name) {
+		if e != nil {
 			http.Error(w, "请填写有效节点名和管理地址", 400)
 			return
 		}
@@ -295,15 +336,35 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var res sql.Result
 	var id int64
+	if r.Method == "PUT" {
+		id, _ = strconv.ParseInt(r.PathValue("id"), 10, 64)
+	}
+	if a.Name == "" {
+		a.Name = pendingLabel(a.Target)
+		if target == a.Target && usableHostname(hostname) {
+			a.Name = hostname
+		}
+	} else if a.Name != oldName || previous != a.Driver {
+		if warning := labelWarning(a.Driver, a.Name); warning != "" || len(a.Name) > 100 {
+			if warning == "" {
+				warning = "Device label exceeds 100 characters."
+			}
+			http.Error(w, warning, 400)
+			return
+		}
+	}
+	if taken, err := labelTaken(tx, a.Name, id); err != nil || taken {
+		http.Error(w, "设备名称或接入目标冲突", 409)
+		return
+	}
+	var res sql.Result
 	if r.Method == "POST" {
 		res, err = tx.Exec("INSERT INTO devices(name,driver,target) VALUES(?,?,?)", a.Name, a.Driver, a.Target)
 		if err == nil {
 			id, err = res.LastInsertId()
 		}
 	} else {
-		id, _ = strconv.ParseInt(r.PathValue("id"), 10, 64)
 		res, err = tx.Exec("UPDATE devices SET name=?,driver=?,target=?,snapshot=CASE WHEN driver=? AND target=? THEN snapshot END,revision=revision+1 WHERE id=?", a.Name, a.Driver, a.Target, a.Driver, a.Target, id)
 	}
 	if err != nil {
@@ -368,31 +429,37 @@ func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Write(b)
 }
-func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, error) {
-	var mode, target string
-	var rev int
-	var credentialID int64
-	if i.db.QueryRow("SELECT driver,target,revision,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&mode, &target, &rev, &credentialID) != nil {
-		return nil, 404, fmt.Errorf("找不到设备")
+func (i inventory) openScan(id string) (asset, driver.Driver, int, error) {
+	var a asset
+	if i.db.QueryRow("SELECT driver,target,revision,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?", id).Scan(&a.Driver, &a.Target, &a.Revision, &a.CredentialID) != nil {
+		return a, nil, 404, fmt.Errorf("找不到设备")
 	}
-	if mode == enrolled {
-		return nil, 409, fmt.Errorf("请先在节点执行 Join 脚本，完成托管后自动扫描")
+	if a.Driver == enrolled {
+		return a, nil, 409, fmt.Errorf("请先在节点执行 Join 脚本，完成托管后自动扫描")
+	}
+	var d driver.Driver
+	var e error
+	if a.Driver == managed {
+		d, e = i.openManaged(id, a.Target)
+	} else {
+		d, e = i.openDevice(a.Driver, a.Target, a.CredentialID)
+	}
+	if e != nil {
+		return a, nil, 400, e
+	}
+	return a, d, 200, nil
+}
+
+func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, error) {
+	a, d, code, err := i.openScan(id)
+	if err != nil {
+		return nil, code, err
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	var d driver.Driver
-	var e error
-	if mode == managed {
-		d, e = i.openManaged(id, target)
-	} else {
-		d, e = i.openDevice(mode, target, credentialID)
-	}
-	if e != nil {
-		return nil, 400, e
-	}
 	s, e := d.Snapshot(ctx)
 	if e != nil {
-		if credentialID != 0 {
+		if a.CredentialID != 0 {
 			return nil, 502, connectionError(e)
 		}
 		return nil, 502, fmt.Errorf("采集失败，已保留上次快照 · %w", e)
@@ -401,7 +468,14 @@ func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, err
 	if e != nil {
 		return nil, 500, fmt.Errorf("invalid snapshot")
 	}
-	res, e := i.db.Exec("UPDATE devices SET snapshot=?,revision=revision+1 WHERE id=? AND revision=?", string(b), id, rev)
+	var res sql.Result
+	if host := snapshotHostname(&s); usableHostname(host) {
+		res, e = i.db.Exec(`UPDATE devices SET snapshot=?,revision=revision+1,
+ name=CASE WHEN name=? AND NOT EXISTS(SELECT 1 FROM devices WHERE name=? COLLATE NOCASE AND id<>?)
+ THEN ? ELSE name END WHERE id=? AND revision=?`, string(b), pendingLabel(a.Target), host, id, host, id, a.Revision)
+	} else {
+		res, e = i.db.Exec("UPDATE devices SET snapshot=?,revision=revision+1 WHERE id=? AND revision=?", string(b), id, a.Revision)
+	}
 	if e != nil {
 		return nil, 500, fmt.Errorf("save failed")
 	}

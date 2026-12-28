@@ -199,12 +199,13 @@ func runCLI(args []string) error {
 	case "invite":
 		return invite(fs, args)
 	case "join":
-		install := fs.Bool("install-lldpd", false, "Install and enable lldpd on CentOS Stream 9 or Debian")
+		local := fs.Bool("local-only", false, "Skip controller notification")
+		install := fs.Bool("install-lldpd", false, "Install and enable lldpd using yum, dnf, apt-get or apt")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {
-			return fmt.Errorf("usage: goroce join [--install-lldpd]")
+			return fmt.Errorf("usage: goroce join [--install-lldpd] [--local-only]")
 		}
 		if runtime.GOOS != "linux" {
 			return fmt.Errorf("join checks require a Linux node")
@@ -215,7 +216,14 @@ func runCLI(args []string) error {
 		}
 		cmd := exec.Command("python3", "-I", "-u", "-c", joinCheck, exe, strconv.FormatBool(*install))
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		return cmd.Run()
+		if err := cmd.Run(); err != nil || *local {
+			return err
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		return notifyJoinScan(home)
 	case "enroll":
 		return enroll(fs, args)
 	case "inspect":
@@ -280,14 +288,14 @@ func runCLI(args []string) error {
 		db := fs.String("db", "goroce.db", "SQLite database file")
 		tokenFile := fs.String("token-file", "", "Controller API token file")
 		loginSSH := fs.String("login-ssh", "", "Publish an SSH retrieval command on the login page for [user@]host")
-		joinAddr := fs.String("join-addr", "127.0.0.1:0", "HTTPS registration address. Use a management IP and port for remote nodes")
+		joinAddr := fs.String("join-addr", "", "Node registration address (defaults to -https-addr or 127.0.0.1:0)")
 		binDir := fs.String("node-bin-dir", "", "Directory with goroce-linux-amd64 or goroce-linux-arm64 builds. Linux defaults to the running binary")
 		keyPath := fs.String("controller-key", "", "Controller identity key (default <db>.controller-key)")
 		legacy := fs.Bool("allow-legacy-ssh", false, "Allow direct Linux SSH enrollment for legacy simulators")
 		auto := fs.Bool("discover", false, "Infer topology from enrolled device snapshots")
 		lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
 		port := fs.Int("port", 8080, "Local console and API port")
-		httpsAddr := fs.String("https-addr", "", "Additional HTTPS console and API listener on a management IP:port")
+		httpsAddr := fs.String("https-addr", "", "HTTPS console, API and node registration on a management IP:port")
 		cert := fs.String("tls-cert", "", "HTTPS console certificate chain (PEM)")
 		key := fs.String("tls-key", "", "HTTPS console private key (PEM)")
 		if err := fs.Parse(args); err != nil {
@@ -347,11 +355,13 @@ func runCLI(args []string) error {
 		}
 		inv := inventory{db: store, open: driver.Open, legacy: *legacy, bins: bins,
 			login: login}
-		joinSrv, inv, err := inv.startJoin(*joinAddr, *keyPath)
+		joinSrv, inv, err := inv.startJoin(*joinAddr, *keyPath, https)
 		if err != nil {
 			return err
 		}
-		defer joinSrv.Close()
+		if joinSrv != nil {
+			defer joinSrv.Close()
+		}
 		log.Printf("Node registration https://%s", inv.reg.info.Controller)
 		if _, err = store.Exec(credentialSchema); err != nil {
 			return err
@@ -361,9 +371,6 @@ func runCLI(args []string) error {
 			if err != nil {
 				return err
 			}
-		}
-		if https != nil {
-			inv.httpsAddr = https.Addr
 		}
 		api, err := inv.handler(ui, token)
 		if err != nil {
