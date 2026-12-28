@@ -1,105 +1,24 @@
 package driver
 
-import (
-	"bufio"
-	"bytes"
-	"context"
-	"errors"
-	"io"
-)
+import "context"
+
+// SampleInterfaces avoids hardware and policy discovery on the polling path.
+func SampleInterfaces(ctx context.Context, d Driver) (Snapshot, error) {
+	if sampler, ok := d.(interface {
+		SampleInterfaces(context.Context) (Snapshot, error)
+	}); ok {
+		return sampler.SampleInterfaces(ctx)
+	}
+	return d.Snapshot(ctx)
+}
 
 // OpenInterfaceSampler binds one read-only SSH session to ctx. The owner
 // serializes reads and cancels ctx on timeout, protocol error or shutdown.
 func OpenInterfaceSampler(ctx context.Context, d Driver) (func() (Snapshot, error), error) {
-	switch dev := d.(type) {
-	case nxos:
-		cli, closeCLI, err := connectSwitch(ctx, dev.address, dev.config)
-		if err != nil {
-			return nil, err
-		}
-		context.AfterFunc(ctx, closeCLI)
-		return func() (Snapshot, error) { return cli.collectNXOS(dev.address, switchSample) }, nil
-	case onyx:
-		cli, closeCLI, err := connectSwitch(ctx, dev.address, dev.config)
-		if err != nil {
-			return nil, err
-		}
-		context.AfterFunc(ctx, closeCLI)
-		return func() (Snapshot, error) { return cli.collectOnyx(dev.address, switchSample) }, nil
-	case fakeNOS:
-		session, err := dev.connect(ctx)
-		if err != nil {
-			return nil, err
-		}
-		context.AfterFunc(ctx, func() { session.Close() })
-		return func() (Snapshot, error) { return dev.readSession(session) }, nil
-	case device:
-		return dev.openSampler(ctx)
+	if sampler, ok := d.(interface {
+		OpenInterfaceSampler(context.Context) (func() (Snapshot, error), error)
+	}); ok {
+		return sampler.OpenInterfaceSampler(ctx)
 	}
 	return func() (Snapshot, error) { return SampleInterfaces(ctx, d) }, nil
-}
-
-// The peer accepts only a fixed sample request. Never pass request data to a shell.
-// Run each collector with closed stdin so it cannot consume the next request.
-func samplingCommand(mode string) string {
-	command := pythonCommand("interfaces_only = True\n" + linuxInventory)
-	if mode == "sonic-ssh" {
-		command = "show interfaces counters"
-	}
-	return `while IFS= read -r request; do
-[ "$request" = sample ] || exit 1
-` + command + ` </dev/null
-printf '\n__GOROCE_END__%d\n' "$?"
-done`
-}
-
-func (d device) openSampler(ctx context.Context) (func() (Snapshot, error), error) {
-	command := samplingCommand(d.mode)
-	var in io.Writer
-	var out io.Reader
-	if d.config != nil {
-		conn, w, r, err := sshStream(ctx, d.address, d.config, command)
-		if err != nil {
-			return nil, err
-		}
-		context.AfterFunc(ctx, func() { conn.Close() })
-		in, out = w, r
-	} else {
-		w, r, closeStream, err := aliasStream(ctx, d.target, command)
-		if err != nil {
-			return nil, err
-		}
-		context.AfterFunc(ctx, closeStream)
-		in, out = w, r
-	}
-	reader := bufio.NewReader(out)
-	d.ssh = func(context.Context, string, string) ([]byte, error) {
-		if _, err := io.WriteString(in, "sample\n"); err != nil {
-			return nil, err
-		}
-		return readSample(reader)
-	}
-	return func() (Snapshot, error) { return d.snapshot(ctx, true) }, nil
-}
-
-func readSample(r *bufio.Reader) ([]byte, error) {
-	var result bytes.Buffer
-	for result.Len() <= 8<<20 {
-		line, err := r.ReadSlice('\n')
-		if err == bufio.ErrBufferFull {
-			result.Write(line)
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if bytes.HasPrefix(line, []byte("__GOROCE_END__")) {
-			if !bytes.Equal(line, []byte("__GOROCE_END__0\n")) {
-				return nil, errors.New("remote collector failed")
-			}
-			return result.Bytes(), nil
-		}
-		result.Write(line)
-	}
-	return nil, errors.New("SSH output exceeds 8 MiB")
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/luscis/goroce/internal/buildinfo"
 )
 
 func TestInspectRequiresDriverAndTarget(t *testing.T) {
@@ -47,7 +49,7 @@ func TestCLIHelp(t *testing.T) {
 		return string(b)
 	}
 	root := output()
-	if !strings.HasPrefix(root, "GoRoCE "+version) || !strings.Contains(root, "Examples") {
+	if !strings.HasPrefix(root, "GoRoCE "+buildinfo.Version) || !strings.Contains(root, "Examples") {
 		t.Fatal(root)
 	}
 	for _, alias := range []string{"help", "-h", "--help"} {

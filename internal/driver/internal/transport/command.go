@@ -1,0 +1,68 @@
+package transport
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"os/exec"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// Shell executes fixed collector commands over an SSH alias or a bound host.
+type Shell struct {
+	Target  string
+	Address string
+	Config  *ssh.ClientConfig
+	Run     func(context.Context, string, string) ([]byte, error)
+}
+
+func NewShell(target, address string, config *ssh.ClientConfig) Shell {
+	s := Shell{Target: target, Address: address, Config: config}
+	s.Run = func(ctx context.Context, host, command string) ([]byte, error) {
+		if config != nil {
+			return runCommand(ctx, address, config, command)
+		}
+		args := append(sshArgs("-T"), host, command)
+		return exec.CommandContext(ctx, "ssh", args...).Output()
+	}
+	return s
+}
+
+func runCommand(ctx context.Context, address string, config *ssh.ClientConfig, command string) ([]byte, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	c, ch, req, err := ssh.NewClientConn(conn, address, config)
+	if err != nil {
+		return nil, err
+	}
+	client := ssh.NewClient(c, ch, req)
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	stdout, err := session.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err = session.Start(command); err != nil {
+		return nil, err
+	}
+	const limit = 8 << 20
+	b, err := io.ReadAll(io.LimitReader(stdout, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > limit {
+		return nil, fmt.Errorf("SSH output exceeds 8 MiB")
+	}
+	return b, session.Wait()
+}

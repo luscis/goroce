@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/luscis/goroce/internal/buildinfo"
 )
 
 const overview = `GoRoCE %s · RoCE network automation and diagnostics
@@ -143,7 +145,7 @@ func commandFlags(name string, args []string) *flag.FlagSet {
 // topics can be dispatched, and arguments never pass through as operations.
 func showHelp(args []string) error {
 	if len(args) == 0 || (len(args) == 1 && helpArg(args[0])) {
-		fmt.Printf(overview, version)
+		fmt.Printf(overview, buildinfo.Version)
 		return nil
 	}
 	name := strings.Join(args, " ")

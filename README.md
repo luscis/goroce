@@ -44,6 +44,8 @@ go build -o ./goroce ./cmd/goroce
 
 ## 支持的驱动
 
+[项目目录说明](docs/project-structure.md)
+
 ### Linux 服务器
 
 | 接入方式 | 适用场景 | 操作 |

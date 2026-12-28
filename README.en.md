@@ -44,6 +44,8 @@ With `scan` permission, [Live performance](docs/usage.en.md#live-performance-by-
 
 ## Supported drivers
 
+[Project structure (Chinese)](docs/project-structure.md)
+
 ### Linux servers
 
 | Connection method | When to use it | How to connect |

@@ -52,7 +52,7 @@ $$
 
 例如 167 有 32 台服务器和 16 台交换机，64 条接入和 64 条上联，共 128 根线、256 个受监控端点。再录入一台未接线服务器，设备数增至 49，游离节点增至 1，仍有 256 个接线端点。已经接线的端口即使速率为零，也保留在图上。
 
-建立邻居哈希表的平均耗时与输入记录数成正比。交换机子图的 BFS 耗时为 $O(|V_S|+|E_S|)$。实际发现还包括设备和上联排序、静默口反查及物理卡排序。若 $b$ 个接口没有本端记录且有 $m$ 条邻居报告，当前逐口反查最坏为 $O(bm)$。详见[发现实现](../cmd/goroce/discover.go)和[架构设计](roce-fabric-design.md#522-建图算法与复杂度)。
+建立邻居哈希表的平均耗时与输入记录数成正比。交换机子图的 BFS 耗时为 $O(|V_S|+|E_S|)$。实际发现还包括设备和上联排序、静默口反查及物理卡排序。若 $b$ 个接口没有本端记录且有 $m$ 条邻居报告，当前逐口反查最坏为 $O(bm)$。详见[发现实现](../internal/controller/discover.go)和[架构设计](roce-fabric-design.md#522-建图算法与复杂度)。
 
 ## 2. 候选路径与端口影响范围
 
@@ -233,11 +233,11 @@ $$
 在仓库根目录运行以下命令。密集测试会反复分配残量网络，建议在独立测试机执行，单批运行即可。
 
 ```sh
-go test -count=3 -v ./cmd/goroce -run '^TestCongestionScale$'
-go test -run '^$' -bench '^BenchmarkDenseCongestion$' -benchtime=1x -benchmem ./cmd/goroce
-go test -count=1 -v ./cmd/goroce -run 'TestCongestionTrace|TestTrace|TestIngress|TestTransfer'
+go test -count=3 -v ./internal/controller -run '^TestCongestionScale$'
+go test -run '^$' -bench '^BenchmarkDenseCongestion$' -benchtime=1x -benchmem ./internal/controller
+go test -count=1 -v ./internal/controller -run 'TestCongestionTrace|TestTrace|TestIngress|TestTransfer'
 ```
 
 现场排查先核对告警设备和出口，再查看该设备所有监控端口的同期 RX、TX、对端、丢包和窗口覆盖。依次展开候选分支，每级检查对端 TX 与本端 RX。若剩余候选很多，优先补齐其他出口和跨设备对账数据。需要确定真实流向或下游目的时，另行取得可关联的逐流记录或转发观测。
 
-实现入口包括[全局接线](../cmd/goroce/discover.go)、[影响范围](../cmd/goroce/impact.go)、[告警与采样](../cmd/goroce/monitor.go)、[冻结窗口](../cmd/goroce/congestion.go)、[可行流上下界](../cmd/goroce/transfer.go)、[三级递归](../cmd/goroce/ingress.go)和[规模验证](../cmd/goroce/scale_test.go)。
+实现入口包括[全局接线](../internal/controller/discover.go)、[影响范围](../internal/controller/impact.go)、[告警与采样](../internal/controller/monitor.go)、[冻结窗口](../internal/controller/congestion.go)、[可行流上下界](../internal/controller/transfer.go)、[三级递归](../internal/controller/ingress.go)和[规模验证](../internal/controller/scale_test.go)。

@@ -1,5 +1,5 @@
 GO ?= go
-VERSION := $(shell sed -n 's/^const version = "\([^"]*\)"$$/\1/p' cmd/goroce/main.go)
+VERSION := $(shell sed -n 's/^const Version = "\([^"]*\)"$$/\1/p' internal/buildinfo/version.go)
 ARCHES := amd64 arm64
 NODES := $(addprefix node-binaries/goroce-linux-,$(ARCHES))
 PACKAGES := $(foreach arch,$(ARCHES),goroce-$(VERSION)-linux-$(arch).tar.gz)

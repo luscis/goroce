@@ -6,7 +6,7 @@
 
 ```sh
 go test -count=1 ./...
-go test -v -count=1 ./cmd/goroce -run '^Test(Topology|Congestion|Windows|FabricScenarios)'
+go test -v -count=1 ./internal/controller -run '^Test(Topology|Congestion|Windows|FabricScenarios)'
 ```
 
 浏览器回归需要 Node.js 20 及以上版本、npm 和本机 Google Chrome。以下命令会运行同一组 Go 场景并启动无头浏览器，任何断言失败都会返回非零退出码。
@@ -18,7 +18,7 @@ npm --prefix tests test
 
 ## 拓扑计算与拥塞告警
 
-[拓扑计算与拥塞推断](../docs/topology-and-congestion.md)列出 32、64、96、128 台交换机的拓扑核算、多点拥塞验证及密集流量的性能边界。常规测试包含 `TestCongestionScale`。单独运行密集压力测试可使用 `go test -run '^$' -bench '^BenchmarkDenseCongestion$' -benchtime=1x -benchmem ./cmd/goroce`。
+[拓扑计算与拥塞推断](../docs/topology-and-congestion.md)列出 32、64、96、128 台交换机的拓扑核算、多点拥塞验证及密集流量的性能边界。常规测试包含 `TestCongestionScale`。单独运行密集压力测试可使用 `go test -run '^$' -bench '^BenchmarkDenseCongestion$' -benchtime=1x -benchmem ./internal/controller`。
 
 拓扑测试只向计算模块提供模拟接口和 LLDP 邻居，打乱设备和邻居上报顺序后，逐条对照原始规划核验交换机角色、平面、轨道、物理卡、成员口及上联。
 
@@ -35,7 +35,7 @@ npm --prefix tests test
 
 ## 三级拥塞溯源
 
-运行 `go test -count=1 -v ./cmd/goroce -run 'TestCongestionTrace|TestTrace|TestTransfer|TestIngress'`。测试通过双向 LLDP 还原三层网络，错峰 250 毫秒采样。只有告警端口提供完整队列遥测，其余端口提供收发计数和接线。验证恢复后仍能读取相同的冻结分支。
+运行 `go test -count=1 -v ./internal/controller -run 'TestCongestionTrace|TestTrace|TestTransfer|TestIngress'`。测试通过双向 LLDP 还原三层网络，错峰 250 毫秒采样。只有告警端口提供完整队列遥测，其余端口提供收发计数和接线。验证恢复后仍能读取相同的冻结分支。
 
 | 场景 | 推导过程 | 交换机级数 |
 | --- | --- | ---: |
@@ -67,17 +67,17 @@ npm --prefix tests test
 
 场景在驱动边界提供快照，模拟故障不会下发到设备。需要覆盖 SSH、FakeNOS 和容器链路时，使用[隔离仿真实验室](lab/README.md)。
 
-无损参数测试覆盖五种拓扑下的节点全卡共享、交换机端口启用范围与批量选择、ECN 阈值校验、目标保存与刷新、PFC 默认保持与显式开启、RDMA 与 PFC 使用不同优先级及不同端口的保存与回读。执行 `go test -v ./cmd/goroce -run QoS` 可单独验证规划目标、令牌、版本冲突及网卡和交换机的仿真变更流程，包括队列基线漂移、拒绝自审批、排空确认、响应丢失、回读和幂等回滚。
+无损参数测试覆盖五种拓扑下的节点全卡共享、交换机端口启用范围与批量选择、ECN 阈值校验、目标保存与刷新、PFC 默认保持与显式开启、RDMA 与 PFC 使用不同优先级及不同端口的保存与回读。执行 `go test -v ./internal/controller -run QoS` 可单独验证规划目标、令牌、版本冲突及网卡和交换机的仿真变更流程，包括队列基线漂移、拒绝自审批、排空确认、响应丢失、回读和幂等回滚。
 
 
 运行 `go test -count=1 ./... -run "TestBond|TestSwitchServerBondPair"` 验证同卡双口、跨卡、重复成员、占用、四口卡、虚拟功能口和缺少标识的处理，并验证复扫改变卡归属时拒绝下发。节点预检使用临时 sysfs 目录。
 
-网卡、VLAN 与地址测试覆盖网卡与 Bond 主接口、VLAN 边界、IPv4/IPv6 多地址、保存刷新和移除。运行 `go test ./cmd/goroce -run 'ServerNetwork|QoS'` 验证地址冲突回滚、接口归属和 RDMA 优先级与 PFC 独立保存。运行 `go test ./internal/driver -run LinuxLogicalInterfaces` 使用模拟的 iproute2 JSON 验证主接口、VLAN 父接口和双栈地址采集。上述测试均不写入硬件。
+网卡、VLAN 与地址测试覆盖网卡与 Bond 主接口、VLAN 边界、IPv4/IPv6 多地址、保存刷新和移除。运行 `go test ./internal/controller -run 'ServerNetwork|QoS'` 验证地址冲突回滚、接口归属和 RDMA 优先级与 PFC 独立保存。运行 `go test ./internal/driver/linux -run LinuxLogicalInterfaces` 使用模拟的 iproute2 JSON 验证主接口、VLAN 父接口和双栈地址采集。上述测试均不写入硬件。
 
-浏览器还检查两种拓扑方向，首次加载应为纵向。双卡场景检查折叠菜单、「关于 GoRoCE」、切换语言与刷新、管理员认证、令牌签发与编辑、撤销、退出登录和重新认证。运行 `go test ./cmd/goroce -run TestAccessPermissions` 验证令牌越权、过期、撤销和明文不出现在列表中。
+浏览器还检查两种拓扑方向，首次加载应为纵向。双卡场景检查折叠菜单、「关于 GoRoCE」、切换语言与刷新、管理员认证、令牌签发与编辑、撤销、退出登录和重新认证。运行 `go test ./internal/controller -run TestAccessPermissions` 验证令牌越权、过期、撤销和明文不出现在列表中。
 
-`go test ./cmd/goroce -run TestLoginAndOperations` 验证会话登录、注销、撤销、权限变更即时生效、审计过滤与游标分页、敏感信息不出现在审计结果中。浏览器覆盖登录后刷新、中英文审计入口与时间筛选、设备搜索与批量选择、服务器和交换机网络接口间的双向跳转、旧 LLDP 链接和端口高亮。
+`go test ./internal/controller -run TestLoginAndOperations` 验证会话登录、注销、撤销、权限变更即时生效、审计过滤与游标分页、敏感信息不出现在审计结果中。浏览器覆盖登录后刷新、中英文审计入口与时间筛选、设备搜索与批量选择、服务器和交换机网络接口间的双向跳转、旧 LLDP 链接和端口高亮。
 
-`go test ./cmd/goroce -run 'TestBrowserAccess|TestLocalTokenReset'` 核对匿名访问拦截、浏览器登录与退出、跨站写入拒绝、独立 API 认证和临时文件下的管理员令牌重置。浏览器场景从「实时性能」深链接进入登录页，登录后验证端口指标、告警、设备诊断及退出后的 API 拒绝。
+`go test ./cmd/goroce ./internal/controller -run 'TestBrowserAccess|TestLocalTokenReset'` 核对匿名访问拦截、浏览器登录与退出、跨站写入拒绝、独立 API 认证和临时文件下的管理员令牌重置。浏览器场景从「实时性能」深链接进入登录页，登录后验证端口指标、告警、设备诊断及退出后的 API 拒绝。
 
 运行 `go test -count=1 ./... -run 'TestScriptOnboarding|TestLegacyManaged|TestCredentialLifecycle|TestLosslessVLAN|TestApplyNIC'` 可单独验证节点脚本、凭据和无损配置。脚本测试使用临时 HOME、回环 HTTPS 和测试 SSH 服务，覆盖单次使用、批量 ZIP、撤销和自动扫描。网卡测试使用临时 sysfs 及命令模拟，覆盖 VLAN、Bond、DSCP、PFC、NP/RP、ToS、重复执行和回滚，不修改本机网络。

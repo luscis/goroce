@@ -22,7 +22,7 @@ const cards = Number(n),
           "-count=1",
           "-run",
           "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor)$",
-          "./cmd/goroce",
+          "./internal/controller",
         ],
         {
           cwd: require("node:path").resolve(__dirname, ".."),
