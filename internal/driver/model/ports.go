@@ -20,15 +20,23 @@ type PortSettings struct {
 	VLANs     string `json:",omitempty"`
 }
 
+// PortConflict describes a live configuration that prevents a requested change.
+type PortConflict string
+
+func (e PortConflict) Error() string { return string(e) }
+
 type PortRequest struct {
-	Feature string
-	Ports   []string
-	Targets map[string]PortSettings
-	Digest  string
+	MigrateVLAN, EnableLACP bool
+	Feature                 string
+	Ports                   []string
+	Targets                 map[string]PortSettings
+	Digest                  string
 }
 
 type PortPlan struct {
-	DeviceRevision int64 `json:",omitempty"`
+	MemberVLANs    map[string]PortSettings `json:",omitempty"`
+	GroupVLAN      *PortSettings           `json:",omitempty"`
+	DeviceRevision int64                   `json:",omitempty"`
 	Global         bool
 	Ports          map[string]PortSettings
 	Commands       []string `json:",omitempty"`

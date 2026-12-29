@@ -147,7 +147,14 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	d, err := resolvePolicy(tx, id, "", r.URL.Query().Get("name"))
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		if err := tx.QueryRow("SELECT name FROM devices WHERE id=?", id).Scan(&name); err != nil {
+			http.Error(w, "未找到交换机", 404)
+			return
+		}
+	}
+	d, err := resolvePolicy(tx, id, "", name)
 	if err != nil || !d.sw {
 		http.Error(w, "未找到交换机，请先扫描设备", 404)
 		return

@@ -232,6 +232,7 @@ func TestReadOnyxLACP(t *testing.T) {
 				{"show interfaces port-channel summary", summary},
 				{"show lacp interfaces ethernet 1/1", "Port: 1/1\r\nChannel Group: 10\r\nLACP Activity: Active"},
 				{"show lacp interfaces ethernet 1/2", "Port: 1/2\r\nChannel Group: 10\r\nLACP Activity: Passive"},
+				{"show lacp", "Port-channel Module Admin Status: disabled"},
 			} {
 				line, err := in.ReadString('\n')
 				if err != nil || line != step[0]+"\n" {

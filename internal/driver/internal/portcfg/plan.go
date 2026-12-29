@@ -17,6 +17,8 @@ type Session struct {
 	Address, Host, Platform string
 	Enter, Leave            string
 	EnableLLDP              string
+	EnableLACP              string
+	JoinVLAN                *JoinVLAN
 	PVID                    bool
 	LACP                    bool
 	Aggregate               string
@@ -29,6 +31,10 @@ type Session struct {
 
 func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	var zero model.PortPlan
+	if req.MigrateVLAN && (s.JoinVLAN == nil || req.Feature != "lacp" || req.Targets == nil) ||
+		req.EnableLACP && (s.EnableLACP == "" || req.Feature != "lacp" || req.Targets == nil) {
+		return zero, errors.New("不支持所选 LACP 前置操作")
+	}
 	switch req.Feature {
 	case "lldp", "vlan":
 	case "lacp":
@@ -121,6 +127,21 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 			}
 		}
 	}
+	if req.EnableLACP {
+		for _, goal := range req.Targets {
+			if goal.Group == 0 {
+				return zero, errors.New("移出成员不能同时开启全局 LACP")
+			}
+		}
+		if !plan.Global {
+			changes = append(changes, s.EnableLACP)
+		}
+	}
+	if req.MigrateVLAN {
+		if err := s.prepareVLAN(req, ports, &plan); err != nil {
+			return zero, err
+		}
+	}
 	prepared := map[int]string{}
 	if enableGlobal {
 		if s.EnableLLDP == "" {
@@ -157,6 +178,10 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 			}
 			if target.Group != 0 {
 				if s.Aggregate == "Bridge-Aggregation" {
+					if v, ok := plan.MemberVLANs[name]; ok && from.LACP == "off" && !req.MigrateVLAN &&
+						(v.Mode != "access" || v.VLANs != "1") {
+						return zero, model.PortConflict(fmt.Sprintf("%s 已有 VLAN 配置，请勾选迁移到聚合口并重新预览", name))
+					}
 					target.Aggregate = s.Aggregate
 				}
 				if s.PrepareGroup != nil && from != target {
@@ -195,7 +220,7 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	if len(changes) > 0 {
 		plan.Commands = append(append([]string{s.Enter}, changes...), s.Leave)
 	}
-	raw, err := json.Marshal([]any{s.Platform, s.Address, s.Host, req.Feature, plan.Global, before, req.Targets, plan.Commands})
+	raw, err := json.Marshal([]any{s.Platform, s.Address, s.Host, req.Feature, plan.Global, before, req.Targets, plan.Commands, req.MigrateVLAN, req.EnableLACP, plan.GroupVLAN})
 	if err != nil {
 		return zero, err
 	}
@@ -210,13 +235,21 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 		return zero, err
 	}
 	after, err := s.Read(req.Feature, ports)
-	if err != nil || req.Feature == "lldp" && !after.Global {
+	if err != nil || (req.Feature == "lldp" || req.EnableLACP) && !after.Global {
 		return zero, errors.New("命令已发送，回读未通过，请重新核对所选端口")
 	}
 	for name, target := range expected {
 		if after.Ports[name] != target {
 			return zero, fmt.Errorf("%s 回读未通过，部分配置可能已生效", name)
 		}
+	}
+	if req.MigrateVLAN {
+		group := req.Targets[ports[0]].Group
+		got, err := s.JoinVLAN.ReadGroup(group)
+		if err != nil || got != *plan.GroupVLAN {
+			return zero, errors.New("成员已下发，聚合口 VLAN 回读未通过，请核对")
+		}
+		after.GroupVLAN = &got
 	}
 	return after, nil
 }

@@ -2775,7 +2775,7 @@ const cards = Number(n),
           await waiting;
           return route.fulfill({status:502,body:"unavailable"});
         }
-        return route.fulfill({json:{Ports:{"Eth1/1":{LACP:"passive",Group:14}}}});
+        return route.fulfill({json:{Global:false,Ports:{"Eth1/1":{LACP:"passive",Group:14}}}});
       });
       await loc("[data-port-more]:enabled").first().click();
       await loc("[data-edit-port=lacp]:visible").click();
@@ -2791,9 +2791,15 @@ const cards = Number(n),
       assert.equal(await portEditor.locator("[name=LACP]").inputValue(), "passive");
       assert.equal(await portEditor.locator("[name=Group]").inputValue(), "14");
       assert(await portEditor.locator("[data-apply-lacp]").isEnabled());
+      const enableGlobal = portEditor.locator("[name=EnableLACP]");
+      assert(await enableGlobal.isVisible());
+      assert(!(await enableGlobal.isChecked()));
+      await enableGlobal.check();
       await portEditor.locator("[data-reset-port]").click();
       assert.equal(await portEditor.locator("[name=LACP]").inputValue(), "off");
       assert(await portEditor.locator("[name=Group]").isDisabled());
+      assert(await enableGlobal.isDisabled());
+      assert(!(await enableGlobal.isChecked()));
       await portEditor.locator("[data-cancel]").click();
       assert(await lldpCell.locator(".portMatch").isVisible());
       assert.match(await loc("[data-port-value]").nth(2).innerText(), /Access.*5.*Trunk.*20-21/s);

@@ -73,6 +73,26 @@
 | `PUT /network` | `update-network -file FILE` | `update_network(body)` | network | 查询同读取，提交 Revision、Bonds 和 Links |
 | `POST /network/bond` | `apply-bond -file FILE` | `apply_bond(body)` | network + apply | 查询 id、name。提交 Action（apply 或 rollback）、Bond、Revision、Confirm=true |
 
+### 与 Dashboard 一致的 LACP 操作
+
+1. 用设备 ID 读取端口目标和 `Revision`。GET 和 PUT 均可省略 `name` 查询参数，提供时须匹配设备名。设备清单的 `Revision` 对应下文的 `DeviceRevision`。
+2. 调用 `read-port-lacp` 回读成员状态。华为、H3C 的 `MemberVLANs` 为成员的实时二层配置，Onyx 的 `Global` 表示全局协议开关。
+3. 用 `update-ports` 保存目标，传入 `Revision`、`Ports` 和 `Settings`。华为使用 `{"LACP":"lacp","Group":13}`，H3C 和 Onyx 可用 `active` 或 `passive`。移出使用 `{"LACP":"off","Group":0}`。
+4. 用返回的新目标版本预览。以下示例只生成命令，实际版本号取自上面的响应。
+
+```json
+{
+  "DeviceRevision": 5,
+  "Revision": 4,
+  "Ports": ["GigabitEthernet0/0/5", "GigabitEthernet0/0/6"],
+  "MigrateVLAN": true
+}
+```
+
+5. 核对 `Commands` 和 `GroupVLAN` 后向同一 apply 接口提交相同参数，另加 `Confirm=true` 和返回的 `Digest`。确认时会重新读取设备并校验预览。修改选项、成员或配置后应重新预览。成员 VLAN 不一致或已有聚合口 VLAN 冲突时返回 HTTP 409，未生成下发命令。
+
+`MigrateVLAN` 仅适用于华为和 H3C 的同组、同 VLAN、未聚合 DOWN 口。Onyx 需要开启全局 LACP 时改用 `EnableLACP=true`，会影响整台设备。两个开关均默认关闭，只能传入 LACP apply 接口，不能写入目标。清除已保存的 LACP 目标使用 PUT 的 `Clear=true`、`Feature="lacp"`，不会修改设备。
+
 ## 性能与事件
 
 | HTTP | CLI | Python | 身份或权限 | 参数与行为 |

@@ -679,6 +679,8 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .portNames,.portDiff { padding:12px; border-radius:6px; background:var(--inset); overflow-wrap:anywhere; line-height:1.7 }
 .portDiff { margin:12px 0 }
 .portPair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+#portEditor .lacpOption { display:flex;align-items:center;gap:8px;line-height:1.5 }
+#portEditor .lacpOption input { width:16px;min-height:0;height:16px;margin:0;flex:none;accent-color:var(--blue) }
 #portEditor [hidden] { display:none }
 .portActions { display:flex;align-items:center;gap:4px }
 .portActions > button { padding:4px 7px;font-size:12px }

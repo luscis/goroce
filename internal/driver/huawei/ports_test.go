@@ -230,3 +230,45 @@ func TestS5720SLACP(t *testing.T) {
 		t.Fatal(v, err)
 	}
 }
+
+func TestMoveTrunkToEthTrunk(t *testing.T) {
+	const p = "GigabitEthernet0/0/5"
+	const show = "display current-configuration interface " + p
+	const check = "display interface " + p
+	const group = "display eth-trunk 13"
+	const cfg = " undo negotiation auto\r\n port link-type trunk\r\n port trunk pvid vlan 888\r\n port trunk allow-pass vlan 99 888 1000 to 1020\r\n"
+	for _, tc := range []struct {
+		state, extra string
+		accept       bool
+	}{
+		{"DOWN", "", true}, {"UP", "", false}, {"DOWN", " loopback-detect enable\r\n", false},
+	} {
+		sequence := []string{"screen-length 0 temporary", show, check}
+		if tc.state == "DOWN" {
+			sequence = append(sequence, group, show)
+		}
+		d := scriptedTerminal(t, chassis, func(cmd string) string {
+			switch cmd {
+			case show:
+				return "#\r\ninterface " + p + "\r\n" + cfg + tc.extra + "#\r\nreturn\r\n<leaf>"
+			case check:
+				return p + " current state : " + tc.state + "\r\n<leaf>"
+			case group:
+				return "Error: The trunk port does not exist.\r\n<leaf>"
+			}
+			return "<leaf>"
+		}, sequence...)
+		req := model.PortRequest{Feature: "lacp", MigrateVLAN: true, Ports: []string{p}, Targets: map[string]model.PortSettings{p: {LACP: "lacp", Group: 13}}}
+		got, err := d.SwitchPorts(context.Background(), req)
+		if (err == nil) != tc.accept {
+			t.Fatal(got, err)
+		}
+		if !tc.accept {
+			continue
+		}
+		want := []string{"system-view", "interface Eth-Trunk13", "mode lacp", "quit", "interface Eth-Trunk13", "port link-type trunk", "port trunk allow-pass vlan 99 888 1000 to 1020", "port trunk pvid vlan 888", "quit", "interface " + p, "undo port trunk pvid vlan", "undo port trunk allow-pass vlan 99 888 1000 to 1020", "undo port link-type", "eth-trunk 13", "quit", "return"}
+		if !slices.Equal(got.Commands, want) || got.GroupVLAN == nil || got.GroupVLAN.PVID != 888 || got.GroupVLAN.VLANs != "1,99,888,1000-1020" {
+			t.Fatal(got)
+		}
+	}
+}

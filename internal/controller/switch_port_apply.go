@@ -3,18 +3,21 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/luscis/goroce/internal/driver"
+	"github.com/luscis/goroce/internal/driver/model"
 )
 
 type portCommandRequest struct {
 	DeviceRevision, Revision int64
 	Ports                    []string
 	Confirm                  bool
+	MigrateVLAN, EnableLACP  bool
 	Digest                   string
 }
 
@@ -26,6 +29,10 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 	feature, _, _ := strings.Cut(action, "/")
 	var req portCommandRequest
 	if !readInput(w, r, &req) {
+		return
+	}
+	if (req.MigrateVLAN || req.EnableLACP) && (readOnly || feature != "lacp") {
+		http.Error(w, "前置操作仅适用于 LACP 下发", 400)
 		return
 	}
 	if readOnly {
@@ -93,7 +100,12 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "该设备端口仅支持读取", 400)
 		return
 	}
-	request := driver.PortRequest{Feature: feature, Ports: req.Ports, Digest: req.Digest}
+	if req.MigrateVLAN && dev.platform != driver.HuaweiS5720S && dev.platform != driver.H3CComware ||
+		req.EnableLACP && dev.platform != driver.NvidiaSN2010 {
+		http.Error(w, "该驱动不支持所选 LACP 前置操作", 400)
+		return
+	}
+	request := driver.PortRequest{Feature: feature, Ports: req.Ports, Digest: req.Digest, MigrateVLAN: req.MigrateVLAN, EnableLACP: req.EnableLACP}
 	var policy portTargets
 	if !readOnly {
 		policy, err = readPortTargets(tx, a.ID)
@@ -158,7 +170,12 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := sw.SwitchPorts(ctx, request)
 	if err != nil {
-		http.Error(w, err.Error(), 502)
+		var conflict model.PortConflict
+		if errors.As(err, &conflict) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	if req.Confirm {
@@ -183,7 +200,10 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 				old.LLDP = v.LLDP
 			case "lacp":
 				old.LACP, old.Group, old.Aggregate = v.LACP, v.Group, v.Aggregate
-				if old.Mode == "member" && v.LACP == "off" {
+				if current, ok := plan.MemberVLANs[nic.Name]; ok {
+					current.LLDP, current.LACP, current.Group, current.Aggregate = old.LLDP, v.LACP, v.Group, v.Aggregate
+					nic.Switch = &current
+				} else if old.Mode == "member" && v.LACP == "off" {
 					old.Mode = ""
 					old.ReadOnly = false
 				}

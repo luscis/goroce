@@ -237,6 +237,9 @@ func (s *session) readPorts(feature string, names []string) (model.PortPlan, err
 		return plan, err
 	}
 	cache := map[string]bool{}
+	if feature == "lacp" {
+		plan.MemberVLANs = map[string]model.PortSettings{}
+	}
 	for _, name := range names {
 		lines, ok := blocks[name]
 		if !ok {
@@ -248,6 +251,9 @@ func (s *session) readPorts(feature string, names []string) (model.PortPlan, err
 			v, err = vlan(lines)
 		} else {
 			v, err = s.aggregation(lines, cache)
+			if cfg, e := vlan(lines); e == nil {
+				plan.MemberVLANs[name] = cfg
+			}
 		}
 		if err != nil {
 			return plan, fmt.Errorf("%s: %w", name, err)
@@ -275,7 +281,28 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 }
 
 func (d device) portSession(s *session) portcfg.Session {
-	return portcfg.Session{LACP: true, Aggregate: "Bridge-Aggregation", PrepareGroup: s.prepareGroup, PVID: true, Address: d.address, Host: s.prompt, Platform: s.chassis, Enter: "system-view", Leave: "return", EnableLLDP: "lldp global enable",
+	join := &portcfg.JoinVLAN{
+		CheckDown: func(name string) error { return portcfg.CheckDown(s.read, name) },
+		ReadGroup: func(id int) (model.PortSettings, error) {
+			n := strconv.Itoa(id)
+			raw, err := s.read("display current-configuration interface Bridge-Aggregation " + n)
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			lines, err := portcfg.InterfaceLines(raw, "Bridge-Aggregation"+n)
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			return vlan(lines)
+		},
+		NewGroup: func(name string, v model.PortSettings) ([]string, error) {
+			if v.Mode == "access" && v.VLANs == "1" {
+				return nil, nil
+			}
+			return changes(name, model.PortSettings{Mode: "access", VLANs: "1"}, v)
+		},
+	}
+	return portcfg.Session{JoinVLAN: join, LACP: true, Aggregate: "Bridge-Aggregation", PrepareGroup: s.prepareGroup, PVID: true, Address: d.address, Host: s.prompt, Platform: s.chassis, Enter: "system-view", Leave: "return", EnableLLDP: "lldp global enable",
 		Valid: func(name string) bool { return physical(s.chassis, name) }, Read: s.readPorts, Changes: changes, Apply: s.configure}
 }
 
@@ -379,7 +406,11 @@ func changes(name string, from, to model.PortSettings) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, permit("", add)...)
+		if to.VLANs == "1-4094" && add != "" {
+			lines = append(lines, "port trunk permit vlan all")
+		} else {
+			lines = append(lines, permit("", add)...)
+		}
 		lines = append(lines, pvid...)
 		lines = append(lines, permit("undo ", remove)...)
 	default:

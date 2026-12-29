@@ -147,7 +147,7 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 		return model.PortPlan{}, errors.New("无法核实 Onyx 型号或命令权限")
 	}
 	groups := map[int]string{}
-	return (portcfg.Session{LACP: true, PrepareGroup: func(group int, _ string) ([]string, error) {
+	return (portcfg.Session{EnableLACP: "lacp", LACP: true, PrepareGroup: func(group int, _ string) ([]string, error) {
 		switch groups[group] {
 		case "":
 			return []string{"interface port-channel " + strconv.Itoa(group), "exit"}, nil
@@ -161,7 +161,7 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 		Read: func(feature string, ports []string) (model.PortPlan, error) {
 			if feature == "lacp" {
 				plan, err := readChannels(cli, ports, groups)
-				if err != nil || req.Targets == nil {
+				if err != nil {
 					return plan, err
 				}
 				raw, err := cli.Run("show lacp")

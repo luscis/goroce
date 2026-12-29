@@ -121,6 +121,9 @@ func (s *session) inventoryPorts(ports []model.Interface) {
 		}
 		if ag, err := s.readAggregation(lines, groups); err == nil {
 			v := vlans[name]
+			if ag.LACP != "off" {
+				v = model.PortSettings{Mode: "member", ReadOnly: true}
+			}
 			v.LACP, v.Group = ag.LACP, ag.Group
 			vlans[name] = v
 		}
@@ -135,6 +138,9 @@ func (s *session) inventoryPorts(ports []model.Interface) {
 
 func (s *session) readPorts(feature string, ports []string) (model.PortPlan, error) {
 	plan := model.PortPlan{Global: true, Ports: map[string]model.PortSettings{}}
+	if feature == "lacp" {
+		plan.MemberVLANs = map[string]model.PortSettings{}
+	}
 	if feature == "lldp" {
 		on, err := s.globalLLDP()
 		plan.Global = on
@@ -169,6 +175,13 @@ func (s *session) readPorts(feature string, ports []string) (model.PortPlan, err
 		var v model.PortSettings
 		if feature == "lacp" {
 			v, err = s.readAggregation(lines, trunks)
+			if err == nil {
+				if v.LACP != "off" {
+					plan.MemberVLANs[name] = model.PortSettings{Mode: "member", ReadOnly: true}
+				} else if cfg, e := portSettings("vlan", lines); e == nil {
+					plan.MemberVLANs[name] = cfg
+				}
+			}
 		} else {
 			v, err = portSettings(feature, lines)
 		}
@@ -306,23 +319,77 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 }
 
 func (d device) portSession(s *session) portcfg.Session {
-	return portcfg.Session{PVID: true, LACP: true, Aggregate: "Eth-Trunk", PrepareGroup: s.prepareGroup, EnableLLDP: "lldp enable", Address: d.address, Host: s.prompt, Platform: chassis, Enter: "system-view", Leave: "return", Valid: physical.MatchString, Read: s.readPorts, Changes: s.checkedChanges, Apply: s.configure}
+	join := &portcfg.JoinVLAN{
+		CheckDown: func(name string) error { return portcfg.CheckDown(s.run, name) },
+		ReadGroup: func(id int) (model.PortSettings, error) {
+			lines, err := s.vlanLines("Eth-Trunk" + strconv.Itoa(id))
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			return portSettings("vlan", lines)
+		},
+		NewGroup: func(name string, v model.PortSettings) ([]string, error) {
+			return portChanges(name, model.PortSettings{Mode: "hybrid", VLANs: "1"}, v)
+		},
+		Member: s.migrateMember,
+	}
+	return portcfg.Session{JoinVLAN: join, PVID: true, LACP: true, Aggregate: "Eth-Trunk", PrepareGroup: s.prepareGroup, EnableLLDP: "lldp enable", Address: d.address, Host: s.prompt, Platform: chassis, Enter: "system-view", Leave: "return", Valid: physical.MatchString, Read: s.readPorts, Changes: s.checkedChanges, Apply: s.configure}
+}
+
+func (s *session) vlanLines(name string) ([]string, error) {
+	raw, err := s.run("display current-configuration interface " + name)
+	if err != nil || !strings.HasSuffix(strings.TrimSpace(raw), "return") {
+		return nil, fmt.Errorf("%s 无法确认接口配置", name)
+	}
+	return portcfg.InterfaceLines(raw, name)
+}
+
+func (s *session) migrateMember(name string, v, to model.PortSettings) ([]string, error) {
+	lines, err := s.vlanLines(name)
+	if err != nil {
+		return nil, err
+	}
+	current, err := portSettings("vlan", lines)
+	if err != nil || current != v {
+		return nil, model.PortConflict(fmt.Sprintf("%s 的 VLAN 已变化，请重新预览", name))
+	}
+	for _, l := range lines {
+		switch {
+		case l == "#", l == "return", l == "undo negotiation auto",
+			l == "port link-type trunk", l == "port link-type access",
+			strings.HasPrefix(l, "port default vlan "), strings.HasPrefix(l, "port trunk pvid vlan "),
+			strings.HasPrefix(strings.TrimPrefix(l, "undo "), "port trunk allow-pass vlan "):
+		default:
+			return nil, model.PortConflict(fmt.Sprintf("%s 包含额外的接口配置，不能自动清理", name))
+		}
+	}
+	cmds := []string{"interface " + name}
+	if v.Mode == "access" && v.VLANs != "1" {
+		cmds = append(cmds, "undo port default vlan")
+	}
+	if v.Mode == "trunk" {
+		if v.PVID != 0 {
+			cmds = append(cmds, "undo port trunk pvid vlan")
+		}
+		reset, err := trunkChanges(v.VLANs, "1")
+		if err != nil {
+			return nil, err
+		}
+		cmds = append(cmds, reset...)
+	}
+	return append(cmds, "undo port link-type", "eth-trunk "+strconv.Itoa(to.Group), "quit"), nil
 }
 
 // VRP rejects non-default members. Check before sending any group commands.
 func (s *session) checkedChanges(name string, from, to model.PortSettings) ([]string, error) {
 	if to.LACP == "lacp" && from.LACP == "off" {
-		raw, err := s.run("display current-configuration interface " + name)
-		if err != nil || !strings.HasSuffix(strings.TrimSpace(raw), "return") {
-			return nil, fmt.Errorf("%s 无法确认成员口配置", name)
-		}
-		lines, err := portcfg.InterfaceLines(raw, name)
+		lines, err := s.vlanLines(name)
 		if err != nil {
 			return nil, err
 		}
 		for _, line := range lines {
 			if line != "#" && line != "return" {
-				return nil, fmt.Errorf("%s 已有配置，无法直接加入 Eth-Trunk。请先核对并备份端口配置，系统不会自动清除", name)
+				return nil, model.PortConflict(fmt.Sprintf("%s 已有配置。若要保留 Access 或 Trunk 配置，请勾选将 VLAN 迁移到聚合口并重新预览", name))
 			}
 		}
 	}
@@ -363,7 +430,7 @@ func (s *session) prepareGroup(group int, mode string) ([]string, error) {
 			return nil, nil
 		}
 	}
-	return nil, errors.New("目标 Eth-Trunk 模式不匹配，不能更改现有聚合组")
+	return nil, model.PortConflict("目标 Eth-Trunk 模式不匹配，不能更改现有聚合组")
 }
 
 // VRP stores membership on the physical port and the protocol on Eth-Trunk.

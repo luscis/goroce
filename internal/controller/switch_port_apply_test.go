@@ -9,14 +9,19 @@ import (
 	"testing"
 
 	"github.com/luscis/goroce/internal/driver"
+	"github.com/luscis/goroce/internal/driver/model"
 )
 
 type portFixture struct {
 	*fixtureDevice
 	requests []driver.PortRequest
+	conflict bool
 }
 
 func (d *portFixture) SwitchPorts(_ context.Context, req driver.PortRequest) (driver.PortPlan, error) {
+	if d.conflict {
+		return driver.PortPlan{}, model.PortConflict("不同 VLAN")
+	}
 	d.requests = append(d.requests, req)
 	return driver.PortPlan{Global: true, Ports: req.Targets, Digest: strings.Repeat("a", 64)}, nil
 }
@@ -40,8 +45,28 @@ func TestSwitchPortCommands(t *testing.T) {
 	const policy = path + "?name=leaf-1"
 	ports := []string{"Eth1/2", "Eth1/3"}
 	goal := switchPort{LLDP: "on", LACP: "active", Group: 4, Mode: "trunk", VLANs: "20,10-12"}
-	qosCall(t, h, "PUT", policy, scenarioToken, map[string]any{"Ports": ports, "Settings": goal}, 200, nil)
+	qosCall(t, h, "PUT", path, scenarioToken, map[string]any{"Ports": ports, "Settings": goal}, 200, nil)
+	var byID portTargets
+	qosCall(t, h, "GET", path, scenarioToken, nil, 200, &byID)
+	if byID.Revision != 1 || byID.Ports[ports[0]].Group != 4 {
+		t.Fatal(byID)
+	}
+	qosCall(t, h, "GET", path+"?name=wrong", scenarioToken, nil, 404, nil)
 	req := portCommandRequest{DeviceRevision: 5, Revision: 1, Ports: ports}
+	d.conflict = true
+	qosCall(t, h, "POST", path+"/lacp/apply", scenarioToken, req, 409, nil)
+	d.conflict = false
+	invalid := req
+	invalid.MigrateVLAN = true
+	qosCall(t, h, "POST", path+"/lacp/apply", scenarioToken, invalid, 400, nil)
+	invalid.MigrateVLAN = false
+	invalid.EnableLACP = true
+	qosCall(t, h, "POST", path+"/vlan/apply", scenarioToken, invalid, 400, nil)
+	qosCall(t, h, "POST", path+"/lacp/apply", scenarioToken, invalid, 200, nil)
+	if len(d.requests) != 1 || !d.requests[0].EnableLACP {
+		t.Fatal(d.requests)
+	}
+	d.requests = nil
 	for _, permissions := range [][]string{{"scan", "network"}, {"scan", "apply"}, {"apply", "network"}} {
 		var key accessKey
 		qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": strings.Join(permissions, "-"), "Days": 1, "Permissions": permissions}, 201, &key)
