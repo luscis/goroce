@@ -1,7 +1,13 @@
+// Legacy devices share model-specific choices and keep their stored ID on save.
+const huaweiDriver = "huawei-s5720s-28p-si-ac";
+const switchDrivers = ["fakenos", "sonic-ssh", "cisco-93180yc-fx3", "nvidia-msn2010-cb2f", "maipu-nss5820-54xqfp", huaweiDriver];
 function switchModel(mode) {
   if (mode === "nxos-ssh") return "cisco-93180yc-fx3";
   if (mode === "onyx-ssh") return "nvidia-msn2010-cb2f";
   return mode;
+}
+function usesScanNeighbors(mode) {
+  return ["cisco-93180yc-fx3", "nvidia-msn2010-cb2f", "maipu-nss5820-54xqfp", huaweiDriver].includes(switchModel(mode));
 }
 
 function canConfigureLinux(d) {
@@ -22,7 +28,7 @@ function mountDevices(initial, signal, groups) {
   const choices =
     path === "/servers"
       ? ["linux-ssh"]
-      : ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"];
+      : switchDrivers;
   function popup(symbol, title, html) {
     if (signal.aborted) return;
     const json = symbol === "json";
@@ -152,7 +158,7 @@ function mountDevices(initial, signal, groups) {
   const methodName = (mode) => ({
     join: tr("主动加入", "Join"),
     ssh: tr("SSH 直连", "Direct SSH"),
-  }[mode] || mode);
+  }[mode] || switchModel(mode));
   const canJoin = (d) => isServer && credentials.allowed &&
     (d.AccessMethod === "join" || (d.AccessMethod === "ssh" && !!d.CredentialID));
   const joinLabel = (nodes) => nodes.every(joinedNode)
@@ -175,7 +181,7 @@ function mountDevices(initial, signal, groups) {
     if (waiting(d)) return tr("已录入 · 待加入", "Enrolled · Awaiting join");
     if (d.ConnectionStatus === "offline") return tr("离线 · 最近扫描失败", "Offline · Last scan failed");
     if (d.Snapshot?.LLDP === "simulated") return tr("Linux · 仿真示例", "Linux · Simulated");
-    if (!d.AccessMethod) return d.Driver;
+    if (!d.AccessMethod) return methodName(d.Driver);
     return methodName(d.AccessMethod) + " · " + (d.ConnectionStatus === "connected"
       ? tr("已连接", "Connected")
       : joinedNode(d) ? tr("待回连", "Awaiting SSH") : tr("待扫描", "Pending scan"));
@@ -305,8 +311,11 @@ function mountDevices(initial, signal, groups) {
       credentials.allowed ? ["join", "ssh"] : ["join"];
     const optionName = (mode) => {
       if (!device && mode === "join") return tr("主动加入（推荐）", "Join (recommended)");
-      if (mode === "nxos-ssh") return "Cisco Nexus 93180YC-FX3 · nxos-ssh";
-      if (mode === "onyx-ssh") return "NVIDIA Onyx · onyx-ssh";
+      mode = switchModel(mode);
+      if (mode === "cisco-93180yc-fx3") return "Cisco Nexus 93180YC-FX3 · NX-OS";
+      if (mode === "nvidia-msn2010-cb2f") return "NVIDIA MSN2010-CB2F · Onyx";
+      if (mode === "maipu-nss5820-54xqfp") return "Maipu NSS5820-54XQFP(V1) · MyPower";
+      if (mode === huaweiDriver) return "Huawei S5720S-28P-SI-AC · VRP · Telnet";
       return methodName(mode);
     };
     const label = device ? d.Environment : groups.find(g => g.ID === params.get("environment"))?.Label;
@@ -330,7 +339,7 @@ function mountDevices(initial, signal, groups) {
   ${d.Hostname ? `<small>${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
   ${environmentField(label, groups)}
   <label>${isServer ? accessLabel : "Driver"}<select name="${isServer ? "AccessMethod" : "Driver"}" aria-describedby="hint" ${device && isServer ? "disabled" : ""}>${modes
-    .map((m) => `<option value="${m}" ${m === (d.AccessMethod || d.Driver) ? "selected" : ""}>${optionName(m)}</option>`)
+    .map((m) => `<option value="${m}" ${m === (d.AccessMethod || switchModel(d.Driver)) ? "selected" : ""}>${optionName(m)}</option>`)
     .join("")}</select></label>
   <label>${tr("接入目标", "Management target")}<input required name="Target" ${joined ? "readonly" : ""} value="${esc(d.Target || "")}" placeholder="${tr("SSH 别名或 user@host，FakeNOS 使用 host:port", "SSH alias or user@host, host:port for FakeNOS")}"></label>
   ${joined ? "" : '<div class="authFields"></div>'}
@@ -340,7 +349,7 @@ function mountDevices(initial, signal, groups) {
     const deviceName = bindDeviceLabel(form, d);
     const selection = form.elements.AccessMethod || form.elements.Driver;
     const preparing = () => !joined && selection.value === "join";
-    let direct;
+    let direct, telnet, simulated;
     const data = () => {
       const Name = deviceName();
       if (!joined && !preparing()) return direct(Name);
@@ -396,7 +405,12 @@ function mountDevices(initial, signal, groups) {
           fields.replaceChildren();
           direct = null;
           form.elements.Target.placeholder = "10.20.0.21:22";
-        } else if (!direct) direct = credentials.bind(form, d, isServer);
+        } else if (!direct || telnet !== (selection.value === huaweiDriver) || simulated !== (selection.value === "fakenos")) {
+          telnet = selection.value === huaweiDriver;
+          simulated = selection.value === "fakenos";
+          // Discard entered secrets and reset the port across protocol changes.
+          direct = credentials.bind(form, direct ? {} : d, isServer, telnet);
+        }
       }
       $("#hint").textContent = {
         join: tr(
@@ -411,13 +425,21 @@ function mountDevices(initial, signal, groups) {
           "适合已有服务器。使用 SSH 凭据和 Python 3 采集，无需安装 GoRoCE。可先测试连接，再保存并扫描。",
           "For existing servers with SSH access and Python 3. No GoRoCE installation required. Test the connection before saving and scanning.",
         ),
-        "nxos-ssh": tr(
-          "Cisco Nexus 93180YC-FX3 · 通过 SSH 只读采集端口、计数器、LLDP、PFC 和队列策略。需要 NX-OS JSON 输出和查看 QoS 配置的权限。",
+        [huaweiDriver]: tr(
+          "华为 S5720S-28P-SI-AC · VRP · 采集 28 个千兆物理端口的状态、速率、累计计数和 LLDP 邻居。Telnet 明文传输用户名和密码，请仅在隔离管理网使用。",
+          "Huawei S5720S-28P-SI-AC · VRP · Read status, speeds, counters and LLDP neighbors for 28 GE ports. Telnet sends credentials in plaintext. Use only on an isolated management network.",
+        ),
+        "maipu-nss5820-54xqfp": tr(
+          "迈普 NSS5820-54XQFP(V1) · 通过 SSH 采集物理端口、速率、累计计数和 LLDP。可核对 CoS 3 的 PFC 和全局 ECN。登录后需直接进入 # 提示符。",
+          "Maipu NSS5820-54XQFP(V1) · Read physical ports, link speeds, counters and LLDP over SSH. Verify CoS 3 PFC and global ECN. Login must open at a # prompt.",
+        ),
+        "cisco-93180yc-fx3": tr(
+          "Cisco Nexus 93180YC-FX3 · 通过 SSH 采集端口、计数器、LLDP、PFC 和队列策略。需要 NX-OS JSON 输出和查看 QoS 配置的权限。",
           "Cisco Nexus 93180YC-FX3 · Read ports, counters, LLDP, PFC and queuing policies over SSH. Requires NX-OS JSON output and access to QoS settings.",
         ),
-        "onyx-ssh": tr(
-          "NVIDIA Onyx · 通过 SSH 只读采集端口状态、速率、累计计数、优先级 3 的 ECN / PFC 配置和 LLDP 邻居。账号需要有 enable 权限。",
-          "NVIDIA Onyx · Read port status, speed, counters, priority 3 ECN/PFC settings and LLDP neighbors over SSH. The account needs enable access.",
+        "nvidia-msn2010-cb2f": tr(
+          "NVIDIA MSN2010-CB2F · Onyx · 通过 SSH 采集端口状态、速率、累计计数、优先级 3 的 ECN / PFC 配置和 LLDP 邻居。账号需能执行 enable 和 show inventory。",
+          "NVIDIA MSN2010-CB2F · Onyx · Read port status, speed, counters, priority 3 ECN/PFC settings and LLDP neighbors over SSH. Requires enable and show inventory.",
         ),
         "sonic-ssh": tr(
           "读取 SONiC 接口计数，暂不提供接线发现。",
@@ -427,7 +449,7 @@ function mountDevices(initial, signal, groups) {
           "FakeNOS cisco_nxos 模拟器。可选择凭据或使用服务端环境变量。",
           "FakeNOS cisco_nxos simulator. Select credentials or use the controller environment.",
         ),
-      }[joined ? "registered" : selection.value];
+      }[joined ? "registered" : switchModel(selection.value)];
     };
     selection.onchange = hint;
     hint();
@@ -457,7 +479,7 @@ function mountDevices(initial, signal, groups) {
       }
     };
   }
-  let neighborIndex = new Map(), remoteIndex = new Map();
+  let neighborIndex = new Map();
   function peerLink(name, port, kind = "device", peer = neighborIndex.get(name)) {
     const label = kind === "endpoint" ? endpointHTML(peer?.Name || name, port)
       : kind === "port" ? portHTML(port)
@@ -564,27 +586,117 @@ function mountDevices(initial, signal, groups) {
     );
   }
 
-  // Index by physical port so two members of the same bond retain distinct peers.
-  function portNeighbors(s) {
+  const neighborLabel = tr("邻接", "Neighbor");
+  function lldpButton(d, name) {
+    return `<button type="button" class="lldpDetails" data-lldp="${d.ID}" data-iface="${esc(name)}"
+      aria-label="${esc(name)} · ${tr("查看邻接信息", "View neighbor")}" aria-haspopup="dialog">${glyph("lldp")}${neighborLabel}</button>`;
+  }
+
+  // Resolve each physical interface separately, including standby bond members.
+  // A newer diagnostic sample may no longer agree with the last inventory scan.
+  const lldpSources = new Map();
+  function portNeighbors(d, s = d.Snapshot) {
     const reports = new Map();
     for (const n of s?.Neighbors || []) {
       if (!reports.has(n.Local)) reports.set(n.Local, []);
-      reports.get(n.Local).push(n);
+      const scanned = s === d.Snapshot || d.Snapshot?.Neighbors?.some(old =>
+        old.Local === n.Local && old.Remote === n.Remote && old.Port === n.Port);
+      const link = scanned && d.LLDPPeers?.[n.Local];
+      const peer = link?.Name && !link.Conflict ? neighborIndex.get(link.Name) : null;
+      reports.get(n.Local).push({ n, peer, link });
     }
-    const available = s?.LLDP && s.LLDP !== "unavailable";
-    return (name) =>
-      reports
-        .get(name)
-        ?.map((n) =>
-          peerLink(n.Remote, n.Port, "endpoint", remoteIndex.get(n.Remote) || null),
-        )
-        .join("<br>") ||
-      (available
-        ? tr("未发现邻居", "No neighbor")
-        : tr("接线发现不可用", "LLDP unavailable"));
+    const empty = s?.LLDP === "disabled" ? tr("LLDP 已关闭", "LLDP disabled") : s?.LLDP && s.LLDP !== "unavailable"
+      ? tr("未发现邻居", "No neighbor") : tr("接线发现不可用", "LLDP unavailable");
+    lldpSources.set(String(d.ID), { d, s, reports, empty });
+    return name => {
+      const summary = reports.get(name)?.map(({n, peer}) =>
+        peerLink(n.Remote, n.Port, "endpoint", peer || null)).join("<br>") || empty;
+      return summary + lldpButton(d, name);
+    };
   }
-  function interfaceTable(s, configure = false) {
-    const peers = portNeighbors(s);
+  function showLLDP({d, s, reports, empty}, name) {
+    const list = reports.get(name) || [];
+    // A standby NIC may be silent. Keep the reporting direction explicit.
+    if (!list.length) {
+      for (const peer of devices) {
+        for (const n of peer.Snapshot?.Neighbors || []) {
+          const link = peer.LLDPPeers?.[n.Local];
+          if (n.Port === name && link?.Name === d.Name && !link.Conflict && !link.Reciprocal)
+            list.push({n, peer, link, reverse: true});
+        }
+      }
+    }
+    const methods = {
+      hostname: tr("主机名一致", "Exact hostname"),
+      short: tr("唯一短主机名", "Unique short hostname"),
+      label: tr("设备名称匹配（无主机名）", "Inventory name (no hostname)"),
+      missing: tr("未上报系统名称", "No system name"),
+      unknown: tr("未找到对应设备", "No matching device"),
+      ambiguous: tr("名称不唯一", "Ambiguous name"),
+      conflict: tr("端口记录冲突", "Conflicting port reports"),
+    };
+    const row = (k, v) => `<dt>${k}</dt><dd>${esc(v || "—")}</dd>`;
+    const portInfo = (device, snapshot, port) => {
+      const nic = snapshot?.Interfaces?.find(i => i.Name === port);
+      return row(tr("主机名", "Hostname"), device.Hostname) +
+        row(tr("管理地址", "Management address"), device.Target) +
+        row(tr("接口 MAC", "Interface MAC"), nic?.MAC || tr("未采集", "Not collected")) +
+        row(tr("链路状态", "Link state"), [nic?.State, nic?.Speed].filter(Boolean).join(" · ")) +
+        (nic?.Bond ? row("Bond", [nic.Bond, nic.MemberState].filter(Boolean).join(" · ")) : "") +
+        row(tr("采集来源", "Source"), snapshot?.LLDP) +
+        row(tr("采集时间", "Collected"), snapshot?.Time ? new Date(snapshot.Time).toLocaleString(uiLocale) : "—") +
+        (device.Sync?.Failed ? row(tr("扫描状态", "Scan status"), tr("最近扫描失败", "Last scan failed")) : "");
+    };
+    const report = (direction, n, link) => `<div class="lldpReport"><b>${direction}</b>
+      ${n ? `<span>${tr("系统名称", "System name")} <code>${esc(n.Remote || "—")}</code></span>
+        <span>${tr("端口 ID", "Port ID")} <code>${esc(n.Port || "—")}</code></span>
+        <span>${esc(methods[link?.Match] || tr("待扫描核对", "Awaiting scan"))}</span>`
+        : `<span>${tr("无对应记录", "No matching report")}</span>`}</div>`;
+    function evidence({n, peer, link, reverse}) {
+      const port = reverse ? n.Local : n.Port;
+      const status = reverse ? tr("仅对端上报", "Reported by peer only")
+        : link?.Match === "conflict" || (link?.Conflict && (link.Name || list.length > 1)) ? tr("邻接冲突", "Conflicting reports")
+        : link?.Reciprocal ? tr("双向确认", "Verified")
+        : peer ? tr("单向上报", "One-way") : tr("未匹配", "Unmatched");
+      const back = reverse ? n : peer?.Snapshot?.Neighbors?.find(other =>
+        other.Local === port && other.Port === name && peer.LLDPPeers?.[port]?.Name === d.Name);
+      return `<div class="lldpProof"><div class="row"><strong>${tr("关联依据", "Matching evidence")}</strong>
+        <b class="${link?.Reciprocal ? "verified" : ""}">${status}</b></div>
+        ${report(tr("本端上报", "Local report"), reverse ? null : n, link)}
+        ${report(tr("对端上报", "Peer report"), back, peer?.LLDPPeers?.[port])}</div>`;
+    }
+    const dialog = document.createElement("dialog");
+    dialog.className = "lldpDialog";
+    dialog.setAttribute("aria-labelledby", "lldpTitle");
+    dialog.innerHTML = `<div class="row"><h2 id="lldpTitle">${icon("lldp")}${neighborLabel}</h2>
+      <button type="button">${glyph("close")}${tr("关闭", "Close")}</button></div>
+      <div class="lldpEnds"><section><strong>${tr("本端", "Local")} · ${endpointHTML(d.Name, name)}</strong>
+      <dl>${portInfo(d, s, name)}</dl></section>
+      <div>${list.map(({n, peer, reverse}) => {
+        const port = reverse ? n.Local : n.Port;
+        return `<section><strong>${tr("对端", "Remote")} · ${peerLink(reverse ? peer.Name : n.Remote, port, "endpoint", peer || null)}</strong>
+          ${peer ? `<dl>${portInfo(peer, peer.Snapshot, port)}</dl>` : ""}</section>`;
+      }).join("") || `<section>${empty}</section>`}</div></div>
+      ${list.map(evidence).join("")}
+      <p class="lldpRule">${tr("按 LLDP 系统名称匹配主机名。无主机名时使用设备名称。两端上报的设备和端口互相对应才算双向确认。接口 MAC 不参与匹配。",
+        "The LLDP system name matches a hostname, or the inventory name if no hostname is available. Verification requires both devices and ports to agree in reverse. Interface MAC addresses are not used.")}</p>`;
+    document.body.append(dialog);
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.onclick = e => { if (e.target.closest("a")) dialog.close(); };
+    dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+  }
+  document.addEventListener("click", e => {
+    const button = e.target.closest("[data-lldp]");
+    if (!button) return;
+    const source = lldpSources.get(button.dataset.lldp);
+    if (source) showLLDP(source, button.dataset.iface);
+  }, {signal});
+  signal.addEventListener("abort", () => $(".lldpDialog")?.close(), {once:true});
+
+  function interfaceTable(d, configure = false) {
+    const s = d.Snapshot;
+    const peers = portNeighbors(d);
     const networks = new Map();
     for (const n of s.Networks || []) {
       if (!n.VLAN && !n.Addresses?.length) continue;
@@ -607,7 +719,7 @@ function mountDevices(initial, signal, groups) {
         tr("状态", "Status"),
         ...(hasSpeed ? [tr("速率", "Speed")] : []),
         ...(isServer ? [tr("VLAN / IP 地址", "VLAN / IP addresses")] : []),
-        tr("接线发现 · 对端设备 / 端口", "LLDP peer / port"),
+        tr("接线发现 · 对端设备 / 端口", "LLDP neighbor / port"),
         ...(configure ? ["LLDP", "LACP", "VLAN", "MAC", tr("操作", "Actions")] : ["MAC"]),
         ...(isServer
           ? [
@@ -711,12 +823,13 @@ function mountDevices(initial, signal, groups) {
       };
     return s?.Hardware;
   }
-  function draw(s) {
+  function draw(d) {
+    const s = d.Snapshot;
     return capacity.diagram(
       capacity.observed(s, isServer),
       isServer,
       specs(s),
-      { simulated: s?.LLDP === "simulated", peer: portNeighbors(s) },
+      { simulated: s?.LLDP === "simulated", peer: portNeighbors(d) },
     );
   }
   function details(d) {
@@ -725,11 +838,11 @@ function mountDevices(initial, signal, groups) {
     popup(
       "view",
       deviceLabel(d.Name) + tr(" · 接口发现", " · Interface discovery"),
-      draw(s) +
+      draw(d) +
         card(
           "view",
           tr("网络接口", "Interfaces"),
-          interfaceTable(s),
+          interfaceTable(d),
           esc(new Date(s.Time).toLocaleString(uiLocale)),
         ) +
         '<button id="raw">' +
@@ -737,7 +850,7 @@ function mountDevices(initial, signal, groups) {
         tr("快照 JSON", "Snapshot JSON") +
         "</button>",
     );
-    capacity.bindPorts(body);
+    capacity.bindPorts(body, name => lldpButton(d, name));
     $("#raw").onclick = () => showJSON(deviceLabel(d.Name), s);
   }
   async function scan(id) {
@@ -785,7 +898,7 @@ function mountDevices(initial, signal, groups) {
     view: isServer
       ? tr(
           "按物理口核对 HCA、Bond 成员与对端接线。",
-          "Check each physical port, its HCA, bond membership and LLDP peer.",
+          "Check each physical port, its HCA, bond membership and LLDP neighbor.",
         )
       : tr(
           "核对端口接线，单独或批量配置 LLDP、LACP 和 VLAN。",
@@ -818,7 +931,7 @@ function mountDevices(initial, signal, groups) {
     const tabs = {
       overview: tr("概览", "Overview"),
       ...(isServer ? { network: networkTab, planning: tr("规划核对", "Plan review") } : { ports: networkTab }),
-      qos: tr("无损参数", "Lossless settings"),
+      ...(d.Driver === huaweiDriver ? {} : { qos: tr("无损参数", "Lossless settings") }),
       performance: performanceTab,
       diag: tr("诊断", "Diagnostics"),
     };
@@ -882,7 +995,7 @@ function mountDevices(initial, signal, groups) {
     if (tab === "overview")
       html =
         (isServer ? grid : "") +
-        draw(s) +
+        draw(d) +
         card(
           "info",
           tr("设备信息", "Device information"),
@@ -908,7 +1021,7 @@ function mountDevices(initial, signal, groups) {
               ],
             ),
             [isServer ? accessLabel : tr("驱动", "Driver"), methodName(d.AccessMethod || d.Driver)],
-            ...(s?.ProductVersion ? [[tr("系统版本", "OS version"), (d.Driver === "nxos-ssh" ? "NX-OS " : "Onyx ") + s.ProductVersion]] : []),
+            ...(s?.ProductVersion ? [[tr("系统版本", "OS version"), ({ "cisco-93180yc-fx3": "NX-OS ", "nvidia-msn2010-cb2f": "Onyx ", "maipu-nss5820-54xqfp": "MyPower ", [huaweiDriver]: "VRP " }[switchModel(d.Driver)] || "") + s.ProductVersion]] : []),
             ...(s?.ProductModel ? [[tr("产品型号", "Product model"), s.ProductModel]] : []),
             ...(isServer ? [[tr("驱动", "Driver"), d.Driver], [tr("连接状态", "Connection status"), statusLabel(d)]] : []),
             ...(s?.BeforeJoin ? [[tr("快照", "Snapshot"), tr("托管前采集，请检查 SSH 并重新扫描", "Captured before join. Check SSH and rescan.")]] : []),
@@ -938,7 +1051,7 @@ function mountDevices(initial, signal, groups) {
         "<p>扫描设备后查看详情</p>",
         "<p>Scan the device to view details.</p>",
       );
-    else if (interfacesTab) html = interfaceTable(s, !isServer);
+    else if (interfacesTab) html = interfaceTable(d, !isServer);
     if (interfacesTab)
       html = card(
         "view",
@@ -953,11 +1066,11 @@ function mountDevices(initial, signal, groups) {
         '<p id="diagStatus" role="status"></p><div class="diagGrid"></div>',
         '<span id="diagTime"></span>',
         interfaceRates ? tr(
-          `每 ${diagnosticPeriod(d) / 1000} 秒采样，按实际间隔计算速率。显示最近 30 个周期，累计值见「诊断」。`,
-          `Sampled every ${diagnosticPeriod(d) / 1000} s. Rates use elapsed time over the last 30 intervals. See Diagnostics for totals.`,
-        ) : tr(`采样周期 ${diagnosticPeriod(d) / 1000} 秒，折线显示最近 30 个周期的增量。`,
-           `Sampling interval ${diagnosticPeriod(d) / 1000} s. Lines show changes over the last 30 intervals.`) +
-          (["nxos-ssh", "onyx-ssh"].includes(d.Driver)
+          `每 ${diagnosticPeriod(d) / 1000} 秒采样，按实际间隔计算速率。显示最近 5 分钟，累计值见「诊断」。`,
+          `Sampled every ${diagnosticPeriod(d) / 1000} s. Rates use elapsed time. Charts show the last 5 minutes. See Diagnostics for totals.`,
+        ) : tr(`采样周期 ${diagnosticPeriod(d) / 1000} 秒，折线显示最近 5 分钟的增量。`,
+           `Sampling interval ${diagnosticPeriod(d) / 1000} s. Lines show changes over the last 5 minutes.`) +
+          (usesScanNeighbors(d.Driver)
             ? tr("邻居来自最近一次扫描。", " Neighbors come from the latest scan.")
             : tr("展开计数器查看累计值和增量明细。", " Expand counters for totals and deltas.")),
       );
@@ -970,7 +1083,7 @@ function mountDevices(initial, signal, groups) {
       ) +
       switchQoSAlert(d, true) +
       `<div class="detailpage ${tab === "qos" ? "panel qosCard" : ""}">${html}</div>`;
-    capacity.bindPorts(assets);
+    capacity.bindPorts(assets, name => lldpButton(d, name));
     if (tab === "planning")
       mountNodePlan(assets.querySelector(".detailpage"), d, devices, request, popup, modal, load);
     if (tab === "ports" && !isServer && ports.length)
@@ -1018,7 +1131,7 @@ function mountDevices(initial, signal, groups) {
       mountHCATraffic(hcaGrid, d, subscription.signal);
     } else if (tab === "diag" || interfaceRates) {
       subscription = new AbortController();
-      mountDiagnostics(assets, d, portNeighbors, subscription.signal, interfaceRates);
+      mountDiagnostics(assets, d, sample => portNeighbors(d, sample), subscription.signal, interfaceRates);
     }
   }
   function bindSelection(list) {
@@ -1138,22 +1251,13 @@ function mountDevices(initial, signal, groups) {
   }
   function render() {
     if ($("#live") && path !== "/topology") $("#live").hidden = true;
+    lldpSources.clear();
     neighborIndex = new Map(devices.map((d) => [d.Name, d]));
-    // Keep system names separate from inventory labels. Use the same
-    // hostname resolution as the discovery engine for both directions.
-    remoteIndex = new Map();
-    for (const d of devices) {
-      for (const n of d.Snapshot?.Neighbors || []) {
-        const peer = neighborIndex.get(d.LLDPPeers?.[n.Local]?.Name);
-        if (peer) remoteIndex.set(n.Remote, peer);
-      }
-    }
     const env = params.get("environment");
     const visible = env ? devices.filter(d => d.EnvironmentID === env) : devices;
     if (path === "/") {
       const enrolledSwitches = visible.filter(d => !d.Driver.startsWith("linux"));
       const servers = visible.length - enrolledSwitches.length;
-      const reports = visible.reduce((n,d) => n + (d.Snapshot?.Neighbors?.length || 0), 0);
       const pending = visible.filter(d => d.Sync?.Failed || waiting(d) || !d.Snapshot || d.Snapshot.BeforeJoin);
       const total = visible.length, ready = total - pending.length;
       const status = total
@@ -1163,14 +1267,15 @@ function mountDevices(initial, signal, groups) {
         <div class="row"><h2>${icon("scan")}${tr("设备接入", "Device enrollment")}${panelNote(status)}</h2>
           <a href="/servers">${icon(2)}${tr("服务器", "Servers")} <b>${servers}</b></a>
           <a href="/switches">${icon(1)}${tr("交换机", "Switches")} <b>${total-servers}</b></a>
-          <a href="/topology">${icon("lldp")}${tr("邻居记录", "LLDP reports")} <b>${reports}</b></a>
         </div>
         ${total ? `<div class="capacityBar" aria-hidden="true"><i style="width:${100*ready/total}%"></i></div>` : ""}
+        <div class="accessCapacity"></div>
         ${pending.length ? `<details><summary>${icon("alert")}${tr("待处理设备", "Devices needing attention")} · ${pending.length}</summary>
           <div>${pending.map(d => `<a href="${d.Driver.startsWith("linux") ? "/servers" : "/switches"}?id=${d.ID}">
             ${deviceHTML(d.Name)}${d.Sync?.Failed ? tr("采集失败", "Scan failed") : waiting(d) ? tr("待加入", "Awaiting join") : d.Snapshot?.BeforeJoin ? tr("待回连", "Awaiting SSH") : tr("未扫描", "Not scanned")} ↗</a>`).join("")}</div>
         </details>` : ""}
       </div>${switchPortOverview(enrolledSwitches)}`;
+      mountAccessCapacity(assets.querySelector(".accessCapacity"), visible);
       return;
     }
     if (path === "/topology") {
@@ -1234,7 +1339,7 @@ function mountDevices(initial, signal, groups) {
           navigate(new URL(location.href), "refresh");
       return;
     }
-    const list = visible.filter((d) => choices.includes(d.Driver));
+    const list = visible.filter((d) => choices.includes(switchModel(d.Driver)));
     if (params.has("plan") && !discovered) {
       const name = params.get("plan");
       const device = isServer
@@ -1254,7 +1359,8 @@ function mountDevices(initial, signal, groups) {
           ? capacity.plannedHost(device, spec)
           : capacity.plannedSwitch(device, connections.get(name));
         const url = path + "?plan=" + encodeURIComponent(name);
-        const qos = params.get("tab") === "qos";
+        const supportsQoS = device.Naming !== huaweiDriver;
+        const qos = supportsQoS && params.get("tab") === "qos";
         const network =
           isServer && ["network", "ports"].includes(params.get("tab"));
         const performance = params.get("tab") === "performance";
@@ -1263,7 +1369,7 @@ function mountDevices(initial, signal, groups) {
             {
               overview: tr("概览", "Overview"),
               ...(isServer ? { network: networkTab } : {}),
-              qos: tr("无损参数", "Lossless settings"),
+              ...(supportsQoS ? { qos: tr("无损参数", "Lossless settings") } : {}),
               performance: performanceTab,
             },
             performance

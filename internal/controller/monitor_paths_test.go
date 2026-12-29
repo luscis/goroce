@@ -66,15 +66,15 @@ func TestStandaloneLeafCongestion(t *testing.T) {
 				if x.Port == "Eth1/11" && tick == 2 {
 					c["rx_bytes"] -= 100000000
 				}
-				if x.Port == "Eth1/16" && tick >= 2 {
+				if x.Port == "Eth1/16" {
 					// More RX than either candidate, but only in the
-					// interval outside the two-second pre-alert window.
+					// baseline outside the three-second pre-alert window.
 					c["rx_bytes"] = 2000000000
 				}
-				at := time.Unix(int64(2*tick), 0)
+				at := time.Unix(int64(tick), 0)
 				nic := portSample(at, c).Interfaces[0]
 				nic.Name = x.Port
-				x = observePort(x, nic, at, 2*time.Second)
+				x = observePort(x, nic, at, time.Second)
 			}
 			rows[i] = x
 		}
@@ -84,7 +84,7 @@ func TestStandaloneLeafCongestion(t *testing.T) {
 		s := rows[0].freeze()
 		g.paths.trace(s, g.latest, leaf, 0)
 		earlier := findPort(s.Ports, "Eth1/16")
-		if s.AnalysisSeconds != 2 || !earlier.Matched || earlier.RXBytes != 0 {
+		if s.AnalysisSeconds != 3 || !earlier.Matched || earlier.RXBytes != 0 {
 			t.Fatalf("old traffic leaked into inputs: %+v", earlier)
 		}
 		if len(s.Options) != 2 || s.Options[0].Port != "Eth1/11" || s.Options[1].Port != "Eth1/17" || s.Options[0].Stop != "nic" || s.Options[1].Stop != "nic" {
@@ -99,21 +99,23 @@ func TestStandaloneLeafCongestion(t *testing.T) {
 			for _, key := range []string{"rx_bytes", "tx_bytes"} {
 				delta := x.Counters[key] / 6
 				if x.Port == "Eth1/11" {
-					delta = 2 * rx[x.Port]
+					delta = 3 * rx[x.Port]
 				} else if x.Port == "Eth1/16" {
 					// A post-only burst must not become a new candidate.
 					delta = 3000000000
 				}
 				x.Counters[key] += delta
 			}
-			x.Time = x.Time.Add(physicalBucket)
-			x.trackTraffic()
+			for range 2 {
+				x.Time = x.Time.Add(time.Second)
+				x.trackTraffic()
+			}
 			rows[i] = x
 		}
 		rows[0].Snapshot = s
 		final := rows[0].completeTrend()
 		g.paths.trace(final, g.latest, leaf, 0)
-		if final.AnalysisSeconds != 4 || len(final.Options) != 2 || final.Options[0].Port != "Eth1/17" ||
+		if final.AnalysisSeconds != 5 || len(final.Options) != 2 || final.Options[0].Port != "Eth1/17" ||
 			final.Options[0].After.RX >= 0 || final.Options[1].After.RX <= 0 || s.Options[0].After != nil {
 			t.Fatalf("wrong trend ordering: %+v", final.Options)
 		}

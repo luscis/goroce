@@ -10,6 +10,9 @@ import (
 func TestDrivers(t *testing.T) {
 	for mode, kind := range map[string]string{
 		LinuxSSH:          "server",
+		MaipuNSS5820:      "switch",
+		Cisco93180:        "switch",
+		NvidiaSN2010:      "switch",
 		"linux-inventory": "server",
 		"sonic-ssh":       "switch",
 		"nxos-ssh":        "switch",
@@ -35,7 +38,7 @@ func TestSSHDrivers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("GOROCE_SSH_KNOWN_HOSTS", known)
-	for _, mode := range []string{LinuxSSH, "sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"} {
+	for _, mode := range []string{LinuxSSH, MaipuNSS5820, Cisco93180, NvidiaSN2010, "sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"} {
 		t.Run(mode, func(t *testing.T) {
 			d, err := WithSSH(mode, "device-01:22", "reader")
 			if err != nil {
@@ -49,7 +52,7 @@ func TestSSHDrivers(t *testing.T) {
 			_, qos := d.(interface {
 				ReadQoS(context.Context) (Snapshot, error)
 			})
-			if qos != (mode == "onyx-ssh" || mode == "nxos-ssh") {
+			if qos != (ModelDriver(mode) == NvidiaSN2010 || ModelDriver(mode) == Cisco93180 || mode == MaipuNSS5820) {
 				t.Fatal("unexpected QoS capability")
 			}
 			if mode != LinuxSSH {

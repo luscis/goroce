@@ -13,15 +13,21 @@ import (
 )
 
 func inspect(fs *flag.FlagSet, args []string) error {
-	mode := fs.String("driver", "", "linux-ssh, fakenos, onyx-ssh, nxos-ssh or sonic-ssh")
-	target := fs.String("target", "", "SSH host or alias, or host:port for FakeNOS")
+	mode := fs.String("driver", "", "linux-ssh, fakenos, nvidia-msn2010-cb2f, cisco-93180yc-fx3, maipu-nss5820-54xqfp, huawei-s5720s-28p-si-ac or sonic-ssh")
+	target := fs.String("target", "", "SSH host or alias, host:port for FakeNOS, or Telnet host[:port]")
 	if e := fs.Parse(args); e != nil {
 		return e
 	}
 	if *mode == "" || *target == "" || fs.NArg() != 0 {
 		return fmt.Errorf("Usage  goroce %s", topics["inspect"].usage)
 	}
-	d, e := driver.Open(*mode, *target)
+	var d driver.Driver
+	var e error
+	if *mode == driver.HuaweiS5720S {
+		d, e = driver.WithTelnet(*mode, *target, os.Getenv("GOROCE_TELNET_USER"), os.Getenv("GOROCE_TELNET_PASSWORD"))
+	} else {
+		d, e = driver.Open(*mode, *target)
+	}
 	if e != nil {
 		return e
 	}

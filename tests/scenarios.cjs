@@ -131,6 +131,19 @@ const cards = Number(n),
     await go("/performance");
     await signIn();
     if (scenario === "monitor") {
+      const lengths = await page.evaluate(() => [1, 2].map(seconds => {
+        const {update, trend} = diagnosticCharts(seconds === 1);
+        const card = {};
+        const sample = (at, elapsed) => update(card, {Counters:{rx_bytes:String(at)}}, at, elapsed);
+        for (let at=0; at<=360000; at+=seconds*1000) sample(at, seconds);
+        const length = card.history.length;
+        sample(375000);
+        sample(375000 + seconds*1000, seconds);
+        const gaps = (trend(card.history, ["rx_bytes"]).match(/M/g) || []).length;
+        sample(700000);
+        return [length, gaps, card.history.length];
+      }));
+      assert.deepEqual(lengths, [[300,2,0],[150,2,0]]);
       const openMail = async () => {
         await page.click("#settings");
         await page.click("#openMail");
@@ -172,9 +185,15 @@ const cards = Number(n),
         await item.locator("[type=email]").fill(address);
         await item.locator('[value="'+event+'"]').check();
       }
+      const recipient = mail.locator("fieldset [type=email]").last();
+      await recipient.fill("invalid-address");
       await mail.locator("[type=submit]").click();
-      await mail.getByText("设置已保存").waitFor();
-      await page.click("#dismiss");
+      await mail.locator("[role=alert]").filter({hasText:/\S/}).waitFor();
+      assert.deepEqual(errors.splice(0), [new URL("/api/v1/mail", page.url()).href + " 400"]);
+      assert.equal(await recipient.inputValue(), "invalid-address");
+      await recipient.fill("second@example.org");
+      await mail.locator("[type=submit]").click();
+      await loc("#preferences").waitFor({state:"hidden"});
       await openMail();
       assert.equal(await mail.locator("[name=Password]").inputValue(), "");
       assert.match(await mail.locator("[name=Password]").getAttribute("placeholder"), /已设置/);
@@ -280,10 +299,26 @@ const cards = Number(n),
       await page.click("#environment");
       await page.click('[data-env-id="label:甲 & A"]');
       await check("label:甲 & A", 1, "NODE-1");
+      await page.click("#metrics [data-port-trend]");
+      await loc("dialog.portTrend .diagTrend").first().waitFor();
+      assert.match(await page.innerText("dialog.portTrend"), /最近 5 分钟.*1 Gbit\/s.*2 Gbit\/s.*ECN/s);
+      await page.click("dialog.portTrend button");
+      await page.route("**/api/v1/performance/trend?*", route => route.fulfill({json:[
+        {At:1000, Bytes:true, RX:1, TX:2}, {At:3000, Bytes:true, RX:30, RXOverLimit:true, TX:2},
+      ]}), {times:1});
+      await page.click("#metrics [data-port-trend]");
+      await loc("dialog.portTrend .rateFlag").waitFor();
+      assert.match(await page.innerText("dialog.portTrend"), /30 Gbit\/s 异常.*2 Gbit\/s/s);
+      assert.equal(await loc("dialog.portTrend .rateOutlier").count(),1);
+      assert.match(await loc("dialog.portTrend rect title").last().textContent(),/30 Gbit\/s（异常）/);
+      await page.click("dialog.portTrend button");
       assert.match(await page.innerText("#metrics"), /HCA RX \+20 · 2\.50 pkt\/s · 20\.00%/);
       await page.click("#log [data-impact]");
       await loc("dialog.snapshot .alertReason").filter({hasText: "新增 ECN 标记"}).waitFor();
-      assert.match(await page.innerText("dialog.snapshot .alertRates"), /HCA RX · ECN\s*\+20/);
+      assert.match(await page.innerText("dialog.snapshot .alertRates"), /HCA RX · ECN\s*20\.00%/);
+      assert.equal(await loc(".sampleData").isVisible(), false);
+      await loc(".sampleDetails summary").click();
+      assert.match(await loc(".sampleData").innerText(), /HCA RX \+20/);
       await page.click(".snapshotClose");
       await page.click("#environment");
       await page.click('[data-env-id="label:B"]');
@@ -292,7 +327,113 @@ const cards = Number(n),
       assert.match(await page.innerText("#log"), /交换机 TX \+20 · 2\.50 pkt\/s · 20\.00%/);
       await page.click("#log [data-impact]");
       await loc("dialog.snapshot .alertRates").filter({hasText:"交换机 TX · ECN"}).waitFor();
+      assert.doesNotMatch(await page.innerText("dialog.snapshot"), /累计 60|P99 —/);
+      await loc(".sampleDetails summary").click();
       assert.match(await page.innerText("dialog.snapshot"), /累计 60/);
+      assert.equal(await loc(".counterConflict").count(), 0);
+      await page.click(".snapshotClose");
+      // Replay a marked interval with zero byte deltas and a fractional
+      // overlap with the preceding read (archived Onyx event 103011).
+      await page.route(/\/api\/v1\/events\/\d+/, async route => {
+        const json = await (await route.fetch()).json();
+        const s = json.Snapshot;
+        Object.assign(s, {ByCycle:false, BucketSeconds:1, TXGbps:0, RXGbps:0, PostPending:false, Seconds:5,
+          TXBytes:1495704388, RXBytes:1891240,
+          Buckets:[1.052551, 7.657946, 1.072498, 1.975668, 0.206972].map((TX,i) => ({
+            TX, RX:[0.001300846, 0.009714912, 0.001360576, 0.002492472, 0.000261112][i], Seconds:1,
+          }))});
+        Object.assign(s.Observation, {TXpps:0, RXpps:0, ECNKnown:false, RXMarks:null,
+          TXMarks:{Counter:"tx_ecn_marks", Total:"4233156", Delta:"308", PerSecond:353.653086}});
+        await route.fulfill({json});
+      }, {times:1});
+      await page.click("#log [data-impact]");
+      const dialog = loc("dialog.snapshot");
+      await dialog.locator(".counterConflict").waitFor();
+      assert.match(await dialog.innerText(), /TX 字节未增加/);
+      await dialog.locator(".sampleDetails summary").click();
+      assert.match(await dialog.innerText(), /0\.871 s · TX Δ 0 B · RX Δ 0 B/);
+      assert.match(await dialog.locator(".alertRates").innerText(), /触发前 3 秒均值/);
+      assert.equal(await dialog.locator(".alertRates .tx").innerText(), "3.26 Gbps");
+      assert.equal(await dialog.locator(".alertRates .rx").innerText(), "4.13 Mbps");
+      await dialog.locator(".alertTrend > .buckets").waitFor();
+      assert.equal(await dialog.locator(".bucket .tx").nth(2).innerText(), "1.07 Gbps");
+      assert.equal(await dialog.locator(".bucket .rx").nth(2).innerText(), "1.36 Mbps");
+      await page.click(".snapshotClose");
+      // Onyx archive 104808. Preserve the valid RX and four other TX reads.
+      await page.route(/\/api\/v1\/events\/\d+/, async route => {
+        const json = await (await route.fetch()).json();
+        Object.assign(json.Snapshot, {LinkGbps:25, ByCycle:true, TriggerIndex:3, PostPending:false,
+          Seconds:9.764194548, TXBytes:28935600000,
+          Buckets:[18.76,24.69,24.70,16.50,37.56].map((TX,i) => ({
+            TX, RX:0.09892, Seconds:[2,2.03,2.03,2.16,1.547][i], TXOverLimit:i===4,
+          }))});
+        await route.fulfill({json});
+      }, {times:1});
+      await page.click("#log [data-impact]");
+      await dialog.locator(".alertTrend > .buckets").waitFor();
+      const combined = dialog.locator(".alertTrend > .grouped");
+      const rawTraffic = dialog.locator(".rawTraffic");
+      assert.equal(await combined.locator(".rx").last().innerText(), "98.92 Mbps");
+      assert.equal(await combined.locator(".tx").nth(2).innerText(), "24.70 Gbps");
+      assert.equal(await combined.locator(".tx").last().innerText(), "—");
+      assert.match(await dialog.innerText(), /全窗口均值 23\.71 Gbps/);
+      assert.doesNotMatch(await dialog.innerText(), /37\.56 Gbps/);
+      await rawTraffic.locator("summary").click();
+      assert.equal(await rawTraffic.locator(".bucket .tx").last().innerText(), "37.56 Gbps 异常");
+      await page.click(".snapshotClose");
+      // Replay the Onyx counter deltas from 106512. Keep the 5 RX samples,
+      // flag the TX outlier independently and preserve the pre-alert mean.
+      const replay = async (durations, rates) => {
+        await page.route(/\/api\/v1\/events\/\d+/, async route => {
+          const json = await (await route.fetch()).json();
+          json.IsSwitch = true;
+          const Buckets = rates.map((TX,i) => ({
+            TX, RX:0.06675, Seconds:durations[i], TXOverLimit:TX > 25,
+          }));
+          const Seconds = durations.reduce((sum,v) => sum + v, 0);
+          Object.assign(json.Snapshot, {LinkGbps:25, ByCycle:true, TriggerIndex:3, PostPending:false,
+            TXGbps:rates[2], RXGbps:0.06675, Seconds, Buckets, Options:[], CandidateCount:0,
+            Ports:[{Port:json.Port, Valid:false}], RXBytes:0.06675 * Seconds / 8e-9,
+            TXBytes:Buckets.reduce((sum,b) => sum + b.TX * b.Seconds / 8e-9, 0)});
+          await route.fulfill({json});
+        }, {times:1});
+        await page.click("#log [data-impact]");
+        await dialog.locator(".alertTrend > .buckets").waitFor();
+      };
+      await replay([2.009674799,1.993431209,1.997795458,2.002494556,2.001323502],
+        [24.286939,24.701480,25.343656,24.948745,24.861503]);
+      assert.match(await dialog.locator(".alertRates").innerText(), /24\.78 Gbps\s*99\.11%/);
+      assert.deepEqual(await combined.locator(".tx").allInnerTexts(),
+        ["TX · 3 周期均值 · 24.78 Gbps","24.95 Gbps","24.86 Gbps"]);
+      assert.equal(await combined.locator(".rx").count(),5);
+      await dialog.locator(".sampleDetails summary").click();
+      assert.match(await dialog.innerText(), /出口单周期速率超限/);
+      assert.match(await dialog.locator(".sampleData").innerText(), /TX 25\.34 Gbps 异常/);
+      assert.doesNotMatch(await dialog.innerText(), /触发前 TX 峰值/);
+      await page.click(".snapshotClose");
+      // The pre-alert rate is 25.5 Gbps even though the full window fits.
+      // Post-alert counters must not correct it or affect the reported mean.
+      await replay([1,2,3,2,2], [21,24,28,10,30]);
+      assert.equal(await dialog.locator(".alertRates .tx").innerText(), "—");
+      assert.equal(await combined.locator(".tx").nth(2).innerText(),"—");
+      assert.equal(await combined.locator(".tx.combined").innerText(),"TX · 2 周期均值 · 20.00 Gbps");
+      await page.click(".snapshotClose");
+      // Onyx 107556. Both post-trigger intervals exceed 25 Gbps. Only
+      // the three-interval total fits, and it must not change the peak.
+      await replay([1.995980994,1.995745153,2.409066132,1.621846605,1.980687285],
+        [16.236799882,24.978379648,15.2953696,37.249640792,25.912075367]);
+      assert.deepEqual(await combined.locator(".tx").allInnerTexts(),
+        ["16.24 Gbps","24.98 Gbps","TX · 3 周期均值 · 24.72 Gbps"]);
+      assert.equal(await combined.locator(".rx").count(),5);
+      assert.match(await dialog.innerText(),/触发前 TX 峰值 24\.98 Gbps/);
+      assert.match(await dialog.innerText(),/TX 全窗口均值 23\.08 Gbps/);
+      assert.doesNotMatch(await dialog.innerText(),/37\.25 Gbps|25\.91 Gbps/);
+      await rawTraffic.locator("summary").click();
+      assert.equal(await rawTraffic.locator(".rateFlag").count(),2);
+      await page.click(".snapshotClose");
+      await replay([2,2,0,2,2], [16,16,0,30,26]);
+      assert.equal(await combined.locator(".tx.combined").count(),0);
+      assert.deepEqual(await combined.locator(".tx").allInnerTexts(),["16.00 Gbps","16.00 Gbps","—","—","—"]);
       await page.click(".snapshotClose");
       assert.deepEqual(errors, []);
       return;
@@ -328,6 +469,7 @@ const cards = Number(n),
       assert.equal(await dialog.locator(".upstream[open]").count(), 2);
       assert.equal(await dialog.locator(".portTraffic:visible").count(), 3);
       assert.match(await dialog.innerText(), /可能性 1\.1\.1.*\[ONE\] · eth0.*\[LEAF-A\]/s);
+      await dialog.locator(".traceSupport").first().click();
       assert.match(await dialog.locator(".flowPath").first().innerText(), /拥塞出口/);
       assert.match(await dialog.locator(".flowPath").last().innerText(), /上游出口/);
       assert.match(await dialog.locator(".traceSupport").first().innerText(), /模型支持有贡献/);
@@ -609,6 +751,21 @@ const cards = Number(n),
       await page.click("#close");
     }
     if (scenario === "dual") {
+      // Adding a Leaf needs one port on A0 and two on A1. Reserve both
+      // planned links even while down, and exclude unknown or busy ports.
+      await mockView(view => {
+        const base = view.Devices.find(d => d.Name === "spine-a0");
+        view.Devices.push({...base, ID:1000, Name:"spine-a1", LLDPPeers:{},
+          Snapshot:{Neighbors:[], Interfaces:Array.from({length:16}, (_,i) =>
+            ({Name:"Eth1/"+(i+1), State:i === 2 ? "unknown" : i === 3 ? "up" : "down"}))}});
+        view.Fabric.Switches.push({...view.Fabric.Switches.find(s => s.Name === "spine-a0"), Name:"spine-a1"});
+        for (const port of [1,2]) view.Fabric.Uplinks.push({
+          Leaf:"leaf-a0", Spine:"spine-a1", LeafPort:13+port, SpinePort:port,
+        });
+      }, {times:1});
+      await go("/");
+      await loc(".accessNumbers").waitFor();
+      assert.deepEqual(await loc(".accessNumbers strong").allTextContents(), ["24", "6", "78", "102"]);
       await go("/");
       await loc("#assets .strip").waitFor();
       // Overview counts include unclassified switches and verified extra links.
@@ -616,6 +773,15 @@ const cards = Number(n),
       assert.deepEqual([totals[0], totals[1], totals[3]], ["3", "2", "5"]);
       assert.match(await page.innerText(".discoveryIssues summary"), /× 2/);
       assert.match(await page.innerText(".inventoryOverview"), /5 \/ 5/);
+      const capacityBox = loc(".inventoryOverview .accessCapacity");
+      const estimates = capacityBox.locator(".accessNumbers strong");
+      // Two 16-port Leaves, three occupied ports each. Only A has a Spine.
+      assert.deepEqual(await estimates.allTextContents(), ["26", "15", "225", "251"]);
+      await capacityBox.locator("select").selectOption("2");
+      assert.deepEqual(await estimates.allTextContents(), ["12", "15", "105", "117"]);
+      await capacityBox.locator("summary").click();
+      assert.match(await capacityBox.locator("tbody").innerText(), /SPINE-A0.*15.*1.*15.*15.*7/s);
+      await capacityBox.locator("summary").click();
       assert.match(await loc(".switchUsage a").first().innerText(), /LEAF-A0.*19%/s);
       await checkTitleIcons();
       assert(await loc("#settingsMenu").isHidden());
@@ -735,6 +901,16 @@ const cards = Number(n),
               await loc(
                 '.tabs a[aria-current][href$="tab=' + tab + '"]',
               ).waitFor();
+              if (tab === "network" || tab === "ports") {
+                assert.match(await page.innerText(".detailCard thead"), /LLDP neighbor \/ port/);
+                const neighbor = loc(".detailCard .lldpDetails").first();
+                assert.equal(await neighbor.innerText(), "Neighbor");
+                await neighbor.click();
+                assert.equal(await loc(".lldpDialog h2").innerText(), "Neighbor");
+                assert.match(await loc(".lldpProof").innerText(), /Local report.*Inventory name.*Peer report/s);
+                assert.match(await loc(".lldpRule").innerText(), /MAC addresses are not used/);
+                await page.keyboard.press("Escape");
+              }
               if (tab === "network") {
                 await loc(".addNet").first().click();
                 await checkEnglish();
@@ -1404,15 +1580,42 @@ const cards = Number(n),
       assert((await loc(".discoveryIssues tbody tr").count()) > 1);
       await add("/switches", "spine-b0", "fakenos");
       await page.click("#add");
-      await page.selectOption("#popup [name=Driver]", "nxos-ssh");
+      const driverChoices = await loc("#popup [name=Driver] option").allTextContents();
+      assert(!driverChoices.some(label => /[\u4e00-\u9fff]/.test(label)));
+      await page.selectOption("#popup [name=Driver]", "huawei-s5720s-28p-si-ac");
+      assert.match(await page.innerText("#popup #hint"), /Telnet.*明文/);
+      assert.equal(await loc("#popup [name=Port]").inputValue(), "23");
+      assert.equal(await loc("#popup [name=Kind]").inputValue(), "saved");
+      assert.equal(await loc("#popup [name=Kind] option").count(), 1);
+      assert.equal(await loc("#popup [name=Secret]").count(), 0);
+      const sharedOption = loc("#popup [name=CredentialID] option").filter({hasText: "lab-password"});
+      await sharedOption.waitFor({state:"attached"});
+      const sharedID = await sharedOption.getAttribute("value");
+      assert(sharedID);
+      assert.equal(await loc("#popup [name=CredentialID] option").filter({hasText:"inline-key"}).count(), 0);
+      assert.match(await loc("#popup .authHint").innerText(), /SSH.*明文/);
+      await page.selectOption("#popup [name=CredentialID]", sharedID);
+      await page.selectOption("#popup [name=Driver]", "maipu-nss5820-54xqfp");
+      assert.equal(await loc("#popup [name=Kind]").inputValue(), "local");
+      assert.deepEqual(await loc("#popup [name=Kind] option").evaluateAll(opts => opts.map(o => o.value)), ["local", "saved"]);
+      await page.selectOption("#popup [name=Kind]", "saved");
+      assert.equal(await loc("#popup [name=Port]").inputValue(), "22");
+      assert.equal(await loc("#popup [name=Secret]").count(), 0);
+      await sharedOption.waitFor({state:"attached"});
+      assert.equal(await sharedOption.getAttribute("value"), sharedID);
+      await page.selectOption("#popup [name=CredentialID]", sharedID);
+      assert.match(await page.innerText("#popup #hint"), /NSS5820-54XQFP/);
+      await page.selectOption("#popup [name=Driver]", "nvidia-msn2010-cb2f");
+      assert.match(await page.innerText("#popup #hint"), /MSN2010-CB2F/);
+      await page.selectOption("#popup [name=Driver]", "cisco-93180yc-fx3");
       assert.match(await page.innerText("#popup #hint"), /93180YC-FX3/);
       await page.selectOption("#popup [name=Kind]", "saved");
       await loc("#popup [name=CredentialID] option")
         .filter({ hasText: "inline-key" })
         .waitFor({ state: "attached" });
-      await page.selectOption("#popup [name=Kind]", "key");
-      await page.selectOption("#popup [name=KeySource]", "upload");
-      await page.setInputFiles("#popup [name=KeyFile]", keyFile);
+      const savedSwitchKey = await loc("#popup [name=CredentialID] option").filter({ hasText: "inline-key" }).getAttribute("value");
+      await page.selectOption("#popup [name=CredentialID]", savedSwitchKey);
+      assert.equal(await loc("#popup [name=KeyFile]").count(), 0);
       await page.fill("#popup [name=Name]", "switch-test");
       assert.equal(await loc("#popup [name=Name]").evaluate((e) => e.checkValidity()), false);
       await page.fill("#popup [name=Name]", "core-15-3");
@@ -1420,13 +1623,12 @@ const cards = Number(n),
       assert.equal(await page.inputValue("#popup [name=Name]"), "15-3");
       assert.equal(await page.innerText("#labelHint"), "[CORE-15-3]");
       await page.fill("#popup [name=Target]", "switch-test");
-      await page.fill("#popup [name=Profile]", "switch-key");
-      await page.fill("#popup [name=User]", "collector");
       await page.route("**/api/v1/devices/test", async (route) => {
-        const { Credential, Name, Driver } = route.request().postDataJSON();
-        assert.equal(Driver, "nxos-ssh");
+        const { Credential, CredentialID, Name, Driver } = route.request().postDataJSON();
+        assert.equal(Driver, "cisco-93180yc-fx3");
         assert.equal(Name, "core-15-3");
-        assert(Credential.Kind === "key" && Credential.Secret === keyFile.buffer.toString());
+        assert.equal(Credential, undefined);
+        assert.equal(CredentialID, Number(savedSwitchKey));
         await route.fulfill({ json: { Interfaces: 12 } });
       }, { times: 1 });
       const sshReview = { Target: "switch-test:22", Algorithm: "ssh-ed25519",
@@ -1635,6 +1837,17 @@ const cards = Number(n),
     await page.click("#history>summary");
     await loc("#log tbody").waitFor();
     await checkTitleIcons();
+    if (scenario === "dual") {
+      await page.route(/\/api\/v1\/events\?type=qos/, route => route.fulfill({
+        json: ["无损配置告警解除", "无损配置不一致"].map(Status => ({
+          Status, Time: new Date().toISOString(), Name: "leaf-a0", Port: "Eth1/2", IsSwitch: true,
+          QoSDifferences: [{Field:"Kmax", Observed:"3000", Target:"4000"}],
+        })),
+      }));
+      await page.click("#qosOnly");
+      await loc("#log tbody tr").filter({hasText:"无损配置不一致"}).waitFor();
+      assert.match(await page.innerText("#log"), /无损配置告警解除.*此前差异.*无损配置不一致.*Kmax 回读 3000 KiB，目标 4000 KiB/s);
+    }
     await page.click("#congestionOnly");
     await loc("#log .congestionTime").first().waitFor();
     assert.equal(await loc("#log tbody tr").count(), 2);
@@ -1648,7 +1861,35 @@ const cards = Number(n),
     await page.fill("#eventSearch", "");
     assert.equal(await loc("#log [data-impact]").count(), 2);
     await page.click("#congestionOnly");
-    await loc("#log tbody tr").filter({hasText:"PFC 事件"}).first().waitFor();
+    await loc("#log tbody tr").filter({hasText:"PFC 告警"}).first().waitFor();
+    await page.click("#pfcOnly");
+    if (scenario === "dual") {
+      // Read a just-triggered event first, then let the dialog refresh from
+      // the completed archive even though the live port is already clear.
+      await page.route("**/api/v1/events/*", async route => {
+        const json = await (await route.fetch()).json();
+        json.Time = new Date().toISOString();
+        json.PFCDetail.Buckets = json.PFCDetail.Buckets.slice(0, 3);
+        await route.fulfill({json});
+      }, {times:1});
+    }
+    await loc("#log [data-pfc]").first().click();
+    const pfc = loc("#live dialog.snapshot");
+    await pfc.locator(".pfcCycles").waitFor();
+    assert.match(await pfc.innerText(), /PFC 告警详情/);
+    assert.match(await pfc.innerText(), /本端方向 · 方向未知/);
+    assert.match(await loc("#log").innerText(), /PFC 告警 · 方向未知/);
+    assert.equal(await pfc.locator(".pfcCycles tbody tr").count(), 5);
+    const trigger = await pfc.locator(".pfcCycles tbody tr").nth(2).locator("td").allTextContents();
+    assert.deepEqual(trigger.slice(0, 5), ["前 1 · 触发", "1 s", "8.00 Mbps", "16.00 Mbps", "1"]);
+    if (scenario === "dual") {
+      assert.equal(await pfc.locator(".pfcCycles tbody tr").filter({hasText:"采样中"}).count(), 2);
+      await pfc.locator(".pfcCycles tbody tr").last().filter({hasText:"16.00 Mbps"}).waitFor();
+    }
+    assert.equal(await pfc.locator(".impactScope").count(), 0);
+    await pfc.locator(".snapshotClose").click();
+    await page.click("#pfcOnly");
+    await loc("#log [data-impact]").first().waitFor();
     await page.fill("#eventSearch", "leaf-b0 Eth1/16 拥塞");
     assert.equal(await loc("#log [data-impact]").count(), 1);
     assert.match(await page.innerText("#log"), /个候选入口/);
@@ -1666,6 +1907,8 @@ const cards = Number(n),
     await impact.locator(".impactScope > summary").click();
     assert.match(await impact.innerText(), /\[NODE-1\] ↔ \[NODE-2\]/);
     assert.equal(await impact.locator(".bucket").count(), 5);
+    assert.equal(await impact.locator(".bucket.afterAlert").count(), 2);
+    assert.match(await impact.locator(".alertTrend summary").innerText(), /触发前 3 个周期.*触发后 2 个周期/);
     const rates = impact.locator(".alertRates");
     assert.match(await impact.locator(".alertReason").innerText(), /100 Gbps/);
     assert.equal(await rates.locator(".rx").innerText(), "0.01 Gbps");
@@ -1680,7 +1923,8 @@ const cards = Number(n),
     const totals = await impact.locator(".windowTitle:has(.rx)").innerText();
     assert.match(totals, /接收总量 \(RX\) 5\.00 MB/);
     assert.match(totals, /发送总量 \(TX\) 10\.00 MB/);
-    assert.match(totals, /逐秒速率（Gbps）/);
+    assert.match(totals, /按实际周期计算均速/);
+    assert.match(totals, /触发前 TX 峰值/);
     if (scenario === "dual") {
       assert.deepEqual(await impact.locator(".pathHost small").allTextContents(), [
         "enp1s0f0", "enp1s0f0",
@@ -1699,7 +1943,7 @@ const cards = Number(n),
     );
     await impact.locator(".snapshotClose").click();
     assert.match(await page.innerText("#log"), /拥塞已恢复/);
-    assert.doesNotMatch(await page.innerText("#log"), /PFC 事件/);
+    assert.doesNotMatch(await page.innerText("#log"), /PFC 告警/);
     await page.fill("#eventSearch", "");
     let log = await page.innerText("#log");
     const nextEvents = loc('#log .pager [aria-label="下一页"]:enabled');
@@ -1712,7 +1956,7 @@ const cards = Number(n),
       "拥塞已恢复",
       "接线不符",
       "队列漂移",
-      "PFC 事件",
+      "PFC 告警",
       "无损队列丢弃",
       "未知",
       "正常",
@@ -1765,13 +2009,15 @@ const cards = Number(n),
     assert.equal(await impact.locator(".portTraffic tbody tr").count(), 2 * ports + 1);
     const options = impact.locator(".ingressOption:visible");
     assert.equal(await options.count(), ports === 2 && scenario !== "standby" ? 3 : 2);
-    assert.match(await options.first().innerText(), /可能性 1.*\[NODE-1\] · enp.*\[LEAF-B0\] · Eth.*⇢\s*Eth1\/16/s);
-    assert.equal(await options.first().locator(".flowPath .inputTag").innerText(), "候选入口");
+    assert.match(await options.first().innerText(), /可能性 1.*\[NODE-1\] · enp.*Eth.*入口平均 RX/s);
+    assert.equal(await options.first().locator(".pathOutput").isVisible(), false);
     assert.match(await options.first().locator(".traceSupport").innerText(), /证据不足/);
     assert.match(await impact.locator(".snapshotMeta").innerText(), /拥塞已恢复.*确认恢复/s);
     assert.match(await impact.innerText(), /编号不代表概率/);
     assert.equal(await options.first().locator("small:visible").count(), 0);
     await options.first().locator(".traceSupport").click();
+    assert.match(await options.first().innerText(), /可能性 1.*\[NODE-1\] · enp.*\[LEAF-B0\] · Eth.*⇢\s*Eth1\/16/s);
+    assert.equal(await options.first().locator(".flowPath .inputTag").innerText(), "候选入口");
     assert.match(await options.first().innerText(), /其他活跃出口/);
     if (scenario === "dual") {
       // No native fullscreen in a restricted embed. Escape should only restore the dialog.
@@ -1880,6 +2126,23 @@ const cards = Number(n),
       .filter({ hasText: "leaf-a0" })
       .first()
       .waitFor();
+    const lldp = loc("dialog.lldpDialog");
+    const cableButton = loc('.cardPort[data-hca-port="enp1s0f0"] .lldpDetails');
+    assert.equal(await cableButton.innerText(), "邻接");
+    assert.equal(await cableButton.getAttribute("aria-label"), "enp1s0f0 · 查看邻接信息");
+    await cableButton.click();
+    assert.equal(await lldp.locator("h2").innerText(), "邻接");
+    assert.match(await lldp.innerText(), /enp1s0f0.*LEAF-A0.*Eth1\/1.*双向确认/s);
+    assert.match(await lldp.locator(".lldpProof").innerText(),
+      /本端上报.*leaf-a0.*Eth1\/1.*设备名称匹配.*对端上报.*node-1.*enp1s0f0/s);
+    assert.match(await lldp.locator(".lldpRule").innerText(), /接口 MAC 不参与匹配/);
+    await page.keyboard.press("Escape");
+    if (scenario === "standby") {
+      await loc('.cardPort[data-hca-port="enp1s0f1"] .lldpDetails').click();
+      assert.match(await lldp.innerText(), /enp1s0f1.*LEAF-A0.*Eth1\/2.*仅对端上报/s);
+      assert.match(await lldp.locator(".lldpProof").innerText(), /本端上报.*无对应记录.*对端上报.*enp1s0f1/s);
+      await page.keyboard.press("Escape");
+    }
     await page.click('a[href$="tab=network"]');
     const peers = loc(".detailCard .peerLink");
     assert.equal(
@@ -1897,7 +2160,9 @@ const cards = Number(n),
       await selectedNeighbor.innerText(),
       /enp1s0f0.*\[LEAF-A0\].*Eth1\/1/s,
     );
-    await selectedNeighbor.locator(".peerLink").click();
+    await selectedNeighbor.locator(".lldpDetails").click();
+    assert.match(await lldp.innerText(), /系统名称.*leaf-a0.*端口 ID.*Eth1\/1/s);
+    await lldp.locator(".peerLink").click();
     await loc("h1").filter({ hasText: "[LEAF-A0]" }).waitFor();
     assert.equal(await loc('.tabs a[href$="tab=lldp"]').count(), 0);
     assert.match(await page.innerText(".detailCard thead"), /接线发现/);
@@ -1907,6 +2172,9 @@ const cards = Number(n),
     await go(oldSwitch.pathname + oldSwitch.search);
     await loc('.tabs a[aria-current][href$="tab=ports"]').waitFor();
     await selectedNeighbor.waitFor();
+    await selectedNeighbor.locator(".lldpDetails").click();
+    assert.match(await lldp.innerText(), /Eth1\/1.*NODE-1.*enp1s0f0.*双向确认/s);
+    await lldp.locator("button").click();
     assert.match(
       await selectedNeighbor.innerText(),
       /Eth1\/1.*\[NODE-1\].*enp1s0f0/,
@@ -2082,6 +2350,9 @@ const cards = Number(n),
     assert.equal(await loc(".socket.free").count(), 16 - used);
     await loc(".socket").first().click();
     assert.match(await page.innerText(".portHint"), /\[NODE-1\].*enp1s0f0/);
+    await loc(".portHint .lldpDetails").click();
+    assert.match(await lldp.innerText(), /Eth1\/1.*NODE-1.*enp1s0f0/s);
+    await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 390, height: 830 });
     assert(
       await page.evaluate(
@@ -2262,6 +2533,21 @@ const cards = Number(n),
       await loc(".kmaxLimit").filter({hasText:"32768 KiB"}).waitFor();
       assert.equal(await loc(".probabilityNote").count(), 0);
       assert.match(await loc(".kmaxLimit").innerText(), /上限未知.*MMU/);
+      sw.Driver = "maipu-nss5820-54xqfp";
+      sw.Snapshot.ProductModel = "NSS5820-54XQFP(V1)";
+      sw.Snapshot.ProductVersion = "9.7.1.11(integrity)";
+      sw.Snapshot.LLDP = "disabled";
+      sw.Snapshot.Interfaces = [{ Name: "te0/1", State: "up", Speed: "10G", QoS: { Marking: false } }];
+      await page.route(/\/api\/v1\/devices\/\d+\/qos(?:\?refresh=1)?$/, (route) =>
+        route.fulfill({ json: { Revision: sw.Revision, Time: sw.Snapshot.Time, Ports: { "te0/1": { Marking: false } } } }));
+      await page.reload({waitUntil: "domcontentloaded"});
+      await loc(".nodeSource").filter({hasText: "交换机实时回读"}).waitFor();
+      assert.equal(await loc(".applySwitch").count(), 0);
+      assert.match(await loc(".qosObserved").innerText(), /ECN 关闭.*PFC 未知/);
+      await page.click(".qosCommands summary");
+      assert.equal(await loc(".qosCommands [data-source] option").count(), 1);
+      await page.selectOption(".qosCommands [data-port]", "te0/1");
+      assert.equal(await preview.innerText(), "show priority-flow-control interface tengigabitethernet 0/1\nshow ecn");
     }
     assert.deepEqual(errors, []);
     console.log(

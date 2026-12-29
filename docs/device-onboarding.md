@@ -4,7 +4,7 @@
 |---|---|---|
 | 主动加入（推荐） | 批量部署、长期管理、配置下发 | 在「新增服务器」保存管理地址，下载 Join 脚本并在节点执行。批量接入可勾选多台服务器下载 ZIP，或使用「签发节点脚本」 |
 | SSH 直连 | 已有服务器、快速接入、免安装 GoRoCE | 在「服务器 → 新增服务器」选择「SSH 直连」，选择或创建凭据，测试连接后保存并扫描 |
-| 交换机 | SONiC、FakeNOS | 在「交换机 → 新增交换机」中选择驱动、凭据和端口，测试并扫描 |
+| 交换机 | Huawei S5720S-28P-SI-AC、迈普 NSS5820-54XQFP(V1)、NVIDIA MSN2010-CB2F、Cisco Nexus 93180YC-FX3、SONiC、FakeNOS | 在「交换机 → 新增交换机」中选择驱动、凭据和端口，测试并扫描 |
 
 ![节点主动加入、控制器 SSH 采集与交换机接入](images/device-onboarding.svg)
 
@@ -68,7 +68,7 @@ go build -o ./goroce ./cmd/goroce
 
 ### 2.1 已有 SSH 信任时直接接入
 
-1. 在「设置 → 凭据管理」新增凭据。选择控制器密钥、密码或无口令 SSH 私钥，填写采集账号。可在设备表单中同时创建并绑定凭据。
+1. 在「设置 → 凭据管理」新增凭据。选择控制器密钥、密码或无口令 SSH 私钥，填写采集账号。服务器也可在录入表单中同时创建并绑定凭据。
 2. 选择控制器密钥时，下载 `goroce-controller.pub` 并核对指纹，或复制页面生成的导入命令，在节点以采集账号执行。使用下载文件时，先安全传到采集用户的主目录，执行以下命令。
 
 ```sh
@@ -190,29 +190,47 @@ enp129s0f0  mlx5_1/1  down  02:00:00:00:01:02  -  no neighbor
 
 ### 交换机准备
 
-推荐在「新增交换机」选择已有凭据或新建密码、私钥或控制器密钥凭据，填管理 IP 和 SSH 端口后点击「测试连接」。直连主机信任要求见 2.1。下列示例适用于选择「控制器现有 SSH 配置 / 环境变量」的设备。在控制器服务账户下选择对应驱动，先用 `inspect` 验证只读访问。此命令只输出快照，不写入清单。
+SSH 交换机只能选择已有凭据，或使用控制器已配置的 SSH 证书或密钥免密登录。密码、私钥和控制器密钥凭据请先在「设置 → 凭据管理」中创建。选择已有凭据时填写管理 IP 和 SSH 端口，点击「测试连接」。直连主机信任要求见 2.1。下列 SSH 别名示例适用于选择「SSH 证书 / 密钥免密」的交换机。在控制器服务账户下选择对应驱动，先用 `inspect` 验证只读访问。此命令只输出快照，不写入清单。
 
 | 驱动 | 接入目标 | 当前可验收范围 |
 |---|---|---|
-| `nxos-ssh` | 管理 IP 和端口，或 OpenSSH 别名 | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式。版本、端口、速率、累计计数、LLDP、CoS 3 的 PFC 和 QoS 组 3 的 ECN。已用模拟 SSH 会话验证，待实机验收 |
-| `onyx-ssh` | 管理 IP 和端口，或 OpenSSH 别名 | NVIDIA Onyx 3.10。主机名、版本、端口状态和速率、收发计数、丢弃、错误、暂停帧、ECN 标记、优先级 3 的 PFC 和 ECN 配置及 LLDP 邻居 |
+| `huawei-s5720s-28p-si-ac` | 管理 IP 和 Telnet 端口（默认 23） | Huawei S5720S-28P-SI-AC，VRP 5.170。物理端口、累计计数和 LLDP |
+| `maipu-nss5820-54xqfp` | 管理 IP 和端口，或 OpenSSH 别名 | 迈普 NSS5820-54XQFP(V1)，MyPower 9.7.1.11。采集端口状态、实际速率、计数器、LLDP 和可确认的 QoS 数据 |
+| `cisco-93180yc-fx3` | 管理 IP 和端口，或 OpenSSH 别名 | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式。版本、端口、速率、累计计数、LLDP、CoS 3 的 PFC 和 QoS 组 3 的 ECN。已用模拟 SSH 会话验证，待实机验收 |
+| `nvidia-msn2010-cb2f` | 管理 IP 和端口，或 OpenSSH 别名 | NVIDIA MSN2010-CB2F，Onyx 3.10.4006。主机名、版本、端口状态和速率、收发计数、丢弃、错误、暂停帧、ECN 标记、优先级 3 的 PFC 和 ECN 配置及 LLDP 邻居 |
 | `sonic-ssh` | OpenSSH 别名 `leaf-a0` 或 `user@host` | SONiC 接口状态、计数及可用的 QoS 数据。当前驱动未采集 LLDP，无法单靠此驱动推导完整交换机互联 |
 | `fakenos` | `127.0.0.1:27001` | 167 实验隧道下的 NX-OS 模拟设备。支持接口和 LLDP 验证，不能代表真实交换机调优能力 |
 
+迈普、Cisco 和 NVIDIA 三款硬件驱动在每个 SSH 会话首次采集、核对或下发前校验型号。迈普读取 `show version` 的 Hardware Model，Cisco 读取 `show version | json` 的 chassis_id，NVIDIA 读取 `show inventory` 的 CHASSIS 料号。Onyx 的 `x86onie` 无法区分机型。旧名称 `nxos-ssh`、`onyx-ssh` 分别兼容上述 Cisco 和 NVIDIA 型号，也执行型号校验。无需重建已有设备。
+
+**Huawei S5720S-28P-SI-AC 接入**
+
+1. 在「交换机 → 新增交换机」选择「Huawei S5720S-28P-SI-AC · VRP · Telnet」。填写管理地址和端口，选择已保存的「用户名和密码（SSH / Telnet）」凭据。可以和 SSH 设备选择同一条凭据，更新密码会影响所有绑定设备。Telnet 明文传输用户名和密码，仅在隔离管理网使用。SSH 私钥、控制器密钥和别名不能用于 Telnet。
+2. 点击「测试连接」。驱动在用户视图用 `display version` 核对完整机型。通过后执行 `screen-length 0 temporary` 关闭本次会话的分页，再读取 `display interface` 和 `display lldp neighbor`。已在 VRP 5.170（V200R011C10SPC600）验证。
+3. 保存并扫描。物理端口范围为 `GigabitEthernet0/0/1` 至 `GigabitEthernet0/0/28`。诊断读取收发字节、包数、丢弃、错误、CRC 和普通暂停帧。此驱动不提供 PFC、ECN 核对或无损参数下发。
+
+**迈普 NSS5820-54XQFP(V1) 接入**
+
+1. 在「交换机 → 新增交换机」选择「Maipu NSS5820-54XQFP(V1) · MyPower」。账号登录后应直接进入 `#` 提示符。可使用密码凭据，或通过已配置的免交互 SSH 别名执行 `./goroce inspect -driver maipu-nss5820-54xqfp -target maipu-leaf`。
+2. 驱动读取 `show interface switchport brief` 和 `show interface switchport statistics`，自动翻页，诊断间隔至少 5 秒。未拆分端口依次为 `te0/1` 至 `te0/48`、`40ge0/49` 至 `40ge0/50`、`100ge0/51` 至 `100ge0/54`。规划可设置 `naming: maipu-nss5820-54xqfp`。
+3. `show lldp` 显示关闭时标为 `disabled`。已开启时查询 `show lldp neighbors`。扫描不会修改 LLDP。实机验收时 LLDP 关闭，非空邻居表仅通过样例测试。
+4. 使用 `show priority-flow-control` 核对 CoS 3，只有表头时保留未知。仅在 `show ecn` 明确返回 `ecn disenable` 时标记全部端口关闭，其他情况无法确认逐队列状态。无损参数仅保存本地目标，不下发设备。
+
 **Cisco Nexus 93180YC-FX3 接入**
 
-1. 在控制器上核验并固定 SSH 主机公钥。打开「交换机 → 新增交换机」，选择 `Cisco Nexus 93180YC-FX3 · nxos-ssh`。选用登录后直接进入 `#` 提示符的只读账号，测试连接后保存并扫描。使用 SSH 别名时可先执行 `./goroce inspect -driver nxos-ssh -target nexus-leaf`。
+1. 在控制器上核验并固定 SSH 主机公钥。打开「交换机 → 新增交换机」，选择 `Cisco Nexus 93180YC-FX3 · NX-OS`。选用登录后直接进入 `#` 提示符的只读账号，测试连接后保存并扫描。使用 SSH 别名时可先执行 `./goroce inspect -driver cisco-93180yc-fx3 -target nexus-leaf`。
 2. 会话使用 `terminal length 0` 关闭分页。需允许 `show version | json`、[`show interface | json`](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/102x/command-reference/show/b_n9k_show_commands_1021/m_i_showcmds.pdf#page=107)、`show lldp neighbors detail | json`、`show interface priority-flow-control | json` 和 `show running-config ipqos`。最后一条仅查询 QoS 配置，控制器不保存原始命令输出。
 3. 「诊断」以 2 秒为周期读取物理以太网口和计数器，邻居来自最近一次扫描。无损页按 CoS 3 核对 [PFC 运行状态](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/qos/cisco-nexus-9000-nx-os-quality-of-service-configuration-guide-103x/m-configuring-priority-flow-control.html)。ECN 仅识别出口队列策略中标准的 `c-out-8q-q3` 和 `c-out-q3` 类。端口显式绑定优先于系统策略。缺少绑定、厂商未返回的数据和无法识别的分类显示为未知。请在设备上核验实际入口分类。
-4. 「等价命令」可切换设备回读、当前表单和核对命令，并筛选单个端口。表单示例使用同号的 UP 和 QoS 组，WRED 权重取 0。应用前请核实全局无损类、缓冲和端口策略的影响范围。控制器不会执行这些命令。
+4. 「等价命令」可切换设备回读、当前表单和核对命令，并筛选单个端口。表单示例使用同号的 UP 和 QoS 组，WRED 权重取 0。应用前请核实全局无损类、缓冲和端口策略的影响范围。有 `scan` 权限时可执行核对命令，配置命令仅供预览。
 
 **NVIDIA Onyx 接入**
 
-1. 在控制器服务账户的 `known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 文件中固定已核验的交换机主机公钥。选择「交换机 → 新增交换机 → NVIDIA Onyx · onyx-ssh」。使用管理 IP、SSH 端口和凭据管理中的账号。密码凭据支持键盘交互式登录。使用 `inspect` 时需配置可免交互登录的 OpenSSH 别名。
+1. 在控制器服务账户的 `known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 文件中固定已核验的交换机主机公钥。选择「交换机 → 新增交换机 → NVIDIA MSN2010-CB2F · Onyx」。使用管理 IP、SSH 端口和凭据管理中的账号。密码凭据支持键盘交互式登录。使用 `inspect` 时需配置可免交互登录的 OpenSSH 别名。
 2. 账号需要有权进入 `enable`，不支持单独的二次提权口令。驱动通过 SSH 终端在当前会话关闭分页，执行 `show version`、`show interfaces ethernet status`、`show interfaces ethernet counters` 和 `show lldp remote`。无需获取运行配置。
 3. 如果 LLDP 端口 ID 为 MAC 地址，驱动通过 `show lldp interfaces ethernet 1/17 remote` 等逐端口查询补充物理网卡名。仅在远端系统名和端口 ID 匹配，且端口描述为唯一接口名时采用，否则保留原端口 ID。接线发现支持按唯一主机名匹配设备编号。发现单台交换机和服务器的接线不会凭空生成 Spine 或平面。
 4. 扫描和「无损参数」回读还需允许 `show dcb priority-flow-control`、`show qos` 和按端口范围执行的 [`show interfaces ethernet 1/1-1/22 congestion-control`](https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=495)。控制器根据各端口优先级 3 的实际 TC 映射读取 ECN，按全局 PFC、优先级列表和每个端口的运行状态判断 PFC。保留端口管理模式、运行状态及原始阈值。未读到的概率留空。
-5. 「诊断」默认每 2 秒读取接口状态和计数器，邻居来自最近一次扫描。累计暂停帧不等于某优先级的 PFC 帧，缺失的数据不填零。此驱动不下发交换机配置，不生成仿真拥塞事件。
+5. 「诊断」默认每 2 秒读取接口状态和计数器，邻居来自最近一次扫描。累计暂停帧不等于某优先级的 PFC 帧，缺失的数据不填零。诊断和定时扫描不会修改交换机配置。
+6. 「重新读取」会尝试在配置模式查询 `maximum-absolute ?` 的参数范围，不提交该配置行。无权限时仍可查看常规回读值。要修改端口，请先[核对目标和下发范围](usage.md#无损参数)，排空相关业务后再确认。
 
 **SONiC 示例**。先将核验过的交换机主机公钥放入服务账户的 known_hosts。使用现有只读身份，在该账户的 `~/.ssh/config` 中配置别名。
 
@@ -288,7 +306,7 @@ CLI 打印各设备 ID 和名称。重复执行会复用同名且驱动、目标
 
 ### Dashboard 核对顺序
 
-1. 在[首页](http://127.0.0.1:8080/)核对接入总数、服务器数、交换机数和 LLDP 邻居数。设备列表每页 16 行，支持勾选后「批量扫描」。
+1. 在[首页](http://127.0.0.1:8080/)核对接入总数、服务器数、交换机数和 LLDP 邻居数。设备列表默认每页 10 行，支持勾选后「批量扫描」。
 2. 在设备列表点「更多 → 接口」查看快照，点设备名查看详情。「更多 → 扫描」更新单台设备。最近采集时间代表上次成功快照，不代表设备持续在线。
 3. 打开[拓扑](http://127.0.0.1:8080/topology) →「接线发现」→ 核对本端接口、对端设备与端口 →「重新计算」。改线后先扫描两端，再重新计算。平面和轨道按接线证据推导，无需录入。
 4. 仿真样例核对 `node-001/enp65s0f0 ↔ leaf-a0/Eth1/1`。若只有单侧信息，先查待确认项，再补齐双向 LLDP。拓扑内设备数可能小于接入清单。

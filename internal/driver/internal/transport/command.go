@@ -12,19 +12,28 @@ import (
 
 // Shell executes fixed collector commands over an SSH alias or a bound host.
 type Shell struct {
-	Target  string
-	Address string
-	Config  *ssh.ClientConfig
-	Run     func(context.Context, string, string) ([]byte, error)
+	publicKeyOnly bool
+	Target        string
+	Address       string
+	Config        *ssh.ClientConfig
+	Run           func(context.Context, string, string) ([]byte, error)
 }
 
 func NewShell(target, address string, config *ssh.ClientConfig) Shell {
-	s := Shell{Target: target, Address: address, Config: config}
+	return newShell(target, address, config, false)
+}
+
+func NewSwitchShell(target, address string, config *ssh.ClientConfig) Shell {
+	return newShell(target, address, config, true)
+}
+
+func newShell(target, address string, config *ssh.ClientConfig, publicKeyOnly bool) Shell {
+	s := Shell{Target: target, Address: address, Config: config, publicKeyOnly: publicKeyOnly}
 	s.Run = func(ctx context.Context, host, command string) ([]byte, error) {
 		if config != nil {
 			return runCommand(ctx, address, config, command)
 		}
-		args := append(sshArgs("-T"), host, command)
+		args := append(sshArgs("-T", publicKeyOnly), host, command)
 		return exec.CommandContext(ctx, "ssh", args...).Output()
 	}
 	return s

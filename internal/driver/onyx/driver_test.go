@@ -83,12 +83,15 @@ func TestOnyxSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := New(addr, config)
-	for _, mode := range []string{"inventory", "sample"} {
+	for _, mode := range []string{"inventory", "sample", "scheduled"} {
 		sample := mode != "inventory"
 		cmds := []string{"no cli session paging enable", "show inventory", "show interfaces ethernet counters", "show interfaces ethernet status", "show interfaces ethernet counters pfc prio 3"}
 		if sample {
 			cmds = append(cmds, "show interfaces ethernet counters", "show interfaces ethernet counters pfc prio 3")
-
+			if mode == "scheduled" {
+				cmds[2], cmds[3] = cmds[3], cmds[2]
+				cmds = append(cmds[:5:5], append([]string{"show interfaces ethernet status"}, cmds[5:]...)...)
+			}
 		} else {
 			cmds = []string{"enable", "no cli session paging enable", "show inventory", "show version", "show interfaces ethernet status", "show interfaces ethernet counters", "show interfaces ethernet counters pfc prio 3", "show lldp remote", "show lldp interfaces ethernet 1/17 remote",
 				"show dcb priority-flow-control", "show qos", "show interfaces ethernet 1/9 congestion-control", "show interfaces ethernet 1/17 congestion-control", "show interfaces ethernet 1/22 congestion-control", "show interfaces ethernet 1/23/1 congestion-control"}
@@ -99,8 +102,18 @@ func TestOnyxSwitch(t *testing.T) {
 		var s model.Snapshot
 		if sample {
 			var read func() (model.Snapshot, error)
-			read, err = d.(device).OpenInterfaceSampler(ctx)
+			var refresh func() error
+			if mode == "scheduled" {
+				read, refresh, err = d.(device).OpenScheduledSampler(ctx)
+			} else {
+				read, err = d.(device).OpenInterfaceSampler(ctx)
+			}
 			for n := 0; n < 2 && err == nil; n++ {
+				if n == 1 && refresh != nil {
+					if err = refresh(); err != nil {
+						break
+					}
+				}
 				before := time.Now()
 				s, err = read()
 				if err == nil && (s.CounterEnd.Before(s.CounterTime) || s.PFCTime.Before(s.CounterEnd) || s.PFCEnd.Before(s.PFCTime)) {

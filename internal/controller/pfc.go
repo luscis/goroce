@@ -1,6 +1,9 @@
 package controller
 
-const preSlots = 3
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // Keep integer counters exact in browsers. A missing delta differs from zero.
 type pfcSend struct {
@@ -112,4 +115,45 @@ func (x *metric) trackPFC(old metric, change func(string) (uint64, bool)) {
 	if x.PFC {
 		x.PFCDirection = b.direction()
 	}
+}
+
+// A send burst can start while RX is active. A frame-only report must
+// not mask the first positive duration sample.
+func (x *metric) startsPFC(old *metric) bool {
+	return x.PFC && (!old.PFC || x.PFCSend != nil && (old.PFCSend == nil ||
+		old.PFCSend.Counter == "tx_prio3_pause" && x.PFCSend.Counter != old.PFCSend.Counter))
+}
+
+// A one-cycle burst can end before either follow-up arrives. Track each
+// event independently, including overlapping windows and simultaneous ECN.
+func (m *monitor) updatePFC(x *metric, old metric) {
+	if !x.PFC {
+		x.PFCEventID = 0
+	}
+	copy(x.pfcPending[1:], old.pfcPending[:])
+	x.pfcPending[0] = 0
+	for i, id := range old.pfcPending {
+		if id == 0 {
+			continue
+		}
+		data, err := json.Marshal(x.pfcHistory[preSlots-1])
+		if err == nil {
+			_, err = m.db.Exec(`UPDATE events SET data=json_insert(CAST(data AS TEXT), '$.PFCDetail.Buckets[#]', json(?))
+				WHERE id=? AND json_array_length(CAST(data AS TEXT), '$.PFCDetail.Buckets')=?`, string(data), id, preSlots+i)
+		}
+		if err != nil {
+			fmt.Println(err)
+		}
+	}
+}
+
+func (x *metric) freezePFC() {
+	d := pfcDetails(*x)
+	d.BucketSeconds = x.period.Seconds()
+	if d.BucketSeconds == 0 {
+		d.BucketSeconds = 1 // Legacy lab replays.
+	}
+	d.Buckets = append(d.Buckets, x.pfcHistory[:]...)
+	x.PFCDetail = d
+	x.PFCEventID = 0
 }

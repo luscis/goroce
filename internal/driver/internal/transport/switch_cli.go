@@ -21,11 +21,19 @@ type CLI struct {
 	ReportedHostname string
 }
 
-var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*(\(config(?: interface ethernet [0-9/]+)?\)\s*#|[>#])$`)
+// MyPower overwrites the pager with 13 spaces. Preserve any indentation
+// that follows, since the LLDP table uses fixed-width columns.
+var myPowerPage = regexp.MustCompile(`(?m)^---MORE---(?: {13})?`)
+var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*(\(config(?: interface ethernet [0-9/]+|-if(?:-[a-zA-Z0-9/]+)?)?\)\s*#|[>#])$`)
 var switchEscape = regexp.MustCompile("\x1b" + `\[[0-9;?]*[a-zA-Z~]`)
 
 func (cli *CLI) Read() (string, string, error) {
+	return cli.read(1)
+}
+
+func (cli *CLI) read(pageBatch int) (string, string, error) {
 	var text strings.Builder
+	sent := 0
 	buf := make([]byte, 8192)
 	for text.Len() < 8<<20 {
 		n, err := cli.out.Read(buf)
@@ -43,7 +51,14 @@ func (cli *CLI) Read() (string, string, error) {
 		if strings.HasSuffix(strings.ToLower(tail), "password:") {
 			return "", "", errors.New("switch enable requires a separate password")
 		}
-		if strings.HasSuffix(strings.ToLower(tail), "--more--") {
+		// MyPower accepts queued spaces. Count actual markers since a
+		// single SSH read can contain multiple pages or a partial page.
+		if tail == "---MORE---" && strings.Count(s, "---MORE---") > sent {
+			if _, e := io.WriteString(cli.in, strings.Repeat(" ", pageBatch)); e != nil {
+				return "", "", e
+			}
+			sent += pageBatch
+		} else if tail != "---MORE--" && strings.HasSuffix(strings.ToLower(tail), "--more--") {
 			if _, e := io.WriteString(cli.in, " "); e != nil {
 				return "", "", e
 			}
@@ -57,15 +72,28 @@ func (cli *CLI) Read() (string, string, error) {
 }
 
 func (cli *CLI) Run(command string) (string, error) {
+	return cli.run(command, 1)
+}
+
+// RunMyPowerTable batches page advances for long read-only tables on
+// MyPower, where a single statistics command can span over 80 screens.
+func (cli *CLI) RunMyPowerTable(command string) (string, error) {
+	return cli.run(command, 16)
+}
+
+func (cli *CLI) run(command string, pageBatch int) (string, error) {
 	if _, err := io.WriteString(cli.in, command+"\n"); err != nil {
 		return "", err
 	}
-	raw, mode, err := cli.Read()
+	raw, mode, err := cli.read(pageBatch)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", command, err)
 	}
 	if mode != "#" {
 		return "", errors.New("switch privileged mode unavailable")
+	}
+	if strings.Contains(raw, "---MORE---") {
+		raw = myPowerPage.ReplaceAllString(raw, "")
 	}
 	return raw, nil
 }
@@ -120,7 +148,7 @@ func ConnectSwitch(ctx context.Context, address string, config *ssh.ClientConfig
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
 		return &CLI{in: in, out: out}, func() { stop(); conn.Close() }, nil
 	}
-	in, out, closeStream, err := aliasStream(ctx, address, "")
+	in, out, closeStream, err := aliasStream(ctx, address, "", true)
 	if err != nil {
 		return nil, nil, err
 	}

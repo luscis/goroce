@@ -21,8 +21,8 @@ Controller
   check     Validate a topology YAML file and count devices and uplinks
   token     Locate or reset the administrator token
   invite    Issue one-time scripts to register or upgrade Linux nodes
-  enroll    Prepare Linux nodes for join or add SSH devices from JSON
-  inspect   Read a remote device snapshot over SSH as JSON
+  enroll    Prepare Linux nodes for join or add devices from JSON
+  inspect   Read a remote device snapshot as JSON
 
 Linux node
   join      Check local RoCE ports and request a scan of this registered node
@@ -95,8 +95,8 @@ var topics = map[string]commandHelp{
 	},
 	"inspect": {
 		"inspect -driver DRIVER -target TARGET",
-		"Print device capabilities and a JSON snapshot without changing the inventory.",
-		"goroce inspect -driver linux-ssh -target collector@node-001\n  goroce inspect -driver onyx-ssh -target leaf-a0",
+		"Print device capabilities and a JSON snapshot without changing the inventory.\nFor huawei-s5720s-28p-si-ac only, set GOROCE_TELNET_USER and\nGOROCE_TELNET_PASSWORD. Telnet sends credentials in plaintext.",
+		"goroce inspect -driver linux-ssh -target collector@node-001\n  goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0",
 	},
 	"join": {
 		"join [--install-lldpd] [--local-only]",

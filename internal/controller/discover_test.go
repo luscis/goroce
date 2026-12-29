@@ -69,3 +69,26 @@ func TestDiscoverOnyxLabels(t *testing.T) {
 		t.Fatal("ambiguous hostname created link", p)
 	}
 }
+
+func TestMaipuUplink(t *testing.T) {
+	leaf := asset{Name: "leaf-a0", Driver: driver.MaipuNSS5820, Snapshot: &driver.Snapshot{
+		Interfaces: []driver.Interface{{Name: "te0/1"}, {Name: "100ge0/54"}},
+		Neighbors:  []driver.Neighbor{{Local: "te0/1", Remote: "node-1", Port: "enp1s0"}, {Local: "100ge0/54", Remote: "spine-a0", Port: "Eth1/3"}}}}
+	spine := asset{Name: "spine-a0", Driver: driver.Cisco93180, Snapshot: &driver.Snapshot{
+		Interfaces: []driver.Interface{{Name: "Eth1/3"}}, Neighbors: []driver.Neighbor{{Local: "Eth1/3", Remote: "leaf-a0", Port: "100ge0/54"}}}}
+	host := asset{Name: "node-1", Driver: driver.LinuxSSH, Snapshot: &driver.Snapshot{
+		Interfaces: []driver.Interface{{Name: "enp1s0", Card: "hca", Bond: "bond0"}},
+		Neighbors:  []driver.Neighbor{{Local: "enp1s0", Remote: "leaf-a0", Port: "te0/1"}}}}
+	p := infer([]asset{host, leaf, spine})
+	if len(p.Uplinks) != 1 || p.Uplinks[0].LeafPort != 54 || len(p.Hosts) != 1 || len(p.Switches) != 2 {
+		t.Fatal(p)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for n, name := range map[int]string{1: "te0/1", 48: "te0/48", 49: "40ge0/49", 50: "40ge0/50", 51: "100ge0/51", 54: "100ge0/54"} {
+		if p.Switches[0].PortName(n) != name || portNumber(name) != n {
+			t.Fatal(n, name)
+		}
+	}
+}

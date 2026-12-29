@@ -27,6 +27,37 @@ func (d device) SampleInterfaces(ctx context.Context) (model.Snapshot, error) {
 	return d.snapshot(ctx, transport.Sample)
 }
 
+// OpenScheduledSampler exposes two serialized operations on one terminal.
+// The scheduler can publish counters before using spare time to refresh ports.
+func (d device) OpenScheduledSampler(ctx context.Context) (func() (model.Snapshot, error), func() error, error) {
+	cli, closeCLI, err := transport.ConnectSwitch(ctx, d.address, d.config)
+	if err != nil {
+		return nil, nil, err
+	}
+	context.AfterFunc(ctx, closeCLI)
+	if err := startCLI(cli); err != nil {
+		return nil, nil, err
+	}
+	var ports []model.Interface
+	refresh := func() error {
+		next, err := readStatus(cli)
+		if err == nil {
+			ports = next
+		}
+		return err
+	}
+	if err := refresh(); err != nil {
+		return nil, nil, err
+	}
+	read := func() (model.Snapshot, error) {
+		s := model.Snapshot{Target: d.address, Hostname: cli.Hostname, ProductModel: cli.ProductModel,
+			Time: time.Now().UTC(), LLDP: "unavailable", Interfaces: slices.Clone(ports)}
+		err := readCounters(cli, &s, true)
+		return s, err
+	}
+	return read, refresh, nil
+}
+
 func (d device) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapshot, error), error) {
 	// Reading the full status table before every counters command pushes
 	// a one-second poll over its deadline on older Onyx switches. Cache only

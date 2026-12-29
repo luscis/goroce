@@ -9,7 +9,7 @@ GoRoCE is a self-hosted RoCE network automation and diagnostics platform for dat
 ## When to use GoRoCE
 
 - **Bring a cluster online.** Group servers and switches by environment and review plans by rail and plane. The topology shows links confirmed by LLDP at both ends, even in a fabric without a spine.
-- **Investigate performance issues.** Check port rates, drops, and PFC events by environment in **Live performance**. **All environments** combines the results. Each environment has its own congestion detection and path analysis.
+- **Investigate performance issues.** Check port rates, drops, and PFC alerts by environment in **Live performance**. **All environments** combines the results. Each environment has its own congestion detection and path analysis.
 - **Verify changes.** Plan bonds, VLANs, MTUs, and IP addresses. Compare ECN and PFC targets with device readings. Rehearse approval, execution, and rollback in the lab and review the audit log.
 
 ## Explore a dual-plane fabric
@@ -36,9 +36,9 @@ Stop the demo and start discovery with a separate database. Use `-discover` to i
 2. Under **Servers** and **Switches**, choose the drivers listed below, test the connections, and scan the devices. Assign a shared environment label to group devices.
 3. In **Topology → Cable discovery**, check the devices and ports at both ends. After recabling, rescan both ends, recompute the topology, and compare it with the plan manually.
 
-The controller continues [collecting data in the background](docs/usage.en.md#device-cache-and-background-collection) after you close the console. By default, it runs a full scan every five minutes and keeps the last successful snapshot if a scan fails. It samples port diagnostics about every two seconds, including on Onyx switches.
+The controller continues [collecting data in the background](docs/usage.en.md#device-cache-and-background-collection) after you close the console. By default, it runs a full scan every five minutes and keeps the last successful snapshot if a scan fails. It polls switches and servers once every two seconds by default.
 
-Use `-sync-interval` for full scans, `-diagnostic-interval` for diagnostic sampling, and `-sync-parallel` to limit concurrent reads (six devices by default). Set `-sync-interval 0` to disable background collection and read diagnostics and QoS on demand.
+Use `-sync-interval` for full scans, `-diagnostic-interval` for diagnostic sampling, and `-sync-parallel` to limit reads in the shared queue (six devices by default). The first 128 eligible Onyx switches use [dedicated staggered collection](docs/usage.en.md#dedicated-onyx-collection) by default. Set `-switch-collection=false` to return them to the shared queue. Set `-sync-interval 0` to disable background collection and read diagnostics and QoS on demand.
 
 With `scan` permission, [Live performance](docs/usage.en.md#live-performance-by-environment) shows background samples from enrolled devices. The monitor tracks received ECN marks on HCAs and separate RX and TX marks on Onyx ports. Without queue depth, new marks in three consecutive valid intervals trigger a persistent congestion alert.
 
@@ -61,8 +61,10 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 
 | Driver | Platform | LLDP | Ports and lossless settings |
 | --- | --- | --- | --- |
-| `onyx-ssh` | NVIDIA Onyx 3.10 | Yes | State, speed, RX and TX counters including ECN marked packets when available, priority 3 PFC and ECN settings for the mapped traffic class. Requires `enable` access |
-| `nxos-ssh` | Cisco Nexus 93180YC-FX3 in standalone NX-OS mode | Yes | State, speed, counters, PFC for CoS 3, and egress ECN for QoS group 3. Requires JSON output and access to QoS policies |
+| `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | Yes | Telnet for 28 GE ports, speed, RX/TX totals, drops, errors and pause frames. Use only on an isolated management network due to plaintext credentials |
+| `maipu-nss5820-54xqfp` | Maipu NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | When enabled | State, speed, RX/TX totals, drops and errors. Read-only checks for CoS 3 PFC and global ECN |
+| `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | Yes | State, speed, RX and TX counters including ECN marked packets when available, priority 3 PFC and ECN settings for the mapped traffic class. Requires `enable` and `show inventory` |
+| `cisco-93180yc-fx3` | Cisco Nexus 93180YC-FX3 in standalone NX-OS mode | Yes | State, speed, counters, PFC for CoS 3, and egress ECN for QoS group 3. Requires JSON output and access to QoS policies |
 | `sonic-ssh` | SONiC | No | State and counters. With access to QoS tables, reads priority 3 PFC and the green WRED curve for queue 3 |
 | `fakenos` | FakeNOS `cisco_nxos` simulator | Yes | Check port state and cabling and rehearse changes in the [integration lab](tests/lab/README.md) |
 
@@ -72,7 +74,7 @@ Use `inspect` to print a single snapshot without enrolling the device. Replace t
 
 ```sh
 ./goroce inspect -driver linux-ssh -target node-001
-./goroce inspect -driver onyx-ssh -target leaf-a0
+./goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0
 ```
 
 ## Build Linux releases
@@ -94,7 +96,7 @@ just the two node programs. See the [release guide](docs/release.md).
 ## Lab validation
 
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.
-- **Congestion alerts.** Review physical port traffic in five two-second intervals, four before the alert and one after. Compare activity at other exits and explore possible sources across up to three switch tiers, stopping at physical NICs.
+- **Congestion alerts.** Review three sampling intervals before the alert and two after it, typically six and four seconds respectively. Compare inputs at the exit peak, check for early throttling and competing exits, and trace up to three switch tiers to a physical NIC.
 
 [Test scenarios and results (Chinese)](tests/README.md#拓扑计算与拥塞告警)
 

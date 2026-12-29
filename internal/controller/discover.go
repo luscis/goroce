@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
 )
 
@@ -38,12 +39,40 @@ func discover(db *sql.DB) (fabric.Plan, error) {
 type endpoint struct{ name, port string }
 
 func portNumber(s string) int {
-	if !strings.HasPrefix(s, "Eth1/") {
+	prefix, num, ok := strings.Cut(s, "/")
+	if prefix == "GigabitEthernet0" {
+		num, ok = strings.CutPrefix(num, "0/")
+	}
+	if !ok {
 		return 0
 	}
-	n, _ := strconv.Atoi(strings.TrimPrefix(s, "Eth1/"))
-	return n
+	n, err := strconv.Atoi(num)
+	if err != nil || n < 1 || strconv.Itoa(n) != num {
+		return 0
+	}
+	switch prefix {
+	case "GigabitEthernet0":
+		if n <= 28 {
+			return n
+		}
+	case "Eth1":
+		return n
+	case "te0":
+		if n <= 48 {
+			return n
+		}
+	case "40ge0":
+		if n == 49 || n == 50 {
+			return n
+		}
+	case "100ge0":
+		if n >= 51 && n <= 54 {
+			return n
+		}
+	}
+	return 0
 }
+
 func keys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -68,9 +97,12 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 			p.Issues = append(p.Issues, a.Name+" 未扫描")
 			continue
 		}
-		if a.Driver == "nxos-ssh" || a.Driver == "fakenos" || a.Driver == "sonic-ssh" || a.Driver == "onyx-ssh" {
+		if driver.IsSwitch(a.Driver) {
 			profiles[a.Name] = "nexus-nxos"
-			if a.Driver == "onyx-ssh" {
+			switch driver.ModelDriver(a.Driver) {
+			case driver.MaipuNSS5820, driver.HuaweiS5720S:
+				profiles[a.Name] = a.Driver
+			case driver.NvidiaSN2010:
 				profiles[a.Name] = "nvidia-onyx"
 			}
 			for _, nic := range a.Snapshot.Interfaces {
@@ -232,7 +264,8 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 		} else if core[name] {
 			role = "core"
 		}
-		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: profiles[name], Role: role, PortPrefix: "Eth1/", Ports: sw[name]})
+		prefix, _ := driver.PortPrefix(profiles[name])
+		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: profiles[name], Role: role, Ports: sw[name], PortPrefix: prefix})
 	}
 	for a, b := range neighbors {
 		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || portNumber(a.port) < 1 || portNumber(b.port) < 1 {

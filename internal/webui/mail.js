@@ -133,14 +133,14 @@ async function mountMail(panel, request) {
     try {
       config = await call("", "PUT", data);
       passwordState();
-      status.textContent = tr("设置已保存","Settings saved");
-      if (test) {
-        status.textContent = tr("已保存，正在发送测试邮件…","Saved. Sending test message…");
-        await call("/test","POST",{Revision:config.Revision,Address:address(test)});
-        status.textContent = tr("SMTP 服务器已接受测试邮件","Test message accepted by SMTP server");
-      } else if (config.Enabled && !data.Recipients.some(r=>r.Enabled)) {
-        status.textContent = tr("已保存，尚无启用的收件人","Saved. No active recipients.");
+      if (!test) {
+        form.closest("dialog")?.close();
+        return;
       }
+      if (!form.isConnected) return;
+      status.textContent = tr("已保存，正在发送测试邮件…","Saved. Sending test message…");
+      await call("/test","POST",{Revision:config.Revision,Address:address(test)});
+      status.textContent = tr("SMTP 服务器已接受测试邮件","Test message accepted by SMTP server");
     } catch (err) {
       status.textContent = "";
       problem.textContent = err.message;

@@ -25,7 +25,7 @@
 | HTTP | CLI | Python | 身份或权限 | 参数与行为 |
 |---|---|---|---|---|
 | `GET /credentials` | `list-credentials` | `list_credentials()` | credentials | 列出凭据及引用情况 |
-| `POST /credentials` | `create-credential -file FILE` | `create_credential(body)` | credentials | Name、User、Kind、Secret。生成密钥用 Kind=key 和 Generate=true，省略 Secret |
+| `POST /credentials` | `create-credential -file FILE` | `create_credential(body)` | credentials | Name、User、Kind、Secret。SSH 和 Telnet 共用 Kind=password。生成密钥用 Kind=key 和 Generate=true，省略 Secret |
 | `PUT /credentials/{id}` | `update-credential ID -file FILE` | `update_credential(id, body)` | credentials | 按 ID 更新凭据，字段同创建 |
 | `DELETE /credentials/{id}` | `delete-credential ID` | `delete_credential(id)` | credentials | 删除未使用的凭据 |
 | `GET /credentials/{id}/public-key` | `get-public-key ID` | `get_public_key(id)` | credentials | 读取 PublicKey 和 Fingerprint |

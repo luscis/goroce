@@ -38,7 +38,7 @@ func TestDiagnosticPoolShare(t *testing.T) {
 	if err := <-first; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	results := make(chan driver.Snapshot, 12)
+	results := make(chan diagnosticSample, 12)
 	for n := 0; n < cap(results); n++ {
 		go func() { s, _ := p.sample(context.Background(), a, nil, time.Second, time.Second); results <- s }()
 	}

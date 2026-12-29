@@ -41,6 +41,25 @@ func mailMessage(c *mailConfig, to string, e mailEvent) string {
 	if e.Port != "" {
 		fmt.Fprintf(body, "端口 / Port: %s\n", e.Port)
 	}
+	if e.Topic == "pfc" {
+		direction := map[string]string{
+			"RX": "接收 / Receive (RX)", "TX": "发送 / Send (TX)",
+			"RX/TX": "双向 / Both (RX/TX)", "unknown": "方向未知 / Unknown",
+		}[e.PFC.direction()]
+		fmt.Fprintf(body, "本端方向 / Local direction: %s\n", direction)
+		if b := e.PFC; b != nil {
+			writeDelta := func(label string, value *uint64, unit string) {
+				if positivePFC(value) {
+					fmt.Fprintf(body, "%s +%d %s\n", label, *value, unit)
+				}
+			}
+			writeDelta("P3 RX", b.RXFrames, "帧 / frames")
+			writeDelta("P3 TX", b.TXFrames, "帧 / frames")
+			writeDelta("合计 / Total", b.Frames, "帧 / frames")
+			writeDelta("P3 TX 暂停时长 / Pause duration", b.TXDurationUS, "µs")
+			writeDelta("P3 TX 暂停时长 / Pause duration", b.TXDurationRaw, "原始值 / raw")
+		}
+	}
 	if c.PublicURL != "" {
 		fmt.Fprintf(body, "\nGoRoCE: %s\n", c.PublicURL)
 	}

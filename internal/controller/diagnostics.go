@@ -11,12 +11,25 @@ import (
 )
 
 type diagnosticSample struct {
-	Stale      bool `json:",omitempty"`
-	Revision   int64
-	Time       time.Time
-	LLDP       string
-	Neighbors  []driver.Neighbor
-	Interfaces []diagnosticInterface
+	Sequence         uint64             `json:",omitempty"`
+	PlannedAt        *time.Time         `json:",omitempty"`
+	ReceivedAt       *time.Time         `json:",omitempty"`
+	Reset            bool               `json:",omitempty"`
+	PFCMissing       bool               `json:",omitempty"`
+	Commands         *commandTimes      `json:",omitempty"`
+	Collection       *switchQuality     `json:",omitempty"`
+	Previous         []diagnosticSample `json:",omitempty"`
+	ReportIntervalMS int64              `json:",omitempty"`
+	Stale            bool               `json:",omitempty"`
+	Revision         int64
+	Time             time.Time
+	LLDP             string
+	Neighbors        []driver.Neighbor
+	Interfaces       []diagnosticInterface
+}
+
+type commandTimes struct {
+	CounterEnd, PFCTime, PFCEnd time.Time
 }
 
 type diagnosticRDMA struct{ Device, Port, Model, State string }
@@ -40,7 +53,8 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 			sample := value.(diagnosticSample)
 			if sample.Revision == a.Revision && !sample.Time.IsZero() {
 				period, _ := i.diagnosticTiming(a.Driver)
-				sample.Stale = sample.Stale || time.Since(sample.Time) > 3*period
+				sample.Stale = sample.Stale || time.Since(sample.Time) > sample.expiry(period)
+				sample.Collection = i.syncer.switches.quality(a.ID, a.Revision)
 				json.NewEncoder(w).Encode(sample)
 				return
 			}
@@ -50,6 +64,7 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 		if i.db.QueryRow("SELECT snapshot FROM devices WHERE id=? AND revision=?", a.ID, a.Revision).Scan(&raw) == nil && json.Unmarshal(raw, &snap) == nil && !snap.Time.IsZero() {
 			sample := diagnosticFrom(snap, a.Revision)
 			sample.Stale = true
+			sample.Collection = i.syncer.switches.quality(a.ID, a.Revision)
 			json.NewEncoder(w).Encode(sample)
 			return
 		}
@@ -69,13 +84,23 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(sample)
 }
 
+// Allow a complete batch and scheduler jitter, without accepting old data
+// as a new interval. Non-batched devices retain the original expiry policy.
+func (s diagnosticSample) expiry(period time.Duration) time.Duration {
+	return max(3*period, time.Duration(s.ReportIntervalMS)*time.Millisecond+period)
+}
+
 func (i inventory) diagnosticTiming(mode string) (time.Duration, time.Duration) {
 	period, timeout := 2*time.Second, 5*time.Second
-	if mode == "onyx-ssh" {
+	if driver.ModelDriver(mode) == driver.NvidiaSN2010 {
 		timeout = 10 * time.Second
 	}
-	if i.syncer != nil {
-		period = max(period, i.syncer.diagnosticInterval)
+	if i.syncer != nil && i.syncer.diagnosticInterval != 0 {
+		period = max(time.Second, i.syncer.diagnosticInterval)
+	}
+	// The NSS5820 CLI takes about four seconds for a full counter table.
+	if mode == driver.MaipuNSS5820 {
+		return max(period, 5*time.Second), 12 * time.Second
 	}
 	return period, timeout
 }
@@ -84,14 +109,11 @@ func (i inventory) sampleDiagnostics(parent context.Context, a asset, d driver.D
 	period, timeout := i.diagnosticTiming(a.Driver)
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	var s driver.Snapshot
-	var err error
-	if d.Capabilities().Transport == "ssh" {
-		s, err = i.diagnosticsPool.sample(ctx, a, d, period, timeout)
-	} else {
-		s, err = driver.SampleInterfaces(ctx, d)
-		s.Time = time.Now().UTC()
+	if protocol := d.Capabilities().Transport; protocol == "ssh" || protocol == "telnet" {
+		return i.diagnosticsPool.sample(ctx, a, d, period, timeout)
 	}
+	s, err := driver.SampleInterfaces(ctx, d)
+	s.Time = time.Now().UTC()
 	if err != nil {
 		return diagnosticSample{}, err
 	}

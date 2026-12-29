@@ -64,7 +64,7 @@ func TestSwitchScanQoSAlerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := inv.collectSnapshot(context.Background(), a, true); err != nil {
+	if _, _, err := inv.collectSnapshot(context.Background(), a, true, false); err != nil {
 		t.Fatal(err)
 	}
 	check(2, false)

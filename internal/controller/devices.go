@@ -368,7 +368,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "令牌没有此操作的权限", 403)
 			return
 		}
-		if err := a.validateSSH(); err != nil {
+		if err := a.validateDirect(); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
@@ -395,6 +395,11 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A legacy spelling and its model ID are the same driver. Keep the
+	// existing key so an edit cannot detach policies or clear a snapshot.
+	if previous != "" && driver.ModelDriver(previous) == driver.ModelDriver(a.Driver) {
+		a.Driver = previous
+	}
 	if previous != "" && previousMethod != method && (previousMethod == accessJoin || method == accessJoin) {
 		http.Error(w, "请通过 Join 脚本切换接入方式", 403)
 		return
@@ -412,10 +417,15 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		}
 		a.Target = addr
 	} else if bound {
+		var c credentialInput
 		if a.Credential != nil {
-			a.CredentialID, err = i.writeCredential(tx, 0, *a.Credential)
+			c = *a.Credential
+			a.CredentialID, err = i.writeCredential(tx, 0, c)
 		} else {
-			_, err = i.readCredential(tx, a.CredentialID)
+			c, err = i.readCredential(tx, a.CredentialID)
+		}
+		if err == nil {
+			err = c.validateFor(a.Driver)
 		}
 		if err != nil {
 			http.Error(w, err.Error(), 400)
@@ -578,7 +588,7 @@ func (i inventory) scanDriver(a asset) (driver.Driver, error) {
 func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, error) {
 	if i.syncer != nil {
 		key, _ := strconv.ParseInt(id, 10, 64)
-		release := i.syncer.claim(parent, key, true)
+		release := i.syncer.claimManual(parent, key)
 		if release == nil {
 			return nil, 408, parent.Err()
 		}
@@ -588,10 +598,10 @@ func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, err
 	if err != nil {
 		return nil, code, err
 	}
-	return i.collectSnapshot(parent, a, false)
+	return i.collectSnapshot(parent, a, false, false)
 }
 
-func (i inventory) collectSnapshot(parent context.Context, a asset, background bool) ([]byte, int, error) {
+func (i inventory) collectSnapshot(parent context.Context, a asset, background, independent bool) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	d, e := i.scanDriver(a)
@@ -618,6 +628,15 @@ func (i inventory) collectSnapshot(parent context.Context, a asset, background b
 			return nil, 502, connectionError(e)
 		}
 		return nil, 502, fmt.Errorf("采集失败，已保留上次快照 · %w", e)
+	}
+	if independent {
+		// Serialize publication with diagnostics and recheck the revision
+		// in the transaction after the slow read has completed.
+		release := i.syncer.claim(parent, a.ID, true)
+		if release == nil {
+			return nil, 408, parent.Err()
+		}
+		defer release()
 	}
 	if s.Time.IsZero() {
 		s.Time = time.Now().UTC()
@@ -662,6 +681,13 @@ func (i inventory) collectSnapshot(parent context.Context, a asset, background b
 		i.mailer.enqueue(mailEvent{Topic: "scan.clear", Device: a.Name, At: time.Now()})
 	}
 	if i.syncer != nil {
+		// Independent samplers own their timeline across inventory refreshes.
+		if v, ok := i.syncer.samples.Load(a.ID); ok && background && increment == 0 {
+			prev := v.(diagnosticSample)
+			if prev.Revision == a.Revision && (independent || prev.ReportIntervalMS > 0 || (s.LLDP == "simulated" && i.syncer.lab != nil)) {
+				return b, 200, nil
+			}
+		}
 		s.Time = time.Now().UTC()
 		i.syncer.samples.Store(a.ID, diagnosticFrom(s, a.Revision+int64(increment)))
 	}

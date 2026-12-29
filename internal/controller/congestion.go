@@ -7,14 +7,10 @@ import (
 	"time"
 )
 
-const physicalBucket = 2 * time.Second
-
-func (x metric) lookback() time.Duration {
-	if x.Physical != nil {
-		return 4 * physicalBucket
-	}
-	return 5 * time.Second
-}
+const (
+	preSlots  = 3
+	postSlots = 2
+)
 
 // Keep one sample before the left boundary to prorate an interval that
 // straddles it. Invalid deltas start a new baseline, never a zero-rate slot.
@@ -27,6 +23,7 @@ type trafficSample struct {
 }
 
 type trafficBucket struct {
+	rateCheck
 	Seconds, RX, TX float64 // duration and average Gbit/s
 }
 
@@ -51,8 +48,11 @@ type congestionSnapshot struct {
 	Queue, Depth, P99        int
 	ECN                      float64
 	Peer, Remote             string
-	BucketSeconds            float64
-	PostPending              bool `json:",omitempty"`
+	BucketSeconds            float64     // nominal polling period
+	ByCycle                  bool        `json:",omitempty"`
+	bounds                   []time.Time // actual alert-port read times, immutable after publication
+	TriggerIndex             int         `json:",omitempty"`
+	PostPending              bool        `json:",omitempty"`
 	Buckets                  []trafficBucket
 	Ranking                  []contribution
 	AnalysisAt               time.Time                `json:",omitempty"`
@@ -71,83 +71,94 @@ func (x *metric) trackTraffic() {
 		at: x.Time, rx: x.Counters["rx_bytes"], tx: x.Counters["tx_bytes"], paths: x.PathTX,
 		drops: x.Counters["queue_drops"], matched: x.Peer != "" && x.Remote != "" && x.Peer+" "+x.Remote == x.Expected,
 	})
-	for len(x.history) > 1 && x.Time.Sub(x.history[1].at) >= x.lookback()+2*time.Second {
+	// Retain extra samples for offset peer clocks. Only the five alert
+	// intervals below can contribute traffic to a trace.
+	if len(x.history) > 2*(preSlots+postSlots)+1 {
 		x.history = x.history[1:]
 	}
 }
 
 func (x metric) freeze() *congestionSnapshot {
-	width := time.Second
-	if x.Physical != nil {
-		width = physicalBucket
+	// Preserve exactly three reads' worth of deltas even if a poll drifts.
+	// Repeat the first boundary to leave missing leading intervals empty.
+	bounds := make([]time.Time, preSlots+1)
+	for k := range bounds {
+		bounds[k] = x.history[max(0, len(x.history)-len(bounds)+k)].at
 	}
-	s := x.window(x.Time, min(x.lookback(), x.Time.Sub(x.history[0].at)).Seconds(), width.Seconds(), true)
-	if x.Physical != nil && x.Physical.Bytes {
+	s := x.window(bounds, x.Time, true)
+	if s.Seconds > 0 && (x.Physical == nil || x.Physical.Bytes) {
+		s.ByCycle = true
+		s.TriggerIndex = preSlots
 		s.PostPending = true
-		s.Buckets = append(s.Buckets, trafficBucket{})
+		s.Buckets = append(s.Buckets, make([]trafficBucket, postSlots)...)
 	}
 	return s
 }
 
-// Complete the final interval once, without modifying an already published
-// snapshot. A gap leaves the initial pre-alert analysis intact.
+// Include the next two consecutive deltas, never a fraction of a third
+// interval. A lost baseline ends the wait without fabricating a zero.
 func (x metric) completeTrend() *congestionSnapshot {
 	s := *x.Snapshot
-	end := s.At.Add(physicalBucket)
-	covered := len(x.history) > 1 && !x.history[0].at.After(s.At)
-	if covered && x.Time.Before(end) {
+	i := slices.IndexFunc(x.history, func(h trafficSample) bool { return h.at.Equal(s.At) })
+	if i >= 0 && len(x.history)-1-i < postSlots {
 		return nil
 	}
 	s.PostPending = false
-	if covered {
-		post := x.window(end, s.BucketSeconds, s.BucketSeconds, false)
-		s.Buckets = slices.Clone(s.Buckets)
-		s.Buckets[len(s.Buckets)-1] = post.Buckets[0]
-		s.Seconds += post.Seconds
-		s.RXBytes += post.RXBytes
-		s.TXBytes += post.TXBytes
+	if i < 0 {
+		return &s
+	}
+	bounds := slices.Clone(s.bounds)
+	for _, sample := range x.history[i+1 : i+1+postSlots] {
+		bounds = append(bounds, sample.at)
+	}
+	final := x.window(bounds, bounds[len(bounds)-1], x.Physical == nil)
+	s.bounds, s.Buckets, s.Seconds = bounds, final.Buckets, final.Seconds
+	s.RXBytes, s.TXBytes = final.RXBytes, final.TXBytes
+	if x.Physical == nil {
+		s.Ranking = final.Ranking
+		s.NICSource = ""
 	}
 	return &s
 }
 
-func (x metric) window(end time.Time, seconds, width float64, snapshot bool) *congestionSnapshot {
+// All peers use the same alert-port boundaries. Clip the last interval
+// to common coverage without moving the peak to another interval.
+func (x metric) window(bounds []time.Time, through time.Time, rank bool) *congestionSnapshot {
+	end := bounds[len(bounds)-1]
 	s := &congestionSnapshot{
 		Observation: x.Physical, At: end, Queue: x.Queue, Depth: x.Depth, P99: x.P99, ECN: x.ECN, Peer: x.Peer, Remote: x.Remote,
 		LinkGbps: x.LinkGbps, RXGbps: x.RX, TXGbps: x.TX,
+		bounds: bounds, BucketSeconds: x.period.Seconds(), Seconds: end.Sub(bounds[0]).Seconds(),
 	}
-	s.Seconds, s.BucketSeconds = seconds, width
-	// Use the alert port's grid for every peer, even across different
-	// polling cadences. An empty leading bucket means no coverage.
-	count := int(math.Ceil(seconds / width))
-	if snapshot && x.Physical != nil && x.Physical.Bytes {
-		count = 4
+	if s.BucketSeconds == 0 {
+		s.BucketSeconds = 1
 	}
-	s.Buckets = make([]trafficBucket, count)
+	s.Buckets = make([]trafficBucket, len(bounds)-1)
 	var rx, tx float64
 	totals := map[string]float64{}
 	invalid := map[string]bool{}
 	for i, b := range x.history[1:] {
 		a := x.history[i]
 		dt := b.at.Sub(a.at).Seconds()
-		lo, hi := max(0, end.Sub(b.at).Seconds()), min(s.Seconds, end.Sub(a.at).Seconds())
-		if lo >= hi {
+		lo, hi := max(0, a.at.Sub(bounds[0])), min(end.Sub(bounds[0]), through.Sub(bounds[0]), b.at.Sub(bounds[0]))
+		if lo >= hi || dt <= 0 {
 			continue
 		}
-		fraction := (hi - lo) / dt
+		fraction := (hi - lo).Seconds() / dt
 		dr, dtX := float64(b.rx-a.rx), float64(b.tx-a.tx)
 		rx += dr * fraction
 		tx += dtX * fraction
 		for j := range s.Buckets {
-			overlap := min(hi, float64(j+1)*width) - max(lo, float64(j)*width)
+			overlap := (min(hi, bounds[j+1].Sub(bounds[0])) - max(lo, bounds[j].Sub(bounds[0]))).Seconds()
 			if overlap <= 0 {
 				continue
 			}
-			bucket := &s.Buckets[len(s.Buckets)-1-j]
+			bucket := &s.Buckets[j]
 			bucket.Seconds += overlap
 			bucket.RX += dr * overlap / dt
 			bucket.TX += dtX * overlap / dt
 		}
-		if !snapshot {
+		if !rank {
 			continue
 		}
 		for path, end := range b.paths {
@@ -172,6 +183,9 @@ func (x metric) window(end time.Time, seconds, width float64, snapshot bool) *co
 		}
 		b.RX *= 8e-9 / b.Seconds
 		b.TX *= 8e-9 / b.Seconds
+		if x.Physical != nil {
+			b.rateCheck = checkRate(b.RX, b.TX, x.LinkGbps)
+		}
 	}
 	var covered uint64
 	for path, total := range totals {

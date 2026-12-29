@@ -14,7 +14,6 @@ type portTraffic struct {
 	Valid, Matched, Drops bool
 	RXBytes, TXBytes      uint64
 	Buckets               []trafficBucket `json:",omitempty"`
-	Baseline              *trafficBucket  `json:",omitempty"`
 }
 
 // Changes are signed Gbit/s differences, not estimates of forwarded bytes.
@@ -25,6 +24,8 @@ type trafficChange struct {
 type ingressOption struct {
 	Trend                string         `json:",omitempty"` // older two-interval snapshots
 	Before, After        *trafficChange `json:",omitempty"`
+	PeakBefore           int            `json:",omitempty"`
+	AtTrigger            *trafficChange `json:",omitempty"`
 	rx                   uint64
 	Port                 string
 	Overlap, Uncontested float64
@@ -42,6 +43,8 @@ type traceAnalysis struct {
 	s       *congestionSnapshot
 	batch   map[string][]metric
 	root    string
+	end     time.Time
+	pre     int
 	targets []pathAccess
 	flows   map[string]*transferMatrix
 }
@@ -50,7 +53,7 @@ type traceAnalysis struct {
 // boundary to the latest common sample. Never extend a counter into the future
 // or let an offline device shorten the window for the other branches.
 func (a *traceAnalysis) commonEnd(output endpoint) time.Time {
-	end := a.s.At
+	end := a.end
 	seen := map[endpoint]bool{}
 	layer := []endpoint{output}
 	for depth := 1; depth <= maxTraceDepth; depth++ {
@@ -72,7 +75,12 @@ func (a *traceAnalysis) commonEnd(output endpoint) time.Time {
 					continue
 				}
 				for _, peer := range a.batch[x.Peer] {
-					if peer.Port != x.Remote || len(peer.history) < 2 || a.s.At.Sub(peer.Time) > 1800*time.Millisecond {
+					if peer.Port != x.Remote || len(peer.history) < 2 || a.end.Sub(peer.Time).Seconds() > 1.8*a.s.BucketSeconds {
+						continue
+					}
+					// A peer still behind the trigger cannot supply follow-up
+					// evidence. Do not let it erase both new intervals.
+					if a.end.After(a.s.At) && !peer.Time.After(a.s.At) {
 						continue
 					}
 					if peer.Time.Before(end) {
@@ -98,20 +106,13 @@ func (idx *pathIndex) trace(s *congestionSnapshot, batch map[string][]metric, na
 	}
 	out := endpoint{name, x.Port}
 	a := traceAnalysis{idx: idx, s: s, batch: batch, root: name, flows: map[string]*transferMatrix{}}
-	s.AnalysisAt = s.At
-	if x.IsSwitch && s.Observation == nil {
+	a.end = s.bounds[len(s.bounds)-1]
+	a.pre = preSlots
+	s.AnalysisAt = a.end
+	if x.IsSwitch {
 		s.AnalysisAt = a.commonEnd(out)
 	}
-	s.AnalysisSeconds = (time.Duration(s.Seconds*1e9+0.5) - s.At.Sub(s.AnalysisAt)).Seconds()
-	// Anchor physical forwarding evidence to the trigger. A lagging NIC
-	// cannot shift the switch interval or pull earlier traffic into it.
-	if s.Observation != nil {
-		s.AnalysisSeconds = min(s.Seconds, s.BucketSeconds)
-		if !s.PostPending && len(s.Buckets) == 5 && s.Buckets[4].Seconds > 0 {
-			s.AnalysisAt = s.At.Add(physicalBucket)
-			s.AnalysisSeconds = 2 * s.BucketSeconds
-		}
-	}
+	s.AnalysisSeconds = max(0, s.AnalysisAt.Sub(s.bounds[0]).Seconds())
 	s.Ports = a.capture(name)
 	if !x.IsSwitch {
 		return
@@ -139,7 +140,7 @@ func (idx *pathIndex) trace(s *congestionSnapshot, batch map[string][]metric, na
 func (a *traceAnalysis) capture(name string) []portTraffic {
 	s := a.s
 	end, seconds := s.AnalysisAt, s.AnalysisSeconds
-	start := end.Add(-time.Duration(seconds*1e9 + 0.5))
+	start := s.bounds[0]
 	var rows []portTraffic
 	for _, x := range a.batch[name] {
 		p := portTraffic{Port: x.Port, Peer: x.Peer, Remote: x.Remote, LinkGbps: x.LinkGbps}
@@ -148,27 +149,24 @@ func (a *traceAnalysis) capture(name string) []portTraffic {
 			p.Valid, p.Matched = true, true
 			for j := 1; j < len(h); j++ {
 				if h[j].at.After(start) && h[j-1].at.Before(end) {
+					// Reject before resampling: a bad interval on a peer can
+					// otherwise be diluted across two alert-port intervals.
+					if x.Physical != nil && x.LinkGbps > 0 {
+						dt := h[j].at.Sub(h[j-1].at).Seconds()
+						rx, tx := h[j].rx-h[j-1].rx, h[j].tx-h[j-1].tx
+						if dt <= 0 || checkRate(float64(rx)*8e-9/dt, float64(tx)*8e-9/dt, x.LinkGbps).exceeded() {
+							p.Valid, p.Matched = false, false
+							break
+						}
+					}
 					p.Drops = p.Drops || h[j].drops != h[j-1].drops
 					p.Matched = p.Matched && h[j].matched && h[j-1].matched
 				}
 			}
-			w := x.window(end, seconds, s.BucketSeconds, false)
-			p.RXBytes, p.TXBytes, p.Buckets = w.RXBytes, w.TXBytes, w.Buckets
-			// A baseline measures growth into the pre-alert interval. It
-			// must never expand the candidate window or contribute bytes.
-			if s.Observation != nil && p.Matched && !h[0].at.After(start.Add(-physicalBucket)) {
-				stable := true
-				for j := 1; j < len(h); j++ {
-					if h[j].at.After(start.Add(-physicalBucket)) && h[j-1].at.Before(start) {
-						stable = stable && h[j].matched && h[j-1].matched
-					}
-				}
-				if stable {
-					base := x.window(start, s.BucketSeconds, s.BucketSeconds, false)
-					p.Baseline = &base.Buckets[0]
-				}
+			if p.Valid {
+				w := x.window(s.bounds, end, false)
+				p.RXBytes, p.TXBytes, p.Buckets = w.RXBytes, w.TXBytes, w.Buckets
 			}
-
 		}
 		rows = append(rows, p)
 	}
@@ -224,19 +222,14 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 			continue
 		}
 		option := ingressOption{Port: in.Port}
-		if a.s.Observation != nil {
+		if a.s.TriggerIndex != 0 {
 			option.rx = in.RXBytes
-			if in.Baseline != nil && hot.Baseline != nil {
-				option.Before = &trafficChange{
-					RX: in.Buckets[0].RX - in.Baseline.RX,
-					TX: hot.Buckets[0].TX - hot.Baseline.TX,
-				}
-			}
-			if len(in.Buckets) == 2 {
-				option.After = &trafficChange{
-					RX: in.Buckets[1].RX - in.Buckets[0].RX,
-					TX: hot.Buckets[1].TX - hot.Buckets[0].TX,
-				}
+			option.comparePeak(in.Buckets, hot.Buckets, a.pre)
+			// A TX mark increase without a byte delta is ambiguous. Do not
+			// reward the apparent drop in the trigger bucket on this exit.
+			if o := a.s.Observation; out.name == a.root && o != nil && a.s.TXGbps == 0 &&
+				o.TXMarks != nil && o.TXMarks.Delta != nil && *o.TXMarks.Delta > 0 {
+				option.AtTrigger = nil
 			}
 		}
 		var mask, competing uint8
@@ -246,7 +239,7 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 			}
 		}
 		// Traffic first seen after the trigger cannot explain its onset.
-		if mask == 0 || a.s.Observation != nil && mask&1 == 0 {
+		if mask == 0 || (a.pre > 0 && mask&((1<<a.pre)-1) == 0) {
 			continue
 		}
 		for _, other := range rows {
@@ -286,6 +279,10 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		options = append(options, option)
 	}
 	slices.SortFunc(options, func(a, b ingressOption) int {
+		// An exit shared with other traffic weakens a timing match.
+		if (a.Uncontested > 0) != (b.Uncontested > 0) {
+			return cmp.Compare(b.Uncontested, a.Uncontested)
+		}
 		an, av := a.agreement()
 		bn, bv := b.agreement()
 		return cmp.Or(cmp.Compare(bn, an), cmp.Compare(bv, av),
@@ -295,6 +292,45 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 	return options
 }
 
+// Use the same pre-trigger exit peak for every candidate. ECN can throttle
+// a sender before the third marked sample triggers the alert. Compare the
+// input at that exact time, never its independent maximum.
+func (o *ingressOption) comparePeak(in, out []trafficBucket, pre int) {
+	if pre < 1 || pre > len(out) || len(in) != len(out) {
+		return
+	}
+	first := 0
+	for first < pre && out[first].Seconds == 0 {
+		first++
+	}
+	if first == pre {
+		return
+	}
+	peak := first
+	for k := first + 1; k < pre; k++ {
+		if out[k].TX > out[peak].TX {
+			peak = k
+		}
+	}
+	o.PeakBefore = pre - peak
+	if peak > first && in[first].Seconds > 0 {
+		o.Before = &trafficChange{RX: in[peak].RX - in[first].RX, TX: out[peak].TX - out[first].TX}
+	}
+	var rx, tx, seconds float64
+	for k := pre; k < len(out); k++ {
+		dt := min(in[k].Seconds, out[k].Seconds)
+		seconds += dt
+		rx += in[k].RX * dt
+		tx += out[k].TX * dt
+	}
+	if seconds > 0 {
+		o.After = &trafficChange{RX: rx/seconds - in[peak].RX, TX: tx/seconds - out[peak].TX}
+	}
+	if peak < pre-1 && out[pre-1].Seconds > 0 && out[pre-1].TX < out[peak].TX {
+		o.AtTrigger = &trafficChange{RX: in[pre-1].RX - in[peak].RX, TX: out[pre-1].TX - out[peak].TX}
+	}
+}
+
 // Prefer evidence on both sides of the trigger. Cap each matching change
 // at the smaller observed swing so unrelated excess traffic earns no credit.
 func (o ingressOption) agreement() (phases int, change float64) {
@@ -302,9 +338,16 @@ func (o ingressOption) agreement() (phases int, change float64) {
 		phases++
 		change += min(d.RX, d.TX)
 	}
-	if d := o.After; d != nil && d.RX < 0 && d.TX < 0 {
+	// An early drop and a later low rate describe the same phase.
+	fall := 0.0
+	for _, d := range []*trafficChange{o.AtTrigger, o.After} {
+		if d != nil && d.RX < 0 && d.TX < 0 {
+			fall = max(fall, min(-d.RX, -d.TX))
+		}
+	}
+	if fall > 0 {
 		phases++
-		change += min(-d.RX, -d.TX)
+		change += fall
 	}
 	return phases, change
 }
@@ -348,7 +391,7 @@ func (a *traceAnalysis) follow(o *ingressOption, src endpoint, in portTraffic, v
 			mask &^= 1 << k
 		}
 	}
-	if mask == 0 {
+	if mask == 0 || (a.pre > 0 && mask&((1<<a.pre)-1) == 0) {
 		o.Stop = "disjoint"
 		o.Range = nil
 		return

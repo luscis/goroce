@@ -66,7 +66,7 @@ func (p *trafficPoint) add(x *metric) {
 		return
 	}
 	r.Total++
-	if !x.Valid || (x.Physical != nil && (!x.Physical.Bytes || x.Physical.Stale)) {
+	if !x.Valid || (x.Physical != nil && (!x.Physical.Bytes || x.Physical.Stale || x.Physical.exceeded())) {
 		return
 	}
 	r.Valid++
@@ -74,8 +74,7 @@ func (p *trafficPoint) add(x *metric) {
 	r.TX += x.TX
 }
 
-// Sample independently of open browsers. Only the aggregate and active
-// environment histories are retained, never per-port time series.
+// Sample environment totals independently of open browsers.
 func (m *monitor) recordTraffic(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

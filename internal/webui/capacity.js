@@ -90,7 +90,7 @@ const capacity = (() => {
     );
     return counts(
       Array.from({ length: sw.Ports }, (_, i) => ({
-        name: sw.PortPrefix + (i + 1),
+        name: plannedPortName(sw, i + 1),
         status: connected.has(i + 1) ? "used" : "free",
         ports: [{ peer: connected.get(i + 1) }],
       })),
@@ -275,7 +275,7 @@ const capacity = (() => {
       .filter(Boolean)
       .join(" · ");
     const short = p.name.replace(/^(Eth(ernet)?\d+\/|Ethernet)/, "");
-    return `<button type="button" class="socket ${p.status}" title="${esc(label)}" aria-label="${esc(label)}">${esc(short)}</button>`;
+    return `<button type="button" class="socket ${p.status}" data-socket="${esc(p.name)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(short)}</button>`;
   }
   function card(c, peer) {
     return `<div class="hcaSlot ${c.status}"><div class="row"><strong>${icon("hca")}${esc(c.model || "HCA")}</strong><span>${labels[c.status]}</span></div>
@@ -323,7 +323,7 @@ const capacity = (() => {
     ${planned && server && c.free ? `<small>${tr(`另有 ${c.free} 张 HCA 未分配`, `Unassigned HCAs: ${c.free}`)}</small>` : ""}
     </div></div></div>`;
   }
-  function bindPorts(root) {
+  function bindPorts(root, portAction) {
     const rack = root.querySelector(".portGrid");
     if (!rack) return;
     const hint = document.createElement("small");
@@ -336,12 +336,18 @@ const capacity = (() => {
     const show = (e) => {
       if (!e.target.matches(".socket")) return;
       hint.textContent = e.target.title;
+      if (portAction) hint.insertAdjacentHTML("beforeend", portAction(e.target.dataset.socket));
       rack.querySelector(".selected")?.classList.remove("selected");
       e.target.classList.add("selected");
     };
-    rack.onclick = show;
+    // Keep the chosen socket stable while moving to its details button.
+    let pinned = false;
+    rack.onclick = e => {
+      pinned = !!portAction && e.target.matches(".socket");
+      show(e);
+    };
     rack.onfocusin = show;
-    rack.onmouseover = show;
+    rack.onmouseover = e => { if (!pinned) show(e); };
   }
   return {
     bindPorts,

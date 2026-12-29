@@ -4,7 +4,7 @@ import "strings"
 
 // LLDP system names identify devices. Inventory labels are used only for
 // devices without a reported hostname (including older lab snapshots).
-func lldpNames(list []asset) func(string) string {
+func lldpNames(list []asset) func(string) (name, match string) {
 	full, short, labels := map[string]string{}, map[string]string{}, map[string]string{}
 	normalize := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) }
 	add := func(index map[string]string, key, label string) {
@@ -27,32 +27,45 @@ func lldpNames(list []asset) func(string) string {
 		first, _, _ := strings.Cut(host, ".")
 		add(short, first, a.Name)
 	}
-	return func(raw string) string {
+	result := func(name, method string) (string, string) {
+		if name == "" {
+			return "", "ambiguous"
+		}
+		return name, method
+	}
+	return func(raw string) (string, string) {
 		host := normalize(raw)
 		if host == "" {
-			return ""
+			return "", "missing"
 		}
 		first, _, qualified := strings.Cut(host, ".")
 		if !qualified {
 			if name, ok := short[first]; ok {
-				return name
+				if name != "" && full[host] == name {
+					return name, "hostname"
+				}
+				return result(name, "short")
 			}
 		} else {
 			if name, ok := full[host]; ok {
-				return name
+				return result(name, "hostname")
 			}
 			// A short-only hostname may expand to an FQDN. Never merge two
 			// different fully qualified names based on their first label.
 			if _, ok := full[first]; ok {
-				return short[first]
+				return result(short[first], "short")
 			}
 		}
-		return labels[host]
+		if name, ok := labels[host]; ok {
+			return result(name, "label")
+		}
+		return "", "unknown"
 	}
 }
 
 type lldpPeer struct {
 	Name       string
+	Match      string `json:",omitempty"`
 	Reciprocal bool
 	Conflict   bool `json:",omitempty"`
 }
@@ -61,18 +74,24 @@ type lldpGraph struct {
 	neighbors map[endpoint]endpoint
 	incoming  map[endpoint]endpoint
 	conflict  map[endpoint]bool
+	match     map[string]string // Lookup method for each advertised name.
 }
 
 func indexLLDP(list []asset) lldpGraph {
 	resolve := lldpNames(list)
-	g := lldpGraph{map[endpoint]endpoint{}, map[endpoint]endpoint{}, map[endpoint]bool{}}
+	g := lldpGraph{
+		neighbors: map[endpoint]endpoint{}, incoming: map[endpoint]endpoint{},
+		conflict: map[endpoint]bool{}, match: map[string]string{},
+	}
 	for _, a := range list {
 		if a.Snapshot == nil {
 			continue
 		}
 		for _, n := range a.Snapshot.Neighbors {
 			local := endpoint{a.Name, n.Local}
-			remote := endpoint{resolve(n.Remote), n.Port}
+			name, method := resolve(n.Remote)
+			g.match[n.Remote] = method
+			remote := endpoint{name, n.Port}
 			if prev, ok := g.neighbors[local]; ok && prev != remote {
 				g.conflict[local] = true
 			}
@@ -111,9 +130,12 @@ func annotateLLDP(list []asset) {
 			local := endpoint{a.Name, n.Local}
 			remote := g.neighbors[local]
 			reverse, seen := g.neighbors[remote]
-			peer := lldpPeer{Name: remote.name}
+			peer := lldpPeer{Name: remote.name, Match: g.match[n.Remote]}
 			if g.conflict[local] {
 				peer.Name = ""
+				if remote.name != "" {
+					peer.Match = "conflict"
+				}
 			}
 			peer.Conflict = g.conflict[local] || g.conflict[remote] || seen && reverse != local
 			peer.Reciprocal = seen && !peer.Conflict

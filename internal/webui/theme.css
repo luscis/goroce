@@ -346,7 +346,21 @@ section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 .inventoryOverview .capacityBar { margin:12px 0 2px }
 .inventoryOverview details { margin-top:12px }
 .inventoryOverview summary { color:var(--warning) }
-.inventoryOverview details>div { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));max-height:200px;overflow:auto }
+.inventoryOverview>details>div { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));max-height:200px;overflow:auto }
+.accessCapacity { margin-top:15px;color:var(--secondary);font-size:13px }
+.accessNumbers { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px }
+.accessNumbers>div { border-left:2px solid var(--control);padding-left:12px }
+.accessNumbers>div:last-child { border-color:var(--blue) }
+.accessNumbers strong { display:block;font-size:21px;color:var(--heading);margin-top:3px;font-variant-numeric:tabular-nums }
+.accessNumbers>div:last-child strong,.accessCapacity summary { color:var(--blue) }
+.accessOptions,.accessOptions label { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.accessOptions { margin-top:12px;gap:8px 18px }
+.accessOptions select { min-height:28px;font-size:12px;padding:3px 6px }
+.accessOptions small { font-size:12px;color:var(--muted) }
+.accessCapacity details p { margin:10px 0;line-height:1.6 }
+@media(max-width:1050px) {
+  .accessNumbers { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
 .inventoryOverview details a { min-width:0;padding:8px 0 }
 .inventoryOverview .deviceName,.switchUsage .deviceName { min-width:0;overflow:hidden;text-overflow:ellipsis }
 .planeAllocation { padding:4px 0;font-size:13px }
@@ -521,7 +535,7 @@ html { scrollbar-gutter:stable }
 }
 
 #live .liveSearch { margin:10px 0 12px }
-:is(#congestionOnly,#pfcOnly,#qosOnly)[aria-pressed="true"] { color:#ffc7ad;border-color:#a45139;background:#49261d }
+:is(#congestionOnly,#pfcOnly)[aria-pressed="true"] { color:#ffc7ad;border-color:#a45139;background:#49261d }
 #history:has(#openCongestion.hot)>summary { color:#ffb5aa }
 .congestionTime { font-weight:550;white-space:nowrap;font-variant-numeric:tabular-nums }
 .incidentState { display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap }
@@ -542,6 +556,30 @@ html { scrollbar-gutter:stable }
 .detailCard tbody tr[aria-current=true] td:first-child { box-shadow:inset 3px 0 var(--accent) }
 .detailCard .peerLink { white-space:nowrap }
 .cardPort .peerLink { overflow-wrap:anywhere }
+.lldpDetails { display:inline-flex;vertical-align:middle;margin-left:8px;gap:5px;padding:2px 6px;min-height:25px;color:var(--blue);font-size:12px;line-height:1.5 }
+dialog.lldpDialog { width:min(780px,94vw);max-height:90dvh }
+.lldpEnds { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:18px;font-size:13px }
+.lldpEnds section { border:1px solid var(--edge);border-radius:8px;padding:14px;overflow-wrap:anywhere }
+.lldpEnds section+section { margin-top:12px }
+.lldpEnds :is(.endpoint,.deviceName,.portName) { white-space:normal }
+.lldpEnds dl { display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px 16px;margin:14px 0 0 }
+.lldpEnds dt { color:var(--muted) }
+.lldpEnds dd { margin:0 }
+.lldpProof { margin:0 18px 12px;padding:12px 14px;border-radius:8px;background:var(--inset);font-size:13px }
+.lldpProof .row { margin:0 0 8px }
+.lldpProof .row b { color:var(--warning) }
+.lldpProof .row .verified { color:var(--plane-a) }
+.lldpReport { display:grid;grid-template-columns:1fr 2.6fr 2fr 1.7fr;align-items:baseline;gap:6px 12px;padding:8px 0;overflow-wrap:anywhere }
+.lldpReport+.lldpReport { border-top:1px solid var(--edge) }
+.lldpReport span { color:var(--secondary);font-size:12px }
+.lldpReport code { display:block;font:13px/1.55 var(--mono);color:var(--heading) }
+.lldpRule { margin:0 18px 16px;color:var(--secondary);font-size:12px;line-height:1.6 }
+@media(max-width:700px) {
+  .lldpEnds { grid-template-columns:minmax(0,1fr);padding:12px }
+  .lldpProof,.lldpRule { margin-inline:12px }
+  .lldpReport { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) }
+  .lldpReport span:last-child { grid-column:2;grid-row:1 }
+}
 
 .authFields,.credentialFields,.keySource,.publicKey {display:grid;gap:12px;min-width:0}
 .credentialFields label {display:grid;gap:5px;min-width:0}
@@ -671,12 +709,14 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .snapshotBody { padding:16px 20px 18px;overflow-wrap:anywhere }
 .snapshotMeta { display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;color:var(--secondary);font-size:13px }
 .snapshotMeta .congestionTime { color:var(--heading) }
+.snapshot .pfcCycles { margin:8px 0;font-variant-numeric:tabular-nums }
+.snapshot .pfcCycles tr:nth-child(3) td { background:var(--raised);color:var(--heading);font-weight:600 }
 .snapshot .portTraffic .tableScroll { max-height:260px;overflow:auto }
 .snapshot .portTraffic thead { position:sticky;top:0;z-index:1;background:var(--raised) }
 .snapshot .portTrend { display:inline-flex;align-items:end;gap:2px;height:16px;margin-left:6px;vertical-align:middle }
 .snapshot .portTrend span { background:currentColor;min-height:1px;width:5px;border-radius:1px }
 .snapshot .alertTag,.snapshot .exitTag,.snapshot .inputTag { font:600 12px var(--ui);white-space:nowrap }
-.snapshot .alertTag { color:#ffab63 }
+.snapshot .alertTag,.snapshot .counterConflict { color:#ffab63 }
 .snapshot .inputTag { color:#f5d35d }
 .snapshot .exitTag { color:var(--secondary) }
 .snapshot .ingressOption { margin:6px 0;padding:4px 12px;background:var(--raised);border-radius:8px }
@@ -708,6 +748,15 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .snapshot .windowTitle { display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin:16px 0 8px;font-size:13px }
 .snapshot .windowTitle small { margin-left:auto }
 .snapshot .buckets { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:12px }
+.snapshot .buckets.measured { grid-auto-columns:minmax(90px,1fr);overflow-x:auto }
+.rateFlag { display:inline-block;color:#ffb572;background:#ffab631a;border:1px solid #ffab6355;border-radius:4px;font-size:11px;font-weight:600;line-height:1.4;padding:0 4px;vertical-align:middle }
+.snapshot .buckets.grouped { row-gap:3px;grid-auto-columns:minmax(116px,1fr) }
+.snapshot .buckets.grouped .rate { white-space:nowrap }
+.snapshot .buckets.grouped .combined { border:1px dashed currentColor;border-radius:4px;text-align:center }
+#live .snapshot .rawTraffic>summary { font-size:12px;color:var(--secondary) }
+.snapshot .buckets:has(.rateFlag) { grid-auto-columns:minmax(135px,1fr) }
+.snapshot .portTrend .rateOutlier { background:#ffab63 }
+.diagTrend .rateOutlier { fill:#ffab63;stroke:var(--inset);stroke-width:1 }
 .snapshot .rx { color:var(--blue) }
 .snapshot .afterAlert { border-left:2px solid var(--control);padding-left:8px }
 .snapshot .afterAlert small { display:block;color:var(--heading) }
@@ -752,6 +801,55 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   .snapshot .buckets { gap:4px;padding:6px }
   .snapshot .rate { padding-inline:1px }
 }
+/* Congestion summary. Keep the trigger evidence and full paths available on demand. */
+.snapshot.congestion .snapshotBody { padding-bottom:14px }
+.congestion .snapshotPeer { margin-left:auto }
+.congestion .snapshotMeta .incidentState { padding:3px 8px;border-radius:6px;background:var(--raised) }
+.congestion .alertRates { margin:16px 0;padding:14px 0;font-variant-numeric:tabular-nums }
+.congestion .alertRates.threeRates { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.congestion .alertRates>div { align-content:start;gap:6px 9px;padding:0 18px }
+.congestion .alertRates strong { font-size:20px;line-height:1.25 }
+#live .congestion .alertReason { display:list-item;color:var(--text);font-size:13px;margin:0 }
+.congestion .alertReason span { margin-left:12px;font-size:12px;color:var(--secondary) }
+.congestion .alertReason small,.congestion .alertTrend summary .counterConflict { float:right;font-size:12px;font-weight:500;margin-left:8px }
+.congestion .sampleData { display:grid;gap:6px;padding:10px 14px;line-height:1.6;font-size:13px;background:var(--inset);border-radius:6px }
+.congestion .sampleData span { color:var(--secondary) }
+.congestion .sampleData br { display:none }
+.congestion .sampleData small { margin-left:10px }
+.congestion .snapshotMeta.counterConflict { font-size:12px;margin:8px 0 12px }
+#live .congestion .alertTrend { border-bottom:1px solid var(--edge) }
+.congestion .flowEvidence { display:contents }
+.congestion .windowTitle strong { font-size:14px }
+.congestion .ingressOption { padding:6px 12px;margin:8px 0 }
+.congestion .inputRate { color:var(--secondary);font-size:12px;font-variant-numeric:tabular-nums;margin-left:auto }
+.congestion .inputRate b { color:var(--heading);font-weight:500;margin-left:5px }
+.congestion .traceSupport { background:var(--inset);padding:2px 7px;border:none;line-height:1.6 }
+.congestion .evidence:not([open]) .traceSupport { margin-left:0 }
+.congestion .evidence:not([open]) :is(.pathInput .deviceName,.pathInput .endpointDot,.pathOutput,.inputTag),
+.congestion .evidence[open] .inputRate { display:none }
+.congestion .evidence:not([open]) .pathInput .portName { color:var(--heading) }
+#live .congestion :is(.flowEvidence>.portDetails,.flowEvidence>.modelNotes,.snapshotBody>.impactScope,.snapshotBody>.simPaths):not([open]) { display:inline-block;margin:6px 22px 0 0;border:0;padding:0 }
+#live .congestion :is(.flowEvidence>.portDetails,.flowEvidence>.modelNotes,.snapshotBody>.impactScope,.snapshotBody>.simPaths):not([open])>summary { color:var(--secondary);font-size:12px }
+@media (max-width:760px) {
+  .congestion .snapshotPeer { margin-left:0 }
+  .congestion .alertRates,.congestion .alertRates.threeRates { grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 0 }
+  .congestion .alertRates.threeRates>div:first-child { grid-column:1/-1;align-items:center }
+  .congestion .alertRates.threeRates>div:first-child small { width:auto }
+  .congestion .alertRates>div { padding-inline:10px }
+  .congestion .alertRates>div+div { border:0 }
+  .congestion .alertRates strong { font-size:16px }
+  .congestion .alertReason span { display:block;margin:2px 0 0 }
+  .congestion .alertReason small,.congestion .alertTrend summary .counterConflict { float:none;display:inline-block;margin-left:0 }
+  .congestion .alertReason small { margin-top:2px }
+  .congestion .alertTrend summary .counterConflict { display:block }
+  #live .congestion .evidence>summary { gap:6px 8px }
+  .congestion .evidence:not([open]) .flowPath { width:100%;order:1;flex-direction:row }
+  .congestion .evidence:not([open]) .pathArrow { transform:none }
+  .congestion .evidence:not([open]) .pathStep:first-child { padding:0 }
+  .congestion .evidence:not([open]) .traceSupport { margin-left:auto }
+  .congestion .inputRate { width:100%;order:2 }
+}
+
 #assets .conflictNote { color:#efbd75 }
 #planPortForm section { display:grid; gap:14px; min-width:0 }
 #planPortForm :is(th,td) { white-space:normal; overflow-wrap:anywhere; padding:8px; font-size:12px }
@@ -793,6 +891,10 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 }
 .diagState.used { color:var(--good) }
 .diagState.free { color:var(--warning) }
+.portTrend .diagPlot>.row { flex-wrap:wrap;gap:12px }
+.portTrend .diagPlot strong { margin-right:auto }
+.portTrend .diagPlot small:last-child { margin-left:auto }
+#metrics [data-port-trend] { padding:4px 8px;font-size:12px }
 .diagPlot { margin-top:14px;color:var(--muted);font-size:13px }
 .diagPlot b { font-size:15px;font-weight:600 }
 .rateRow { display:grid;grid-template-columns:1fr repeat(2,1.45fr);gap:6px;padding-top:7px }
@@ -804,8 +906,8 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   background:linear-gradient(var(--line) 1px,transparent 1px) 0 50%/100% 40%;
 }
 .diagEmpty { text-align:center;line-height:76px;font-size:12px }
-:is(.diagPort,.hcaTraffic,.hcaTotal) .series0 { color:var(--blue) }
-:is(.diagPort,.hcaTraffic,.hcaTotal) .series1 { color:var(--plane-a) }
+:is(.diagPort,.hcaTraffic,.hcaTotal,.portTrend) .series0 { color:var(--blue) }
+:is(.diagPort,.hcaTraffic,.hcaTotal,.portTrend) .series1 { color:var(--plane-a) }
 .diagTrend path { stroke:currentColor }
 .diagTrend .series1 { stroke-dasharray:5 3 }
 .hcaTrafficHeader { margin-top:10px;gap:4px 12px;flex-wrap:wrap;font-size:12px;color:var(--secondary) }

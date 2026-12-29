@@ -48,8 +48,10 @@ goroce/
 | --- | --- | --- |
 | `linux-ssh` | [linux/](../internal/driver/linux) | SSH 直连和主动加入共用的 Linux 采集逻辑，包含硬件、网卡、RDMA、Bond 和无损配置脚本 |
 | `sonic-ssh` | [sonic/](../internal/driver/sonic) | SONiC 端口计数器和 QoS 表解析 |
-| `onyx-ssh` | [onyx/](../internal/driver/onyx) | Onyx 端口状态、收发计数器、LLDP 和 QoS |
-| `nxos-ssh` | [nxos/](../internal/driver/nxos) | NX-OS 接口、LLDP、PFC 和出口队列策略解析 |
+| `huawei-s5720s-28p-si-ac` | [huawei/](../internal/driver/huawei) | VRP 型号校验、Telnet 只读采集千兆端口、计数和 LLDP |
+| `maipu-nss5820-54xqfp` | [maipu/](../internal/driver/maipu) | MyPower 端口状态、累计计数、LLDP 和只读 QoS 核对 |
+| `nvidia-msn2010-cb2f` | [onyx/](../internal/driver/onyx) | Onyx 端口状态、收发计数器、LLDP 和 QoS |
+| `cisco-93180yc-fx3` | [nxos/](../internal/driver/nxos) | NX-OS 接口、LLDP、PFC 和出口队列策略解析 |
 | `fakenos` | [fakenos/](../internal/driver/fakenos) | FakeNOS 交互式终端、模拟端口和实验环境遥测 |
 
 新增平台时，先看 [model/model.go](../internal/driver/model/model.go) 中的 `Driver` 接口和 `Snapshot` 结构。实现 `Capabilities` 和 `Snapshot` 后，在 [driver.go](../internal/driver/driver.go) 的 `newDriver` 中接入。需要复用 SSH 连接时，参考 [diagnostics.go](../internal/driver/diagnostics.go) 的可选采样接口和 [internal/transport/](../internal/driver/internal/transport) 的会话实现。

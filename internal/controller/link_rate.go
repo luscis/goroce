@@ -42,3 +42,55 @@ func checkRate(rx, tx, speed float64) rateCheck {
 	limit := speed * (1 + 1e-12)
 	return rateCheck{RXOverLimit: rx > limit, TXOverLimit: tx > limit}
 }
+
+func (c rateCheck) exceeded() bool { return c.RXOverLimit || c.TXOverLimit }
+
+func exceedsLink(buckets []trafficBucket) bool {
+	for _, b := range buckets {
+		if b.exceeded() {
+			return true
+		}
+	}
+	return false
+}
+
+// Archive reads use only the speed recorded at the event, never current
+// inventory. Older events predate rate checks and may include a comparison
+// derived from an impossible post-trigger sample.
+func (x *metric) checkArchivedRates() {
+	if x.Physical == nil {
+		return
+	}
+	if x.LinkGbps == 0 {
+		x.LinkGbps = linkGbps(x.Physical.Speed)
+	}
+	x.Physical.rateCheck = checkRate(x.RX, x.TX, x.LinkGbps)
+	s := x.Snapshot
+	if s == nil || s.Observation == nil {
+		return
+	}
+	if s.LinkGbps == 0 {
+		s.LinkGbps = linkGbps(s.Observation.Speed)
+	}
+	s.Observation.rateCheck = checkRate(s.RXGbps, s.TXGbps, s.LinkGbps)
+	for i := range s.Buckets {
+		b := &s.Buckets[i]
+		b.rateCheck = checkRate(b.RX, b.TX, s.LinkGbps)
+	}
+	if !exceedsLink(s.Buckets) {
+		return
+	}
+	for i := range s.Ports {
+		if s.Ports[i].Port == x.Port {
+			s.Ports[i].LinkGbps = s.LinkGbps
+		}
+	}
+	if s.TriggerIndex != preSlots || len(s.Buckets) < preSlots || exceedsLink(s.Buckets[:preSlots]) {
+		s.Options, s.CandidateCount = nil, 0
+	} else if s.AnalysisAt.After(s.At) {
+		for i := range s.Options {
+			o := &s.Options[i]
+			o.After, o.Range, o.Incomplete = nil, nil, true
+		}
+	}
+}

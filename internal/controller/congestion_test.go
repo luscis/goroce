@@ -23,7 +23,11 @@ func TestCongestionSnapshot(t *testing.T) {
 	add(2500*time.Millisecond, 300, 600, 300, 150, 150)
 	add(1500*time.Millisecond, 400, 800, 400, 200, 200)
 	add(0, 550, 1400, 400, 650, 350)
-	s := x.freeze()
+	bounds := make([]time.Time, 6)
+	for k := range bounds {
+		bounds[k] = x.Time.Add(time.Duration(k-5) * time.Second)
+	}
+	s := x.window(bounds, x.Time, true)
 	if s.RXBytes != 500 || s.TXBytes != 1300 || len(s.Buckets) != 5 || s.Seconds != 5 ||
 		!slices.Equal(s.Ranking, []contribution{{Path: "B", Bytes: 625}, {Path: "A", Bytes: 350}, {Path: "C", Bytes: 325}}) {
 		t.Fatalf("unexpected five second window %+v", s)
@@ -35,7 +39,7 @@ func TestCongestionSnapshot(t *testing.T) {
 	}
 	delete(x.history[3].paths, "A")
 	x.history[4].paths["B"] = 0
-	if got := x.freeze().Ranking; !slices.Equal(got, []contribution{{Path: "C", Bytes: 325}}) {
+	if got := x.window(bounds, x.Time, true).Ranking; !slices.Equal(got, []contribution{{Path: "C", Bytes: 325}}) {
 		t.Fatalf("missing or reset path counted: %+v", got)
 	}
 	x.Valid = false
@@ -70,23 +74,23 @@ func TestPhysicalAlertTrend(t *testing.T) {
 	read(4000, 750000000, 1)
 	read(6000, 1500000000, 2)
 	s := read(8000, 2500000000, 3)
-	if s == nil || !s.PostPending || len(s.Buckets) != 5 || s.Buckets[4].Seconds != 0 || s.Seconds != 8 {
+	if s == nil || !s.PostPending || len(s.Buckets) != 5 || s.Buckets[4].Seconds != 0 || s.Seconds != 6 || !s.ByCycle || s.BucketSeconds != 2 {
 		t.Fatalf("initial trend: %+v", s)
 	}
 	id := m.latest[name][0].EventID
 	if id == 0 || !read(9800, 3625000000, 3).PostPending {
 		t.Fatal("alert delayed or post interval prematurely closed")
 	}
-	// Only the first 200 ms of the next read belong to the trend.
+	// Post cycles are 1.8 and 2 seconds. Do not wait for a third read.
 	done := read(11800, 4875000000, 3)
-	if done.PostPending || done.Seconds != 10 || done.TXBytes != 3750000000 || done.RXBytes != 1875000000 || done.AnalysisSeconds != 4 {
+	if done.PostPending || done.Seconds != 9.8 || done.TXBytes != 4625000000 || done.RXBytes != 2312500000 || done.AnalysisSeconds != 9.8 {
 		t.Fatalf("completed trend: %+v", done)
 	}
 	port := done.Ports[0]
-	if !done.AnalysisAt.Equal(s.At.Add(2*time.Second)) || port.TXBytes != 2250000000 || len(port.Buckets) != 2 || math.Abs(port.Buckets[0].TX-4) > 1e-6 || math.Abs(port.Buckets[1].TX-5) > 1e-6 {
+	if !done.AnalysisAt.Equal(s.At.Add(3800*time.Millisecond)) || port.TXBytes != 4625000000 || len(port.Buckets) != 5 || math.Abs(port.Buckets[0].TX-2) > 1e-6 || math.Abs(port.Buckets[4].TX-5) > 1e-6 {
 		t.Fatalf("trigger intervals: %+v", port)
 	}
-	if !s.PostPending || s.Buckets[4].Seconds != 0 || s.TXBytes != 2500000000 {
+	if !s.PostPending || s.Buckets[4].Seconds != 0 || s.TXBytes != 2250000000 {
 		t.Fatal("modified previously published snapshot")
 	}
 	read(13800, 5000000000, 3)
@@ -95,7 +99,7 @@ func TestPhysicalAlertTrend(t *testing.T) {
 		t.Fatal(err, event)
 	}
 	for i, b := range event.Snapshot.Buckets {
-		if math.Abs(b.TX-float64(i+1)) > 1e-6 || b.Seconds != 2 {
+		if math.Abs(b.TX-[]float64{2, 3, 4, 5, 5}[i]) > 1e-6 || b.Seconds != []float64{2, 2, 2, 1.8, 2}[i] {
 			t.Fatalf("bucket %d: %+v", i, b)
 		}
 	}
@@ -112,7 +116,7 @@ func TestPhysicalTrendGap(t *testing.T) {
 	x.Valid = false
 	x.trackTraffic()
 	s := x.completeTrend()
-	if s.PostPending || s.Seconds != 6 || s.Buckets[0].Seconds != 0 || s.Buckets[4].Seconds != 0 || s.Buckets[1].Seconds != 2 {
+	if s.PostPending || s.Seconds != 6 || s.Buckets[0].Seconds != 2 || s.Buckets[4].Seconds != 0 || s.Buckets[3].Seconds != 0 {
 		t.Fatalf("invalid coverage: %+v", s)
 	}
 }

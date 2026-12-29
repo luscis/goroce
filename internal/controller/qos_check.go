@@ -34,7 +34,7 @@ func (i inventory) checkSwitchQoS(w http.ResponseWriter, r *http.Request) {
 	if i.syncer != nil {
 		i.syncer.gate.RLock()
 		defer i.syncer.gate.RUnlock()
-		release := i.syncer.claim(ctx, a.ID, true)
+		release := i.syncer.claimManual(ctx, a.ID)
 		if release == nil {
 			http.Error(w, "等待设备超时", 408)
 			return

@@ -528,9 +528,13 @@ func TestCredentialLifecycle(t *testing.T) {
 	a := deviceInput{Name: "leaf-a1", Driver: "sonic-ssh", Target: "leaf1", Credential: &c}
 	qosCall(t, h, "POST", "devices", token.Token, a, 403, nil)
 	qosCall(t, h, "POST", "devices/test", token.Token, a, 403, nil)
-	qosCall(t, h, "POST", "devices", scenarioToken, a, 200, nil)
+	qosCall(t, h, "POST", "devices", scenarioToken, a, 400, nil)
+	qosCall(t, h, "POST", "devices/test", scenarioToken, a, 400, nil)
+	qosCall(t, h, "POST", "credentials", scenarioToken, c, 201, nil)
 	a.Credential = nil
 	a.CredentialID = 1
+	qosCall(t, h, "POST", "devices", scenarioToken, a, 200, nil)
+	qosCall(t, h, "PUT", "devices/1", scenarioToken, deviceInput{Name: a.Name, Target: a.Target, Driver: a.Driver, Credential: &c}, 400, nil)
 	a.Name, a.Target = "leaf-a2", "leaf2"
 	qosCall(t, h, "POST", "devices", scenarioToken, a, 200, nil)
 	qosCall(t, h, "PUT", "devices/2", token.Token, deviceInput{Name: "leaf-a2", Target: "x", Driver: "sonic-ssh"}, 403, nil)

@@ -2,7 +2,13 @@ function diagnosticPeriod(device) {
   return device.DiagnosticIntervalMS || 2000;
 }
 
+function markRate(text) {
+  return `${text} <span class="rateFlag" title="${tr("折算速率超过链路速率", "Calculated rate exceeds link speed")}">${tr("异常", "Invalid")}</span>`;
+}
+
 function diagnosticCharts(interfaceRates) {
+  const windowMS = 5 * 60 * 1000;
+  const clock = new Intl.DateTimeFormat(uiLocale, { timeStyle: "medium", hour12: false });
   const number = new Intl.NumberFormat(uiLocale);
   const compact = new Intl.NumberFormat(uiLocale, { maximumFractionDigits: 2 });
   const format = (value) => value == null ? "—" : number.format(value);
@@ -16,6 +22,7 @@ function diagnosticCharts(interfaceRates) {
 
   function rate(key, value) {
     if (value == null) return "—";
+    if (key.endsWith("_pause_duration")) return compact.format(value) + " µs/s";
     if (key.endsWith("_packets") || key.endsWith("_ecn_marks") || key.endsWith("_OK")) return compact.format(value) + " pkt/s";
     if (!key.endsWith("_bytes")) return compact.format(value) + " /s";
     const bits = value * 8;
@@ -30,12 +37,17 @@ function diagnosticCharts(interfaceRates) {
     if (!values.length) return "";
     const max = Math.max(ceiling, ...values);
     const step = 290 / Math.max(1, history.length - 1);
-    const x = (i) => 292 - (history.length - 1 - i) * step;
+    const end = history.at(-1).at;
+    const span = end - history[0].at;
+    const x = i => span ? 292 - (end - history[i].at) * 290 / span : 292;
+    const markers = [];
     const paths = series.map((line, i) => {
       let d = "";
       line.forEach((n, j) => {
         if (n == null) return;
         const y = 56 - Number(n) / max * 52;
+        if (history[j].invalid?.[keys[i]])
+          markers.push(`<circle class="rateOutlier" cx="${x(j).toFixed(2)}" cy="${y.toFixed(2)}" r="2"/>`);
         // A short round-capped segment also marks the first sample.
         d += (line[j - 1] == null ? "M" : "L") + x(j).toFixed(2) + " " + y.toFixed(2) + "h0.01";
       });
@@ -43,24 +55,29 @@ function diagnosticCharts(interfaceRates) {
     });
     let axis = "", tips = "";
     if (showTime) {
-      axis = `<div class="row"><small>${history.length > 1 ? history[0].time : ""}</small><small>${history.at(-1).time}</small></div>`;
-      tips = history.map(({ time, delta }, i) => {
+      axis = `<div class="row"><small>${history.length > 1 ? clock.format(history[0].at) : ""}</small><small>${clock.format(end)}</small></div>`;
+      tips = history.map(({ at, delta, invalid }, i) => {
+        if (!keys.some(key => delta[key] != null)) return "";
+        const left = i ? (x(i - 1) + x(i)) / 2 : x(i) - step / 2;
+        const right = i + 1 < history.length ? (x(i) + x(i + 1)) / 2 : x(i) + step / 2;
         const label = keys.map(key => esc(key) + (interfaceRates
-          ? " " + rate(key, delta[key]) : " Δ " + format(delta[key]))).join(" · ");
-        return `<rect x="${x(i) - step / 2}" width="${step}" height="60" fill="transparent"><title>${time} · ${label}</title></rect>`;
+          ? " " + rate(key, delta[key]) + (invalid?.[key] ? tr("（异常）"," (invalid)") : "") : " Δ " + format(delta[key]))).join(" · ");
+        return `<rect x="${left.toFixed(2)}" width="${(right-left).toFixed(2)}" height="60" fill="transparent"><title>${clock.format(at)} · ${label}</title></rect>`;
       }).join("");
     }
-    return `<svg class="diagTrend" viewBox="0 0 294 60" preserveAspectRatio="none" aria-hidden="true">${paths.join("")}${tips}</svg>` + axis;
+    return `<svg class="diagTrend" viewBox="0 0 294 60" preserveAspectRatio="none" aria-hidden="true">${paths.join("")}${markers.join("")}${tips}</svg>` + axis;
   }
 
-  function update(card, nic, time, seconds, selectedKeys) {
+  function update(card, nic, at, seconds, selectedKeys) {
     const sources = ["rx_bytes", "tx_bytes", "rx_packets", "tx_packets"].map(key => nic.Counters?.[key + "_phy"] != null);
-    const identity = JSON.stringify([nic.PCI, nic.RDMA?.Device, nic.RDMA?.Port, ...sources]);
-    if (!seconds || card.identity !== identity) {
+    const identity = JSON.stringify([nic.PCI, nic.LinkGbps, nic.RDMA?.Device, nic.RDMA?.Port, ...sources]);
+    if (at == null || card.identity !== identity || at <= card.history?.at(-1)?.at) {
       card.identity = identity;
       card.history = [];
       card.previous = null;
     }
+    if (!seconds) card.previous = null;
+    while (card.history.length && card.history[0].at <= at - windowMS) card.history.shift();
     const raw = nic.RDMA?.Counters ? { ...nic.Counters, ...nic.RDMA.Counters } : nic.Counters || {};
     const keys = selectedKeys || Object.keys(raw);
     const current = Object.create(null), delta = Object.create(null);
@@ -70,14 +87,22 @@ function diagnosticCharts(interfaceRates) {
       if (n != null && before != null && n >= before)
         delta[key] = interfaceRates ? Number(n - before) / seconds : n - before;
     }
-    if (card.previous) {
-      card.history.push({ delta, time });
-      if (card.history.length > 30) card.history.shift();
+    const invalid = {};
+    if (interfaceRates && nic.LinkGbps > 0) {
+      for (const key of ["rx_bytes","tx_bytes"]) {
+        if (delta[key] * 8e-9 > nic.LinkGbps * (1 + 1e-12)) invalid[key] = true;
+      }
     }
-    if (time) card.previous = current;
-    return { keys, current, delta };
+    // Keep a gap at a new baseline so no line or delta crosses an outage.
+    if (card.previous || card.history.length) card.history.push({ at, delta, invalid });
+    if (at != null) card.previous = current;
+    return { keys, current, delta, invalid };
   }
-  return { format, bytes, rate, trend, update };
+  function displayRate(key, value, invalid) {
+    const text = rate(key, value);
+    return invalid?.[key] ? markRate(text) : text;
+  }
+  return { format, bytes, rate, displayRate, trend, update };
 }
 
 function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = false) {
@@ -90,7 +115,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
   const downGrid = down.querySelector(".diagGrid");
   const status = root.querySelector("#diagStatus");
   const timestamp = root.querySelector("#diagTime");
-  const { format, bytes, rate, trend, update } = diagnosticCharts(interfaceRates);
+  const { format, bytes, displayRate, trend, update } = diagnosticCharts(interfaceRates);
   const cards = new Map();
   function renderRates(plot, card, current, rates) {
     const available = key => current[key] != null;
@@ -102,12 +127,13 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
       [tr("错误", "Errors"), "rx_errors", "tx_errors"],
       [tr("优先级 3", "Priority 3"), "rx_prio3_bytes", "tx_prio3_bytes"],
       ["PFC 3", "rx_prio3_pause", "tx_prio3_pause"],
+      [tr("PFC 暂停时长", "PFC pause duration"), "rx_prio3_pause_duration", "tx_prio3_pause_duration"],
       ["ECN", "rx_ecn_marks", "tx_ecn_marks"],
       ["CNP", "rp_cnp_handled", "np_cnp_sent", [tr("处理", "Handled"), tr("发送", "Sent")]],
       ["RoCE", "np_ecn_marked_roce_packets", "roce_adp_retrans", ["ECN", tr("重传", "Retransmits")]],
     ].filter(([,rx,tx]) => available(rx) || available(tx));
     const values = (keys, labels = ["RX", "TX"]) => keys.map((key,i) =>
-      `<span class="series${i}">${labels[i]} <b>${rate(key, rates[key])}</b></span>`).join("");
+      `<span class="series${i}">${labels[i]} <b>${displayRate(key, rates[key], card.history.at(-1)?.invalid)}</b></span>`).join("");
     const chart = pair && trend(card.history, pair, true);
     plot.innerHTML = (pair ? `<div class="row">${values(pair)}</div>` +
       (chart || `<div class="diagEmpty">${tr("暂无连续采样", "Waiting for consecutive samples")}</div>`)
@@ -124,7 +150,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
     if (card.el.parentNode !== group) group.append(card.el);
     const info = `<div class="row"><strong>${portHTML(nic.Name)}</strong>
       <span class="diagState ${state}">${esc(nic.State || tr("未知", "Unknown"))}</span></div>
-      <div class="diagPeer">LLDP · ${peers(nic.Name)}</div>` +
+      <div class="diagPeer">${peers(nic.Name)}</div>` +
       (rd ? `<small>RDMA · ${esc([rd.Model, rd.Device, rd.State].filter(Boolean).join(" · "))}</small>` : "");
     if (info !== card.info) {
       card.el.querySelector(".diagInfo").innerHTML = info;
@@ -150,25 +176,22 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
     plot.innerHTML = `<div class="row">${labels.join("")}</div>` +
       (trend(card.history, shown, true) || `<div class="diagEmpty">${tr("暂无增量", "No delta yet")}</div>`);
     details.querySelector("summary").textContent = tr(`计数器 · ${keys.length}`, `Counters · ${keys.length}`);
-    const table = details.querySelector(".tableScroll");
+    const counters = details.querySelector(".counterRows");
     const renderTable = () => {
       if (!details.open) return;
-      table.innerHTML = `<table><thead><tr>
-        <th>${tr("计数器", "Counter")}</th><th>${tr("累计值", "Total")}</th>
-        <th>${tr("增量", "Delta")}</th><th>${tr("趋势", "Trend")}</th>
-        </tr></thead><tbody>${keys.map((key) => `<tr>
-        <td>${esc(key)}</td><td>${format(current[key])}</td>
-        <td>${format(delta[key])}</td><td>${trend(card.history, [key]) || "—"}</td>
-        </tr>`).join("")}</tbody></table>`;
+      liveTable(counters,
+        [tr("计数器", "Counter"), tr("累计值", "Total"), tr("增量", "Delta"), tr("趋势", "Trend")],
+        keys.map(key => [esc(key), format(current[key]), format(delta[key]), trend(card.history, [key]) || "—"]),
+      );
     };
     details.ontoggle = renderTable;
     renderTable();
   }
 
-  function render(sample, live, seconds) {
-    const peers = portNeighbors(["onyx-ssh", "nxos-ssh"].includes(device.Driver) ? device.Snapshot : sample);
+  function render(sample, live, seconds, intermediate) {
+    const peers = portNeighbors(usesScanNeighbors(device.Driver) ? device.Snapshot : sample);
     const date = new Date(sample.Time);
-    const time = live ? date.toLocaleTimeString(uiLocale, { hour12: false }) : null;
+    const time = live ? date.getTime() : null;
     const ports = [...(sample.Interfaces || [])];
     if (interfaceRates) ports.sort((a,b) => Number(!!b.RDMA) - Number(!!a.RDMA));
     const names = new Set(ports.map((nic) => nic.Name));
@@ -183,12 +206,14 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
         const el = document.createElement("div");
         el.className = "diagPort";
         el.innerHTML = '<div class="diagInfo"></div><div class="diagPlot"></div>' +
-          '<details><summary></summary><div class="tableScroll"></div></details>';
+          '<details><summary></summary><div class="counterRows"></div></details>';
         card = { el, history: [] };
         cards.set(nic.Name, card);
       }
-      renderPort(card, nic, peers, time, seconds);
+      if (intermediate) update(card, nic, time, seconds);
+      else renderPort(card, nic, peers, time, seconds);
     }
+    if (intermediate) return;
     const count = downGrid.childElementCount;
     down.hidden = count === 0;
     down.querySelector("summary").textContent = tr("已断开接口（Down）", "Down interfaces") + " · " + count;
@@ -207,10 +232,10 @@ function mountHCATraffic(grid, device, signal) {
   header.innerHTML = `<span>${tr("网口流量趋势 · 同卡共用刻度", "Port traffic · Shared scale per HCA")}</span><small role="status"></small>`;
   grid.before(header);
   const status = header.querySelector("small");
-  const { rate, trend, update } = diagnosticCharts(true);
+  const { displayRate, trend, update } = diagnosticCharts(true);
   const keys = ["rx_bytes", "tx_bytes"];
-  const labels = rates => keys.map((key, i) =>
-    `<span class="series${i}">${i ? "TX" : "RX"} <b>${rate(key, rates[key])}</b></span>`).join("");
+  const labels = (rates, invalid) => keys.map((key, i) =>
+    `<span class="series${i}">${i ? "TX" : "RX"} <b>${displayRate(key, rates[key], invalid)}</b></span>`).join("");
   const cards = [...grid.querySelectorAll(".hcaSlot")].map(slot => {
     const ports = [...slot.querySelectorAll("[data-hca-port]")].map(el => {
       const plot = document.createElement("div");
@@ -224,26 +249,29 @@ function mountHCATraffic(grid, device, signal) {
     return { ports, total };
   });
 
-  watchDiagnosticSamples(device, status, signal, (sample, live, seconds) => {
-    const time = live ? new Date(sample.Time).toLocaleTimeString(uiLocale, { hour12: false }) : null;
+  watchDiagnosticSamples(device, status, signal, (sample, live, seconds, intermediate) => {
+    const time = live ? Date.parse(sample.Time) : null;
     const byName = new Map(sample.Interfaces.map(nic => [nic.Name, nic]));
     for (const { ports, total } of cards) {
       const sum = { rx_bytes: 0, tx_bytes: 0 };
       let ceiling = 1;
       for (const port of ports) {
         const nic = byName.get(port.name) || {};
-        const { delta } = update(port, nic, time, seconds, keys);
+        const { delta, invalid } = update(port, nic, time, seconds, keys);
+        if (intermediate) continue;
         port.rates = delta;
+        port.invalid = invalid;
         for (const key of keys) {
           // A partial sum can hide a missing port or counter reset.
-          sum[key] = sum[key] == null || delta[key] == null ? null : sum[key] + delta[key];
+          sum[key] = sum[key] == null || delta[key] == null || invalid[key] ? null : sum[key] + delta[key];
           for (const point of port.history) ceiling = Math.max(ceiling, point.delta[key] ?? 0);
         }
       }
+      if (intermediate) continue;
       if (ports.length > 1) total.innerHTML = tr("合计", "Total") + labels(sum);
       for (const port of ports) {
         const chart = trend(port.history, keys, true, ceiling);
-        port.plot.innerHTML = `<div class="hcaRates">${labels(port.rates)}</div>` +
+        port.plot.innerHTML = `<div class="hcaRates">${labels(port.rates, port.invalid)}</div>` +
           (chart || `<div class="diagEmpty">${tr("暂无连续采样", "Waiting for consecutive samples")}</div>`);
       }
     }
@@ -261,6 +289,15 @@ function watchDiagnosticSamples(device, status, signal, render) {
     return;
   }
   let pending = false, lastTime, timer, stopped = false;
+  function showCollection(sample) {
+    const q = sample.Collection;
+    if (!q) return;
+    status.textContent += tr(
+      ` · 采集组 ${q.Group} · 耗时 ${q.ReadMS} ms · 按时 ${q.OnTime}/${q.Planned} · 跳过 ${q.Skipped} · 失败 ${q.Failed}`,
+      ` · Group ${q.Group} · Read ${q.ReadMS} ms · On time ${q.OnTime}/${q.Planned} · Skipped ${q.Skipped} · Failed ${q.Failed}`);
+    if (q.Degraded) status.textContent += tr(" · 采集延迟", " · Collection delayed");
+    if (sample.PFCMissing) status.textContent += tr(" · PFC 读取失败", " · PFC unavailable");
+  }
   async function poll() {
     if (stopped || pending || document.hidden || signal.aborted) return;
     pending = true;
@@ -280,19 +317,24 @@ function watchDiagnosticSamples(device, status, signal, render) {
         status.textContent = tr("设备信息已变更，请刷新页面。", "Device changed. Refresh the page.");
         return;
       }
-      const now = Date.parse(sample.Time);
       if (sample.Stale) {
         render(sample, false);
         lastTime = undefined;
         status.classList.add("failure");
         status.textContent = tr("显示上次成功采样，等待后台更新。", "Showing the last good sample. Waiting for an update.");
+        showCollection(sample);
         return;
       }
-      if (now === lastTime) return;
-      const elapsed = now - lastTime;
-      const consecutive = elapsed >= period / 2 && elapsed <= period * 1.5;
-      render(sample, true, consecutive ? elapsed / 1000 : undefined);
-      lastTime = now;
+      let elapsed, consecutive;
+      for (const point of [...(sample.Previous || []), sample]) {
+        const now = Date.parse(point.Time);
+        if (now <= lastTime) continue;
+        elapsed = now - lastTime;
+        consecutive = !point.Reset && elapsed >= period / 2 && elapsed <= period * 1.5;
+        render(point, true, consecutive ? elapsed / 1000 : undefined, point !== sample);
+        lastTime = now;
+      }
+      if (elapsed === undefined) return;
       status.classList.remove("failure");
       status.textContent = !sample.Interfaces.length
         ? tr("无可用接口", "No interfaces available")
@@ -300,6 +342,7 @@ function watchDiagnosticSamples(device, status, signal, render) {
           ? tr(`本次间隔 ${(elapsed / 1000).toFixed(1)} 秒 · — 表示缺失或计数器已重置`,
                `Interval ${(elapsed / 1000).toFixed(1)} s · — means unavailable or reset`)
           : tr("已建立基线，等待下一次采样。", "Baseline ready. Waiting for the next sample.");
+      showCollection(sample);
     } catch {
       if (signal.aborted) return;
       lastTime = undefined;

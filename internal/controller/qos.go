@@ -40,7 +40,7 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 		i.syncer.gate.RLock()
 		defer i.syncer.gate.RUnlock()
 		key, _ := strconv.ParseInt(id, 10, 64)
-		release := i.syncer.claim(r.Context(), key, true)
+		release := i.syncer.claimManual(r.Context(), key)
 		if release == nil {
 			return
 		}
@@ -192,7 +192,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 				d.scope = "switch/" + planName
 				d.sw = true
 				for n := 1; n <= s.Ports; n++ {
-					d.ports[s.PortPrefix+strconv.Itoa(n)] = true
+					d.ports[s.PortName(n)] = true
 				}
 				break
 			}

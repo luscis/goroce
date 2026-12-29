@@ -9,7 +9,7 @@ GoRoCE 是面向数据中心网络和运维团队的 RoCE 网络自动化与诊�
 ## 使用场景
 
 - **集群上线** · 按环境管理服务器和交换机，按轨道和平面查看规划。即使没有 Spine，也能在拓扑中查看双向 LLDP 确认的链路，逐口核对接线。
-- **性能排障** · 在「实时性能」按环境查看真机端口速率、丢弃和 PFC 事件。选择「全部环境」可汇总各环境的结果。拥塞判定和路径溯源在各环境内独立进行。
+- **性能排障** · 在「实时性能」按环境查看真机端口速率、丢弃和 PFC 告警。选择「全部环境」可汇总各环境的结果。拥塞判定和路径溯源在各环境内独立进行。
 - **配置变更** · 规划 Bond、VLAN、MTU 和 IP 地址，对比 ECN、PFC 的目标值与设备读数。在仿真环境中演练审批、执行和回滚，通过审计记录追溯操作。
 
 ## 体验双平面拓扑
@@ -36,9 +36,9 @@ go build -o ./goroce ./cmd/goroce
 2. 在「服务器」和「交换机」中选择下表中的驱动，测试连接并扫描。可为同一组设备设置相同的环境标签。
 3. 在「拓扑 → 接线发现」核对两端的设备和端口。改线后重新扫描两端并重新计算拓扑，人工对照接线规划。
 
-关闭控制台后，控制器仍会[在后台采集设备数据](docs/usage.md#设备缓存与后台同步)。完整扫描默认每 5 分钟一次，失败时保留上次成功快照。端口诊断默认约每 2 秒采样一次，包括 Onyx 交换机。
+关闭控制台后，控制器仍会[在后台采集设备数据](docs/usage.md#设备缓存与后台同步)。完整扫描默认每 5 分钟一次，失败时保留上次成功快照。交换机和服务器默认每 2 秒读取一次端口统计。
 
-可用 `-sync-interval`、`-diagnostic-interval` 和 `-sync-parallel` 分别调整完整扫描周期、诊断采样间隔和并发读取上限（默认 6 台）。设置 `-sync-interval 0` 可关闭后台采集，改为按需读取诊断和 QoS 数据。
+可用 `-sync-interval`、`-diagnostic-interval` 和 `-sync-parallel` 分别调整完整扫描周期、诊断采样间隔和共享队列并发读取上限（默认 6 台）。前 128 台符合条件的 Onyx 交换机默认[独立错峰采集](docs/usage.md#onyx-独立采集)，可通过 `-switch-collection=false` 切回共享队列。设置 `-sync-interval 0` 可关闭后台采集，改为按需读取诊断和 QoS 数据。
 
 有 `scan` 权限即可在[实时性能](docs/usage.md#按环境查看实时性能)查看后台采样。可按环境对照 HCA 收到的 ECN 标记与 Onyx 交换机端口的 RX、TX 标记。没有队列深度时，同一方向连续 3 个有效周期都有新增标记会触发持续拥塞告警。
 
@@ -61,8 +61,10 @@ go build -o ./goroce ./cmd/goroce
 
 | 驱动 | 适配平台 | LLDP | 端口与无损参数 |
 | --- | --- | --- | --- |
-| `onyx-ssh` | NVIDIA Onyx 3.10 | 支持 | 状态、速率、收发计数器（含设备上报的 ECN 标记包数）、优先级 3 的 PFC 和对应流量类别的 ECN 配置。账号需有 `enable` 权限 |
-| `nxos-ssh` | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式 | 支持 | 状态、速率、计数器、CoS 3 的 PFC 和 QoS 组 3 的出口 ECN。需支持 JSON 输出并允许查看 QoS 策略 |
+| `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | 支持 | Telnet 采集 28 个千兆端口的状态、速率、收发、丢弃、错误和暂停帧。明文传输，仅限隔离管理网 |
+| `maipu-nss5820-54xqfp` | 迈普 NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | 需开启 | 状态、速率、累计收发、丢弃和错误。只读核对 CoS 3 的 PFC 和全局 ECN |
+| `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | 支持 | 状态、速率、收发计数器（含设备上报的 ECN 标记包数）、优先级 3 的 PFC 和对应流量类别的 ECN 配置。账号需能执行 `enable` 和 `show inventory` |
+| `cisco-93180yc-fx3` | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式 | 支持 | 状态、速率、计数器、CoS 3 的 PFC 和 QoS 组 3 的出口 ECN。需支持 JSON 输出并允许查看 QoS 策略 |
 | `sonic-ssh` | SONiC | 暂不支持 | 状态和计数器。有权读取 QoS 表时，可采集优先级 3 的 PFC 和队列 3 的 WRED 绿色曲线 |
 | `fakenos` | FakeNOS `cisco_nxos` 仿真器 | 支持 | 验证端口状态和接线，可配合[集成实验环境](tests/lab/README.md)演练变更 |
 
@@ -72,7 +74,7 @@ go build -o ./goroce ./cmd/goroce
 
 ```sh
 ./goroce inspect -driver linux-ssh -target node-001
-./goroce inspect -driver onyx-ssh -target leaf-a0
+./goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0
 ```
 
 ## 制作 Linux 发布包
@@ -90,7 +92,7 @@ make verify
 ## 仿真验证
 
 - **拓扑计算** · 从双卡双平面到 512 张网卡，验证多轨道、链路聚合、接线冲突和恢复。
-- **拥塞告警** · 实机端口展示触发前 8 秒和触发后 2 秒的流量，每 2 秒一组，对照其他出口的活动，逐级追溯可能的上游路径。最多分析三级交换机，遇到物理网卡停止。
+- **拥塞告警** · 按实际采样时刻展示触发前 3 个周期、后 2 个周期的流量，通常覆盖前 6 秒和后 4 秒。按出口峰值对齐各入口速率，核对提前降速和其他出口活动。最多回溯三级交换机，遇到物理网卡停止。
 
 [拓扑计算与拥塞推断](docs/topology-and-congestion.md) · [测试场景与验证结果](tests/README.md#拓扑计算与拥塞告警)
 

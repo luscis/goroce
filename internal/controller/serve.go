@@ -26,8 +26,9 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	legacy := fs.Bool("allow-legacy-ssh", false, "Allow direct Linux SSH enrollment for legacy simulators")
 	auto := fs.Bool("discover", false, "Infer topology from enrolled device snapshots")
 	syncInterval := fs.Duration("sync-interval", 5*time.Minute, "Full device refresh interval (0 disables background scans and diagnostics)")
-	diagnosticInterval := fs.Duration("diagnostic-interval", 2*time.Second, "Background diagnostic interval (minimum 2s)")
-	syncParallel := fs.Int("sync-parallel", 6, "Maximum concurrent background device reads (1–32)")
+	diagnosticInterval := fs.Duration("diagnostic-interval", 2*time.Second, "Diagnostic interval (minimum 1s; Linux batches three samples at 1s)")
+	syncParallel := fs.Int("sync-parallel", 6, "Maximum concurrent reads in the shared background queue (1–32)")
+	switchCollection := fs.Bool("switch-collection", true, "Use a separate staggered collector for up to 128 Onyx switches during background sync")
 	lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
 	port := fs.Int("port", 8080, "Local console and API port")
 	httpsAddr := fs.String("https-addr", "", "HTTPS console, API and node registration on a management IP:port")
@@ -36,8 +37,21 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *diagnosticInterval < 2*time.Second || *diagnosticInterval > 24*time.Hour {
-		return fmt.Errorf("diagnostic interval must be between 2s and 24h")
+	if *diagnosticInterval < time.Second || *diagnosticInterval > 24*time.Hour {
+		return fmt.Errorf("diagnostic interval must be between 1s and 24h")
+	}
+	if *switchCollection && *syncInterval == 0 {
+		// Respect the global off switch unless the caller explicitly
+		// requested two contradictory settings.
+		explicit := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "switch-collection" {
+				explicit = true
+			}
+		})
+		if explicit {
+			return fmt.Errorf("switch collection requires background sync")
+		}
 	}
 	if *syncInterval < 0 || (*syncInterval > 0 && *syncInterval < time.Second) || *syncParallel < 1 || *syncParallel > 32 {
 		return fmt.Errorf("sync interval must be 0 or at least 1s and sync parallelism must be 1–32")
@@ -100,6 +114,9 @@ func Serve(fs *flag.FlagSet, args []string) error {
 		login: login}
 	if *syncInterval > 0 {
 		inv.syncer = &deviceSync{interval: *syncInterval, diagnosticInterval: *diagnosticInterval, parallel: *syncParallel}
+		if *switchCollection {
+			inv.syncer.switches = newSwitchCollection()
+		}
 	}
 	if !*auto {
 		inv.planned = &p

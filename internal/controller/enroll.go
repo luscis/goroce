@@ -89,7 +89,7 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 		}
 		pending := a.AccessMethod == accessJoin
 		if a.CredentialID > 0 || pending {
-			a.Target, err = managementAddress(a.Target)
+			a.Target, err = deviceAddress(a.Driver,a.Target)
 			if err != nil {
 				return err
 			}
@@ -99,7 +99,7 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 		}
 		if old, ok := names[a.Name]; ok {
 			pending = old.ConnectionStatus == "pending"
-			if old.AccessMethod != a.AccessMethod || old.Driver != a.Driver || old.Target != a.Target || (a.CredentialID != 0 && old.CredentialID != a.CredentialID) {
+			if old.AccessMethod != a.AccessMethod || driver.ModelDriver(old.Driver) != driver.ModelDriver(a.Driver) || old.Target != a.Target || (a.CredentialID != 0 && old.CredentialID != a.CredentialID) {
 				return fmt.Errorf("conflict: %s", a.Name)
 			}
 			a.ID = old.ID

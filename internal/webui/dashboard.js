@@ -81,7 +81,12 @@ for (const [id, key] of Object.entries({
   if (id === "toggle") el.textContent = "";
   el.insertAdjacentHTML("afterbegin", glyph(key));
 }
-const switchPort = (device, port) => byName.get(device).PortPrefix + port;
+function plannedPortName(sw, port) {
+  if (sw.Naming === "maipu-nss5820-54xqfp" && port >= 49)
+    return (port >= 51 ? "100ge0/" : "40ge0/") + port;
+  return sw.PortPrefix + port;
+}
+const switchPort = (device, port) => plannedPortName(byName.get(device), port);
 const netdev = (c) => c.Netdev || c.Card + "/P" + c.Port;
 const bondLabel = (c) =>
   c.Bond
@@ -609,6 +614,117 @@ function topologyNodes(devices) {
     });
   }
   return { isolated, names: [...names], assets, observed, extra, linked };
+}
+
+// Reserve cabled ports even when a link is down. A standalone Leaf may
+// have verified HCA peers but no entry in the planned Spine fabric.
+function accessCapacity(devices) {
+  const planned = !discovered && !devices.some(d => !d.Driver.startsWith("linux"));
+  const reserved = new Map(), standalone = new Set();
+  function reserve(name, port) {
+    if (!reserved.has(name)) reserved.set(name, new Set());
+    reserved.get(name).add(port);
+  }
+  for (const [name, links] of connections)
+    for (const [port] of links) reserve(name, switchPort(name, port));
+  for (const d of devices) {
+    const host = d.Driver.startsWith("linux");
+    const hca = host && new Set(capacity.observed(d.Snapshot, true).items.flatMap(c => c.ports.map(p => p.name)));
+    for (const n of d.Snapshot?.Neighbors || []) {
+      if (!host) reserve(d.Name, n.Local);
+      const peer = d.LLDPPeers?.[n.Local];
+      if (!peer?.Name || peer.Conflict) continue;
+      reserve(peer.Name, n.Port);
+      if (peer.Reciprocal && hca && hca.has(n.Local)) standalone.add(peer.Name);
+    }
+  }
+  const free = new Map(), sizes = new Map(), leafPorts = [];
+  for (const d of planned ? switches : devices) {
+    if (!planned && d.Driver.startsWith("linux")) continue;
+    const sw = byName.get(d.Name);
+    const ports = d.Snapshot?.Interfaces;
+    if (!planned && (!ports?.length || d.Sync?.Failed)) continue;
+    const count = planned ? d.Ports - connections.get(d.Name).length
+      : ports.filter(p => capacity.state(p.State) === "free" && !reserved.get(d.Name)?.has(p.Name)).length;
+    free.set(d.Name, count);
+    sizes.set(d.Name, planned ? d.Ports : ports.length);
+    if (sw?.Role === "leaf" || (!sw && standalone.has(d.Name))) leafPorts.push(count);
+  }
+
+  // A new Leaf consumes links on every Spine in its group. Never sum
+  // individual Spine capacities, or treat Spine-to-Core links as downlinks.
+  const bundles = new Map();
+  for (const u of uplinks) {
+    if (byName.get(u.Leaf).Role !== "leaf" || byName.get(u.Spine).Role !== "spine") continue;
+    if (!bundles.has(u.Leaf)) bundles.set(u.Leaf, new Map());
+    const counts = bundles.get(u.Leaf);
+    counts.set(u.Spine, (counts.get(u.Spine) || 0) + 1);
+  }
+  const groups = new Map(), owners = new Map();
+  for (const [name, counts] of bundles) {
+    const keys = [...counts.keys()].sort();
+    const id = JSON.stringify(keys);
+    if (!groups.has(id)) groups.set(id, { spines: [], ports: Infinity, valid: true });
+    const group = groups.get(id);
+    for (const spine of keys) {
+      const other = owners.get(spine);
+      if (other && other !== group) other.valid = group.valid = false;
+      owners.set(spine, group);
+    }
+    if (!sizes.has(name)) continue;
+    group.ports = Math.min(group.ports, sizes.get(name));
+    if (!group.spines.length)
+      group.spines = keys.map(spine => ({name: spine, free: free.get(spine), links: counts.get(spine)}));
+    if (group.spines.some(s => s.links !== counts.get(s.name) || s.free == null)) group.valid = false;
+  }
+  const expansions = [];
+  for (const g of groups.values()) {
+    if (!g.valid || !g.spines.length) continue;
+    const leaves = Math.min(...g.spines.map(s => Math.floor(s.free / s.links)));
+    const down = g.ports - g.spines.reduce((n,s) => n + s.links, 0);
+    if (down >= 0) expansions.push({spines: g.spines, leaves, down});
+  }
+  return {planned, leafPorts, expansions, incomplete: expansions.length !== groups.size};
+}
+
+function mountAccessCapacity(panel, devices) {
+  const {planned, leafPorts, expansions, incomplete} = accessCapacity(devices);
+  if (!leafPorts.length) {
+    panel.textContent = tr("暂无可核实的 Leaf 端口数据，无法估算接入容量。", "No verified Leaf port data to estimate capacity.");
+    return;
+  }
+  const leafCount = expansions.reduce((n,g) => n + g.leaves, 0);
+  panel.innerHTML = `<div class="accessNumbers" aria-live="polite"></div>
+    <div class="accessOptions"><label>${tr("每张 HCA 占用", "Ports per HCA")}
+      <select><option value="1">${tr("1 个端口", "1 port")}</option><option value="2">${tr("2 个端口", "2 ports")}</option></select></label>
+      <small>${planned ? tr("按规划余量估算", "Estimated from the plan") : tr("按最近扫描的空闲端口估算，扣除已知接线", "Free ports from successful scans, excluding known cables")}
+      ${incomplete ? tr(" · 上联不一致或数据不全的组未计入扩容", " · Incomplete or inconsistent groups excluded")
+        : !expansions.length ? tr(" · 未识别到 Spine 上联", " · No Spine uplinks identified") : ""}</small></div>
+    ${expansions.length ? `<details><summary>${icon("ports")}${tr("按 Spine 查看扩容估算", "Expansion estimates by Spine")}</summary>
+      <p>${tr("新增 Leaf 沿用同组最小端口规格和现有上联方式。每组以余量最小的 Spine 为准，新 Leaf 扣除上联后其余端口均用于 HCA。", "Each new Leaf uses the smallest port count and the same uplinks in its group. The most constrained Spine sets the limit. Remaining Leaf ports serve HCAs.")}</p>
+      <div class="spineCapacity"></div></details>` : ""}`;
+  const selector = panel.querySelector("select");
+  function update() {
+    const cards = ports => Math.floor(ports / Number(selector.value));
+    const current = leafPorts.reduce((n,p) => n + cards(p), 0);
+    const extra = expansions.reduce((n,g) => n + g.leaves * cards(g.down), 0);
+    const metrics = [
+      [tr("现有 Leaf 可接入 HCA", "HCAs on existing Leaves"), current],
+      [tr("Spine 可再接入 Leaf", "Additional Leaves"), leafCount],
+      [tr("新增 Leaf 可扩展 HCA", "HCAs on new Leaves"), extra],
+      [tr("扩容后共可再接入 HCA", "Total additional HCAs"), current + extra],
+    ];
+    panel.querySelector(".accessNumbers").innerHTML = metrics.map(([label,value],i) =>
+      `<div>${label}<strong>${i && !expansions.length ? "—" : value}</strong></div>`).join("");
+    if (!expansions.length) return;
+    panel.querySelector(".spineCapacity").innerHTML = table(
+      english ? ["Spine", "Free ports", "Links per Leaf", "Leaf slots", "Group limit", "HCAs per new Leaf"]
+        : ["Spine", "可用端口", "每台 Leaf 占用", "单机可接 Leaf", "同组可接 Leaf", "每台新 Leaf 可接 HCA"],
+      expansions.flatMap(g => g.spines.map(s => [deviceHTML(s.name), s.free, s.links,
+        Math.floor(s.free / s.links), g.leaves, cards(g.down)])));
+  }
+  selector.onchange = update;
+  update();
 }
 
 // Keep scan totals independent of plane assignment and planned cabling.

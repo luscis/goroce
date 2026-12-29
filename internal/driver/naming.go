@@ -7,6 +7,10 @@ func PortPrefix(profile string) (string, error) {
 	switch profile {
 	case "nexus-nxos", "nvidia-onyx":
 		return "Eth1/", nil
+	case HuaweiS5720S:
+		return "GigabitEthernet0/0/", nil
+	case MaipuNSS5820:
+		return "te0/", nil
 	case "", "generic":
 		return "P", nil
 	default:

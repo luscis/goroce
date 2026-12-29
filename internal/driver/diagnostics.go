@@ -12,7 +12,7 @@ func SampleInterfaces(ctx context.Context, d Driver) (Snapshot, error) {
 	return d.Snapshot(ctx)
 }
 
-// OpenInterfaceSampler binds one read-only SSH session to ctx. The owner
+// OpenInterfaceSampler binds one read-only session to ctx. The owner
 // serializes reads and cancels ctx on timeout, protocol error or shutdown.
 func OpenInterfaceSampler(ctx context.Context, d Driver) (func() (Snapshot, error), error) {
 	if sampler, ok := d.(interface {

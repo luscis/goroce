@@ -6,7 +6,7 @@ const credentials = (() => {
   const title = tr("凭据管理", "Credentials");
   const kinds = {
     controller: tr("控制器密钥", "Controller key"),
-    password: tr("用户名和密码", "Username and password"),
+    password: tr("用户名和密码（SSH / Telnet）", "Username and password (SSH / Telnet)"),
     key: tr("SSH 私钥", "SSH private key"),
   };
   const options = Object.entries(kinds)
@@ -26,7 +26,7 @@ const credentials = (() => {
     const name = root.querySelector("[name=Profile]")?.value ?? old.Name ?? "";
     const user = root.querySelector("[name=User]")?.value ?? old.User ?? "";
     root.innerHTML = `<label>${tr("凭据名称", "Credential name")}<input name="Profile" required maxlength="64" value="${esc(name)}" placeholder="${tr("例如 机房 A 采集账号", "e.g. Rack A collector")}"></label>
- <label>${tr("SSH 用户名", "SSH username")}<input name="User" required maxlength="64" autocomplete="off" value="${esc(user)}"></label>`;
+ <label>${kind === "password" ? tr("用户名", "Username") : tr("SSH 用户名", "SSH username")}<input name="User" required maxlength="64" autocomplete="off" value="${esc(user)}"></label>`;
     if (kind === "controller") {
       root.insertAdjacentHTML(
         "beforeend",
@@ -229,7 +229,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         <td>${esc([n.Distro, n.Version].filter(Boolean).join(" ") || "—")}<br><small>${esc(n.Arch || "")}</small></td>
         <td><code>${esc(n.Fingerprint || "—")}</code></td></tr>`).join("");
       root.innerHTML = `<div class="credentialList">
-        <div class="row"><strong>SSH · ${Items.length}</strong><button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div>
+        <div class="row"><strong>SSH / Telnet · ${Items.length}</strong><button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div>
         <div role="alert"></div>
         <gr-pages grouped><div class="tableScroll"><table aria-label="${title}">
           <thead><tr>${columns.map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
@@ -281,14 +281,19 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
     }
     run(list);
   }
-  function bind(form, d, server) {
+  function bind(form, d, server, telnet = false) {
     const f = form.elements,
       root = form.querySelector(".authFields");
     const host = f.Target;
     const parsed = d.CredentialID && /^\[?(.+?)\]?:(\d+)$/.exec(d.Target);
     if (parsed) host.value = parsed[1];
-    const local = `<option value="local">${tr("控制器现有 SSH 配置 / 环境变量", "Existing SSH configuration / environment")}</option>`;
-    root.innerHTML = `<label>${tr("认证方式", "Authentication")}<select name="Kind">${!server || (d.ID && !d.CredentialID) ? local : ""}${allowed ? `<option value="saved">${tr("已有凭据", "Saved credential")}</option>${options}` : ""}</select></label>
+    const simulated = !server && f.Driver.value === "fakenos";
+    const localLabel = server ? tr("控制器现有 SSH 配置 / 环境变量", "Existing SSH configuration / environment")
+      : simulated ? tr("已有仿真凭据（控制器）", "Configured simulator credentials")
+        : tr("SSH 证书 / 密钥免密", "SSH certificate / public key");
+    const local = `<option value="local">${localLabel}</option>`;
+    const saved = `<option value="saved">${tr("已有凭据", "Saved credential")}</option>`;
+    root.innerHTML = `<label>${tr("认证方式", "Authentication")}<select name="Kind">${!telnet && (!server || (d.ID && !d.CredentialID)) ? local : ""}${allowed ? saved + (server ? options : "") : ""}</select></label>
       <div class="credentialFields"></div><small class="authHint"></small>`;
     const area = root.querySelector(".credentialFields");
     let items = [],
@@ -320,6 +325,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         tr("请选择凭据", "Choose a credential") +
         "</option>" +
         items
+          .filter((c) => !telnet || c.Kind === "password")
           .map(
             (c) =>
               `<option value="${c.ID}" ${c.ID === selected ? "selected" : ""}>${esc(c.Name)} · ${esc(c.User)} · ${kinds[c.Kind]}</option>`,
@@ -339,36 +345,40 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
     }
     function update() {
       const kind = f.Kind.value;
-      const port = f.Port?.value || parsed?.[2] || 22;
+      const port = f.Port?.value || parsed?.[2] || (telnet ? 23 : 22);
       if (kind === "local") area.replaceChildren();
-      if (kind === "local" && parsed) host.value = d.Target;
+      if (kind === "local" && parsed && server) host.value = d.Target;
       if (kind !== "local" && parsed && host.value === d.Target)
         host.value = parsed[1];
       host.placeholder =
         kind === "local"
-          ? tr(
-              "SSH 别名或 user@host，FakeNOS 使用 host:port",
-              "SSH alias or user@host, host:port for FakeNOS",
-            )
+          ? simulated ? "host:port" : tr("SSH 别名或 user@host", "SSH alias or user@host")
           : "10.20.0.21";
-      root.querySelector(".authHint").textContent =
-        kind === "local"
+      root.querySelector(".authHint").textContent = telnet
+        ? tr("可选择与 SSH 共用的用户名和密码。Telnet 会明文传输，请仅在隔离管理网使用。", "You can reuse an SSH username and password. Telnet sends both in plaintext. Use an isolated management network.")
+        : !server
+          ? kind === "saved"
+            ? tr("请选择已保存的 SSH 凭据。需要新增时请前往凭据管理。", "Choose a saved SSH credential. Add new ones in Credentials.")
+            : simulated ? tr("使用控制器已配置的 FakeNOS 凭据。", "Use the controller's configured FakeNOS credentials.")
+              : tr("使用控制器服务账户已配置的 SSH 证书或密钥。请先核对主机指纹。", "Use the controller service account’s SSH certificate or key. Verify the host key first.")
+        : kind === "local"
           ? ""
           : tr(
               "首次连接时，管理员可点击「测试连接」核对并信任 SSH 主机密钥。新凭据会保存到「凭据管理」。",
               "On first use, an administrator can verify and trust the SSH host key via Test connection. New profiles are saved in Credentials.",
             );
-      if (kind === "local") return;
+      if (kind === "local" || !kind) return;
       if (kind === "saved")
         area.innerHTML = `<label>${tr("凭据", "Credential")}<select name="CredentialID" required></select></label><div class="savedKey"></div>`;
       else editor(area, kind, {}, generate);
       area.insertAdjacentHTML(
         "afterbegin",
-        `<label>SSH ${tr("端口", "port")}<input type="number" name="Port" required min="1" max="65535" value="${esc(port)}"></label>`,
+        `<label>${telnet ? "Telnet" : "SSH"} ${tr("端口", "port")}<input type="number" name="Port" required min="1" max="65535" value="${esc(port)}"></label>`,
       );
       fill();
     }
     if (d.CredentialID) f.Kind.value = "saved";
+    else if (telnet && allowed) f.Kind.value = "saved";
     else if (server && !d.ID) f.Kind.value = "controller";
     f.Kind.onchange = update;
     update();
@@ -383,6 +393,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         })
         .catch((e) => (form.querySelector(".failure").textContent = e.message));
     return async (Name) => {
+      if (telnet && !allowed) throw Error(tr("需要凭据管理权限", "Credentials permission required"));
       const data = {
         Name,
         ...(server ? {Driver: "linux-ssh", AccessMethod: "ssh"} : {Driver: f.Driver.value}),
@@ -392,9 +403,11 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         if (data.Target.includes(":") && !data.Target.startsWith("["))
           data.Target = "[" + data.Target + "]";
         data.Target += ":" + f.Port.value;
-        if (f.Kind.value === "saved")
+        if (f.Kind.value === "saved") {
           data.CredentialID = Number(f.CredentialID.value);
-        else {
+          if (!data.CredentialID) throw Error(tr("请选择已有凭据", "Select a saved credential"));
+        } else {
+          if (!server) throw Error(tr("请选择已有凭据", "Select a saved credential"));
           if (f.KeySource?.value === "generate")
             throw Error(
               tr(

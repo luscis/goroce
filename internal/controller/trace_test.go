@@ -81,8 +81,8 @@ func replayTrace(t *testing.T, route []string, alert endpoint, adjust func(strin
 			if name != alert.name {
 				lag = 250 * time.Millisecond
 			}
-			now := time.Unix(int64(tick+10), 0).Add(-lag)
-			s := sample{Name: name, Simulated: true}
+			now := time.Unix(int64(2*tick+10), 0).Add(-lag)
+			s := sample{Name: name, Simulated: true, period: 2 * time.Second}
 			for port, x := range m.expected[name] {
 				r := reading{Port: port, Queue: 3, Counters: map[string]uint64{"rx_bytes": 0, "tx_bytes": 0}}
 				fmt.Sscan(x.Expected, &r.Peer, &r.Remote)
@@ -122,8 +122,8 @@ func replayTrace(t *testing.T, route []string, alert endpoint, adjust func(strin
 	}
 	var replay metric
 	scenarioCall(t, h, "GET", fmt.Sprintf("events/%d", first.EventID), nil, &replay)
-	if !reflect.DeepEqual(first.Snapshot, replay.Snapshot) {
-		t.Fatal("frozen analysis changed after recovery")
+	if !first.Snapshot.PostPending || first.Snapshot.Seconds != 6 || replay.Snapshot.PostPending || !reflect.DeepEqual(first.Snapshot.Buckets[:3], replay.Snapshot.Buckets[:3]) {
+		t.Fatal("post-alert update changed the initial three cycles")
 	}
 	if alert.name == "core" && os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
 		ui, err := inventoryHandler(db, h, scenarioToken)
@@ -160,7 +160,7 @@ func TestCongestionTraceLocations(t *testing.T) {
 			if x.Impact.Paths == 0 {
 				t.Fatal("missing topology candidates")
 			}
-			if s.Seconds != 5 || (tc.depth > 0 && (s.AnalysisSeconds != 4.75 || s.At.Sub(s.AnalysisAt) != 250*time.Millisecond)) {
+			if s.Seconds != 10 || s.BucketSeconds != 2 || !s.ByCycle || (tc.depth > 0 && (s.AnalysisSeconds != 9.75 || s.AnalysisAt.Sub(s.At) != 3750*time.Millisecond)) {
 				t.Fatalf("window %v / %v", s.Seconds, s.AnalysisSeconds)
 			}
 			ports, options := s.Ports, s.Options
@@ -174,10 +174,10 @@ func TestCongestionTraceLocations(t *testing.T) {
 				o := options[0]
 				p := findPort(ports, o.Port)
 				want := tc.route[slices.Index(tc.route, tc.hot.name)-i]
-				if p == nil || p.Peer != want || p.RXBytes != 475000 || o.Overlap != 4.75 {
+				if p == nil || p.Peer != want || p.RXBytes != 975000 || o.Overlap != 9.75 {
 					t.Fatalf("level %d port %+v option %+v", i, p, o)
 				}
-				if o.Range == nil || *o.Range != (byteRange{475000, 475000}) {
+				if o.Range == nil || *o.Range != (byteRange{975000, 975000}) {
 					t.Fatalf("wrong conditional range %+v", o.Range)
 				}
 				if i == tc.depth && (o.Stop != tc.stop || tc.stop == "nic" && (p.Remote != "eth0" || o.PeerTXBytes == nil)) {

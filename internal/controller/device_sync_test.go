@@ -97,10 +97,16 @@ func TestSyncCachedObservations(t *testing.T) {
 	if reads != 3 {
 		t.Fatal("opening detail contacted the device", reads)
 	}
+	diag.ReportIntervalMS = 3000
+	i.syncer.samples.Store(first.ID, diag)
+	run(true)
+	if v, ok := i.syncer.samples.Load(first.ID); !ok || !v.(diagnosticSample).Time.Equal(diag.Time) || v.(diagnosticSample).ReportIntervalMS != 3000 {
+		t.Fatal("inventory refresh replaced the active batch")
+	}
 	on = false
 	q = qosReading{}
 	scenarioCall(t, h, "GET", "devices/1/qos?refresh=1", nil, &q)
-	if q.Cached || *q.Ports["enp1s0f0"].NP || reads != 4 {
+	if q.Cached || *q.Ports["enp1s0f0"].NP || reads != 5 {
 		t.Fatal("explicit refresh missed", q)
 	}
 	failure = errors.New("offline")
@@ -113,7 +119,7 @@ func TestSyncCachedObservations(t *testing.T) {
 	i.db.Close()
 	i, h = syncController(t, path, read)
 	scenarioCall(t, h, "GET", "devices/1/qos", nil, &q)
-	if !q.Cached || *q.Ports["enp1s0f0"].NP || reads != 6 {
+	if !q.Cached || *q.Ports["enp1s0f0"].NP || reads != 7 {
 		t.Fatal("lost QoS cache on restart", q)
 	}
 	if a := get(); a.ConnectionStatus != "offline" || !a.Sync.Failed || !*a.Snapshot.Interfaces[0].QoS.NP || a.Revision != first.Revision {
@@ -203,6 +209,41 @@ func TestSyncRejectsReplacedTarget(t *testing.T) {
 	}
 }
 
+func TestSyncLabTimeOrder(t *testing.T) {
+	s := driver.Snapshot{LLDP: "simulated", Interfaces: []driver.Interface{{Name: "eth0"}}}
+	i, h := syncController(t, ":memory:", func(context.Context) (driver.Snapshot, error) { return s, nil })
+	scenarioCall(t, h, "POST", "devices", map[string]string{"Name": "node-001", "Driver": "linux-ssh", "Target": "node"}, nil)
+	i.syncer.lab = newMonitor(nil)
+	ctx := context.Background()
+	i.syncDevice(ctx, syncJob{id: 1, full: true})
+	read := func() diagnosticSample {
+		v, ok := i.syncer.samples.Load(int64(1))
+		if !ok {
+			t.Fatal("no diagnostics")
+		}
+		return v.(diagnosticSample)
+	}
+	first := read()
+	job := syncJob{id: 1, revision: first.Revision}
+	for _, offset := range []time.Duration{-38 * time.Millisecond, time.Second} {
+		at := first.Time.Add(offset)
+		i.syncer.lab.latest["node-001"] = []metric{{Time: at, reading: reading{Port: "eth0", Counters: map[string]uint64{"rx_bytes": 10}}}}
+		i.syncDevice(ctx, job)
+		want := first.Time
+		if offset > 0 {
+			want = at
+		}
+		if got := read(); got.Stale || !got.Time.Equal(want) {
+			t.Fatalf("lab clock: got %v, want %v", got.Time, want)
+		}
+	}
+	job.full = true
+	i.syncDevice(ctx, job)
+	if !read().Time.Equal(first.Time.Add(time.Second)) {
+		t.Fatal("inventory scan replaced lab counters")
+	}
+}
+
 func TestSyncLabSamples(t *testing.T) {
 	s := driver.Snapshot{LLDP: "simulated", Interfaces: []driver.Interface{{Name: "eth0"}}}
 	now := time.Now()
@@ -224,4 +265,112 @@ func TestSyncParallelLimit(t *testing.T) {
 	if err := Serve(flag.NewFlagSet("serve", flag.ContinueOnError), []string{"-sync-parallel", "32", "-port", "0"}); err == nil || err.Error() != "invalid port" {
 		t.Fatal(err)
 	}
+}
+
+func TestOnyxSlowReadDoesNotSkipNextTick(t *testing.T) {
+	var reads, active atomic.Int32
+	started := make(chan time.Time, 2)
+	inv, _ := syncController(t, ":memory:", func(ctx context.Context) (driver.Snapshot, error) {
+		if active.Add(1) != 1 {
+			t.Error("overlapping Onyx commands")
+		}
+		defer active.Add(-1)
+		n := reads.Add(1)
+		if n <= 2 {
+			started <- time.Now()
+		}
+		if n == 1 {
+			select {
+			case <-time.After(1200 * time.Millisecond):
+			case <-ctx.Done():
+				return driver.Snapshot{}, ctx.Err()
+			}
+		}
+		return driver.Snapshot{Interfaces: []driver.Interface{{Name: "Eth1/1"}}}, nil
+	})
+	inv.syncer.diagnosticInterval = time.Second
+	inv.syncer.parallel = 2
+	if _, err := inv.db.Exec("INSERT INTO devices(name,driver,target) VALUES('leaf-1','onyx-ssh','switch')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inv.db.Exec("INSERT INTO device_sync(device,attempted) VALUES(1,?)", time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	stop := inv.startSync()
+	defer stop()
+	next := func() time.Time {
+		select {
+		case at := <-started:
+			return at
+		case <-time.After(4 * time.Second):
+			t.Fatal("missing poll")
+			return time.Time{}
+		}
+	}
+	first := next()
+	if elapsed := next().Sub(first); elapsed >= 1800*time.Millisecond {
+		t.Fatalf("lost a poll: %v", elapsed)
+	}
+}
+
+type slowOnyxInventory struct {
+	syncFixture
+	polls chan time.Time
+}
+
+func (d slowOnyxInventory) SampleInterfaces(ctx context.Context) (driver.Snapshot, error) {
+	select {
+	case d.polls <- time.Now():
+	case <-ctx.Done():
+		return driver.Snapshot{}, ctx.Err()
+	}
+	return driver.Snapshot{LLDP: "diagnostic-only", Interfaces: []driver.Interface{{Name: "Eth1/1"}}}, nil
+}
+
+func TestOnyxInventoryDoesNotInterruptDiagnostics(t *testing.T) {
+	inv, _ := syncController(t, ":memory:", nil)
+	inv.syncer.parallel = 2
+	inv.syncer.diagnosticInterval = 2 * time.Second
+	started, finish := make(chan struct{}, 1), make(chan struct{})
+	d := slowOnyxInventory{polls: make(chan time.Time, 4), syncFixture: func(ctx context.Context) (driver.Snapshot, error) {
+		started <- struct{}{}
+		select {
+		case <-finish:
+		case <-ctx.Done():
+			return driver.Snapshot{}, ctx.Err()
+		}
+		return driver.Snapshot{Interfaces: []driver.Interface{{Name: "Eth1/1"}}}, nil
+	}}
+	inv.open = func(_, _ string) (driver.Driver, error) { return d, nil }
+	if _, err := inv.db.Exec(`INSERT INTO devices(name,driver,target,snapshot) VALUES('leaf-1','onyx-ssh','switch','{"Interfaces":[{"Name":"Eth1/1"}]}');
+	INSERT INTO device_sync(device,attempted) VALUES(1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	inv.syncer.samples.Store(int64(1), diagnosticSample{Time: time.Now().Add(-time.Minute)})
+	stop := inv.startSync()
+	defer stop()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no inventory read")
+	}
+	for range 2 {
+		select {
+		case <-d.polls:
+		case <-time.After(3 * time.Second):
+			t.Fatal("inventory blocked a diagnostic interval")
+		}
+	}
+	close(finish)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		if _, busy := inv.syncer.scans.Load(int64(1)); !busy {
+			v, _ := inv.syncer.samples.Load(int64(1))
+			if sample := v.(diagnosticSample); sample.Revision != 0 || sample.LLDP != "diagnostic-only" {
+				t.Fatal("inventory replaced the newer diagnostic sample")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("inventory did not complete")
 }

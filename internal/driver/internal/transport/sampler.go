@@ -19,7 +19,11 @@ done`
 }
 
 func (d Shell) OpenSampler(ctx context.Context, collector string) (func() ([]byte, error), error) {
-	command := SamplingCommand(collector)
+	return d.OpenFramedSampler(ctx, SamplingCommand(collector))
+}
+
+// OpenFramedSampler exchanges fixed sample requests with a persistent collector.
+func (d Shell) OpenFramedSampler(ctx context.Context, command string) (func() ([]byte, error), error) {
 	var in io.Writer
 	var out io.Reader
 	if d.Config != nil {
@@ -30,7 +34,7 @@ func (d Shell) OpenSampler(ctx context.Context, collector string) (func() ([]byt
 		context.AfterFunc(ctx, func() { conn.Close() })
 		in, out = w, r
 	} else {
-		w, r, closeStream, err := aliasStream(ctx, d.Target, command)
+		w, r, closeStream, err := aliasStream(ctx, d.Target, command, d.publicKeyOnly)
 		if err != nil {
 			return nil, err
 		}

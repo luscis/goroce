@@ -35,6 +35,7 @@ type reading struct {
 	Counters           map[string]uint64
 }
 type sample struct {
+	period    time.Duration
 	Bonds     map[string]driver.BondState `json:",omitempty"`
 	Name      string
 	Ports     []reading
@@ -51,6 +52,8 @@ type metric struct {
 	bytesValid     bool
 	reportedPFC    bool
 	pfcHistory     [preSlots]*pfcInterval
+	pfcPending     [postSlots]int64
+	PFCEventID     int64      `json:",omitempty"`
 	PFCDirection   string     `json:",omitempty"`
 	PFCSend        *pfcSend   `json:",omitempty"`
 	PFCDetail      *pfcDetail `json:",omitempty"`
@@ -126,7 +129,11 @@ func advance(old metric, r reading, now time.Time) metric {
 	x.Status = "未知"
 	dt := now.Sub(old.Time).Seconds()
 	delta := map[string]uint64{}
-	if dt < 0.4 || dt > 1.8 {
+	period := old.period.Seconds()
+	if period == 0 {
+		period = 1 // Legacy lab replays.
+	}
+	if dt < 0.4*period || dt > 1.8*period {
 		x.busy = 0
 		x.normal = 0
 		x.clean = 0
@@ -218,10 +225,12 @@ func (m *monitor) poll(name string, target string, inv inventory) {
 		return s
 	}
 
-	ticker := time.NewTicker(time.Second)
+	period, _ := inv.diagnosticTiming("")
+	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 	for {
 		s := read()
+		s.period = period
 		m.record(name, s, time.Now().UTC())
 		<-ticker.C
 	}
@@ -246,6 +255,7 @@ func (m *monitor) record(name string, s sample, now time.Time) {
 		if s.Simulated && r.LinkGbps == 0 && r.Counters != nil {
 			r.LinkGbps = legacyLabGbps
 		}
+		p.period = s.period
 		x := advance(p, r, now)
 		x.trackTraffic()
 		next = append(next, x)
@@ -269,11 +279,16 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 		x, p := &next[i], prev[i]
 		if x.Snapshot != nil && x.Snapshot.PostPending {
 			if completed := x.completeTrend(); completed != nil {
-				if completed.Buckets[4].Seconds > 0 {
-					// Rebuild once from the same two intervals on every port.
+				// Keep the frozen pre-trigger analysis when post-trigger
+				// timing is inconsistent. Do not infer a rise or fall from it.
+				if completed.Buckets[preSlots].Seconds > 0 && !exceedsLink(completed.Buckets[preSlots:]) {
+					// Rebuild once on the same five-cycle grid for every port.
 					// Published traces may still be in use by SSE readers.
 					completed.Devices = nil
 					trace(completed, i)
+					if len(completed.Ranking) > 0 && m.paths != nil {
+						m.paths.resolveNICs(completed, x.Plane, "snapshot")
+					}
 				}
 				x.Snapshot = completed
 				data, err := json.Marshal(completed)
@@ -296,10 +311,11 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 			m.paths.resolveNICs(x.Snapshot, x.Plane, "snapshot")
 		}
 		x.recordPoint()
+		m.updatePFC(x, p)
 		changed := x.Status != p.Status || x.PFC || x.Congested != p.Congested
 		if x.Physical != nil {
 			// Skip routine baseline and polling transitions on physical ports.
-			changed = x.Congested != p.Congested || x.Drop != p.Drop || x.PFC && !p.PFC
+			changed = x.Congested != p.Congested || x.Drop != p.Drop || x.startsPFC(&p)
 			// Mixed-use alerts have their own lifecycle. A simultaneous
 			// ECN event must neither suppress them nor be cleared by them.
 			if x.Physical.mixed() != p.Physical.mixed() {
@@ -308,6 +324,7 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 				if !x.Physical.mixed() {
 					event.Status = "网卡混用已恢复"
 				}
+				event.PFC, event.PFCEventID, event.PFCSend, event.PFCDirection = false, 0, nil, ""
 				event.Congested, event.Snapshot, event.Impact, event.EventID = false, nil, nil, 0
 				data, err := json.Marshal(struct {
 					*metric
@@ -323,6 +340,9 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 			}
 		}
 		if changed {
+			if x.PFC {
+				x.freezePFC()
+			}
 			// A fresh controller also starts with Congested=false. Record the
 			// actual transition so startup samples cannot close older alerts.
 			data, _ := json.Marshal(struct {
@@ -331,8 +351,15 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 			}{x, p.Congested && !x.Congested})
 			if result, err := m.db.Exec("INSERT INTO events(at,device,port,status,data) VALUES(?,?,?,?,?)", now.Format(time.RFC3339Nano), name, p.Port, x.Status, data); err != nil {
 				fmt.Println(err)
-			} else if x.Snapshot != nil && x.EventID == 0 {
-				x.EventID, _ = result.LastInsertId()
+			} else {
+				id, _ := result.LastInsertId()
+				if x.Snapshot != nil && x.EventID == 0 {
+					x.EventID = id
+				}
+				if x.PFC {
+					x.PFCEventID = id
+					x.pfcPending[0] = id
+				}
 			}
 		}
 	}
@@ -388,8 +415,9 @@ func startLab(dir string, inv inventory, plan fabric.Plan, next http.Handler) (h
 		inv.syncer.lab = m
 	}
 	names := keys(m.latest)
+	period, _ := inv.diagnosticTiming("")
 	for i, name := range names {
-		time.AfterFunc(time.Duration(i)*time.Second/time.Duration(len(names)), func() { m.poll(name, targets[name], inv) })
+		time.AfterFunc(time.Duration(i)*period/time.Duration(len(names)), func() { m.poll(name, targets[name], inv) })
 	}
 	return mux, nil
 }
@@ -400,7 +428,7 @@ func (m *monitor) configure(plan fabric.Plan) {
 		sw[s.Name] = s
 	}
 	m.paths = newPathIndex(plan, sw)
-	iface := func(name string, n int) string { return sw[name].PortPrefix + strconv.Itoa(n) }
+	iface := func(name string, n int) string { return sw[name].PortName(n) }
 	add := func(a, p, b, q, plane string) {
 		if m.expected[a] == nil {
 			m.expected[a] = map[string]metric{}
@@ -431,6 +459,7 @@ const eventSchema = `CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at
 func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, error) {
 	db := m.db
 	_, err := db.Exec(eventSchema + `
+ CREATE INDEX IF NOT EXISTS events_pfc_id ON events(id) WHERE ` + pfcPredicate + `;
  CREATE INDEX IF NOT EXISTS events_port_id ON events(device,port,id);
  CREATE INDEX IF NOT EXISTS events_environment_id ON events(json_extract(CAST(data AS TEXT), '$.EnvironmentID'),id);
  CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY,body BLOB);

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -104,5 +105,110 @@ func TestIngressWindowAndAllCandidates(t *testing.T) {
 	if idx.mayForward("leaf-a0", "Eth1/4", "Eth1/9") || idx.mayForward("leaf-a0", "Eth1/33", "Eth1/34") ||
 		idx.mayForward("spine-a0", "Eth1/1", "Eth1/2") || !idx.mayForward("spine-a0", "Eth1/1", "Eth1/3") {
 		t.Fatal("incorrect access, parallel or spine transit")
+	}
+}
+
+// The final marked interval can be quiet after upstream rate control.
+// Include an unrelated burst on either side of the permitted evidence.
+func TestThrottleBeforeAlert(t *testing.T) {
+	plan := topologyExample(t, "lab-32x16")
+	sw := map[string]fabric.Switch{}
+	for _, s := range plan.Switches {
+		sw[s.Name] = s
+	}
+	idx := newPathIndex(plan, sw)
+	for _, tc := range []struct {
+		name           string
+		output, source [5]uint64
+		peak, phases   int
+	}{
+		{"already-slow", [5]uint64{20, 90, 10, 5, 5}, [5]uint64{10, 70, 4, 2, 2}, 2, 2},
+		{"rebound", [5]uint64{85, 30, 8, 90, 95}, [5]uint64{75, 20, 5, 80, 90}, 3, 1},
+		{"stopped-at-alert", [5]uint64{20, 90, 0, 0, 0}, [5]uint64{10, 70, 0, 0, 0}, 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := make([]metric, 4)
+			for i, port := range []string{"Eth1/33", "Eth1/1", "Eth1/2", "Eth1/3"} {
+				rows[i] = metric{IsSwitch: true, Name: "leaf-a0", Valid: true, Expected: "peer remote", Physical: &portObservation{Bytes: true, MarkSource: "tx_ecn_marks"}, reading: reading{Port: port, Peer: "peer", Remote: "remote", Counters: map[string]uint64{}}}
+			}
+			// A late second post-alert read must not be clipped at +4 s.
+			// The adjacent, out-of-window intervals contain unrelated bursts.
+			millis := [...]int64{2000, 2000, 2000, 2100, 1600, 2350, 2300, 1800, 2000}
+			now := time.Unix(100, 0)
+			push := func(cycle int) {
+				ms := millis[cycle+5]
+				now = now.Add(time.Duration(ms) * time.Millisecond)
+				for i := range rows {
+					x := &rows[i]
+					x.period, x.Time = 2*time.Second, now
+					if cycle >= -2 && cycle <= 2 {
+						k := cycle + 2
+						rate := []uint64{tc.output[k], tc.source[k], 0, 40}[i]
+						if i == 2 && cycle > 0 {
+							rate = 100
+						}
+						key := "rx_bytes"
+						if i == 0 {
+							key = "tx_bytes"
+						}
+						x.Counters[key] += rate * 125000 * uint64(ms)
+					} else if i == 2 {
+						x.Counters["rx_bytes"] += 100 * 125000 * uint64(ms)
+					}
+					x.trackTraffic()
+				}
+			}
+			for cycle := -5; cycle <= 0; cycle++ {
+				push(cycle)
+			}
+			trace := func(s *congestionSnapshot) {
+				idx.trace(s, map[string][]metric{"leaf-a0": rows}, "leaf-a0", 0)
+				if len(s.Options) == 0 || s.Options[0].Port != "Eth1/1" {
+					t.Fatalf("wrong order: %+v", s.Options)
+				}
+				for _, o := range s.Options {
+					if o.Port == "Eth1/2" {
+						t.Fatal("outside or post-only traffic selected")
+					}
+				}
+				o := s.Options[0]
+				n, _ := o.agreement()
+				if o.PeakBefore != tc.peak || o.AtTrigger == nil || o.AtTrigger.RX >= 0 || o.AtTrigger.TX >= 0 || n != tc.phases {
+					t.Fatalf("missed throttling: %+v", o)
+				}
+				t.Logf("exit %v, input %v Gbps, first %s, peak %d cycles before trigger, aligned phases %d", tc.output, tc.source, o.Port, o.PeakBefore, n)
+			}
+			prelim := rows[0].freeze()
+			trace(prelim)
+			if tc.name == "stopped-at-alert" {
+				// A real drop to zero is useful unless fresh marks conflict
+				// with a stationary byte counter in that same sample.
+				delta := uint64(308)
+				rows[0].Physical.TXMarks = &markStats{Delta: &delta}
+				s := rows[0].freeze()
+				idx.trace(s, map[string][]metric{"leaf-a0": rows}, "leaf-a0", 0)
+				if len(s.Options) == 0 || s.Options[0].AtTrigger != nil || s.Options[0].Before == nil {
+					t.Fatalf("conflicting counters scored as a fall: %+v", s.Options)
+				}
+				rows[0].Physical.TXMarks = nil
+			}
+			rows[0].Snapshot = prelim
+			push(1)
+			if rows[0].completeTrend() != nil {
+				t.Fatal("closed after one follow-up cycle")
+			}
+			push(2)
+			push(3)
+			final := rows[0].completeTrend()
+			trace(final)
+			for i, b := range final.Buckets {
+				if b.Seconds != float64(millis[i+3])/1000 || math.Abs(b.TX-float64(tc.output[i])) > 1e-6 {
+					t.Fatalf("misaligned cycle %d: %+v", i, b)
+				}
+			}
+			if final.Seconds != 10.15 || final.AnalysisSeconds != 10.15 || final.Ports[2].RXBytes != 410*125000000 || prelim.Seconds != 6.05 || final.AnalysisAt.Sub(final.At) != 4100*time.Millisecond {
+				t.Fatal("window escaped the three pre-alert and two post-alert cycles")
+			}
+		})
 	}
 }

@@ -399,3 +399,52 @@ func TestHCAPorts(t *testing.T) {
 		t.Fatal(ports)
 	}
 }
+
+func TestDiagnosticBatchReplay(t *testing.T) {
+	inv, _ := testController(t)
+	m := newMonitor(inv.db)
+	if _, err := m.routes(fabric.Plan{}, http.NotFoundHandler()); err != nil {
+		t.Fatal(err)
+	}
+	const name = "node-1"
+	const id = int64(1)
+	g := newMonitor(inv.db)
+	g.latest[name] = []metric{{Name: name, Physical: &portObservation{}, reading: reading{Port: "eth0"}}}
+	m.partitions = &monitorPartitions{devices: map[string]asset{name: {ID: id, Driver: driver.LinuxSSH}}, byName: map[string]*monitor{name: g}}
+	inv.syncer = &deviceSync{diagnosticInterval: time.Second}
+	start := time.Unix(100, 0)
+	point := func(tick int, rx, marks uint64) diagnosticSample {
+		return portSample(start.Add(time.Duration(tick)*time.Second), map[string]uint64{
+			"rx_bytes": rx, "tx_bytes": 0, "rx_packets": uint64(tick) * 100, "np_ecn_marked_roce_packets": marks,
+		})
+	}
+	submit := func(s diagnosticSample) metric {
+		s.ReportIntervalMS = 3000
+		inv.syncer.samples.Store(id, s)
+		m.readDiagnostics(inv, s.Time)
+		return m.latest[name][0]
+	}
+	submit(point(0, 0, 0))
+	batch := point(3, 1000000000, 3)
+	batch.Previous = []diagnosticSample{point(1, 125000000, 1), point(2, 500000000, 2)}
+	x := submit(batch)
+	if !x.Valid || x.RX != 4 || !x.Congested || len(x.history) != 4 {
+		t.Fatalf("lost per-second evidence: %+v", x)
+	}
+	if y := submit(batch); len(y.history) != 4 || !y.Congested {
+		t.Fatal("duplicate delivery changed history")
+	}
+	m.readDiagnostics(inv, batch.Time.Add(3500*time.Millisecond))
+	if m.latest[name][0].Physical.Stale {
+		t.Fatal("normal batch delay marked stale")
+	}
+	recovery := point(6, 1000000030, 3)
+	recovery.Previous = []diagnosticSample{point(4, 1000000010, 3), point(5, 1000000020, 3)}
+	if y := submit(recovery); y.Congested || !y.Valid {
+		t.Fatal("missed recovery")
+	}
+	m.readDiagnostics(inv, recovery.Time.Add(5*time.Second))
+	if !m.latest[name][0].Physical.Stale {
+		t.Fatal("missing batch did not expire")
+	}
+}

@@ -297,4 +297,5 @@ neighbors, status = lldp_neighbors()
 snapshot = dict(Interfaces=interfaces, Neighbors=neighbors, LLDP=status)
 if not interfaces_only:
     snapshot.update(Bonds=list(bonds.values()), Networks=networks(interfaces), Hardware=hardware())
-print(json.dumps(snapshot))
+if not globals().get("batch_mode"):
+    print(json.dumps(snapshot))

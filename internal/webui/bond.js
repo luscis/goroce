@@ -59,14 +59,14 @@ function mountBonds(form, ctx, links, onChange) {
   const canRun = canConfigureLinux(d);
   const byPort = new Map();
   for (const node of devices.filter((s) =>
-    ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"].includes(s.Driver),
+    switchDrivers.includes(switchModel(s.Driver)),
   )) {
     for (const n of node.Snapshot?.Neighbors || [])
       if (n.Remote === d.Name || (n.Remote === d.Hostname && devices.filter(x => x.Hostname === n.Remote || x.Name === n.Remote).length === 1)) byPort.set(n.Port, { node, port: n.Local });
   }
   for (const n of snap.Neighbors || []) {
     const matches = devices.filter(
-      (s) => (s.Name === n.Remote || s.Hostname === n.Remote) && ["fakenos", "sonic-ssh", "nxos-ssh", "onyx-ssh"].includes(s.Driver),
+      (s) => (s.Name === n.Remote || s.Hostname === n.Remote) && switchDrivers.includes(switchModel(s.Driver)),
     );
     const node = matches.length === 1 && matches[0];
     if (node) byPort.set(n.Local, { node, port: n.Port });

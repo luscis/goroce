@@ -60,7 +60,8 @@ function mountQoS(
   const model = switchModel(device?.Driver);
   const onyx = model === "nvidia-msn2010-cb2f";
   const nxos = model === "cisco-93180yc-fx3";
-  const switchRead = !server && !!id && (onyx || nxos);
+  const maipu = model === "maipu-nss5820-54xqfp";
+  const switchRead = !server && !!id && (onyx || nxos || maipu);
   const showReadback = (server && id) || switchRead;
   const canApplySwitch = switchRead && onyx && device.CredentialID &&
     (currentUser.Permissions.includes("admin") ||
@@ -382,6 +383,9 @@ function mountQoS(
       canApplySwitch ? tr(
         "载入已保存目标或保存修改后，可预览并下发优先级 3 的端口差异。Onyx 不下发标记概率。下发仅修改运行配置。",
         "Load the saved target or save your changes to preview and apply port differences for priority 3. Onyx omits probability. Changes affect the running configuration only.",
+      ) : maipu ? tr(
+        "迈普仅读取明确的 CoS 3 PFC 状态。全局 ECN 关闭时所有端口均显示关闭，其余情况显示未知。保存只更新本地目标。",
+        "MyPower reports explicit CoS 3 PFC states. ECN is off when globally disabled and unknown otherwise. Saving updates local targets only.",
       ) : switchRead ? tr(
         "交换机回读优先级 3。PFC 显示运行状态，括号内为管理模式和运行状态。保存只更新本地目标。",
         "Switch readback covers priority 3. PFC shows the operational state with admin mode and operational state in parentheses. Saving updates the local target only.",
@@ -416,7 +420,9 @@ function mountQoS(
     );
     show(
       ".priorityHint",
-      nxos && priority === 3 ? tr(
+      maipu && priority === 3 ? tr(
+        "PFC 表未列出的端口显示未知。", "PFC is unknown for ports missing from the table.",
+      ) : nxos && priority === 3 ? tr(
         "回读 CoS 3 的 PFC 和 QoS 组 3 的出口策略。请核对入口分类到 QoS 组的映射。",
         "Reading PFC for CoS 3 and the egress policy for QoS group 3. Verify ingress classification separately.",
       ) : onyx && priority === 3 ? tr(
@@ -530,7 +536,7 @@ function mountQoS(
           Object.keys(fresh.Ports).length !== interfaces.length ||
           interfaces.some((i) => !Object.hasOwn(fresh.Ports, i.Name))))
         throw Error(tr("设备或接口已变更，请刷新并重新扫描。", "Device or ports changed. Refresh and rescan."));
-      deviceRead = switchRead && fresh && !Object.values(fresh.Ports).some(Boolean) ? null : fresh;
+      deviceRead = !maipu && switchRead && fresh && !Object.values(fresh.Ports).some(Boolean) ? null : fresh;
       if (!server && id && device?.Driver !== "fakenos") showKmaxLimit(fresh);
       samples = new Map((live?.[name] || []).map((p) => [p.Port, p]));
       if (server && !fresh && samples.size) {

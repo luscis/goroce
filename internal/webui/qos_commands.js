@@ -61,17 +61,18 @@ function createSwitchCommandDialog(title, subject) {
 // Only the verification tab can request a driver-defined readback.
 function mountQoSCommands(root, device, request, snapshot) {
   const driver = switchModel(device?.Driver);
+  const maipu = driver === "maipu-nss5820-54xqfp";
   const onyx = driver === "nvidia-msn2010-cb2f", sonic = driver === "sonic-ssh";
-  const hardware = onyx || sonic || driver === "cisco-93180yc-fx3";
+  const hardware = maipu || onyx || sonic || driver === "cisco-93180yc-fx3";
   const canCheck = hardware && device.ID && currentUser.Permissions.some(p => p === "admin" || p === "scan");
-  const platform = onyx ? "NVIDIA Onyx" : sonic ? "SONiC" : "Cisco NX-OS";
+  const platform = maipu ? "Maipu NSS5820-54XQFP(V1)" : onyx ? "NVIDIA Onyx" : sonic ? "SONiC" : "Cisco NX-OS";
   const panel = document.createElement("details");
   panel.className = "panel qosCommands";
   panel.innerHTML = `<summary>${icon("preview")}${tr("等价命令", "Equivalent commands")} · ${platform}${panelNote(tr("按端口生成只读预览，复制不会执行命令。", "Preview per-port commands. Copying does not execute them."))}</summary>
     <div class="row"><div class="buttons">
       <select aria-label="${tr("命令来源", "Command source")}" data-source>
-        ${hardware ? `<option value="actual">${tr("设备回读", "Device readback")}</option>` : ""}
-        <option value="target">${tr("当前表单", "Current form")}</option>
+        ${hardware && !maipu ? `<option value="actual">${tr("设备回读", "Device readback")}</option>` : ""}
+        ${maipu ? "" : `<option value="target">${tr("当前表单", "Current form")}</option>`}
         <option value="check">${tr("核对命令", "Verification commands")}</option>
       </select>
       <select data-port aria-label="${tr("命令端口", "Command port")}"></select>
@@ -154,7 +155,7 @@ function mountQoSCommands(root, device, request, snapshot) {
   source.onchange = port.onchange = () => { clearResults(); render(); };
   return {
     render,
-    target() { clearResults(); source.value = "target"; },
+    target() { clearResults(); if (!maipu) source.value = "target"; },
     reset() { clearResults(); panel.hidden = true; source.selectedIndex = 0; out.textContent = ""; },
   };
 }
@@ -168,6 +169,15 @@ function switchCommandText(driver, source, { priority, pfcPriority, ports }) {
   const result = () => ({ text: lines.join("\n"), note: [...notes].join(" ") });
   const valid = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
   const only = ports.length === 1;
+  if (driver === "maipu-nss5820-54xqfp") {
+    if (source !== "check") return result();
+    const m = only && /^(te|40ge|100ge)(0\/[1-9]\d?(?:\/[1-9]\d?)?)$/.exec(ports[0].name);
+    if (only && !m) return result();
+    const suffix = m ? " interface " + (m[1] === "te" ? "tengigabitethernet" : m[1]) + " " + m[2] : "";
+    lines.push("show priority-flow-control" + suffix, "show ecn");
+    note("ECN 为全局查询。仅执行只读核对。", "ECN is global. Read-only verification.");
+    return result();
+  }
   if (source === "check") {
     note("仅查询配置，不修改设备。", "Read-only verification.");
     if (sonic) {

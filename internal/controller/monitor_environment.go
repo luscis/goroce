@@ -360,26 +360,46 @@ func (m *monitor) readDiagnostics(inv inventory, now time.Time) {
 			continue
 		}
 		period, _ := inv.diagnosticTiming(d.Driver)
-		stale := s.Stale || now.Sub(s.Time) > 3*period
+		stale := s.Stale || now.Sub(s.Time) > s.expiry(period)
 		if stale {
 			if prev[0].Physical.Stale {
 				continue
 			}
 			s.Time = now
+			s.Interfaces = nil
+			s.Previous = nil
 		} else if !s.Time.After(prev[0].Time) {
 			continue
 		}
-		ports := map[string]diagnosticInterface{}
-		if !stale {
-			for _, n := range s.Interfaces {
-				ports[n.Name] = n
+		// Replay every interval in order, including transient marks and resets.
+		// Only the final state is shared with readers of the combined view.
+		for _, earlier := range s.Previous {
+			if earlier.Revision == s.Revision && earlier.Time.After(prev[0].Time) && earlier.Time.Before(s.Time) {
+				prev = g.publishDiagnostic(name, prev, earlier, period)
 			}
 		}
-		next := make([]metric, len(prev))
-		for k, old := range prev {
-			next[k] = observePort(old, ports[old.Port], s.Time, period)
-		}
-		g.publish(name, prev, next, s.Time)
+		g.publishDiagnostic(name, prev, s, period)
 		m.shareRows(g, name)
 	}
+}
+
+func (g *monitor) publishDiagnostic(name string, prev []metric, s diagnosticSample, period time.Duration) []metric {
+	ports := make(map[string]diagnosticInterface, len(s.Interfaces))
+	for _, n := range s.Interfaces {
+		ports[n.Name] = n
+	}
+	next := make([]metric, len(prev))
+	var pfcTime time.Time
+	if s.Commands != nil && !s.PFCMissing {
+		pfcTime = s.Commands.PFCTime
+	}
+	for k, old := range prev {
+		if s.Reset || s.Sequence != 0 && old.Physical.sequence+1 != s.Sequence {
+			old.Counters = nil
+		}
+		next[k] = observeTimedPort(old, ports[old.Port], s.Time, period, pfcTime)
+		next[k].Physical.sequence = s.Sequence
+	}
+	g.publish(name, prev, next, s.Time)
+	return next
 }

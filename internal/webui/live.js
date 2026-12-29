@@ -107,7 +107,7 @@ function mountLive(data, signal, groups = []) {
 <div id="notices"></div>
 ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "Bidirectional paths")}${panelNote(tr("比较两台主机之间的正向与反向路径。", "Compare forward and reverse paths between hosts."))}</summary><div class="actions"><select aria-label="${tr("源主机", "Source host")}" id="source">${options}</select><button id="reverse">${glyph("reverse")}${tr("交换方向", "Reverse")}</button><select aria-label="${tr("目标主机", "Destination host")}" id="dest">${options}</select></div><div id="routes"></div></details>` : ""}
 <details ${device ? "open" : ""}><summary>${icon("chart")}${tr("端口性能与接线", "Port metrics and cabling")}${panelNote(tr("查看端口速率、拥塞计数与对端接线。", "Inspect rates, congestion and port connections."))}</summary><div id="metrics"></div></details>
-<details id="history"><summary>${icon("bell")}${tr("告警与事件", "Alerts and events")} <b id="openCongestion"></b>${panelNote(tr("查看当前范围内最近 100 条事件或拥塞告警。", "Review the latest 100 events in this scope or the last 100 congestion alerts."))}</summary><div id="log"></div></details>
+<details id="history"><summary>${icon("bell")}${tr("告警与事件", "Alerts and events")} <b id="openCongestion"></b>${panelNote(tr("查看最近 100 条事件，可单独筛选拥塞或 PFC。", "Review the latest 100 events or filter by congestion or PFC."))}</summary><div id="log"></div></details>
 <details id="ops"><summary>${icon("tune")}${tr("端口与无损变更 · 仿真 A 平面", "Port and lossless changes · Simulated plane A")}${panelNote(tr("预览、审批或回滚仿真端口变更。", "Preview, approve or roll back simulated changes."))}</summary><p>${tr("DSCP 26 应映射到队列 3。请从「网络接口」或「无损参数」页生成变更，由独立审批人审核。执行和回滚前需人工确认 A 平面已排空。", "DSCP 26 maps to queue 3. Propose changes from Interfaces or Lossless settings. An independent reviewer must approve them. Confirm plane A is drained before applying or rolling back.")}</p>
 <form id="control" class="actions"><select id="subject" aria-label="${tr("端口", "Port")}"></select><button>${glyph("preview")}${tr("预览队列修复", "Preview queue repair")}</button></form><p id="previewStatus" role="status"></p><div id="proposals"></div><details><summary>${icon("history")}${tr("审计记录", "Audit log")}${panelNote(tr("追踪变更的操作者、审批人和执行结果。", "Trace each change, reviewer and outcome."))}</summary><div id="audit"></div></details></details>`;
   if (!labMode || scope) $("#ops").hidden = true;
@@ -163,7 +163,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     采样中: "Sampling",
     无流量: "No traffic",
     未知: "Unknown",
-    "PFC 事件": "PFC event",
+    "PFC 事件": "PFC alert",
     "DSCP 26 队列漂移": "DSCP 26 queue mismatch",
     接线不符: "Cabling mismatch",
     持续拥塞: "Persistent congestion",
@@ -189,10 +189,24 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     const source = (x.Snapshot?.Observation || x.Physical)?.MarkSource;
     return tr("持续拥塞", "Persistent congestion") + (source ? " · " + markLabel(source) + " ECN" : "");
   }
-  const text = (x) =>
-    x.Physical && !x.Physical.CongestionKnown && x.Status === "正常"
-      ? tr("拥塞未知", "Congestion unknown")
-      : `<span style="color:${warn(x) ? "#ffba76" : "#5cd8b4"}">${esc(x.Status === "持续拥塞" ? congestionLabel(x) : english ? translatedStatus[x.Status] || x.Status : x.Status)}</span>`;
+  function pfcDirection(x) {
+    const inferred = x.PFCInferred ? tr(" · 推断", " · Inferred") : "";
+    switch (x.PFCDirection) {
+      case "RX": return tr("接收 (RX)", "Receive (RX)") + inferred;
+      case "TX": return tr("发送 (TX)", "Send (TX)") + inferred;
+      case "RX/TX": return tr("双向 (RX/TX)", "Both (RX/TX)");
+      default: return tr("方向未知", "Unknown direction");
+    }
+  }
+  const pfcLabel = x => tr("PFC 告警", "PFC alert") + " · " + pfcDirection(x);
+  function text(x) {
+    if (x.Physical && !x.Physical.CongestionKnown && x.Status === "正常")
+      return tr("拥塞未知", "Congestion unknown");
+    const label = x.Status === "PFC 事件" ? pfcLabel(x)
+      : x.Status === "持续拥塞" ? congestionLabel(x)
+      : english ? translatedStatus[x.Status] || x.Status : x.Status;
+    return `<span style="color:${warn(x) ? "#ffba76" : "#5cd8b4"}">${esc(label)}</span>`;
+  }
   function incidentLabel(x) {
     if (x.CongestionState === "active") return congestionLabel(x);
     if (x.CongestionState === "recovered") return tr("拥塞已恢复", "Congestion resolved");
@@ -205,14 +219,20 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       : state === "unknown" ? tr("缺少有效的当前采样或恢复记录", "Current sample or recovery record unavailable") : "";
     return `<span class="incidentState ${state}" title="${esc(hint)}">${incidentLabel(x)}</span>`;
   }
+  function pfcButton(x) {
+    if (!x.PFCEventID) return "";
+    // Congestion and drops can occupy the primary status on the same sample.
+    const label = x.Status === "PFC 事件" ? "" : ` <strong class="alertTag">${pfcLabel(x)}</strong>`;
+    return label + ` <button type="button" data-pfc="${x.PFCEventID}">${tr("PFC 详情", "PFC details")}</button>`;
+  }
   function eventStatus(x) {
     if (x.QoSDifferences?.length) {
       const prefix = x.Status === "无损配置告警解除" ? tr("此前差异 · ", "Previous mismatch · ") : "";
       return text(x) + `<br><small>${prefix}${esc(qosDifferenceText(x.QoSDifferences))}</small>`;
     }
-    if (!x.Congested) return text(x);
+    if (!x.Congested) return text(x) + pfcButton(x);
     const overlapping = x.Status === "持续拥塞" ? "" : " · " + text(x);
-    return incidentBadge(x) + overlapping + impactButton(x);
+    return incidentBadge(x) + overlapping + impactButton(x) + pfcButton(x);
   }
   function impactButton(x) {
     if (!x.Impact || !x.EventID) return "";
@@ -239,24 +259,96 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       <span class="pathHops">→ ${esc(hops.slice(1, -1).map(hopLabel).join(" → "))} →</span>
       ${endpoint(hops.at(-1), p.DestinationNIC)}</a>`;
   }
+  const overLimit = (rate, speed) => speed > 0 && rate > speed * (1 + 1e-12);
+  function checkedRate(rate, speed, flagged = false) {
+    const value = snapshotRate(rate);
+    return rate != null && (flagged || overLimit(rate, speed)) ? markRate(value) : value;
+  }
+  function snapshotRate(gbps) {
+    if (gbps == null) return "—";
+    if (gbps === 0) return "0 bps";
+    if (gbps < 1e-6) return num(gbps * 1e9) + " bps";
+    if (gbps < 0.001) return num(gbps * 1e6) + " Kbps";
+    if (gbps < 1) return num(gbps * 1e3) + " Mbps";
+    return num(gbps) + " Gbps";
+  }
+  // Also check archived observations, which predate this warning.
+  function counterConflict(s, direction) {
+    const o = s.Observation;
+    return o?.Bytes && s[direction + "Gbps"] === 0 && Number(o[direction + "Marks"]?.Delta) > 0;
+  }
+  function waitingForCycles(s) {
+    return s.PostPending && Date.now() - Date.parse(s.At) < Math.max(10000, 4000 * s.BucketSeconds);
+  }
+  function cycleTime(s, i, end = i + 1) {
+    const offset = j => {
+      const seconds = s.Buckets.slice(Math.min(j, 3), Math.max(j, 3)).reduce((d, b) => d + b.Seconds, 0);
+      return (j < 3 ? "−" : j > 3 ? "+" : "") + +seconds.toFixed(2);
+    };
+    return s.Buckets[i]?.Seconds ? offset(i) + " … " + offset(end) + " s"
+      : tr(i < 3 ? "前 " + (3-i) : "后 " + (i-2), i < 3 ? "Before " + (3-i) : "After " + (i-2));
+  }
   function alertRates(s, x) {
     const o = s.Observation;
     const speed = Number(s.LinkGbps);
+    // Use the observed duration, including partial coverage on startup.
+    // The two follow-up buckets must never change the pre-alert rate.
+    const pre = o?.Bytes && s.TriggerIndex === 3 ? s.Buckets.slice(0, 3) : [];
+    const duration = pre.reduce((v, b) => v + b.Seconds, 0);
+    const seconds = +duration.toFixed(2);
     const rate = (value, kind) => {
-      if (o && !o.Bytes) return `<div><small>${kind.toUpperCase()}</small><strong>—</strong></div>`;
+      const key = kind.toUpperCase();
+      if (o && !o.Bytes) return `<div><small>${key}</small><strong>—</strong></div>`;
+      if (duration) value = pre.reduce((sum, b) => sum + b[key] * b.Seconds, 0) / duration;
+      const label = duration ? tr(`触发前 ${seconds} 秒均值`, `${seconds} s pre-alert mean`) : tr("触发采样", "Trigger sample");
+      if (o && overLimit(value, speed)) return `<div><small>${key} · ${label}</small><strong class="${kind}">—</strong>
+        <small>${tr("计数超出链路容量", "Counters exceed capacity")}</small></div>`;
       const usage = speed > 0 ? `<small>${num(value * 100 / speed)}%</small>` : "";
-      return `<div><small>${kind.toUpperCase()}</small>
-        <strong class="${kind}">${num(value)} Gbps</strong>${usage}</div>`;
+      const text = !duration && counterConflict(s, key) ? "—" : o ? checkedRate(value, speed) : num(value) + " Gbps";
+      return `<div><small>${key} · ${label}</small>
+        <strong class="${kind}">${text}</strong>${usage}</div>`;
     };
     const marks = o?.MarkSource === "tx_ecn_marks" ? o.TXMarks : o?.RXMarks;
-    const evidence = o?.MarkSource
-      ? `<div><small>${markLabel(o.MarkSource)} · ECN</small><strong class="alertTag">+${esc(marks.Delta)}</strong><small>${num(marks.PerSecond)} pkt/s</small></div>`
-      : `<div><small>${tr("队列", "Queue")} ${(o ? !o.QueueKnown : x.Physical && x.Counters?.queue == null) ? "—" : s.Queue} · ${tr("深度", "Depth")}</small><strong class="alertTag">${s.Depth}</strong></div>`;
-    return `<div class="alertRates">
-      <div><small>${tr("ECN 标记占比", "ECN share")}</small><strong class="alertTag">${o && !o.ECNKnown ? "—" : num(s.ECN) + "%"}</strong></div>
-      ${evidence}
-      ${rate(s.TXGbps, "tx")}${rate(s.RXGbps, "rx")}
-    </div>`;
+    const share = !o || o.ECNKnown;
+    const ecnLabel = o?.MarkSource ? markLabel(o.MarkSource) + " · ECN" : tr("ECN 标记占比", "ECN share");
+    const ecnValue = share ? num(s.ECN) + "%" : marks?.Delta != null ? "+" + BigInt(marks.Delta).toLocaleString(uiLocale) : "—";
+    const queue = !o?.MarkSource && (!o || o.DepthKnown)
+      ? `<div><small>${tr("队列", "Queue")} ${(o ? !o.QueueKnown : x.Physical && x.Counters?.queue == null) ? "—" : s.Queue} · ${tr("深度", "Depth")}</small><strong class="alertTag">${s.Depth}</strong></div>` : "";
+    const conflict = ["TX", "RX"].filter(key => counterConflict(s, key)).join("/");
+    const warning = conflict ? `<div class="snapshotMeta counterConflict">${tr(
+      `触发采样中 ${conflict} 字节未增加，ECN 标记却有增加。无法确认该时段的实际速率或是否停发。`,
+      `${conflict} bytes did not advance while ECN marks increased. The trigger sample cannot establish the actual rate or a traffic stop.`
+    )}</div>` : "";
+    const reading = (key) => {
+      const value = s[key + "Gbps"];
+      return value === 0 ? "Δ 0 B" : checkedRate(value, speed);
+    };
+    // Older snapshots retain the exact mark delta and rate, but no interval.
+    const elapsed = s.ByCycle ? s.Buckets[2]?.Seconds
+      : marks?.PerSecond > 0 ? Number(marks.Delta) / marks.PerSecond : 0;
+    const interval = elapsed ? " · " + elapsed.toFixed(3) + " s" : "";
+    const reason = o?.MarkSource
+      ? tr("连续 3 个周期新增 ECN 标记", "New ECN marks in 3 consecutive intervals")
+      : tr("连续 3 次 ECN ≥ 10% 且队列深度 > 0", "ECN ≥ 10% and queue depth > 0 for 3 samples");
+    const explanation = o?.MarkSource
+      ? tr("仅凭 ECN 标记无法定位拥塞点或确认本端队列积压。", "ECN marks alone cannot locate congestion or confirm a local backlog.")
+      : tr("触发告警时链路可能尚未满载。", "The link may still have spare capacity at the trigger.");
+    const meta = [x.Plane && tr("平面 ", "Plane ") + x.Plane, !x.Physical && s.P99 != null ? "P99 " + s.P99 + " μs" : ""].filter(Boolean);
+    const raw = duration ? `<div>${tr("触发采样", "Trigger sample")}${interval} · TX ${reading("TX")} · RX ${reading("RX")}</div>` : "";
+    const hca = hcaComparison(o);
+    return `<div class="alertRates${queue ? "" : " threeRates"}">
+      <div><small>${ecnLabel}</small><strong class="alertTag">${ecnValue}</strong></div>
+      ${queue}${rate(s.TXGbps, "tx")}${rate(s.RXGbps, "rx")}
+    </div>${warning}
+    <details class="sampleDetails">
+      <summary class="alertReason">${tr("触发依据", "Trigger rule")}<span>${reason}</span>${speed > 0 ? `<small>${tr("链路", "Link")} ${speed} Gbps</small>` : ""}</summary>
+      <div class="sampleData">
+        ${raw}${o ? markSummary(o) : ""}
+        ${hca ? `<div>${esc(hca)}</div>` : ""}
+        ${meta.length ? `<div>${esc(meta.join(" · "))}</div>` : ""}
+        <span>${explanation}</span>
+      </div>
+    </details>`;
   }
   function topologyPort(device, port, label) {
     if (!device || !port) return "—";
@@ -273,22 +365,20 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     if (!s.Ports?.length)
       return `<p>${tr("旧快照未保存同设备各端口的同期统计，无法推测入口。", "This older snapshot lacks device-wide counters for the same interval.")}</p>`;
     const duration = s.AnalysisSeconds || s.Seconds;
-    const speed = (gbps) => {
-      if (gbps > 0 && gbps < 0.001) return num(gbps * 1e6) + " Kbps";
-      if (gbps > 0 && gbps < 0.01) return num(gbps * 1e3) + " Mbps";
-      return num(gbps) + " Gbps";
-    };
+    const speed = snapshotRate;
     const rate = (bytes) => speed(bytes * 8e-9 / duration);
     function series(p, key) {
       if (!p.Valid) return "—";
       const bytes = key === "RX" ? p.RXBytes : p.TXBytes;
+      const average = checkedRate(bytes * 8e-9 / duration, p.LinkGbps);
       const title = p.LinkGbps ? ` · ${num(bytes * 8e-7 / duration / p.LinkGbps)}%` : "";
       const bars = (p.Buckets || []).map((b) => {
-        const tip = `${+b.Seconds.toFixed(3)} s · ${key} ${speed(b[key])}`;
+        const invalid = overLimit(b[key], p.LinkGbps);
+        const tip = `${+b.Seconds.toFixed(3)} s · ${key} ${speed(b[key])}${invalid ? tr(" · 异常", " · Invalid") : ""}`;
         const height = Math.min(100, b[key] * 100 / (p.LinkGbps || Math.max(1, ...p.Buckets.map((v) => v[key]))));
-        return `<span title="${tip}" style="height:${height}%"></span>`;
+        return `<span title="${tip}" class="${invalid ? "rateOutlier" : ""}" style="height:${height}%"></span>`;
       }).join("");
-      return `<span class="${key.toLowerCase()}">${rate(bytes)}${title}<span class="portTrend">${bars}</span></span>`;
+      return `<span class="${key.toLowerCase()}">${average}${title}<span class="portTrend">${bars}</span></span>`;
     }
     const stops = {
       nic: tr("已到物理网卡", "Physical NIC reached"),
@@ -301,13 +391,17 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     };
     const end = new Date(s.AnalysisSeconds ? s.AnalysisAt : s.At);
     const stamp = (t) => new Date(t).toLocaleTimeString(uiLocale, {hour12:false, hour:"2-digit", minute:"2-digit", second:"2-digit", fractionalSecondDigits:3});
-    const paired = s.Observation && s.BucketSeconds === 2 && duration === 4 &&
+    const recent = s.TriggerIndex === 3;
+    const paired = !recent && s.Observation && s.BucketSeconds === 2 && duration === 4 &&
       Date.parse(s.AnalysisAt) === Date.parse(s.At) + 2000;
-    const lastInterval = paired || (s.Observation && s.BucketSeconds === 2 && duration === 2);
+    const lastInterval = paired || (!recent && s.Observation && s.BucketSeconds === 2 && duration === 2);
     const change = (p, key) => p?.Valid && p.Buckets?.length === 2
       ? speed(p.Buckets[0][key]) + " → " + speed(p.Buckets[1][key]) : "—";
     const timing = (lastInterval ? tr("推断窗口", "Inference window") : tr("共同分析窗口", "Common window")) + " " + stamp(+end-duration*1000) + " – " + stamp(end) + " · " + +duration.toFixed(3) + " s";
-    const intro = lastInterval ? tr(
+    const intro = recent ? tr(
+      "入口与出口必须在告警前同时活跃。按出口峰值所在区间对齐入口 RX，比较升速和降速。告警后才出现的流量不参与候选。",
+      "Inputs must overlap the exit before the trigger. Compare input RX at the exit TX peak and check for a joint rise or fall. Later traffic alone cannot qualify."
+    ) : lastInterval ? tr(
       "仅考虑触发前 2 秒内与出口同时活跃的入口。分别比较入口 RX 和出口 TX 在触发前的增长和触发后的下降，优先展示两个阶段都吻合的入口。每个阶段按两端较小的变化量比较。缺失不计分，排序不代表概率。",
       "Inputs must overlap exit traffic before the trigger. Rank by matching growth and decline, then by the smaller change on each side summed over matching phases. Missing evidence adds no weight. Ranks are not probabilities.",
     ) : tr(
@@ -316,6 +410,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     );
     function device(name, output, rows, options, prefix) {
       const valid = rows.filter((p) => p.Valid);
+      const invalidExit = !prefix && s.Buckets.some(b => b.TXOverLimit || b.RXOverLimit);
       const totals = (key) => rate(valid.reduce((sum, p) => sum + p[key], 0));
       const ports = new Map(rows.map((p) => [p.Port, p]));
       // All ports share the same duration, so byte totals rank mean rates.
@@ -330,7 +425,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         if (port === output) return `<strong class="${prefix ? "exitTag" : "alertTag"}">${tag}</strong> `;
         return candidates.has(port) ? `<strong class="inputTag">${tr("候选", "Candidate")}</strong> ` : "";
       }
-      const traffic = scrollTable(
+      const traffic = table(
         [tr("本端口", "Local port"), tr("采样对端", "Sampled peer"), tr("平均接收 RX ↓", "Mean RX ↓"), tr("平均发送 TX", "Mean TX"),
           ...(paired ? [tr("RX 前 → 后", "RX before → after"), tr("TX 前 → 后", "TX before → after")] : []),
           tr("采样状态", "Evidence")],
@@ -339,7 +434,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           endpointHTML(p.Peer, p.Remote),
           series(p, "RX"), series(p, "TX"),
           ...(paired ? [change(p, "RX"), change(p, "TX")] : []),
-          !p.Valid ? tr("窗口不完整", "Incomplete") : !p.Matched ? tr("接线待核对", "Check peer") : p.Drops ? tr("有丢包", "Drops") : tr("完整", "Complete"),
+          !p.Valid && p.Port === output && invalidExit ? tr("单周期超限", "Interval above line rate")
+          : !p.Valid ? tr("窗口不完整", "Incomplete") : !p.Matched ? tr("接线待核对", "Check peer") : p.Drops ? tr("有丢包", "Drops") : tr("完整", "Complete"),
         ]),
       );
       const title = x.IsSwitch ? tr("交换机端口流量", "Switch traffic") : tr("服务器网卡流量", "Server NIC traffic");
@@ -353,13 +449,19 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       const count = prefix ? options.length : s.CandidateCount || options.length;
       let content = `<div class="windowTitle"><strong>${tr("可能的上游路径", "Possible upstream paths")} · ${count}</strong>
         ${count > 1 ? `<small>${tr("编号不代表概率", "Numbers do not indicate probability")}</small>` : ""}</div>`;
+      if (recent && !prefix && !s.Buckets[3]?.Seconds)
+        content += `<small>${waitingForCycles(s)
+          ? tr("初判 · 等待告警后两个周期", "Preliminary · waiting for two follow-up intervals")
+          : tr("告警后数据缺失，仅依据告警前样本。", "Follow-up missing. Using pre-alert samples only.")}</small>`;
       if (lastInterval && !prefix)
         content += `<small>${paired
           ? tr("对比触发前后各 2 秒的入口 RX 和出口 TX。", "Compare input RX and exit TX over the 2 s before and after the trigger.")
           : tr("仅有触发前 2 秒的数据，当前为初判。", "Preliminary analysis from the 2 s before the trigger.")}</small>`;
       if (!options.length) {
         const exit = ports.get(output);
-        const reason = !exit?.Valid ? tr("出口计数未覆盖分析窗口。", "Exit counters do not cover the analysis window.")
+        const reason = !exit?.Valid && invalidExit
+          ? tr("出口单周期速率超限，无法可靠对齐入口与出口流量。", "An exit interval exceeded line rate. Ingress and egress traffic cannot be aligned reliably.")
+          : !exit?.Valid ? tr("出口计数未覆盖分析窗口。", "Exit counters do not cover the analysis window.")
           : !exit.Peer || !exit.Remote ? tr("快照缺少出口对端信息。", "The snapshot lacks exit peer details.")
           : !exit.Matched ? tr("采样期间未能确认出口接线与监控拓扑一致。", "The exit link could not be verified against the monitoring topology throughout the window.")
           : !exit.TXBytes ? tr("出口在窗口内没有发送流量。", "No traffic was transmitted at this exit.")
@@ -370,8 +472,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         const p = ports.get(o.Port);
         const number = prefix + (i + 1);
         const path = `<span class="pathStep">${endpointHTML(p.Peer, p.Remote)}</span>
-          <span class="pathStep"><span class="pathArrow">→</span> ${endpointHTML(name, p.Port)} <span class="inputTag">${tr("候选入口", "Candidate input")}</span></span>
-          <span class="pathStep"><span class="pathArrow">⇢</span> ${portHTML(output)}
+          <span class="pathStep pathInput"><span class="pathArrow">→</span> ${endpointHTML(name, p.Port)} <span class="inputTag">${tr("候选入口", "Candidate input")}</span></span>
+          <span class="pathStep pathOutput"><span class="pathArrow">⇢</span> ${portHTML(output)}
             <span class="${prefix ? "exitTag" : "alertTag"}">${prefix ? tr("上游出口", "Upstream exit") : tr("拥塞出口", "Congested exit")}</span></span>`;
         // Report what the conditional bounds establish, never a probability.
         const support = !o.Range || o.Incomplete || o.PeerTXBytes == null || o.PeerTXBytes !== p.RXBytes
@@ -379,12 +481,13 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           : o.Range.Min > 0 ? tr("模型支持有贡献", "Positive lower bound")
           : tr("可能无贡献", "Zero contribution possible");
         const growth = o.Before?.RX > 0 && o.Before.TX > 0;
-        const decline = o.After?.RX < 0 && o.After.TX < 0;
+        const atTrigger = !prefix && counterConflict(s, "TX") ? null : o.AtTrigger;
+        const decline = [atTrigger, o.After].some(d => d?.RX < 0 && d.TX < 0);
         const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + speed(Math.abs(v));
         const phase = (label, d) => `<small>${label} · ${d
           ? "RX " + signed(d.RX) + " · TX " + signed(d.TX)
           : tr("缺少完整采样", "Incomplete samples")}</small>`;
-        const trend = o.Before || o.After
+        const trend = o.Before || o.After || atTrigger
           ? growth && decline ? tr("同步增长后回落", "Matched rise and fall")
             : growth ? tr("同步增长", "Both rising")
             : decline ? tr("同步下降", "Both falling") : ""
@@ -412,8 +515,14 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           ? `<details class="upstream" data-branch="${number}"><summary>${tr("展开上游", "Inspect upstream")} · ${tr(`${o.Upstream?.length || 0} 个候选入口`, `${o.Upstream?.length || 0} candidate inputs`)}</summary></details>` : "";
         return `<div class="ingressOption">
           <details class="evidence"><summary><strong>${tr("可能性", "Possibility")} ${number}</strong>
-            ${link}<span class="traceSupport">${trend ? trend + " · " : ""}${support}</span></summary>
+            ${link}<span class="inputRate">${tr("入口平均 RX", "Mean input RX")} <b>${rate(p.RXBytes)}</b></span>
+            <span class="traceSupport">${support}</span></summary>
+            ${trend ? `<small>${trend}</small>` : ""}
             ${paired ? `<small>${tr("入口 RX", "Input RX")} ${change(p, "RX")} · ${tr("出口 TX", "Exit TX")} ${change(ports.get(output), "TX")}</small>` : ""}
+            ${recent && o.PeakBefore ? `<small>${tr("出口峰值区间", "Exit peak interval")} ${s.ByCycle ? cycleTime(s, 3-o.PeakBefore) : `−${o.PeakBefore} … ${1-o.PeakBefore} s`}</small>` +
+              (o.Before ? phase(tr("峰值较首个周期", "Peak vs first interval"), o.Before) : "") +
+              (atTrigger ? phase(tr("触发前末周期较峰值", "Last pre-alert interval vs peak"), atTrigger) : "") +
+              (o.After ? phase(tr("触发后均值较峰值", "Post-alert mean vs peak"),o.After) : "") : ""}
             ${lastInterval ? phase(tr("触发前较基线", "Before vs baseline"), o.Before) +
               phase(tr("触发后较触发前", "After vs before"), o.After) : ""}
             <small>${evidence} ${caveat} ${other}</small>
@@ -447,33 +556,110 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       ? `<details class="modelNotes"><summary>${tr("推断方法与限制", "Inference assumptions")}</summary><p>${intro}</p><p>${note}</p></details>` : "");
   }
   const volume = (n) => n >= 1e9 ? num(n / 1e9) + " GB" : num(n / 1e6) + " MB";
-  function trafficTrend(s) {
-    const physical = s.BucketSeconds === 2;
-    const duration = +s.Seconds.toFixed(2);
-    const peak = Math.max(1, ...s.Buckets.flatMap((b) => [b.TX, b.RX]));
-    const bar = (v, kind) =>
-      `<div class="rate ${kind}"><i style="width:${100 * v / peak}%"></i>${num(v)}</div>`;
-    const chart = s.Buckets.map((b, i) => {
-      const post = physical && i === 4;
-      const label = physical ? ["−8 … −6", "−6 … −4", "−4 … −2", "−2 … 0", "0 … +2"][i]
-        : "−" + (i === 0 ? duration : s.Buckets.length - i);
-      const pending = post && s.PostPending && Date.now() - Date.parse(s.At) < 10000;
-      const values = physical && !b.Seconds
-        ? `<small>${pending ? tr("采样中", "Pending") : "—"}</small>`
-        : bar(b.RX,"rx") + bar(b.TX,"tx");
-      return `<div class="bucket${post ? " afterAlert" : ""}"><small>${label} s</small>${values}</div>`;
+  // A hardware counter update can straddle CLI reads. Only display a
+  // combined value for the entire span, never assign it to each cycle.
+  // Do not modify the measurements used for the pre-alert mean or trace.
+  function groupedTraffic(s, exceeded) {
+    const bars = [];
+    const labels = s.Buckets.map((b, i) =>
+      `<div class="bucket${i >= 3 ? " afterAlert" : ""}" style="grid-column:${i+1};grid-row:1"><small>${cycleTime(s,i)}</small></div>`
+    ).join("");
+    for (const key of ["RX", "TX"]) {
+      const bad = b => exceeded(b, key);
+      const pre = s.Buckets.slice(0, 3).some(bad);
+      const post = s.Buckets.slice(3).some(bad);
+      const groups = new Map();
+      function combine(start, end) {
+        const rows = s.Buckets.slice(start, end);
+        if (!rows.every(b => b.Seconds > 0)) return false;
+        const seconds = rows.reduce((v,b) => v + b.Seconds, 0);
+        const rate = rows.reduce((v,b) => v + b[key] * b.Seconds, 0) / seconds;
+        if (overLimit(rate, s.LinkGbps)) return false;
+        groups.set(start, {end, rate});
+        return true;
+      }
+      // Prefer separate pre/post windows. If the two follow-ups still
+      // exceed the limit, include the trigger interval for display only.
+      if (pre) combine(0, 3);
+      if (post && !combine(3, 5) && !pre) combine(2, 5);
+      for (let i = 0; i < s.Buckets.length;) {
+        const b = s.Buckets[i];
+        const {end, rate} = groups.get(i) || {end: i+1, rate: b.Seconds && !bad(b) ? b[key] : null};
+        bars.push({key, start:i, end, rate});
+        i = end;
+      }
+    }
+    const peak = Math.max(1, ...bars.map(b => b.rate ?? 0));
+    const cells = bars.map(({key,start,end,rate}) => {
+      const span = end - start;
+      const pending = !s.Buckets[start].Seconds && start >= 3 && waitingForCycles(s);
+      const label = span > 1 ? key + " · " + tr(`${span} 周期均值`, `${span}-interval mean`) + " · " : "";
+      const value = pending ? tr("采样中", "Pending") : snapshotRate(rate);
+      const bar = rate == null ? "" : `<i style="width:${100*rate/peak}%"></i>`;
+      return `<div class="rate ${key.toLowerCase()}${span > 1 ? " combined" : ""}"
+        style="grid-row:${key==="RX" ? 2 : 3};grid-column:${start+1} / span ${span}"
+        title="${key} · ${cycleTime(s,start,end)}">${bar}${label}${value}</div>`;
     }).join("");
-    const title = physical ? tr("流量趋势 · 触发前 8 秒 / 触发后 2 秒", "Traffic · 8 s before / 2 s after trigger")
+    return {html:labels + cells, combined:bars.some(b => b.end-b.start > 1)};
+  }
+  function trafficTrend(s) {
+    const recent = s.TriggerIndex === 3;
+    const physical = !recent && s.BucketSeconds === 2;
+    const duration = +s.Seconds.toFixed(2);
+    const exceeded = (b, key) => b[key + "OverLimit"] || overLimit(b[key], s.LinkGbps);
+    const invalid = ["RX", "TX"].filter(key => s.Buckets.some(b => exceeded(b, key)));
+    const grouped = invalid.length && recent && s.ByCycle && s.Observation && s.Buckets.length === 5 && s.LinkGbps > 0
+      ? groupedTraffic(s, exceeded) : null;
+    const peak = Math.max(1, ...s.Buckets.flatMap(b => [b.TX, b.RX]));
+    const mean = s.Seconds > 0 ? invalid.map(key => {
+      const rate = s[key+"Bytes"] * 8e-9 / s.Seconds;
+      return `${key} ${tr("全窗口均值", "window mean")} ${overLimit(rate,s.LinkGbps) ? "—" : snapshotRate(rate)}`;
+    }).join(" · ") : "";
+    const warning = invalid.length ? `<div class="snapshotMeta">${tr(
+      `标注异常的折算值超过 ${s.LinkGbps} Gbps 物理上限，不能代表实际线速。`,
+      `Flagged rates exceed the ${s.LinkGbps} Gbps link speed and do not reflect actual throughput.`
+    )} ${mean}</div>` : "";
+    const measured = recent && s.Observation;
+    const cell = (b, key) => {
+      const value = b[key];
+      const text = measured ? snapshotRate(value) : num(value);
+      return `<div class="rate ${key.toLowerCase()}"><i style="width:${100 * value / peak}%"></i>${exceeded(b,key) ? markRate(text) : text}</div>`;
+    };
+    const chart = s.Buckets.map((b, i) => {
+      const post = recent ? i >= 3 : physical && i === 4;
+      const label = recent ? ["−3 … −2", "−2 … −1", "−1 … 0", "0 … +1", "+1 … +2"][i] : physical ? ["−8 … −6", "−6 … −4", "−4 … −2", "−2 … 0", "0 … +2"][i]
+        : "−" + (i === 0 ? duration : s.Buckets.length - i);
+      const pending = post && waitingForCycles(s);
+      const values = (recent || physical) && !b.Seconds
+        ? `<small class="missingRate">${pending ? tr("采样中", "Pending") : "—"}</small>`
+        : cell(b,"RX") + cell(b,"TX");
+      return `<div class="bucket${post ? " afterAlert" : ""}"><small>${s.ByCycle ? cycleTime(s,i) : label + " s"}</small>${values}</div>`;
+    }).join("");
+    const title = s.ByCycle ? tr("流量趋势 · 触发前 3 个周期 / 触发后 2 个周期", "Traffic · 3 intervals before / 2 after trigger")
+      : recent ? tr("流量趋势 · 触发前 3 秒 / 触发后 2 秒", "Traffic · 3 s before / 2 s after trigger") : physical ? tr("流量趋势 · 触发前 8 秒 / 触发后 2 秒", "Traffic · 8 s before / 2 s after trigger")
       : tr(`告警前 ${duration} 秒流量趋势`, `Traffic in the ${duration} s before the alert`);
-    const legend = physical ? tr(`每 2 秒平均速率（Gbps）· 已覆盖 ${duration} 秒`, `2 s mean rates (Gbps) · ${duration} s covered`)
+    const legend = s.ByCycle ? tr(`按实际周期计算均速 · 已覆盖 ${duration} 秒`, `Mean rates per actual interval · ${duration} s covered`) + (measured ? "" : " · Gbps")
+      : measured ? tr("按采样重叠时间估算每秒均速", "Estimated one-second means by sample overlap")
+      : physical ? tr(`每 2 秒平均速率（Gbps）· 已覆盖 ${duration} 秒`, `2 s mean rates (Gbps) · ${duration} s covered`)
       : tr("逐秒速率（Gbps）", "Rate per interval (Gbps)");
-    return `<summary>${title}</summary>
+    const preTX = s.ByCycle && !s.Buckets.slice(0, 3).some(b => exceeded(b, "TX")) ? Math.max(...s.Buckets.slice(0, 3).map(b => b.TX)) : 0;
+    const peakIndex = s.Buckets.findIndex(b => b.TX === preTX);
+    const peakNote = preTX > 0 ? `<span class="tx">${tr("触发前 TX 峰值", "Pre-alert peak TX")} ${snapshotRate(preTX)} · ${cycleTime(s, peakIndex)}</span>` : "";
+    const issue = invalid.length && !grouped ? `<span class="counterConflict">${invalid.join("/")} ${tr("采样异常", "invalid sample")}</span>` : "";
+    const plot = `<div class="buckets${measured || s.ByCycle ? " measured" : ""}">${chart}</div>`;
+    const trend = grouped ? `<div class="buckets measured grouped">${grouped.html}</div>
+      <div class="snapshotMeta">${mean}<span>${tr(
+        `部分单周期折算值超过 ${s.LinkGbps} Gbps。${grouped.combined ? "合并区间按总字节增量和实际时长计算。" : ""}无法核实的速率显示为「—」。`,
+        `Some interval rates exceed ${s.LinkGbps} Gbps. ${grouped.combined ? "Combined rates use total bytes and elapsed time. " : ""}A dash indicates an unverified rate.`
+      )}</span></div>
+      <details class="rawTraffic"><summary>${tr("查看逐周期原始折算值", "View original interval rates")}</summary>${plot}</details>` : plot + warning;
+    return `<summary>${title}${issue}</summary>
       ${s.LegacySpeed ? `<small>${tr("链路速率按原仿真规格估算", "Link speed estimated from the legacy lab model")}</small>` : ""}
       <div class="windowTitle">
       <span class="rx">${tr("接收总量", "Total received")} (RX) ${volume(s.RXBytes)}</span>
       <span class="tx">${tr("发送总量", "Total sent")} (TX) ${volume(s.TXBytes)}</span>
-      <small>${legend}</small></div>
-      <div class="buckets">${chart}</div>`;
+      ${peakNote}<small>${legend}</small></div>
+      ${trend}`;
   }
   let refreshTrend;
   function trafficView(x, id, dialog) {
@@ -489,19 +675,13 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         `<span class="share"><i style="width:${percent(p.Bytes)}%"></i>${num(percent(p.Bytes))}%</span>`,
       ]),
     );
-    return `<div class="snapshotMeta">${incidentBadge(x)}<time class="congestionTime" datetime="${esc(s.At)}">${tr("触发", "Triggered")} ${esc(new Date(s.At).toLocaleString(uiLocale, {hour12:false}))}</time>
-      ${x.RecoveredAt ? `<span>${tr("确认恢复", "Clear observed")} ${esc(new Date(x.RecoveredAt).toLocaleString(uiLocale, {hour12:false}))}</span>` : ""}
-      <span>${tr("对端", "Peer")} ${topologyPort(s.Peer, s.Remote)}</span></div>
+    const start = new Date(s.At), recovered = x.RecoveredAt && new Date(x.RecoveredAt);
+    const end = recovered && (start.toDateString() === recovered.toDateString()
+      ? recovered.toLocaleTimeString(uiLocale, {hour12:false}) : recovered.toLocaleString(uiLocale, {hour12:false}));
+    return `<div class="snapshotMeta">${incidentBadge(x)}<time class="congestionTime" datetime="${esc(s.At)}">${tr("触发", "Triggered")} ${esc(start.toLocaleString(uiLocale, {hour12:false}))}</time>
+      ${end ? `<time datetime="${esc(x.RecoveredAt)}">${tr("确认恢复", "Clear observed")} ${esc(end)}</time>` : ""}
+      ${s.Peer && s.Remote ? `<span class="snapshotPeer">${tr("对端", "Peer")} ${topologyPort(s.Peer, s.Remote)}</span>` : ""}</div>
       ${alertRates(s, x)}
-      ${hcaComparison(s.Observation) ? `<div class="snapshotMeta">${esc(hcaComparison(s.Observation))}</div>` : ""}
-      ${s.Observation ? `<div class="snapshotMeta">${markSummary(s.Observation)}</div>` : ""}
-      <div class="alertReason"><span>${s.Observation?.MarkSource ? tr(
-        "连续 3 个有效采样周期均有新增 ECN 标记。仅凭该端口的标记无法定位拥塞点或确认本端队列积压。",
-        "New ECN marks in three consecutive valid intervals. These counters alone cannot locate the congestion or confirm a local backlog.",
-      ) : tr(
-        "连续 3 次采样 ECN ≥ 10% 且队列深度 > 0，告警不代表链路已满载。",
-        "Three samples with ECN ≥ 10% and queue depth > 0. This does not establish saturation.",
-      )}</span><span>${s.LinkGbps > 0 ? s.LinkGbps + " Gbps · " : ""}P99 ${x.Physical ? "—" : s.P99 + " μs"}</span></div>
       <details class="alertTrend" open ${s.Observation && !s.Observation.Bytes ? "hidden" : ""}>${trafficTrend(s)}</details>
       <div class="flowEvidence">${deviceFlow(x, s, id, dialog)}</div>
       ${ranked.length ? `<details class="simPaths"><summary>${tr("模拟器逐路径计数", "Simulator path counters")} · ${ranked.length}</summary>
@@ -509,21 +689,74 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       ${ranking}
       ${s.NICSource === "current" ? `<small class="nicOrigin">${tr("此快照未记录网卡，两端接口按当前监控拓扑推算。", "NICs were not recorded in this snapshot. Interfaces are inferred from the current monitoring topology.")}</small>` : ""}</details>` : ""}`;
   }
-  async function showImpact(id) {
-    let x;
-    try {
-      x = await get("events/" + encodeURIComponent(id));
-      if (!x.Impact) throw Error();
-    } catch {
-      if (!signal.aborted)
-        $("#health").textContent = tr("无法读取拥塞快照", "Snapshot unavailable");
-      return;
+  function pfcWaiting(x) {
+    const d = x.PFCDetail;
+    return d.Buckets?.length < 5 && waitingForCycles({PostPending:true, At:x.Time, BucketSeconds:d.BucketSeconds});
+  }
+  function pfcView(x) {
+    const d = x.PFCDetail, buckets = d.Buckets || [], trigger = buckets[2];
+    const count = v => v == null ? "—" : BigInt(v).toLocaleString(uiLocale);
+    const directions = [
+      ["RXFrames", "RX · P3", d.RXTotal],
+      ["TXFrames", "TX · P3", d.TXTotal],
+      ["Frames", tr("合计", "Total"), d.Total],
+    ].filter(([key,,total]) => total != null || buckets.some(b => b?.[key] != null));
+    const measures = directions.map(([key, label, total]) => {
+      const v = trigger?.[key];
+      const rate = v == null ? "" : `<small>${num(Number(v)/trigger.Seconds)} ${tr("帧/s","frames/s")}</small>`;
+      return `<div><small>PFC ${label}</small><strong class="alertTag">${v == null ? "—" : "+" + count(v)}</strong>${rate}
+        <small>${tr("累计", "Cumulative")} ${count(total)}</small></div>`;
+    });
+    const durations = [
+      ["TXDurationUS", "µs", d.TXDurationTotalUS],
+      ["TXDurationRaw", tr("原始值", "raw"), d.TXDurationTotalRaw],
+    ].filter(([key,,total]) => total != null || buckets.some(b => b?.[key] != null));
+    for (const [key, unit, total] of durations) {
+      const v = trigger?.[key];
+      measures.push(`<div><small>${tr("PFC 发送暂停时长", "PFC Send duration")} · P3</small>
+        <strong class="alertTag">${v == null ? "—" : "+" + count(v) + " " + unit}</strong>
+        <small>${tr("累计", "Cumulative")} ${count(total)} ${unit}</small></div>`);
     }
-    if (signal.aborted || $("dialog.snapshot")) return;
+    const bytes = x.Physical ? x.Physical.Bytes : x.Valid;
+    for (const key of ["RX","TX"])
+      measures.push(`<div><small>${tr("触发时", "At trigger")} ${key}</small><strong>${checkedRate(bytes ? x[key] : null, x.LinkGbps)}</strong></div>`);
+    const meta = `<div class="snapshotMeta"><time class="congestionTime" datetime="${esc(x.Time)}">${tr("触发", "Triggered")} ${eventTime(x)}</time>
+      <strong class="alertTag">${tr("本端方向", "Local direction")} · ${pfcDirection(x)}</strong>
+      <span>${tr("对端", "Peer")} ${topologyPort(x.Peer, x.Remote)}</span>
+      ${trigger ? `<span>${tr("采样时长", "Interval")} ${+trigger.Seconds.toFixed(3)} s</span>` : ""}
+      </div><div class="alertRates">${measures.join("")}</div>`;
+    if (x.PFCInferred) return meta + `<p>${tr("旧告警未保存触发周期的增量。仅一个方向的累计帧数非零，且与总帧数一致，方向据此推断。", "This older alert has no interval changes. Only one direction has a nonzero frame count that matches the total, so the direction is inferred.")}</p>`;
+    if (!trigger) return meta + `<p>${tr("旧事件未保存逐周期采样，无法还原 PFC 增量和前后趋势。","This older event lacks interval samples. PFC changes and trends are unavailable.")}</p>`;
+    const counters = directions.map(([key,label]) => [key, "PFC " + label]);
+    for (const [key, unit] of durations) counters.push([key, tr("发送暂停时长", "TX duration") + " (" + unit + ")"]);
+    for (const col of [["RXMarks","ECN RX"],["TXMarks","ECN TX"],["Drops",tr("队列丢弃","Queue drops")]])
+      if (buckets.some(b => b?.[col[0]] != null)) counters.push(col);
+    const labels = tr(["前 3","前 2","前 1 · 触发","后 1","后 2"],["Before 3","Before 2","Before 1 · Trigger","After 1","After 2"]);
+    const table = scrollTable(
+      [tr("周期", "Interval"),tr("时长","Duration"),"RX","TX",...counters.map(c => c[1])],
+      labels.map((label,i) => {
+        const b = buckets[i];
+        const pending = i >= buckets.length && pfcWaiting(x);
+        return [i === 2 ? `<strong class="alertTag">${label}</strong>` : label,
+          b ? +b.Seconds.toFixed(3) + " s" : pending ? tr("采样中", "Pending") : "—",
+          checkedRate(b?.Bytes ? b.RX : null, x.LinkGbps), checkedRate(b?.Bytes ? b.TX : null, x.LinkGbps),
+          ...counters.map(([key]) => count(b?.[key]))];
+      }),
+    );
+    const notes = [];
+    if (trigger.RXFrames > 0) notes.push(tr("本端收到 PFC，建议核对本端发送速率和对端接收队列。","PFC received. Check local TX and the peer receive queue."));
+    if (trigger.TXFrames > 0 || x.PFCSend) notes.push(tr("本端发出 PFC，建议核对本端接收队列和对端发送速率。","PFC sent. Check the local receive queue and peer TX."));
+    if (trigger.Frames > 0) notes.push(tr("合计计数不区分方向。","The aggregate counter has no direction."));
+    if (trigger.TXDurationRaw != null) notes.push(tr("设备未标明暂停时长单位，显示原始计数增量。", "The device omits the duration unit. Values are raw counter changes."));
+    else if (trigger.TXDurationUS == null) notes.push(tr("帧数无法确定暂停时长。","Frame counts cannot establish pause duration."));
+    return meta + `<p class="alertReason">${notes.join(" ")}</p>
+      <strong>${tr("监控统计 · 触发前 3 个周期 / 触发后 2 个周期","Monitoring · 3 intervals before / 2 after trigger")}</strong>
+      <div class="pfcCycles">${table}</div>
+      <small>${tr("RX、TX 为周期平均速率，计数为本周期增量。— 表示数据不足。","RX and TX are interval averages. Counts are interval changes. A dash indicates missing data.")}</small>`;
+  }
+
+  function congestionView(x, id, dialog) {
     const { Paths, Pairs, Hosts, Examples } = x.Impact;
-    const dialog = document.createElement("dialog");
-    dialog.className = "snapshot";
-    dialog.setAttribute("aria-labelledby", "impactTitle");
     const summary = tr(
       `${Paths} 条候选路径 · ${Pairs} 对主机 · ${Hosts} 台服务器`,
       `${Paths} candidate paths · ${Pairs} host pairs · ${Hosts} servers`,
@@ -534,15 +767,31 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           Examples.map((p) => [esc(deviceLabel(p.A)) + " ↔ " + esc(deviceLabel(p.B)), p.Paths + " / " + p.PlanePaths]),
         )
       : tr("未找到经过该端口的活动主机间路径。", "No active host-to-host paths found through this port.");
-    dialog.innerHTML = `<div class="snapshotView"><div class="row">
-      <h2 id="impactTitle">${icon("chart")}${tr("拥塞快照", "Congestion snapshot")} · ${topologyPort(x.Name, x.Port)} · ${esc(x.Plane)}</h2>
-      <div class="snapshotActions"><button class="snapshotFull"></button>
-      <button class="snapshotClose">${tr("关闭", "Close")}</button></div></div>
-      <div class="snapshotBody">${trafficView(x, id, dialog)}
+    return `${trafficView(x, id, dialog)}
       <details class="impactScope"><summary>${tr("拓扑推算", "Topology estimate")}</summary>
       <p>${summary}</p>
       <small>${tr("正反向合计一次。候选路径只表示可能经过该端口。", "Both directions count once. Candidate routes may traverse this port.")}</small>
-      ${examples}</details></div></div>`;
+      ${examples}</details>`;
+  }
+  async function showImpact(id, pfc = false) {
+    let x;
+    try {
+      x = await get("events/" + encodeURIComponent(id));
+      if (pfc ? !x.PFCDetail : !x.Impact) throw Error();
+    } catch {
+      if (!signal.aborted)
+        $("#health").textContent = pfc ? tr("无法读取 PFC 告警", "PFC alert unavailable") : tr("无法读取拥塞快照", "Snapshot unavailable");
+      return;
+    }
+    if (signal.aborted || $("dialog.snapshot")) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = pfc ? "snapshot" : "snapshot congestion";
+    dialog.setAttribute("aria-labelledby", "impactTitle");
+    dialog.innerHTML = `<div class="snapshotView"><div class="row">
+      <h2 id="impactTitle">${icon("chart")}${pfc ? tr("PFC 告警详情", "PFC alert details") : tr("拥塞快照", "Congestion snapshot")} · ${topologyPort(x.Name, x.Port)}${pfc && x.Plane ? " · " + esc(x.Plane) : ""}</h2>
+      <div class="snapshotActions"><button class="snapshotFull"></button>
+      <button class="snapshotClose" autofocus>${tr("关闭", "Close")}</button></div></div>
+      <div class="snapshotBody">${pfc ? pfcView(x) : congestionView(x,id,dialog)}</div></div>`;
     // A modal dialog cannot itself enter native fullscreen. Keep its content
     // mounted when switching modes so open branches and scroll position survive.
     const view = dialog.querySelector(".snapshotView");
@@ -579,11 +828,25 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       restore();
     };
     dialog.querySelector(".snapshotClose").onclick = () => dialog.close();
-    if (x.Snapshot?.PostPending) {
+    let followUp;
+    if (pfc && pfcWaiting(x)) {
+      // A burst can have ended by the next read. Refresh the archived event
+      // independently of the port's current status and newer incident IDs.
+      async function refreshPFC() {
+        if (signal.aborted || !dialog.open) return;
+        try {
+          x = await get("events/" + encodeURIComponent(id));
+        } catch {}
+        if (signal.aborted || !dialog.open) return;
+        dialog.querySelector(".snapshotBody").innerHTML = pfcView(x);
+        if (pfcWaiting(x)) followUp = setTimeout(refreshPFC, 1000);
+      }
+      followUp = setTimeout(refreshPFC, 1000);
+    } else if (!pfc && x.Snapshot?.PostPending) {
       refreshTrend = () => {
         const current = snapshot[x.Name]?.find(p => p.Port === x.Port && p.EventID === x.EventID)?.Snapshot;
         const next = current || x.Snapshot;
-        if (next.PostPending && Date.now() - Date.parse(next.At) < 10000) return;
+        if (waitingForCycles(next)) return;
         dialog.querySelector(".alertTrend").innerHTML = trafficTrend(next);
         const flow = dialog.querySelector(".flowEvidence");
         const expanded = flow.querySelector(":scope > .portDetails")?.open;
@@ -595,6 +858,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       refreshTrend();
     }
     dialog.onclose = () => {
+      clearTimeout(followUp);
       refreshTrend = null;
       if (document.fullscreenElement === view) document.exitFullscreen();
       dialog.remove();
@@ -602,11 +866,67 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     panel.append(dialog);
     dialog.showModal();
   }
+  // Load only the selected port. The live stream stays independent of
+  // how many points are retained or how many ports the user can see.
+  function showPortTrend(name, port) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "snapshot portTrend";
+    dialog.setAttribute("aria-labelledby", "trendTitle");
+    dialog.innerHTML = `<div class="snapshotView"><div class="row">
+      <h2 id="trendTitle">${icon("chart")}${tr("最近 5 分钟", "Last 5 minutes")} · ${topologyPort(name, port)}</h2>
+      <button autofocus>${tr("关闭", "Close")}</button></div>
+      <div class="snapshotBody"></div></div>`;
+    const body = dialog.querySelector(".snapshotBody");
+    const rates = diagnosticCharts(true), counts = diagnosticCharts(false);
+    const url = "performance/trend?" + new URLSearchParams({device:name, port});
+    let timer;
+    function draw(samples) {
+      const history = samples.map(({At, Bytes, RX, TX, RXOverLimit, TXOverLimit, ...counters}) => ({
+        invalid: {rx_bytes:RXOverLimit, tx_bytes:TXOverLimit},
+        at: At, delta: { ...counters, rx_bytes: Bytes ? RX * 125000000 : null, tx_bytes: Bytes ? TX * 125000000 : null }
+      }));
+      const plot = (label, keys, chart = counts) => {
+        const svg = chart.trend(history, keys, true);
+        if (!svg) return "";
+        const legend = keys.map((key, i) => {
+          const value = history.at(-1).delta[key];
+          const formatted = chart === rates ? rates.displayRate(key, value, history.at(-1).invalid) : counts.format(value == null ? null : BigInt(value));
+          return `<span class="series${i}">${keys.length === 2 ? (i ? "TX " : "RX ") : ""}<b>${formatted}</b></span>`;
+        });
+        return `<div class="diagPlot"><div class="row"><strong>${label}</strong>${legend.join("")}</div>${svg}</div>`;
+      };
+      body.innerHTML = plot(tr("收发速率", "Traffic"), ["rx_bytes", "tx_bytes"], rates)
+        + plot(tr("ECN 标记增量", "ECN marks Δ"), ["RXMarks", "TXMarks"])
+        + plot(tr("PFC 帧增量 · P3", "PFC frames Δ · P3"), ["RXFrames", "TXFrames"])
+        + plot(tr("PFC 合计增量", "Total PFC frames Δ"), ["Frames"])
+        + plot(tr("队列丢弃增量", "Queue drops Δ"), ["Drops"])
+        || tr("暂无连续有效采样", "Waiting for consecutive samples");
+    }
+    async function refresh() {
+      if (!dialog.open || signal.aborted) return;
+      try {
+        if (!document.hidden) draw(await get(url));
+      } catch {
+        body.textContent = tr("端口趋势暂不可用", "Port history unavailable");
+      }
+      if (dialog.open && !signal.aborted) timer = setTimeout(refresh, 2000);
+    }
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.onclose = () => { clearTimeout(timer); dialog.remove(); };
+    panel.append(dialog);
+    dialog.showModal();
+    refresh();
+  }
   panel.addEventListener("click", (event) => {
+    const trend = event.target.closest("[data-port-trend]");
+    if (trend) return showPortTrend(trend.dataset.device, trend.dataset.portTrend);
+    const pfc = event.target.closest("[data-pfc]");
+    if (pfc) return showImpact(pfc.dataset.pfc, true);
     const button = event.target.closest("[data-impact]");
     if (button) showImpact(button.dataset.impact);
   }, { signal });
-  if (global && params.has("snapshot")) showImpact(params.get("snapshot"));
+  if (global && params.has("pfc")) showImpact(params.get("pfc"), true);
+  else if (global && params.has("snapshot")) showImpact(params.get("snapshot"));
   // Keep inputs outside the table. Only a changed query returns to page 1.
   function liveSearch(target, id, label, hint, extraFields) {
     const bar = document.createElement("div");
@@ -630,6 +950,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
               x.CongestionState && x.Status === "持续拥塞" ? "" : x.Status,
               x.CongestionState && x.Status === "持续拥塞" ? "" : translatedStatus[x.Status],
               queue(x) === "—" ? "" : tr("队列 ", "Queue ") + x.Queue,
+              x.PFC || x.PFCEventID ? pfcLabel(x) : "",
               ...extraFields(x),
             ]
               .join(" ")
@@ -677,7 +998,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     "eventSearch",
     tr("搜索告警与事件", "Search alerts and events"),
     tr("搜索设备、接口、时间或告警类型", "Device, port, time or alert type"),
-    (x) => [eventTime(x), x.Congested ? incidentLabel(x) : ""],
+    (x) => [eventTime(x), x.Congested ? incidentLabel(x) : "", x.Peer, x.Remote],
   );
   const filters = ["congestion", "pfc", "qos"].map(type => {
     const button = document.createElement("button");
@@ -831,6 +1152,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     if (x.Physical && !x.Physical.Bytes && !x.Physical.Packets) return "—";
     if (x.Physical && !x.Physical.Bytes)
       return num(x.Physical.RXpps) + " / " + num(x.Physical.TXpps) + " pkt/s";
+    if (x.Physical?.RXOverLimit || x.Physical?.TXOverLimit)
+      return checkedRate(x.RX, x.LinkGbps) + " / " + checkedRate(x.TX, x.LinkGbps);
     const peak = Math.max(x.RX, x.TX);
     if (x.Physical && peak > 0 && peak < 0.01) {
       const factor = peak < 0.00001 ? 1e6 : 1e3;
@@ -882,7 +1205,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       .slice(0, 5)
       .map(
         (x) =>
-          `<div>${alertPort(x, true)}　${text(x)}${impactButton(x)}　${expectedPeer(x)}　${x.Physical?.RXTraffic?.Mixed || x.Physical?.TXTraffic?.Mixed ? esc(hcaComparison(x.Physical)) : !x.Valid ? tr("检查采集连接", "Check the collector connection") : !x.Physical && x.Queue !== 3 ? tr("队列 ", "Queue ") + x.Queue + " → 3" : x.Congested && x.Snapshot?.Observation?.MarkSource ? tr("对照沿途交换机 TX 和接收端 HCA 的标记增量", "Compare switch TX marks along the path with HCA RX marks") : x.Congested ? tr("核对 ECN 阈值、队列积压与发送速率", "Check ECN thresholds, queue depth and send rate") : x.Drop ? tr("检查 PFC、缓存和无损优先级", "Check PFC, buffers and priority") : ""}</div>`,
+          `<div>${alertPort(x, true)}　${text(x)}${impactButton(x)}${pfcButton(x)}　${expectedPeer(x)}　${x.Physical?.RXTraffic?.Mixed || x.Physical?.TXTraffic?.Mixed ? esc(hcaComparison(x.Physical)) : !x.Valid ? tr("检查采集连接", "Check the collector connection") : !x.Physical && x.Queue !== 3 ? tr("队列 ", "Queue ") + x.Queue + " → 3" : x.Congested && x.Snapshot?.Observation?.MarkSource ? tr("对照沿途交换机 TX 和接收端 HCA 的标记增量", "Compare switch TX marks along the path with HCA RX marks") : x.Congested ? tr("核对 ECN 阈值、队列积压与发送速率", "Check ECN thresholds, queue depth and send rate") : x.Drop ? tr("检查 PFC、缓存和无损优先级", "Check PFC, buffers and priority") : ""}</div>`,
       )
       .join("");
     if (last !== notices) {
@@ -917,7 +1240,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           expectedPeer(x),
           x.Valid && x.Peer ? endpointHTML(x.Peer, x.Remote) : "—",
           x.LinkGbps > 0 ? Number(x.LinkGbps) + " Gbps" : esc(x.Physical?.Speed || "—"),
-          throughput(x) + (hcaComparison(x.Physical)
+          throughput(x) + ` <button type="button" data-device="${esc(x.Name)}" data-port-trend="${esc(x.Port)}">${tr("5 分钟趋势", "5 min trend")}</button>` + (hcaComparison(x.Physical)
             ? `<details><summary>${tr("全口 / RDMA", "Port / RDMA")}</summary><small>${esc(hcaComparison(x.Physical))}</small></details>` : ""),
           ecn(x),
           queue(x),
@@ -927,7 +1250,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           x.Counters?.retrans ?? "—",
           labMode ? (x.Valid && !x.Physical ? x.p99_us : "—")
             : (x.Counters?.rx_dropped ?? "—") + " / " + (x.Counters?.tx_dropped ?? "—"),
-          text(x) + impactButton(x),
+          text(x) + impactButton(x) + pfcButton(x),
         ],
       );
     if (paths || !labMode || scope) return;

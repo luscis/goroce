@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/luscis/goroce/internal/fabric"
@@ -45,7 +44,7 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 		parallel: make(map[string]map[string]int),
 	}
 	port := func(sw string, n int) endpoint {
-		return endpoint{sw, switches[sw].PortPrefix + strconv.Itoa(n)}
+		return endpoint{sw, switches[sw].PortName(n)}
 	}
 	for _, h := range plan.Hosts {
 		for _, c := range h.Connections {

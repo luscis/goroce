@@ -11,6 +11,7 @@ const pfcPredicate = `status = 'PFC 事件' OR json_extract(CAST(data AS TEXT), 
 // when reading history and must never be written back into the frozen sample.
 type archivedEvent struct {
 	metric
+	PFCInferred     bool   `json:",omitempty"`
 	CongestionState string `json:",omitempty"`
 	RecoveredAt     string `json:",omitempty"`
 }
@@ -45,6 +46,25 @@ func (m *monitor) readEvent(row interface{ Scan(...any) error }) (archivedEvent,
 		return event, err
 	}
 	event.EventID = id
+	event.checkArchivedRates()
+	if event.Status == "PFC 事件" || event.PFC {
+		event.PFCEventID = id
+		if event.PFCDetail == nil {
+			event.PFCDetail = pfcDetails(event.metric)
+		}
+		if event.PFCDirection == "" {
+			event.PFCDirection = "unknown"
+			if b := event.PFCDetail.Buckets; len(b) >= preSlots {
+				event.PFCDirection = b[preSlots-1].direction()
+			}
+			if event.PFCDirection == "unknown" && event.PFCSend != nil {
+				event.PFCDirection = "TX"
+			}
+			if event.PFCDirection == "unknown" && len(event.PFCDetail.Buckets) == 0 {
+				event.PFCDirection, event.PFCInferred = event.inferPFCDirection()
+			}
+		}
+	}
 	if !event.Congested {
 		return event, nil
 	}
@@ -64,4 +84,22 @@ func (m *monitor) readEvent(row interface{ Scan(...any) error }) (archivedEvent,
 		}
 	}
 	return event, nil
+}
+
+// Older records did not retain deltas. Offer a labelled inference only
+// when both frame totals are known, the opposite side is explicitly zero
+// and the directional counts account for every frame in the aggregate.
+func (e archivedEvent) inferPFCDirection() (string, bool) {
+	d := e.PFCDetail
+	total, ok := e.Counters["pfc_frames"]
+	if !ok || total == 0 || d.RXTotal == nil || d.TXTotal == nil {
+		return "unknown", false
+	}
+	if *d.RXTotal == total && *d.TXTotal == 0 && !positivePFC(d.TXDurationTotalUS) && !positivePFC(d.TXDurationTotalRaw) {
+		return "RX", true
+	}
+	if *d.TXTotal == total && *d.RXTotal == 0 {
+		return "TX", true
+	}
+	return "unknown", false
 }

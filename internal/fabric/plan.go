@@ -19,6 +19,19 @@ type Switch struct {
 	Ports                     int
 }
 
+// PortName expands a numbered, unsplit port into its native CLI name.
+func (s Switch) PortName(n int) string {
+	prefix := s.PortPrefix
+	if s.Naming == driver.MaipuNSS5820 {
+		if n >= 51 {
+			prefix = "100ge0/"
+		} else if n >= 49 {
+			prefix = "40ge0/"
+		}
+	}
+	return prefix + strconv.Itoa(n)
+}
+
 // Leaf and Spine denote the lower and upper endpoints respectively.
 // On a Spine-to-Core uplink they contain the Spine and Core names.
 type Uplink struct {
@@ -87,6 +100,12 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("%s: %w", s.Name, err)
 		}
 		p.Switches[i].PortPrefix = prefix
+		if s.Naming == driver.HuaweiS5720S && s.Ports > 28 {
+			return fmt.Errorf("%s: S5720S-28P-SI-AC has 28 physical ports", s.Name)
+		}
+		if s.Naming == driver.MaipuNSS5820 && s.Ports > 54 {
+			return fmt.Errorf("%s: NSS5820-54XQFP has 54 physical ports", s.Name)
+		}
 		if strings.TrimSpace(s.Name) == "" || names[s.Name] || s.Ports < 1 || (s.Role != "leaf" && s.Role != "spine" && s.Role != "core") {
 			return fmt.Errorf("invalid or duplicate switch %q", s.Name)
 		}

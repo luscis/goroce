@@ -24,7 +24,7 @@ type mailTopic struct{ ID, ZH, EN string }
 var mailTopics = []mailTopic{
 	{"congestion", "持续拥塞", "Sustained congestion"},
 	{"congestion.clear", "拥塞恢复", "Congestion cleared"},
-	{"pfc", "PFC 事件", "PFC event"},
+	{"pfc", "PFC 告警", "PFC alert"},
 	{"drop", "无损队列丢弃", "Lossless queue drops"},
 	{"drop.clear", "无损队列丢弃恢复", "Lossless queue drops cleared"},
 	{"mixed", "疑似网卡混用", "Possible shared NIC traffic"},
@@ -54,6 +54,7 @@ type mailConfig struct {
 }
 
 type mailEvent struct {
+	PFC                              *pfcInterval
 	Topic, Device, Port, Environment string
 	At                               time.Time
 }
@@ -269,7 +270,13 @@ func (m *mailNotifier) portChanges(prev, next *metric) {
 	if m == nil {
 		return
 	}
-	emit := func(id string) { m.enqueue(mailEvent{id, next.Name, next.Port, next.EnvironmentID, next.Time}) }
+	emit := func(id string) {
+		e := mailEvent{Topic: id, Device: next.Name, Port: next.Port, Environment: next.EnvironmentID, At: next.Time}
+		if id == "pfc" {
+			e.PFC = next.pfcHistory[preSlots-1]
+		}
+		m.enqueue(e)
+	}
 	change := func(id string, old, on bool) {
 		if old == on {
 			return
@@ -282,7 +289,7 @@ func (m *mailNotifier) portChanges(prev, next *metric) {
 	change("congestion", prev.Congested, next.Congested)
 	change("drop", prev.Drop, next.Drop)
 	change("mixed", prev.Physical.mixed(), next.Physical.mixed())
-	if next.PFC && !prev.PFC {
+	if next.startsPFC(prev) {
 		emit("pfc")
 	}
 }

@@ -37,21 +37,40 @@ type syncStatus struct {
 type deviceSync struct {
 	interval, diagnosticInterval time.Duration
 	parallel                     int
+	switches                     *switchCollection
 	// A pending hardware change pauses new jobs without making TryLock on
 	// the interactive apply path fail continuously on busy controllers.
 	lab     *monitor
 	gate    sync.RWMutex
 	active  sync.Map // device ID -> completion channel
+	scans   sync.Map // independent Onyx inventory sessions, one per device
 	samples sync.Map // device ID -> latest diagnosticSample
 }
 
 func (s *deviceSync) claim(ctx context.Context, id int64, wait bool) func() {
+	return claimRead(ctx, &s.active, id, wait)
+}
+
+func (s *deviceSync) claimManual(ctx context.Context, id int64) func() {
+	scan := claimRead(ctx, &s.scans, id, true)
+	if scan == nil {
+		return nil
+	}
+	read := s.claim(ctx, id, true)
+	if read == nil {
+		scan()
+		return nil
+	}
+	return func() { read(); scan() }
+}
+
+func claimRead(ctx context.Context, active *sync.Map, id int64, wait bool) func() {
 	done := make(chan struct{})
 	for {
-		current, busy := s.active.LoadOrStore(id, done)
+		current, busy := active.LoadOrStore(id, done)
 		if !busy {
 			return func() {
-				s.active.Delete(id)
+				active.Delete(id)
 				close(done)
 			}
 		}
@@ -67,9 +86,9 @@ func (s *deviceSync) claim(ctx context.Context, id int64, wait bool) func() {
 }
 
 type syncJob struct {
-	id, revision, attempted int64
-	mode                    string
-	full                    bool
+	id, revision, attempted      int64
+	mode                         string
+	full, independent, dedicated bool
 }
 
 // Close the result set before dispatch. SQLite uses a single connection.
@@ -82,6 +101,7 @@ func (i inventory) syncJobs(ctx context.Context) ([]syncJob, error) {
 	}
 	defer rows.Close()
 	var jobs []syncJob
+	dedicated := 0
 	for rows.Next() {
 		var j syncJob
 		if err := rows.Scan(&j.id, &j.revision, &j.mode, &j.attempted); err != nil {
@@ -89,6 +109,10 @@ func (i inventory) syncJobs(ctx context.Context) ([]syncJob, error) {
 		}
 		age := time.Since(time.UnixMilli(j.attempted))
 		j.full = age < 0 || age >= i.syncer.interval
+		if i.syncer.switches != nil && driver.ModelDriver(j.mode) == driver.NvidiaSN2010 && dedicated < switchCapacity {
+			j.dedicated = true
+			dedicated++
+		}
 		jobs = append(jobs, j)
 	}
 	return jobs, rows.Err()
@@ -108,19 +132,65 @@ func (i inventory) runSync(ctx context.Context) {
 	s := i.syncer
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	if s.switches != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			i.runSwitchCollection(ctx)
+		}()
+	}
 	slots := make(chan struct{}, s.parallel)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	next := make(map[int64]time.Time)
+	last := make(map[int64]time.Time)
+	tick := time.Now()
 	for ctx.Err() == nil {
 		jobs, err := i.syncJobs(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("Read device sync queue: %v", err)
 		}
+		if s.switches != nil {
+			ordinary := jobs[:0]
+			for _, j := range jobs {
+				if !j.dedicated {
+					ordinary = append(ordinary, j)
+				} else {
+					delete(last, j.id)
+				}
+			}
+			jobs = ordinary
+		}
+		// Onyx uses a separate SSH connection for a full scan. Version,
+		// LLDP and QoS commands can take several diagnostic periods. Queue
+		// those scans behind counters, still within the same worker limit.
+		if s.parallel > 1 {
+			for k, j := range jobs {
+				if j.full && driver.ModelDriver(j.mode) == driver.NvidiaSN2010 && j.attempted > 0 {
+					if v, ok := s.samples.Load(j.id); ok && v.(diagnosticSample).Revision == j.revision {
+						jobs[k].full = false
+						if _, running := s.scans.Load(j.id); !running {
+							j.independent = true
+							jobs = append(jobs, j)
+						}
+					}
+				}
+			}
+		}
 		seen := make(map[int64]bool, len(jobs))
 		for _, j := range jobs {
 			seen[j.id] = true
-			if !j.full && time.Now().Before(next[j.id]) {
+			period, _ := i.diagnosticTiming(j.mode)
+			batched := false
+			// Real Linux collectors sample between requests. Lab endpoints and
+			// drivers without a retained session still use a single observation.
+			if v, ok := s.samples.Load(j.id); ok {
+				sample := v.(diagnosticSample)
+				if sample.Revision == j.revision && !sample.Stale {
+					batched = sample.ReportIntervalMS > 0
+					period = max(period, time.Duration(sample.ReportIntervalMS)*time.Millisecond)
+				}
+			}
+			if !j.full && tick.Sub(last[j.id]) < period-100*time.Millisecond {
 				continue
 			}
 			select {
@@ -128,18 +198,35 @@ func (i inventory) runSync(ctx context.Context) {
 				return
 			case slots <- struct{}{}:
 			}
-			release := s.claim(ctx, j.id, false)
-			if release == nil {
+			active := &s.active
+			if j.independent {
+				active = &s.scans
+			}
+			release := claimRead(ctx, active, j.id, false)
+			// A large Onyx counters response can straddle a tick. Allow one
+			// bounded waiter instead of missing an entire sampling period.
+			waitForRead := release == nil && !j.full && driver.ModelDriver(j.mode) == driver.NvidiaSN2010 && period == time.Second
+			if release == nil && !waitForRead {
 				<-slots
 				continue
 			}
-			period, _ := i.diagnosticTiming(j.mode)
-			// Leave a little room for jitter in the one-second scheduler tick.
-			next[j.id] = time.Now().Add(period - 100*time.Millisecond)
+			// A full inventory read does not restart the server batch clock.
+			if !j.full || (!batched && !j.independent) {
+				last[j.id] = tick
+			}
+			waitUntil := tick.Add(900 * time.Millisecond)
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
 				defer func() { <-slots }()
+				if waitForRead {
+					wait, cancel := context.WithDeadline(ctx, waitUntil)
+					release = s.claim(wait, j.id, true)
+					cancel()
+					if release == nil {
+						return
+					}
+				}
 				defer release()
 				if !s.gate.TryRLock() {
 					return
@@ -151,9 +238,9 @@ func (i inventory) runSync(ctx context.Context) {
 			}()
 		}
 		if err == nil {
-			for id := range next {
+			for id := range last {
 				if !seen[id] {
-					delete(next, id)
+					delete(last, id)
 					s.samples.Delete(id)
 				}
 			}
@@ -161,7 +248,7 @@ func (i inventory) runSync(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case tick = <-ticker.C:
 		}
 	}
 }
@@ -175,7 +262,7 @@ func (i inventory) syncDevice(ctx context.Context, j syncJob) {
 		return
 	}
 	if j.full {
-		if _, code, err := i.collectSnapshot(ctx, a, true); code == 500 && ctx.Err() == nil {
+		if _, code, err := i.collectSnapshot(ctx, a, true, j.independent); code == 500 && ctx.Err() == nil {
 			log.Printf("Could not store scan for device %d: %v", a.ID, err)
 		}
 		return
@@ -190,6 +277,16 @@ func (i inventory) syncDevice(ctx context.Context, j syncJob) {
 		}
 		sample.Revision = a.Revision
 		sample.Stale = true
+	}
+	// A lab monitor can still be on the tick preceding an inventory scan.
+	// Keep the newer counters until the independent monitor catches up.
+	if err == nil && sample.LLDP == "simulated" {
+		if v, ok := i.syncer.samples.Load(j.id); ok {
+			prev := v.(diagnosticSample)
+			if prev.Revision == sample.Revision && sample.Time.Before(prev.Time) {
+				return
+			}
+		}
 	}
 	i.syncer.samples.Store(j.id, sample)
 }
@@ -228,7 +325,7 @@ func setSyncTarget(tx *sql.Tx, id int64, enabled bool) error {
 
 // Old lab servers accept only the one-shot inventory command. Reuse their
 // authenticated monitor samples instead of opening another SSH connection
-// every two seconds. Real devices always use their own diagnostic driver.
+// on every tick. Real devices always use their own diagnostic driver.
 func (i inventory) backgroundDiagnostics(ctx context.Context, a asset) (diagnosticSample, error) {
 	if m := i.syncer.lab; m != nil && a.AccessMethod == accessSSH {
 		var name string

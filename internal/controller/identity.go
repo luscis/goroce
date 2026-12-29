@@ -92,7 +92,14 @@ var sshUser = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$")
 var sshHost = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
 func managementAddress(target string) (string, error) {
+	return deviceAddress("", target)
+}
+
+func deviceAddress(mode, target string) (string, error) {
 	host, port := target, "22"
+	if mode == driver.HuaweiS5720S {
+		port = "23"
+	}
 	if strings.Contains(target, ":") {
 		var err error
 		host, port, err = net.SplitHostPort(target)

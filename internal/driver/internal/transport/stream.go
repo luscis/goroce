@@ -59,12 +59,12 @@ func SSHStream(ctx context.Context, address string, config *ssh.ClientConfig, co
 	return conn, in, out, nil
 }
 
-func aliasStream(ctx context.Context, target, command string) (io.Writer, io.Reader, func(), error) {
+func aliasStream(ctx context.Context, target, command string, publicKeyOnly bool) (io.Writer, io.Reader, func(), error) {
 	tty := "-T"
 	if command == "" {
 		tty = "-tt"
 	}
-	args := sshArgs(tty)
+	args := sshArgs(tty, publicKeyOnly)
 	args = append(args, "-oServerAliveInterval=30", "-oServerAliveCountMax=1", target)
 	if command != "" {
 		args = append(args, command)
@@ -106,8 +106,11 @@ func keepSSHAlive(client *ssh.Client) {
 	}
 }
 
-func sshArgs(tty string) []string {
+func sshArgs(tty string, publicKeyOnly bool) []string {
 	args := []string{tty}
+	if publicKeyOnly {
+		args = append(args, "-oPreferredAuthentications=publickey")
+	}
 	if config := os.Getenv("GOROCE_SSH_CONFIG"); config != "" {
 		args = append(args, "-F", config)
 	}

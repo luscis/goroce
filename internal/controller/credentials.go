@@ -26,6 +26,28 @@ CREATE TABLE IF NOT EXISTS ssh_credentials(
 CREATE TABLE IF NOT EXISTS device_credentials(device INTEGER PRIMARY KEY,credential INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS credential_usage ON device_credentials(credential);`
 
+// Older controllers stored a separate kind for Telnet. Keep the original
+// value for authenticated decryption and normalize only after opening it.
+func credentialKind(kind string) string {
+	if kind == "telnet-password" {
+		return "password"
+	}
+	return kind
+}
+
+func (c credentialInput) validateFor(mode string) error {
+	if mode == driver.HuaweiS5720S {
+		if c.Kind != "password" {
+			return errors.New("Telnet 仅支持用户名和密码凭据")
+		}
+		return driver.ValidateTelnetLogin(c.User, c.Secret)
+	}
+	if !sshUser.MatchString(c.User) {
+		return errors.New("无效的 SSH 用户名")
+	}
+	return nil
+}
+
 type credentialInput struct{ Name, User, Kind, Secret string }
 type managedIdentity struct {
 	Name, Target, User, Fingerprint string
@@ -108,11 +130,13 @@ func (i inventory) readCredential(db rowQuery, id int64) (credentialInput, error
 	if err != nil {
 		return c, errCredential
 	}
+	c.Kind = credentialKind(c.Kind)
 	c.Secret = string(secret)
 	return c, nil
 }
 
 func (i inventory) writeCredential(tx *sql.Tx, id int64, c credentialInput) (int64, error) {
+	c.Kind = credentialKind(c.Kind)
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Name == "" || len([]rune(c.Name)) > 64 || strings.ContainsAny(c.Name, "\n\r\t") {
 		return 0, errors.New("凭据名称须为 1–64 个字符")
@@ -128,8 +152,32 @@ func (i inventory) writeCredential(tx *sql.Tx, id int64, c credentialInput) (int
 		if c.Secret == "" && old.Kind == c.Kind {
 			c.Secret = old.Secret
 		}
+		// A shared profile must remain usable by every linked transport.
+		rows, err := tx.Query(`SELECT DISTINCT d.driver FROM device_credentials b
+ JOIN devices d ON d.id=b.device WHERE b.credential=?`, id)
+		if err != nil {
+			return 0, errCredential
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var mode string
+			if rows.Scan(&mode) != nil {
+				return 0, errCredential
+			}
+			if err := c.validateFor(mode); err != nil {
+				return 0, err
+			}
+		}
+		if rows.Err() != nil {
+			return 0, errCredential
+		}
 	}
-	if _, err := i.auth(c); err != nil {
+	// Telnet can use login names outside the SSH username format.
+	if c.Kind == "password" && !sshUser.MatchString(c.User) {
+		if err := driver.ValidateTelnetLogin(c.User, c.Secret); err != nil {
+			return 0, err
+		}
+	} else if _, err := i.auth(c); err != nil {
 		return 0, err
 	}
 	conflict := errors.New("凭据名称已存在或无法保存")
@@ -222,6 +270,7 @@ func (i inventory) credentials(w http.ResponseWriter, r *http.Request) {
 				fail()
 				return
 			}
+			c.Kind = credentialKind(c.Kind)
 			out.Items = append(out.Items, c)
 		}
 		if rows.Err() != nil {
@@ -324,11 +373,18 @@ func (i inventory) credentials(w http.ResponseWriter, r *http.Request) {
 }
 
 func (i inventory) direct(mode, target string, c credentialInput) (driver.Driver, error) {
+	c.Kind = credentialKind(c.Kind)
+	if err := c.validateFor(mode); err != nil {
+		return nil, err
+	}
+	if mode == driver.HuaweiS5720S {
+		return driver.WithTelnet(mode, target, c.User, c.Secret)
+	}
 	auth, err := i.auth(c)
 	if err != nil {
 		return nil, err
 	}
-	if mode == "onyx-ssh" && c.Kind == "password" {
+	if driver.ModelDriver(mode) == driver.NvidiaSN2010 && c.Kind == "password" {
 		return driver.WithSSH(mode, target, c.User, driver.OnyxPassword(c.Secret), auth)
 	}
 	return driver.WithSSH(mode, target, c.User, auth)
@@ -345,13 +401,16 @@ func (i inventory) openDevice(mode, target string, id int64) (driver.Driver, err
 	return i.direct(mode, target, c)
 }
 
-func (a *deviceInput) validateSSH() error {
-	if a.CredentialID < 0 || (a.CredentialID != 0 && a.Credential != nil) || !slices.Contains([]string{driver.LinuxSSH, "sonic-ssh", "onyx-ssh", "nxos-ssh", "fakenos"}, a.Driver) {
-		return errors.New("无效的 SSH 驱动或凭据")
+func (a *deviceInput) validateDirect() error {
+	if driver.IsSwitch(a.Driver) && a.Credential != nil {
+		return errors.New("交换机不能在录入时创建凭据，请先在凭据管理中保存，再选择已有凭据")
 	}
-	addr, err := managementAddress(a.Target)
+	if a.CredentialID < 0 || (a.CredentialID != 0 && a.Credential != nil) || (a.Driver != driver.LinuxSSH && !driver.IsSwitch(a.Driver)) {
+		return errors.New("无效的驱动或凭据")
+	}
+	addr, err := deviceAddress(a.Driver, a.Target)
 	if err != nil {
-		return errors.New("请填写有效的管理地址和 SSH 端口")
+		return errors.New("请填写有效的管理地址和端口")
 	}
 	a.Target = addr
 	return nil
@@ -369,7 +428,7 @@ func connectionError(err error) error {
 	if errors.Is(err, driver.ErrHostTrust) {
 		return driver.ErrHostTrust
 	}
-	return errors.New("连接或采集失败，请检查地址、SSH 认证和只读命令权限")
+	return errors.New("连接或采集失败，请检查地址、登录凭据和只读命令权限")
 }
 
 func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
@@ -393,7 +452,7 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "令牌没有此操作的权限", 403)
 			return
 		}
-		if err = a.validateSSH(); err != nil {
+		if err = a.validateDirect(); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
@@ -403,7 +462,7 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 			d, err = i.openDevice(a.Driver, a.Target, a.CredentialID)
 		}
 	} else {
-		if a.Driver != "sonic-ssh" && a.Driver != "onyx-ssh" && a.Driver != "nxos-ssh" && a.Driver != "fakenos" && !(i.legacy && a.Driver == driver.LinuxSSH) {
+		if !driver.IsSwitch(a.Driver) && !(i.legacy && a.Driver == driver.LinuxSSH) {
 			http.Error(w, "请选择 SSH 凭据", 400)
 			return
 		}

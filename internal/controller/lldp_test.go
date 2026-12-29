@@ -14,22 +14,51 @@ func TestLLDPHostnames(t *testing.T) {
 		{Name: "leaf-a0"},
 	}
 	resolve := lldpNames(list)
-	for raw, want := range map[string]string{
-		" NODE-2.DOMAIN.TLD. ": "NODE-15-2", "node-2": "NODE-15-2", "node-2.other.tld": "", "node-3.domain.tld": "NODE-15-3",
-		"NODE-15-2": "", "leaf-a0": "leaf-a0", "unknown": "",
+	for raw, want := range map[string][2]string{
+		" NODE-2.DOMAIN.TLD. ": {"NODE-15-2", "hostname"},
+		"node-2":               {"NODE-15-2", "short"},
+		"node-2.other.tld":     {"", "unknown"},
+		"node-3":               {"NODE-15-3", "hostname"},
+		"node-3.domain.tld":    {"NODE-15-3", "short"},
+		"NODE-15-2":            {"", "unknown"},
+		"leaf-a0":              {"leaf-a0", "label"},
+		"unknown":              {"", "unknown"},
+		"":                     {"", "missing"},
 	} {
-		if got := resolve(raw); got != want {
+		name, match := resolve(raw)
+		if got := [2]string{name, match}; got != want {
 			t.Errorf("resolve %q = %q, want %q", raw, got, want)
 		}
 	}
 	list = append(list, asset{Name: "NODE-16-2", Hostname: "node-2.other.tld"})
 	resolve = lldpNames(list)
-	if resolve("node-2") != "" || resolve("node-2.domain.tld") != "NODE-15-2" {
+	short, match := resolve("node-2")
+	full, _ := resolve("node-2.domain.tld")
+	if short != "" || match != "ambiguous" || full != "NODE-15-2" {
 		t.Fatal("ambiguous short name or lost FQDN")
 	}
 	list = append(list, asset{Name: "NODE-17-2", Hostname: "NODE-2.DOMAIN.TLD."})
-	if lldpNames(list)("node-2.domain.tld") != "" {
+	if name, match := lldpNames(list)("node-2.domain.tld"); name != "" || match != "ambiguous" {
 		t.Fatal("duplicate host resolved via inventory label")
+	}
+}
+
+func TestLLDPUnresolvedEvidence(t *testing.T) {
+	const mac = "02:00:00:00:00:01"
+	list := []asset{
+		{Name: "leaf", Snapshot: &driver.Snapshot{Neighbors: []driver.Neighbor{
+			{Local: "p1", Remote: mac, Port: "eth0"},
+			{Local: "p2", Remote: "worker", Port: "eth0"},
+		}}},
+		{Name: "node-a", Snapshot: &driver.Snapshot{Hostname: "worker.a", Interfaces: []driver.Interface{{Name: "eth0", MAC: mac}}}},
+		{Name: "node-b", Hostname: "worker.b"},
+	}
+	annotateLLDP(list)
+	for port, want := range map[string]string{"p1": "unknown", "p2": "ambiguous"} {
+		got := list[0].LLDPPeers[port]
+		if got.Name != "" || got.Reciprocal || got.Match != want {
+			t.Errorf("%s: got %+v, want unresolved (%s)", port, got, want)
+		}
 	}
 }
 
@@ -46,6 +75,9 @@ func TestLLDPOutsidePlan(t *testing.T) {
 		}}},
 	}
 	annotateLLDP(list)
+	if list[0].LLDPPeers["Eth1/3"].Match != "hostname" || list[0].LLDPPeers["Eth1/7"].Match != "short" {
+		t.Fatal("missing match method", list[0].LLDPPeers)
+	}
 	for i, d := range list {
 		for _, n := range d.Snapshot.Neighbors {
 			if got := d.LLDPPeers[n.Local]; got.Name != list[1-i].Name || !got.Reciprocal || got.Conflict {
