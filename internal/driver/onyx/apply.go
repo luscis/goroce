@@ -112,7 +112,7 @@ func applyPortCommands(cli *transport.CLI, plan []string) error {
 	}
 	mode := "(config)#"
 	for _, line := range plan {
-		if strings.HasPrefix(line, "interface ethernet ") {
+		if strings.HasPrefix(line, "interface ethernet ") || strings.HasPrefix(line, "interface port-channel ") {
 			mode = "(config " + line + ")#"
 		}
 		if line == "exit" {

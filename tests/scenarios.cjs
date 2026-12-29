@@ -2624,6 +2624,13 @@ const cards = Number(n),
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 390, height: 830 });
     assert.equal((await portRows()).length, 4);
+    await page.click('.portLayout [data-rows="1"]');
+    assert.deepEqual(await portRows(), [Array.from({length:16}, (_, i) => String(i + 1))]);
+    assert(await loc(".portGrid").evaluate(grid => grid.scrollWidth > grid.clientWidth));
+    assert.equal(await loc(".socket.selected").getAttribute("data-socket"), "Eth1/1");
+    await page.reload();
+    await loc('.portLayout [data-rows="1"][aria-pressed="true"]').waitFor();
+    assert.equal((await portRows()).length, 1);
     await page.click('.portLayout [data-rows="2"]');
     assert.equal((await portRows()).length, 2);
     assert(

@@ -71,3 +71,15 @@ func TestConfigFailureDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestOnyxMemberWarning(t *testing.T) {
+	const cmd = "channel-group 9 mode active"
+	const prompt = "(config interface ethernet 1/21)#"
+	for _, msg := range []string{"", "% Cannot assign port to port-channel which does not exist!\r\n"} {
+		raw := cmd + "\r\n" + msg + "Please note that LACP is disabled in the switch. You might want to enable it\r\nleaf (config interface ethernet 1/21) #"
+		cli := CLI{Hostname: "leaf", in: io.Discard, out: strings.NewReader(raw)}
+		if err := cli.ConfigureStep(cmd, prompt); (err == nil) != (msg == "") {
+			t.Fatal(msg, err)
+		}
+	}
+}

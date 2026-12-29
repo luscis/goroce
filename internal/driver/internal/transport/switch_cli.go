@@ -24,7 +24,7 @@ type CLI struct {
 // MyPower overwrites the pager with 13 spaces. Preserve any indentation
 // that follows, since the LLDP table uses fixed-width columns.
 var myPowerPage = regexp.MustCompile(`(?m)^---MORE---(?: {13})?`)
-var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*(\(config(?: interface ethernet [0-9/]+|-if(?:-[a-zA-Z0-9/]+)?)?\)\s*#|[>#])$`)
+var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*(\(config(?: interface (?:ethernet|port-channel) [0-9/]+|-if(?:-[a-zA-Z0-9/]+)?)?\)\s*#|[>#])$`)
 var switchEscape = regexp.MustCompile("\x1b" + `\[[0-9;?]*[a-zA-Z~]`)
 
 func (cli *CLI) Read() (string, string, error) {
@@ -129,6 +129,11 @@ func (cli *CLI) ConfigureStep(command, want string) error {
 		return fmt.Errorf("已停止于「%s」，未收到完整的设备响应，请检查连接并重新回读", command)
 	}
 	reply := strings.TrimSpace(raw)
+	// Onyx accepts the member configuration even when negotiation is
+	// globally disabled. The preview reports this state separately.
+	if strings.HasPrefix(want, "(config interface ethernet ") && strings.HasPrefix(command, "channel-group ") {
+		reply = strings.TrimSuffix(reply, "\nPlease note that LACP is disabled in the switch. You might want to enable it")
+	}
 	if strings.ReplaceAll(mode, " ", "") != strings.ReplaceAll(want, " ", "") || (reply != "" && reply != command) {
 		return configReplyError(command, reply)
 	}

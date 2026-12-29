@@ -59,7 +59,7 @@ func (p *switchPort) normalize() error {
 		if p.Group != 0 {
 			return fmt.Errorf("未启用 LACP 时不能设置聚合组")
 		}
-	case "active", "passive", "lacp-static", "lacp-dynamic":
+	case "active", "passive", "lacp", "lacp-static", "lacp-dynamic":
 		if p.Group < 1 || p.Group > 4096 {
 			return fmt.Errorf("聚合组编号须为 1–4096")
 		}
@@ -169,7 +169,11 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "此设备不支持设置 Trunk PVID", 400)
 				return
 			}
-			if v.LACP != "" && v.LACP != "off" && (strings.HasPrefix(v.LACP, "lacp-") != (d.platform == driver.HuaweiS5720S)) {
+			if d.platform == driver.HuaweiS5720S && strings.HasPrefix(v.LACP, "lacp-") {
+				http.Error(w, "该型号仅支持 mode lacp，请选择 LACP", 400)
+				return
+			}
+			if v.LACP != "" && v.LACP != "off" && (strings.HasPrefix(v.LACP, "lacp") != (d.platform == driver.HuaweiS5720S)) {
 				http.Error(w, "聚合模式与设备不匹配", 400)
 				return
 			}

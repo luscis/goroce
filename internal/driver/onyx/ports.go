@@ -146,11 +146,37 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 	if err := startCLI(cli); err != nil {
 		return model.PortPlan{}, errors.New("无法核实 Onyx 型号或命令权限")
 	}
-	return (portcfg.Session{LACP: true, EnableLLDP: "lldp", Platform: cli.ProductModel, Address: d.address, Host: cli.Hostname, Valid: onyxPort.MatchString,
+	groups := map[int]string{}
+	return (portcfg.Session{LACP: true, PrepareGroup: func(group int, _ string) ([]string, error) {
+		switch groups[group] {
+		case "":
+			return []string{"interface port-channel " + strconv.Itoa(group), "exit"}, nil
+		case "lacp", "unknown":
+			return nil, nil
+		default:
+			return nil, errors.New("不能将端口加入现有静态聚合组")
+		}
+	}, EnableLLDP: "lldp", Platform: cli.ProductModel, Address: d.address, Host: cli.Hostname, Valid: onyxPort.MatchString,
 		Enter: "configure terminal", Leave: "exit", Changes: onyxChanges,
 		Read: func(feature string, ports []string) (model.PortPlan, error) {
 			if feature == "lacp" {
-				return readAggregation(cli, ports)
+				plan, err := readChannels(cli, ports, groups)
+				if err != nil || req.Targets == nil {
+					return plan, err
+				}
+				raw, err := cli.Run("show lacp")
+				if err != nil {
+					return plan, err
+				}
+				switch {
+				case strings.Contains(raw, "Port-channel Module Admin Status: enabled"):
+					plan.Global = true
+				case strings.Contains(raw, "Port-channel Module Admin Status: disabled"):
+					plan.Global = false
+				default:
+					return plan, errors.New("无法确认 Onyx 全局 LACP 状态")
+				}
+				return plan, nil
 			}
 			if feature == "lldp" {
 				return readLLDPPorts(cli)
@@ -164,6 +190,10 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 // The summary's Group column is a row number. The configured ID comes
 // from Po<N>. Suspended and down members still belong to the channel.
 func channelSummary(raw string) (map[string]model.PortSettings, error) {
+	return parseChannels(raw, nil)
+}
+
+func parseChannels(raw string, groups map[int]string) (map[string]model.PortSettings, error) {
 	members := map[string]model.PortSettings{}
 	header := false
 	var current model.PortSettings
@@ -190,10 +220,16 @@ func channelSummary(raw string) (map[string]model.PortSettings, error) {
 			switch f[2] {
 			case "lacp":
 				current.LACP = "lacp"
+			case "unknown":
+				// A newly created or empty channel has no protocol yet.
+				current.LACP = "unknown"
 			case "static", "on":
 				current.LACP = "static"
 			default:
 				return nil, bad
+			}
+			if groups != nil {
+				groups[group] = current.LACP
 			}
 			f = f[3:]
 		}
@@ -206,7 +242,7 @@ func channelSummary(raw string) (map[string]model.PortSettings, error) {
 			}
 			port, _, _ := strings.Cut(field, "(")
 			port = "Eth" + strings.TrimPrefix(port, "eth")
-			if !onyxPort.MatchString(port) || members[port].Group != 0 {
+			if current.LACP == "unknown" || !onyxPort.MatchString(port) || members[port].Group != 0 {
 				return nil, bad
 			}
 			members[port] = current
@@ -219,12 +255,16 @@ func channelSummary(raw string) (map[string]model.PortSettings, error) {
 }
 
 func readAggregation(cli *transport.CLI, ports []string) (model.PortPlan, error) {
+	return readChannels(cli, ports, nil)
+}
+
+func readChannels(cli *transport.CLI, ports []string, groups map[int]string) (model.PortPlan, error) {
 	plan := model.PortPlan{Ports: map[string]model.PortSettings{}}
 	raw, err := cli.Run("show interfaces port-channel summary")
 	if err != nil {
 		return plan, errors.New("无法读取 Onyx 端口聚合表")
 	}
-	members, err := channelSummary(raw)
+	members, err := parseChannels(raw, groups)
 	if err != nil {
 		return plan, err
 	}

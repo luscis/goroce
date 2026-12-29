@@ -306,29 +306,64 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 }
 
 func (d device) portSession(s *session) portcfg.Session {
-	return portcfg.Session{PVID: true, LACP: true, Aggregate: "Eth-Trunk", PrepareGroup: s.prepareGroup, EnableLLDP: "lldp enable", Address: d.address, Host: s.prompt, Platform: chassis, Enter: "system-view", Leave: "return", Valid: physical.MatchString, Read: s.readPorts, Changes: portChanges, Apply: s.configure}
+	return portcfg.Session{PVID: true, LACP: true, Aggregate: "Eth-Trunk", PrepareGroup: s.prepareGroup, EnableLLDP: "lldp enable", Address: d.address, Host: s.prompt, Platform: chassis, Enter: "system-view", Leave: "return", Valid: physical.MatchString, Read: s.readPorts, Changes: s.checkedChanges, Apply: s.configure}
+}
+
+// VRP rejects non-default members. Check before sending any group commands.
+func (s *session) checkedChanges(name string, from, to model.PortSettings) ([]string, error) {
+	if to.LACP == "lacp" && from.LACP == "off" {
+		raw, err := s.run("display current-configuration interface " + name)
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(raw), "return") {
+			return nil, fmt.Errorf("%s 无法确认成员口配置", name)
+		}
+		lines, err := portcfg.InterfaceLines(raw, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range lines {
+			if line != "#" && line != "return" {
+				return nil, fmt.Errorf("%s 已有配置，无法直接加入 Eth-Trunk。请先核对并备份端口配置，系统不会自动清除", name)
+			}
+		}
+	}
+	return portChanges(name, from, to)
 }
 
 // Membership changes must not alter the mode of other Eth-Trunk members.
 func (s *session) prepareGroup(group int, mode string) ([]string, error) {
-	name := "Eth-Trunk" + strconv.Itoa(group)
-	raw, err := s.run("display current-configuration interface Eth-Trunk")
-	if err != nil || !strings.Contains(raw, "return") {
+	if mode != "lacp" {
+		return nil, errors.New("该型号仅支持 mode lacp，请重新选择 LACP 并预览")
+	}
+	id := strconv.Itoa(group)
+	name := "Eth-Trunk" + id
+	// VRP rejects the entire interface type if no Eth-Trunk exists.
+	// Only the explicit missing-group response permits creation.
+	query := "display eth-trunk " + id
+	raw, err := s.run(query)
+	if err != nil {
 		return nil, errors.New("无法确认 Eth-Trunk 配置")
 	}
-	table, err := portcfg.InterfaceBlocks(raw)
+	reply := strings.TrimSpace(strings.TrimPrefix(raw, query+"\n"))
+	if reply == "Error: The trunk port does not exist." {
+		return []string{"interface " + name, "mode " + mode, "quit"}, nil
+	}
+	if !strings.HasPrefix(reply, name+"'s state information is:") {
+		return nil, errors.New("无法确认 Eth-Trunk 配置")
+	}
+	raw, err = s.run("display current-configuration interface " + name)
+	if err != nil {
+		return nil, errors.New("无法读取 Eth-Trunk 配置")
+	}
+	lines, err := portcfg.InterfaceLines(raw, name)
 	if err != nil {
 		return nil, err
 	}
-	if lines, ok := table[name]; ok {
-		for _, line := range lines {
-			if line == "mode "+mode {
-				return nil, nil
-			}
+	for _, line := range lines {
+		if line == "mode "+mode {
+			return nil, nil
 		}
-		return nil, errors.New("目标 Eth-Trunk 模式不匹配，不能更改现有聚合组")
 	}
-	return []string{"interface " + name, "mode " + mode, "quit"}, nil
+	return nil, errors.New("目标 Eth-Trunk 模式不匹配，不能更改现有聚合组")
 }
 
 // VRP stores membership on the physical port and the protocol on Eth-Trunk.
@@ -366,7 +401,7 @@ func (s *session) readAggregation(lines []string, cache map[int]string) (model.P
 				continue
 			}
 			switch line {
-			case "mode lacp-static", "mode lacp-dynamic":
+			case "mode lacp", "mode lacp-static", "mode lacp-dynamic":
 				mode = strings.TrimPrefix(line, "mode ")
 			case "mode manual", "mode manual load-balance":
 				mode = "manual"

@@ -282,6 +282,9 @@ func onyxStatus(raw string) ([]model.Interface, error) {
 			continue
 		}
 		nic := model.Interface{Name: fields[0], State: strings.ToLower(fields[1])}
+		if nic.State == "inherited" && len(fields) > 2 {
+			nic.State = strings.ToLower(fields[2])
+		}
 		if seen[nic.Name] {
 			return nil, fmt.Errorf("duplicate Onyx port %s", nic.Name)
 		}

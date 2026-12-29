@@ -255,3 +255,16 @@ func TestReadOnyxLACP(t *testing.T) {
 		t.Fatal(plan, err)
 	}
 }
+
+func TestDownLACPMembers(t *testing.T) {
+	raw := "Group Port-Channel Type Member Ports\n1 Po9(D) UNKNOWN\n2 Po10(D) LACP Eth1/21(D) Eth1/22(D)\n"
+	groups := map[int]string{}
+	members, err := parseChannels(raw, groups)
+	if err != nil || len(members) != 2 || groups[9] != "unknown" || groups[10] != "lacp" || members["Eth1/21"].Group != 10 {
+		t.Fatal(groups, members, err)
+	}
+	ports, err := onyxStatus("Eth1/21 inherited Down Unknown Auto\nEth1/22 inherited Up 100G Auto")
+	if err != nil || len(ports) != 2 || ports[0].State != "down" || ports[1].State != "up" {
+		t.Fatal(ports, err)
+	}
+}

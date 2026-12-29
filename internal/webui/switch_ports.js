@@ -31,9 +31,9 @@ function aggregationText(v) {
   const modes = {
     active: "Active", passive: "Passive",
     static: tr("静态聚合", "Static"), manual: tr("手工聚合", "Manual"),
-    "lacp-static": "LACP Static", "lacp-dynamic": "LACP Dynamic",
+    lacp: "LACP", "lacp-static": "LACP Static", "lacp-dynamic": "LACP Dynamic",
   };
-  const group = v.Aggregate || (["manual", "lacp-static", "lacp-dynamic"].includes(v.LACP) ? "Eth-Trunk" : "Po");
+  const group = v.Aggregate || (["manual", "lacp", "lacp-static", "lacp-dynamic"].includes(v.LACP) ? "Eth-Trunk" : "Po");
   return modes[v.LACP] ? `${modes[v.LACP]} · ${group}${v.Group ?? 0}` : "";
 }
 
@@ -195,6 +195,8 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
         return name + "   " + (stateText(before)[index] || "—") + " → " + stateText(target)[index];
       });
       if (enableGlobal) diff.unshift(tr("全局 LLDP   关闭 → 开启", "Global LLDP   Off → On"));
+      if (feature === "lacp" && switchModel(d.Driver) === "nvidia-msn2010-cb2f" && plan.Global === false)
+        diff.unshift(tr("全局 LACP 已关闭。本次只配置成员，不会开启协议协商。","Global LACP is off. This changes membership without enabling negotiation."));
       review.output.textContent = [...diff, "", ...(plan.Commands || [])].join("\n");
       if (!plan.Commands?.length) {
         text = tr("回读与目标一致，无需下发。", "The switch already matches the saved target.");
@@ -240,13 +242,15 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
     const actual = name => observed.get(name)?.Switch;
     const value = (source, name) => (source===actual ? stateText : switchPortText)(source(name))[index];
     const hasTarget = ports.some(name => value(saved, name));
+    const legacyLACP = feature === "lacp" && d.Driver === huaweiDriver &&
+      ports.some(name => saved(name)?.LACP?.startsWith("lacp-"));
     const describe = source => ports.map(name => name + " " + (value(source, name) || "—")).join(" · ");
     const mixed = source => new Set(ports.map(name => value(source, name))).size > 1;
     const pick = `<option value="">${tr("请选择", "Select")}</option>`;
     const off = `<option value="off">${tr("关闭", "Off")}</option>`;
     const fields = {
       lldp: `<label>LLDP<select name="LLDP" required>${pick}<option value="on">${tr("开启收发", "Transmit and receive")}</option>${off}</select></label>`,
-      lacp: `<div class="portPair"><label>LACP<select name="LACP" required>${pick}${d.Driver===huaweiDriver ? '<option value="lacp-static">LACP Static</option><option value="lacp-dynamic">LACP Dynamic</option>' : '<option value="active">Active</option><option value="passive">Passive</option>'}${off}</select></label>
+      lacp: `<div class="portPair"><label>LACP<select name="LACP" required>${pick}${d.Driver===huaweiDriver ? '<option value="lacp">LACP</option>' : '<option value="active">Active</option><option value="passive">Passive</option>'}${off}</select></label>
         <label hidden>${tr("聚合组编号", "Port-channel ID")}<input name="Group" type="number" min="1" max="4096" required></label></div>`,
       vlan: `<div class="portPair"><label>${tr("VLAN 模式", "VLAN mode")}<select name="Mode" required>${pick}<option value="access">Access</option><option value="trunk">Trunk</option></select></label>
         <label hidden><span></span><input name="VLANs" maxlength="512" required></label>
@@ -256,7 +260,9 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
     };
     const hints = {
       lldp: tr("关闭仅作用于所选端口。", "Disabling LLDP affects only the selected ports."),
-      lacp: simulator ? tr("同组至少需要两个端口，模式和 VLAN 须一致。", "Select at least two members with matching LACP mode and VLAN settings.")
+      lacp: d.Driver === huaweiDriver
+        ? tr("此型号使用 mode lacp。成员口须为默认配置，已有 VLAN 不会自动清除。", "This model uses mode lacp. Members require default settings. Existing VLANs are preserved.")
+        : simulator ? tr("同组至少需要两个端口，模式和 VLAN 须一致。", "Select at least two members with matching LACP mode and VLAN settings.")
         : tr("同组成员的模式和 VLAN 须一致，关闭可移出聚合组。", "Use matching mode and VLANs within a group. Off removes membership."),
       vlan: tr("Access 填写一个 VLAN，Trunk 填写允许列表，例如 120,130-135。", "Enter one access VLAN or an allowed trunk list such as 120,130-135.") + (pvidCapable ? tr(" PVID 留空保留原值，填 1 恢复默认。"," Leave PVID blank to preserve it, or enter 1 to reset." ) : ""),
     };
@@ -266,7 +272,8 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
         <div class="portReading" role="status"></div>
         <button type="button" data-retry hidden>${tr("重新读取", "Retry read")}</button>
         ${read && hasTarget ? `<div class="portSaved">${tr("已保存目标", "Saved target")} · ${esc(describe(saved))}
-          ${canEdit && !mixed(saved) ? `<button type="button" data-use-target>${tr("填入目标", "Use target")}</button>` : ""}</div>` : ""}
+          ${legacyLACP ? tr("（旧目标不适用，请重新选择 LACP）"," (Unsupported target. Select LACP again.)") : ""}
+          ${canEdit && !legacyLACP && !mixed(saved) ? `<button type="button" data-use-target>${tr("填入目标", "Use target")}</button>` : ""}</div>` : ""}
         ${canEdit ? fields[feature] : ""}
         <small>${canEdit ? hints[feature] + " " : ""}${write ? tr("下发前将预览命令并要求确认。", "Review and confirm commands before applying.") : tr("此处不下发真机。", "No hardware changes here.")}</small>
         ${write ? `<button type="button" data-reset-port>${feature==="vlan" ? tr("恢复 Access VLAN 1","Reset to access VLAN 1") : feature==="lldp" ? tr("关闭端口 LLDP","Disable LLDP") : tr("移出聚合组","Remove from group")}</button>` : ""}
@@ -287,7 +294,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       if (f.LLDP) f.LLDP.disabled = !ready;
       if (f.LACP) f.LACP.disabled = !ready;
       if (f.Mode) f.Mode.disabled = !ready;
-      if (f.Group) f.Group.disabled = f.Group.parentNode.hidden = !ready || !["active","passive","lacp-static","lacp-dynamic"].includes(f.LACP.value);
+      if (f.Group) f.Group.disabled = f.Group.parentNode.hidden = !ready || !["active","passive","lacp"].includes(f.LACP.value);
       if (f.VLANs) {
         f.VLANs.disabled = f.VLANs.parentNode.hidden = !ready || !f.Mode.value;
         const trunk = f.Mode.value === "trunk";

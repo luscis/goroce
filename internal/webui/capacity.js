@@ -316,10 +316,11 @@ const capacity = (() => {
     const grid = server
       ? c.items.map((c) => card(c, peer)).join("")
       : sockets(c.items, planned);
-    const layout = server || c.items.length < 4 ? "" :
+    const layout = server || c.items.length < 2 ? "" :
       `<div class="portLayout" role="group" aria-label="${title}" data-device="${esc(name)}">
+        <button type="button" data-rows="1">${tr("单排", "1 row")}</button>
         <button type="button" data-rows="2">${tr("双排", "2 rows")}</button>
-        <button type="button" data-rows="4">${tr("四排", "4 rows")}</button>
+        ${c.items.length >= 4 ? `<button type="button" data-rows="4">${tr("四排", "4 rows")}</button>` : ""}
       </div>`;
     return `<div class="specs">
     ${server ? '<div class="panel specCard">' + hardware(hw, planned, simulated) + "</div>" : ""}
@@ -345,13 +346,15 @@ const capacity = (() => {
     const layout = rack.closest(".specCard").querySelector(".portLayout");
     if (layout) {
       const key = "goroce.portRows." + layout.dataset.device;
+      const choices = [...layout.querySelectorAll("[data-rows]")];
       function arrange(rows) {
         rack.style.setProperty("--port-rows", rows);
-        for (const button of layout.querySelectorAll("button"))
+        for (const button of choices)
           button.setAttribute("aria-pressed", button.dataset.rows === rows);
       }
       const saved = localStorage.getItem(key);
-      arrange(["2", "4"].includes(saved) ? saved : rack.childElementCount > 32 ? "4" : "2");
+      const defaultRows = rack.childElementCount > 32 ? "4" : "2";
+      arrange(choices.some(b => b.dataset.rows === saved) ? saved : defaultRows);
       layout.onclick = e => {
         const rows = e.target.dataset.rows;
         if (!rows) return;

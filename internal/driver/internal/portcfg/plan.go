@@ -65,8 +65,8 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 				if goal.Group != 0 {
 					return zero, errors.New("移除聚合时不能指定组")
 				}
-			case "active", "passive", "lacp-static", "lacp-dynamic":
-				if goal.Group < 1 || goal.Group > 4096 || strings.HasPrefix(goal.LACP, "lacp-") != (s.Aggregate == "Eth-Trunk") {
+			case "active", "passive", "lacp", "lacp-static", "lacp-dynamic":
+				if goal.Group < 1 || goal.Group > 4096 || strings.HasPrefix(goal.LACP, "lacp") != (s.Aggregate == "Eth-Trunk") {
 					return zero, errors.New("请核对聚合组和模式")
 				}
 			default:

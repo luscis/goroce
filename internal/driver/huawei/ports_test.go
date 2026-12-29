@@ -167,3 +167,66 @@ func TestVRPCustomPVIDProtectModeChange(t *testing.T) {
 		t.Fatal("preview accepted on read-only port", preview)
 	}
 }
+
+func TestS5720SLACP(t *testing.T) {
+	const port = "GigabitEthernet0/0/1"
+	const state = "display eth-trunk 9"
+	const show = "display current-configuration interface " + port
+	const group = "display current-configuration interface Eth-Trunk9"
+	for _, tc := range []struct {
+		name, reply, extra string
+		reject             bool
+	}{
+		{"empty", "Error: The trunk port does not exist.", "", false},
+		{"access", "Error: The trunk port does not exist.", " port link-type access\r\n port default vlan 99\r\n", true},
+		{"denied", "Error: Permission denied.", "", true},
+		{"other", "Eth-Trunk10's state information is:", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmds := []string{"screen-length 0 temporary", show, state}
+			if tc.name == "empty" || tc.name == "access" {
+				cmds = append(cmds, show)
+			}
+			d := scriptedTerminal(t, chassis, func(cmd string) string {
+				switch cmd {
+				case state:
+					return tc.reply + "\r\n<leaf>"
+				case show:
+					return "#\r\ninterface " + port + "\r\n" + tc.extra + "#\r\nreturn\r\n<leaf>"
+				}
+				return "<leaf>"
+			}, cmds...)
+			req := model.PortRequest{Feature: "lacp", Ports: []string{port}, Targets: map[string]model.PortSettings{port: {LACP: "lacp", Group: 9}}}
+			got, err := d.SwitchPorts(context.Background(), req)
+			if (err != nil) != tc.reject {
+				t.Fatal(got, err)
+			}
+			if err == nil && !slices.Equal(got.Commands, []string{"system-view", "interface Eth-Trunk9", "mode lacp", "quit", "interface " + port, "eth-trunk 9", "quit", "return"}) {
+				t.Fatal(got.Commands)
+			}
+		})
+	}
+	d := scriptedTerminal(t, chassis, func(cmd string) string {
+		switch cmd {
+		case state:
+			return "Eth-Trunk9's state information is:\r\n<leaf>"
+		case group:
+			return "#\r\ninterface Eth-Trunk9\r\n mode lacp\r\n#\r\nreturn\r\n<leaf>"
+		}
+		return "<leaf>"
+	}, "screen-length 0 temporary", state, group, group)
+	s, err := d.connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.prepareGroup(9, "lacp-dynamic"); err == nil {
+		t.Fatal("accepted unsupported mode")
+	}
+	if cmds, err := s.prepareGroup(9, "lacp"); err != nil || len(cmds) != 0 {
+		t.Fatal(cmds, err)
+	}
+	if v, err := s.readAggregation([]string{"eth-trunk 9"}, map[int]string{}); err != nil || v.LACP != "lacp" || v.Group != 9 {
+		t.Fatal(v, err)
+	}
+}
