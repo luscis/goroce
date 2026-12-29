@@ -46,8 +46,15 @@ def roce_classification(net, ib, text):
 
 def qos(net, ib):
     config = {}
+    missing = []
     for role in ("np", "rp"):
-        flag = read(net / "ecn" / ("roce_" + role) / "enable" / "3")
+        try:
+            flag = (net / "ecn" / ("roce_" + role) / "enable" / "3").read_text().strip()
+        except FileNotFoundError:
+            missing.append(role.upper())
+            continue
+        except OSError:
+            continue
         if flag in ("1", "0"):
             config[role.upper()] = flag == "1"
     pfc = command("dcb", "pfc", "show", "dev", net.name, "prio-pfc")
@@ -59,7 +66,10 @@ def qos(net, ib):
         enabled = re.search(r"^\s*enabled\s+((?:[01][ \t]+){7}[01])\s*$", text, re.M)
         if enabled:
             config["PFC"] = enabled.group(1).split()[3] == "1"
-    return config or None, roce_classification(net, ib, text)
+    details = roce_classification(net, ib, text)
+    if missing:
+        details["MissingECN"] = missing
+    return config or None, details
 
 
 def connected_routes():

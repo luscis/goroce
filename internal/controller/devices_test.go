@@ -69,6 +69,7 @@ ALTER TABLE devices DROP COLUMN access_method;
 INSERT INTO devices(id,name,driver,target) VALUES
  (1,'node-1','linux-managed','joined:22'),(2,'node-2','linux-enrolled','pending:22'),(3,'node-3','linux-ssh','probe:22');
 INSERT INTO managed_nodes VALUES(1,'collector',x'01');
+ALTER TABLE node_scans DROP COLUMN expires;
 INSERT INTO node_scans VALUES(1,x'02');
 INSERT INTO invitations VALUES(x'03','node-2','pending:22',123);
 INSERT INTO devices(id,name,driver,target,revision,snapshot) VALUES(8,'node-8','linux-inventory','host:22',5,'{"Interfaces":[]}');
@@ -83,6 +84,11 @@ INSERT INTO device_sync(device,enabled) VALUES(8,0);`)
 		t.Fatal(err)
 	}
 	start()
+	if result, err := db.Exec("UPDATE node_scans SET expires=1 WHERE expires>unixepoch()"); err != nil {
+		t.Fatal(err)
+	} else if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatal("legacy node scan token did not receive a renewal window")
+	}
 	start()
 	for _, query := range []string{
 		"SELECT count(*) FROM devices WHERE id=8 AND name='node-8' AND driver='linux-ssh' AND access_method='ssh' AND target='host:22' AND revision=6 AND snapshot IS NOT NULL",
@@ -90,7 +96,7 @@ INSERT INTO device_sync(device,enabled) VALUES(8,0);`)
 		"SELECT count(*) FROM devices WHERE id=2 AND driver='linux-ssh' AND access_method='join'",
 		"SELECT count(*) FROM devices WHERE id=3 AND driver='linux-ssh' AND access_method='ssh'",
 		"SELECT count(*) FROM managed_nodes WHERE id=1 AND username='collector'",
-		"SELECT count(*) FROM node_scans WHERE id=1 AND hash=x'02'",
+		"SELECT count(*) FROM node_scans WHERE id=1 AND expires=1 AND hash=x'02'",
 		"SELECT count(*) FROM invitations WHERE name='node-2' AND hash=x'03'",
 		"SELECT count(*) FROM device_credentials WHERE device=8 AND credential=3",
 		"SELECT count(*) FROM environment_labels WHERE anchor='device:8' AND label='lab'",

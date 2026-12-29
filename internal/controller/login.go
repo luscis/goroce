@@ -71,7 +71,7 @@ func loginInstructions(file string, port int, platform, addr, ssh string) (login
 		c.Read = "pbcopy < " + arg
 		c.Clipboard = true
 	}
-	c.Reset = "./goroce token reset -token-file " + arg
+	c.Reset = "./goroce token recover -token-file " + arg
 	return c, nil
 }
 

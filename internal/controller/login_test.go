@@ -81,7 +81,7 @@ func TestBrowserAccess(t *testing.T) {
 	if !strings.Contains(login, `src="/goroce.svg#login"`) {
 		t.Fatal("login animation missing")
 	}
-	if strings.Contains(login, "outside.example") || strings.Contains(login, "sender-01") || !strings.Contains(login, "8080.token") || !strings.Contains(login, "pbcopy") || !strings.Contains(login, "token reset -token-file") {
+	if strings.Contains(login, "outside.example") || strings.Contains(login, "sender-01") || !strings.Contains(login, "8080.token") || !strings.Contains(login, "pbcopy") || !strings.Contains(login, "token recover -token-file") {
 		t.Fatal("unexpected login content")
 	}
 	auth := "Bearer " + scenarioToken
@@ -133,7 +133,7 @@ func TestDeploymentTokenInstructions(t *testing.T) {
 				r.Header.Set("X-Forwarded-Host", "untrusted.test")
 				c.page(w, r)
 				page := html.UnescapeString(w.Body.String())
-				if !strings.Contains(page, "<code>cat "+tc.arg+"</code>") || !strings.Contains(page, "token reset -token-file "+tc.arg+"</code>") {
+				if !strings.Contains(page, "<code>cat "+tc.arg+"</code>") || !strings.Contains(page, "token recover -token-file "+tc.arg+"</code>") {
 					t.Errorf("wrong commands for %s: %+v", base, c)
 				}
 				for _, unwanted := range []string{"untrusted.test", "$GOROCE_TOKEN_FILE", "/ignore", "/8082.token"} {

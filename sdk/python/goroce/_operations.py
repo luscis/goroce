@@ -26,9 +26,25 @@ class Operations:
         """PATCH /api/v1/tokens/{id}"""
         return self._request('PATCH', '/tokens/{id}'.format(id=self._segment(id, "id")), query=query, body=body)
 
+    def rotate_token(self, id, *, query=None):
+        """POST /api/v1/tokens/{id}/rotate"""
+        return self._request('POST', '/tokens/{id}/rotate'.format(id=self._segment(id, "id")), query=query)
+
+    def rotate_default_token(self, body, *, query=None):
+        """POST /api/v1/tokens/default/rotate"""
+        return self._request('POST', '/tokens/default/rotate', query=query, body=body)
+
     def revoke_token(self, id, *, query=None):
         """DELETE /api/v1/tokens/{id}"""
         return self._request('DELETE', '/tokens/{id}'.format(id=self._segment(id, "id")), query=query)
+
+    def list_tasks(self, *, query=None):
+        """GET /api/v1/tasks"""
+        return self._request('GET', '/tasks', query=query)
+
+    def get_task(self, id, *, query=None):
+        """GET /api/v1/tasks/{id}"""
+        return self._request('GET', '/tasks/{id}'.format(id=self._segment(id, "id")), query=query)
 
     def list_operations(self, *, query=None):
         """GET /api/v1/operations"""
@@ -53,6 +69,10 @@ class Operations:
     def get_public_key(self, id, *, query=None):
         """GET /api/v1/credentials/{id}/public-key"""
         return self._request('GET', '/credentials/{id}/public-key'.format(id=self._segment(id, "id")), query=query)
+
+    def list_export_credentials(self, *, query=None):
+        """GET /api/v1/credentials/export"""
+        return self._request('GET', '/credentials/export', query=query)
 
     def export_credentials(self, body, *, query=None):
         """POST /api/v1/credentials/export"""

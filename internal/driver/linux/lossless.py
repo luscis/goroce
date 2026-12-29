@@ -1,5 +1,6 @@
 # Executed over authenticated SSH with a fixed set of operations.
 import base64
+from collections import namedtuple
 import json
 import pathlib
 import re
@@ -25,49 +26,70 @@ def qos_state(name):
     return trust.group(1).lower(), mask.group(1).split(), dscp_priorities(text)
 
 
-def plan(data):
+Step = namedtuple("Step", "port stage kind target old new")
+
+
+def plan(data, check):
     q = data["QoS"]
     enabled = q["NP"] or q["RP"] or q.get("PFC")
     changes = []
     ibs = set()
-    for port in data["Ports"]:
+    for index, port in enumerate(data["Ports"], 1):
+        def add(kind, target, old, new):
+            changes.append(Step(index, check["Stage"], kind, target, old, new))
+
+        check.update(Port=index, Stage="name")
         name, bond, ib = port["Name"], port["Bond"], port["IB"]
         require(re.fullmatch(r"[\w][\w.:-]{0,14}", name, re.ASCII))
+        check["Stage"] = "ib"
         require(re.fullmatch(r"mlx5_[0-9]+", ib))
         net = NET / name
         dev = net / "device"
-        require(dev.resolve().name == port["PCI"] and not (dev / "physfn").exists())
+        check["Stage"] = "pci"
+        require(dev.resolve().name == port["PCI"])
+        check["Stage"] = "pf"
+        require(not (dev / "physfn").exists())
+        check["Stage"] = "driver"
         require((dev / "driver").resolve().name == "mlx5_core")
+        check["Stage"] = "ib"
         require((dev / "infiniband" / ib).is_dir())
+        check["Stage"] = "bond"
         master = net / "master"
         actual = master.resolve().name if (master / "bonding").is_dir() else ""
         require(actual == bond)
+        check["Stage"] = "qos"
         trust, mask, mapping = qos_state(name)
         if enabled:
-            changes.append(("trust", name, trust, "dscp"))
+            check["Stage"] = "trust"
+            add("trust", name, trust, "dscp")
             for dscp, priority in ((26, 3), (48, 6)):
                 # PCP mode may hide the table until DSCP trust is enabled.
+                check["Stage"] = "dscp%d" % dscp
                 old = mapping[dscp] if trust == "dscp" else None
-                changes.append(("mapping", (name, dscp), old, priority))
+                add("mapping", (name, dscp), old, priority)
         if "PFC" in q:
+            check["Stage"] = "pfc"
             updated = mask.copy()
             updated[3] = str(int(q["PFC"]))
-            changes.append(("pfc", name, mask, updated))
+            add("pfc", name, mask, updated)
         for role in ("NP", "RP"):
+            check["Stage"] = role
             path = net / "ecn" / ("roce_" + role.lower()) / "enable" / "3"
             old = path.read_text().strip()
             require(old in ("0", "1"))
-            changes.append(("sys", path, old, str(int(q[role]))))
+            add("sys", path, old, str(int(q[role])))
         if q["NP"] or q["RP"]:
+            check["Stage"] = "cnp"
             path = net / "ecn/roce_np/cnp_dscp"
             old = path.read_text().strip()
             require(0 <= int(old) <= 63)
-            changes.append(("sys", path, old, "48"))
+            add("sys", path, old, "48")
             if ib not in ibs:
                 ibs.add(ib)
+                check["Stage"] = "tos"
                 old = run("cma_roce_tos", "-d", ib)
                 require(0 <= int(old) <= 255)
-                changes.append(("tos", ib, old, "106"))
+                add("tos", ib, old, "106")
     return changes
 
 
@@ -97,23 +119,46 @@ def write(kind, target, value):
         run("mlnx_qos", "-i", target, arg)
 
 
+def reason(exc):
+    # No exception text, tool output or user-controlled paths in persisted tasks.
+    if isinstance(exc, FileNotFoundError):
+        return "missing"
+    if isinstance(exc, PermissionError):
+        return "denied"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return "timeout"
+    if isinstance(exc, subprocess.CalledProcessError):
+        return "command"
+    if isinstance(exc, OSError):
+        return "io"
+    return "invalid"
+
+
 def apply(data):
     attempted = []
+    check = {}
     try:
-        steps = plan(data)
-        for kind, target, old, new in steps:
+        steps = plan(data, check)
+        for port, stage, kind, target, old, new in steps:
+            check.update(Port=port, Stage=stage, Phase="compare")
             if kind == "mapping" and old is None:
                 old = read(kind, target)
             if old == new:
                 continue
-            require(read(kind, target) == old)
+            if read(kind, target) != old:
+                check["Phase"] = "stale"
+                raise ValueError()
             attempted.append((kind, target, old))
+            check["Phase"] = "write"
             write(kind, target, new)
-        require(all(read(k, t) == new for k, t, _, new in steps))
+        for step in steps:
+            check.update(Port=step.port, Stage=step.stage, Phase="verify")
+            require(read(step.kind, step.target) == step.new)
         return dict(Status="verified", Changed=len(attempted))
-    except Exception:
+    except Exception as exc:
+        check["Reason"] = reason(exc)
         if not attempted:
-            return dict(Status="preflight")
+            return dict(Status="preflight", **check)
         restored = True
         for k, t, old in reversed(attempted):
             try:
@@ -124,11 +169,11 @@ def apply(data):
             except Exception:
                 restored = False
         try:
-            if restored and all(read(k, t) == old for k, t, old, _ in steps if old is not None):
-                return dict(Status="rolled_back")
+            if restored and all(read(s.kind, s.target) == s.old for s in steps if s.old is not None):
+                return dict(Status="rolled_back", **check)
         except Exception:
             pass
-        return dict(Status="unknown")
+        return dict(Status="unknown", **check)
 
 
 def main(encoded):

@@ -13,6 +13,9 @@ func Record(ports []model.Interface, settings map[string]model.PortSettings, lld
 	for i := range ports {
 		port := &ports[i]
 		v := settings[port.Name]
+		if v.LACP != "" && v.LACP != "off" && v.Mode == "" {
+			v.Mode, v.ReadOnly = "member", true
+		}
 		if lldp != nil {
 			if lldp.Global {
 				v.LLDP = lldp.Ports[port.Name].LLDP

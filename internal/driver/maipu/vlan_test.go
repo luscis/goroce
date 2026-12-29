@@ -1,6 +1,7 @@
 package maipu
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
@@ -79,5 +80,21 @@ func TestReadDefaultSwitchport(t *testing.T) {
 		if _, err := selectedPorts(feature, []string{name}, briefTable, ""); err == nil {
 			t.Fatal(feature, "accepted missing config")
 		}
+	}
+}
+
+func TestMigrateTrunkPVID(t *testing.T) {
+	s := portcfg.Session{}
+	joinVLAN(nil, &s)
+	v := model.PortSettings{Mode: "trunk", VLANs: "99,500", PVID: 500}
+	got, err := s.JoinVLAN.NewGroup("link-aggregation 12", v)
+	want := []string{"interface link-aggregation 12", "switchport mode trunk", "switchport trunk allowed vlan add 99,500", "switchport trunk pvid vlan 500", "switchport trunk allowed vlan remove 1", "exit"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatal(got, err)
+	}
+	got, err = s.JoinVLAN.Member("te0/3", v, model.PortSettings{LACP: "active", Group: 12})
+	want = []string{"interface tengigabitethernet0/3", "switchport trunk allowed vlan add 1", "no switchport trunk pvid vlan", "switchport trunk allowed vlan remove 99,500", "switchport mode access", "link-aggregation 12 active", "exit"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatal(got, err)
 	}
 }

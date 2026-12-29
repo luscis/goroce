@@ -14,11 +14,24 @@
 | `POST /session` | `login` | `login()` | Bearer | 换取 Session，响应只在登录时返回会话密钥 |
 | `GET /session` | `get-session` | `get_session()` | Session | 查询当前身份、权限和到期时间 |
 | `DELETE /session` | `logout` | `logout()` | Session | 退出并使会话失效 |
-| `GET /tokens` | `list-tokens` | `list_tokens()` | admin | 列出令牌元数据，不返回明文 |
+| `GET /tokens` | `list-tokens` | `list_tokens()` | admin | 列出令牌元数据，不返回明文。首行为默认管理员令牌（Default=true，ID=0），权限固定，不可撤销 |
 | `POST /tokens` | `issue-token -file FILE` | `issue_token(body)` | admin | Name、Days（1–365）、Permissions。明文 Token 仅签发时返回 |
 | `PATCH /tokens/{id}` | `edit-token ID -file FILE` | `edit_token(id, body)` | admin | 只提交 Permissions，替换原权限列表 |
+| `POST /tokens/{id}/rotate` | `rotate-token ID` | `rotate_token(id)` | admin | 仅轮转有效令牌，沿用原有效期长度和权限，旧令牌与对应会话立即失效。新令牌只返回一次 |
+| `POST /tokens/default/rotate` | `rotate-default-token -session -file -` | `rotate_default_token(body)` | admin 会话 | Token 为当前管理员令牌。写入控制器文件，新值仅返回一次，原会话全部失效 |
 | `DELETE /tokens/{id}` | `revoke-token ID` | `revoke_token(id)` | admin | 按 ID 撤销令牌 |
 | `GET /operations` | `list-operations` | `list_operations()` | audit | 查询 limit（1–25）、before、since、q、group、result（ok 或 failed） |
+
+## 任务中心
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /tasks` | `list-tasks` | `list_tasks()` | 已认证 | 按 ID 倒序返回 Items。每页最多 25 条，使用响应 Before 作为下一页的 before 参数 |
+| `GET /tasks/{id}` | `get-task ID` | `get_task(id)` | 已认证 | 返回状态、提交人、对象、时间、错误和核验结果。普通令牌只可查看自身提交的任务，audit 和管理员可查看全部 |
+
+真机端口 VLAN、LACP、LLDP、交换机与服务器无损配置、Bond 下发和回滚在确认后返回 HTTP 202、任务 `ID` 和 `Location`。保存目标、预览、只读操作及仿真审批仍使用原有接口。可关闭窗口，后台按提交顺序处理。执行前再次检查权限和版本。
+
+轮询单个任务，`State` 依次为 `queued`、`running` 和 `checking`，`Finished` 非零表示结束。仅 `succeeded` 表示回读对账通过，结果在 `Result`。下发失败为 `failed`，下发后对账失败为 `check_failed`。服务重启时未完成的任务标为 `interrupted`。失败时查看 `Error`，先回读核对部分生效的配置，再决定是否重新预览，切勿自动重发确认请求。
 
 ## 凭据与主机信任
 
@@ -29,7 +42,8 @@
 | `PUT /credentials/{id}` | `update-credential ID -file FILE` | `update_credential(id, body)` | credentials | 按 ID 更新凭据，字段同创建 |
 | `DELETE /credentials/{id}` | `delete-credential ID` | `delete_credential(id)` | credentials | 删除未使用的凭据 |
 | `GET /credentials/{id}/public-key` | `get-public-key ID` | `get_public_key(id)` | credentials | 读取 PublicKey 和 Fingerprint |
-| `POST /credentials/export` | `export-credentials -session -file - -out backup.zip` | `export_credentials(body)` | admin 会话 | 每次提交选中的 IDs、原登录令牌 Token 和独立文件口令 Passphrase（至少 6 个字符）。返回包含 credentials.csv 的 AES-256 加密 ZIP。 |
+| `GET /credentials/export` | `list-export-credentials` | `list_export_credentials()` | credential_export | 返回可下载凭据的 ID、名称、用户名和类型 |
+| `POST /credentials/export` | `export-credentials -session -file - -out backup.zip` | `export_credentials(body)` | credential_export 会话 | 每次提交选中的 IDs、原登录令牌 Token 和独立文件口令 Passphrase（至少 6 个字符）。返回包含 credentials.csv 的 AES-256 加密 ZIP。 |
 | `POST /credentials/trust-host` | `trust-host -file FILE` | `trust_host(body)` | admin | 只提交 Target、Fingerprint、Challenge，先独立核验指纹 |
 
 ## 拓扑、环境与设备
@@ -76,7 +90,7 @@
 ### 与 Dashboard 一致的 LACP 操作
 
 1. 用设备 ID 读取端口目标和 `Revision`。GET 和 PUT 均可省略 `name` 查询参数，提供时须匹配设备名。设备清单的 `Revision` 对应下文的 `DeviceRevision`。
-2. 调用 `read-port-lacp` 回读成员状态。华为、H3C 的 `MemberVLANs` 为成员的实时二层配置，Onyx 的 `Global` 表示全局协议开关。
+2. 调用 `read-port-lacp` 回读成员状态。支持下发的交换机返回的 `MemberVLANs` 为成员的实时二层配置，Onyx 的 `Global` 表示全局协议开关。
 3. 用 `update-ports` 保存目标，传入 `Revision`、`Ports` 和 `Settings`。华为使用 `{"LACP":"lacp","Group":13}`，H3C 和 Onyx 可用 `active` 或 `passive`。移出使用 `{"LACP":"off","Group":0}`。
 4. 用返回的新目标版本预览。以下示例只生成命令，实际版本号取自上面的响应。
 
@@ -91,7 +105,7 @@
 
 5. 核对 `Commands` 和 `GroupVLAN` 后向同一 apply 接口提交相同参数，另加 `Confirm=true` 和返回的 `Digest`。确认时会重新读取设备并校验预览。修改选项、成员或配置后应重新预览。成员 VLAN 不一致或已有聚合口 VLAN 冲突时返回 HTTP 409，未生成下发命令。
 
-`MigrateVLAN` 仅适用于华为和 H3C 的同组、同 VLAN、未聚合 DOWN 口。Onyx 需要开启全局 LACP 时改用 `EnableLACP=true`，会影响整台设备。两个开关均默认关闭，只能传入 LACP apply 接口，不能写入目标。清除已保存的 LACP 目标使用 PUT 的 `Clear=true`、`Feature="lacp"`，不会修改设备。
+`MigrateVLAN` 适用于华为、H3C、Onyx、NX-OS 和迈普的同组、同 VLAN、未聚合 DOWN 口。以实时配置为准，成功对账后清除所选物理口的独立 VLAN 目标，若有清除，Result.Revision 返回新目标版本。Onyx 需要开启全局 LACP 时可同时使用 `EnableLACP=true`，会影响整台设备。两个开关均默认关闭，只能传入 LACP apply 接口，不能写入目标。清除已保存的 LACP 目标使用 PUT 的 `Clear=true`、`Feature="lacp"`，不会修改设备。
 
 ## 性能与事件
 

@@ -429,6 +429,13 @@ function mountBonds(form, ctx, links, onChange) {
                 Confirm: true,
               };
           const r = await request(url, "POST", payload);
+          if (!preview && r.State === "queued") {
+            account.trackTask(r, (msg, bad) => {
+              note.textContent = msg;
+              note.classList.toggle("failure", !!bad);
+            }, () => {});
+            return;
+          }
           if (preview)
             popup(
               "preview",

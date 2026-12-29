@@ -13,8 +13,9 @@ import (
 
 // SSHProfile describes the two platforms with a running-config interface view.
 type SSHProfile struct {
+	Join       func(*transport.CLI, *Session)
 	EnableLLDP string
-	ReadPorts  func(*transport.CLI, string, []string) (map[string]model.PortSettings, error)
+	ReadPorts  func(*transport.CLI, string, []string) (model.PortPlan, error)
 	Start      func(*transport.CLI) error
 	Valid      func(string) bool
 	Interface  func(string) string
@@ -34,6 +35,10 @@ func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientC
 		return model.PortPlan{}, errors.New("无法核实交换机型号或命令权限")
 	}
 	s := Session{PVID: true, LACP: true, EnableLLDP: p.EnableLLDP, Address: address, Host: cli.Hostname, Platform: cli.ProductModel, Valid: p.Valid, Enter: "configure terminal", Leave: "exit"}
+	p.Join(cli, &s)
+	if !req.MigrateVLAN {
+		s.PrepareGroup = nil
+	}
 	s.Read = func(feature string, ports []string) (model.PortPlan, error) {
 		plan := model.PortPlan{Global: true, Ports: map[string]model.PortSettings{}}
 		if feature == "lldp" {
@@ -43,9 +48,9 @@ func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientC
 			}
 		}
 		if p.ReadPorts != nil {
-			plan.Ports, err = p.ReadPorts(cli, feature, ports)
-			return plan, err
+			return p.ReadPorts(cli, feature, ports)
 		}
+		vlans := map[string]model.PortSettings{}
 		for _, name := range ports {
 			port := p.Interface(name)
 			raw, err := cli.Run("show running-config interface " + port)
@@ -61,6 +66,14 @@ func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientC
 				return plan, fmt.Errorf("%s: %w", name, err)
 			}
 			plan.Ports[name] = goal
+			if feature == "lacp" && goal.LACP == "off" {
+				if v, e := p.Parse("vlan", lines); e == nil {
+					vlans[name] = v
+				}
+			}
+		}
+		if feature == "lacp" {
+			MemberVLANs(&plan, vlans)
 		}
 		return plan, nil
 	}

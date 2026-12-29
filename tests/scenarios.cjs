@@ -328,8 +328,18 @@ const cards = Number(n),
       await rows.locator("a").click();
       await loc('.tabs [aria-current][href*="tab=ports"]').waitFor();
       assert.equal(new URL(page.url()).searchParams.get("environment"), "label:B");
+      const longLabel = "华东生产环境一号机房高性能计算集群";
+      const railWidth = (await loc("header").boundingBox()).width;
+      await mockView(view => {
+        view.Environments.find(e => e.ID === "label:甲 & A").Label = longLabel;
+      }, {times: 1});
       await go("/?environment=" + encodeURIComponent("label:甲 & A"));
       await usage.filter({hasText: "当前环境暂无交换机"}).waitFor();
+      assert.equal((await loc("header").boundingBox()).width, railWidth);
+      assert.equal(await environment.getAttribute("title"), longLabel);
+      assert(await environment.locator("bdi").evaluate(el =>
+        el.clientWidth > 0 && el.scrollWidth > el.clientWidth &&
+        getComputedStyle(el).textOverflow === "ellipsis"));
       assert.equal(await usage.locator(".portTotals").count(), 0);
       await go("/performance");
       await check("", 2, "NODE-1");
@@ -636,10 +646,14 @@ const cards = Number(n),
             result.Ports[name] = { NP: reads > 0 && i === 0, RP: true, PFC: true };
             result.RoCE[name] = { ECNPriority: 3, Trust: "dscp", CMAToS: 106, CNPDSCP: 48,
               DSCPToPriority: {26: 3, 48: reads && i === 0 ? 0 : 6} };
+            if (reads === 1 && i === 0) {
+              result.Ports[name] = { PFC: false };
+              result.RoCE[name].MissingECN = ["NP", "RP"];
+            }
           }
           reads++;
           await route.fulfill({ json: result });
-        }, { times: 2 });
+        }, { times: 3 });
       }
       await page.click('a[href$="tab=qos"]');
       await loc(".qos [type=submit]:enabled").waitFor();
@@ -654,9 +668,12 @@ const cards = Number(n),
         assert.equal(await rdma.locator("[name=NP], [name=RP]").count(), 2);
         assert.equal(await rdma.locator("[name=PFC]").count(), 0);
         assert.deepEqual(await rdma.locator("input, select").evaluateAll(els => els.map(el => el.name)),
-          ["RDMAPriority", "CNPPriority", "NP", "RP"]);
-        assert.match(await rdma.innerText(), /DSCP 26.*ToS 106.*ECN 优先级 3.*CNP 优先级（UP） · DSCP 48/s);
-        const cnp = rdma.locator("[name=CNPPriority]");
+          ["RDMAPriority", "NP", "RP"]);
+        assert.match(await rdma.innerText(), /DSCP 26.*ToS 106.*enable\/3.*接收端 NP.*发送端 RP/s);
+        const feedback = loc(".qos fieldset:has([name=CNPPriority])");
+        assert.match(await feedback.innerText(), /DSCP 48 → UP 6.*enable\/6/s);
+        assert.equal(await feedback.locator("select").count(), 0);
+        const cnp = feedback.locator("[name=CNPPriority]");
         assert(await cnp.evaluate(el => el.readOnly));
         assert.equal(await cnp.inputValue(), "6");
         assert.match(await page.innerText(".qosObserved"), /RDMA DSCP 26 → UP 3.*CNP DSCP 48 → UP 6/s);
@@ -664,7 +681,11 @@ const cards = Number(n),
         assert.match(await page.innerText(".nodeCurrent"), /NP 关闭.*RP 开启.*PFC 开启/);
         assert.equal(await page.inputValue(".qos [name=NP]"), "off");
         await page.click(".qos .refresh");
+        await loc(".ecnWarning").waitFor();
+        assert.match(await page.innerText(".ecnWarning"), /\S+ \(NP\/RP\).*enable\/3.*PFC/);
+        await page.click(".qos .refresh");
         await loc(".nodeCurrent").filter({ hasText: "各卡不一致" }).waitFor();
+        assert(await loc(".ecnWarning").isHidden());
         assert.equal(await cnp.inputValue(), "6");
         assert.match(await page.innerText(".qosObserved"), /CNP DSCP 48 → UP 0/);
         assert.equal(await page.inputValue(".qos [name=NP]"), "");
@@ -672,17 +693,12 @@ const cards = Number(n),
       }
       const helpLayout = await loc(".qosFields").evaluateAll((rows) => rows.map((row) => {
         const controls = [...row.querySelectorAll("select,input")].map(el => el.getBoundingClientRect());
-        if (row.classList.contains("cnpFields")) {
-          return controls.every((c, i) => i === 0 ||
-            (c.left >= controls[i-1].right && Math.abs(c.top - controls[i-1].top) < 2) ||
-            c.top >= controls[i-1].bottom);
-        }
         const hint = row.querySelector(":scope > small, .ecnHelp summary").getBoundingClientRect();
         return controls.every(c => hint.left >= c.right
           ? Math.abs(hint.top + hint.height / 2 - c.top - c.height / 2) < 1
           : hint.top >= c.bottom);
       }));
-      assert.deepEqual(helpLayout, [true, true, true]);
+      assert.deepEqual(helpLayout, server ? [true, true, true, true] : [true, true, true]);
       const up = "3";
       assert.equal(await page.inputValue(priority), up);
       assert(await loc(priority).evaluate(el => el.readOnly));
@@ -850,6 +866,21 @@ const cards = Number(n),
       assert.deepEqual([totals[0], totals[1], totals[3]], ["3", "2", "5"]);
       assert.match(await page.innerText(".discoveryIssues summary"), /× 2/);
       assert.match(await page.innerText(".inventoryOverview"), /5 \/ 5/);
+      assert.match(await loc(".roceOverview .panelNote").innerText(), /产品限制.*固定.*不支持自定义/);
+      const flow = loc(".roceFlow");
+      assert.match(await flow.locator(".roceData").innerText(), /RDMA.*A → B.*DSCP 26 → UP 3.*ECN.*CE/s);
+      assert.match(await flow.locator(".receiver").innerText(), /接收端 B.*NP.*UP 3.*发回 CNP/s);
+      assert.match(await flow.locator(".roceFeedback").innerText(), /CNP.*A ← B.*DSCP 48 → UP 6/s);
+      assert.match(await flow.locator(".sender").innerText(), /发送端 A.*RP.*UP 3.*降低/s);
+      const flowBoxes = () => flow.locator(":scope > div").evaluateAll(els =>
+        els.map(el => el.getBoundingClientRect().toJSON()));
+      const [data, receiver, feedback, sender] = await flowBoxes();
+      assert(sender.right <= data.left && data.right <= receiver.left && data.bottom <= feedback.top);
+      await page.setViewportSize({width:390, height:844});
+      const mobile = await flowBoxes();
+      assert(mobile.every((box,i) => (!i || box.top >= mobile[i-1].bottom) && box.right <= 390));
+      assert(await loc(".roceOverview").evaluate(el => el.scrollWidth <= el.clientWidth));
+      await page.setViewportSize({width:1366, height:900});
       const capacityBox = loc(".inventoryOverview .accessCapacity");
       const estimates = capacityBox.locator(".accessNumbers strong");
       // Two 16-port Leaves, three occupied ports each. Only A has a Spine.
@@ -876,20 +907,51 @@ const cards = Number(n),
           );
           assert.match(await page.innerText("#prefBody"), /GoRoCE .+ · go1\./);
         } else {
+          const defaultRow = loc("#keyRows tbody tr").first();
+          await defaultRow.filter({hasText:"默认管理员令牌"}).waitFor();
+          assert.match(await defaultRow.innerText(), /有效.*管理员（固定）/s);
+          assert.equal(await defaultRow.locator("button").count(), 1);
+          await page.fill("#keySearch", "默认 admin");
+          await defaultRow.locator("[data-default-rotate]").click();
+          assert.equal(await loc("#rotateDefault input").getAttribute("type"), "password");
+          await page.click("#cancelKey");
           await page.click("#newKey");
           await page.fill("#keyEditor [name=Name]", "test-key");
+          const allPermissions = loc("#allPermissions");
+          const downloadGrant = loc("#keyEditor [value=credential_export]");
+          await allPermissions.check();
+          assert.equal(await loc("#keyEditor [name=permission]:not(:checked)").count(), 0);
+          assert(await downloadGrant.isChecked());
+          await downloadGrant.uncheck();
+          assert(await allPermissions.evaluate(el => el.indeterminate));
+          await allPermissions.check();
+          await allPermissions.uncheck();
+          assert.equal(await loc("#keyEditor [name=permission]:checked").count(), 0);
           await page.check("#keyEditor [value=qos]");
           await page.click("#keyEditor [type=submit]");
           const token = await page.inputValue("#issuedToken");
           assert(token.startsWith("gr_"));
           await page.click("#doneKey");
           await page.click("[data-grant]");
-          await page.check("#keyEditor [value=scan]");
+          assert(await allPermissions.evaluate(el => el.indeterminate));
+          await allPermissions.check();
           await page.click("#keyEditor [type=submit]");
           const keyRow = loc("#keyRows tbody tr").filter({hasText:"test-key"});
           await keyRow.filter({ hasText: "扫描设备" }).waitFor();
+          assert.match(await keyRow.innerText(), /下载凭据/);
+          await keyRow.locator("[data-grant]").click();
+          assert(await allPermissions.isChecked());
+          await page.click("#cancelKey");
+          await keyRow.waitFor();
           assert.equal(await loc("#keyRows thead th").count(), 7);
           assert(!(await loc(".keyList").innerText()).includes(token));
+          await keyRow.locator("[data-rotate]").click();
+          await accept.click();
+          const rotated = await page.inputValue("#issuedToken");
+          assert(rotated.startsWith("gr_") && rotated !== token);
+          await page.click("#doneKey");
+          await keyRow.waitFor();
+          assert.match(await keyRow.innerText(), /下载凭据/);
           await page.fill("#keySearch", "test-key scan");
           assert(await keyRow.isVisible());
           await page.selectOption("#keyState", "expired");
@@ -939,6 +1001,7 @@ const cards = Number(n),
           await page.reload();
           await loc("#assets .strip").waitFor();
           assert.equal(await page.innerText("h1"), "Dashboard");
+          assert.match(await flow.innerText(), /Notification point.*Reaction point/s);
           async function checkEnglish() {
             const chinese = await page.evaluate(() =>
               [...document.querySelectorAll("body *:not(script,style)")]
@@ -1219,6 +1282,33 @@ const cards = Number(n),
       assert(!archive.includes("test-only-password") && !archive.includes(process.env.SCENARIO_TOKEN));
       await loc("#newCredential").waitFor();
       await page.click("#dismiss");
+      const headers = {Authorization: "Bearer " + process.env.SCENARIO_TOKEN};
+      const issuedBackup = await page.request.post("/api/v1/tokens", {
+        headers, data: {Name:"backup-only", Days:1, Permissions:["credential_export"]},
+      });
+      assert.equal(issuedBackup.status(), 201);
+      const backupKey = await issuedBackup.json();
+      const exporter = await browser.newPage({baseURL: base});
+      try {
+        await exporter.goto("/login");
+        await exporter.fill("#token", backupKey.Token);
+        await exporter.click("#loginForm [type=submit]");
+        await exporter.click("#settings");
+        await exporter.click("#openCredentials");
+        const form = exporter.locator("#credentialExport");
+        await form.locator("[name=All]").check();
+        assert.equal(await exporter.locator("#newCredential, [data-change], [data-remove]").count(), 0);
+        await form.locator("[name=Token]").fill(backupKey.Token);
+        await form.locator("[name=Passphrase]").fill("test-archive");
+        await form.locator("[name=Confirm]").fill("test-archive");
+        const saved = exporter.waitForEvent("download");
+        await form.locator("[type=submit]").click();
+        assert.equal((await saved).suggestedFilename(), "goroce-credentials.zip");
+        await form.waitFor({state:"hidden"});
+      } finally {
+        await exporter.close();
+        await page.request.delete("/api/v1/tokens/" + backupKey.ID, {headers});
+      }
       await page.route("**/api/v1/credentials", async route => {
         const json = await (await route.fetch()).json();
         const example = json.Items.find(c => c.Kind === "key");
@@ -1609,7 +1699,7 @@ const cards = Number(n),
       await rates.locator(".diagTrend").waitFor();
       assert.equal(await rates.locator(".series0 b").first().innerText(), "1 Mbit/s");
       assert.equal(await rates.locator(".series1 b").first().innerText(), "—");
-      assert.match(await rates.innerText(), /CNP.*2 \/s/s);
+      assert.match(await rates.innerText(), /CNP.*RP 处理.*—.*NP 发送.*2 \/s/s);
       assert.match(await rates.innerText(), /100 kbit\/s/);
       // One physical HCA, only one RDMA marker, and an unrelated idle port.
       overview = true;
@@ -1966,6 +2056,64 @@ const cards = Number(n),
     );
     assert.equal(await loc("#plane option").count(), 3);
     assert.equal(await loc("#rail option").count(), cards + 1);
+    // Both servers use the same Leaves, even in the smallest fabric.
+    const hostBoxes = loc('#detail svg a[href^="/topology?device=node-"] rect');
+    assert.equal(await hostBoxes.count(), 1);
+    const checkRailNICs = async (r) => {
+      const expected = Array.from({ length: ports }, (_, f) => `enp${r + 1}s0f${f}`);
+      assert.equal(await hostBoxes.count(), 2);
+      for (const node of ["node-1", "node-2"]) {
+        const nics = loc(`#detail svg g:has(> a[href$="device=${node}"]) > a.nicLink`);
+        assert.deepEqual(await nics.locator("text").allTextContents(), expected);
+        for (const [index, name] of expected.entries()) {
+          const nic = nics.nth(index);
+          assert.equal(await nic.getAttribute("aria-label"), `[${node.toUpperCase()}] · ${name}`);
+          assert.equal(new URL(await nic.getAttribute("href"), page.url()).searchParams.get("port"), name);
+        }
+      }
+    };
+    await page.selectOption("#rail", "0");
+    await checkRailNICs(0);
+    await page.selectOption("#rail", "");
+    assert.equal(await hostBoxes.count(), 1, "clearing the rail restores the overview");
+    await page.click("#grouping");
+    assert.equal(await hostBoxes.count(), 2);
+    assert.equal(await loc('#detail svg a[href$="device=node-2"] rect').count(), 1);
+    const cableLayout = () => loc("#detail .cable").evaluateAll(paths =>
+      paths.map(path => [path.querySelector("title").textContent, path.getAttribute("d")]).sort());
+    const checkLayerZoom = async () => {
+      const positions = () => loc("#detail svg[data-layout]").evaluate(svg => {
+        const vertical = svg.dataset.layout === "vertical";
+        return ["spine-a0", "leaf-a0", "node-1", "node-2", "leaf-b0", "spine-b0"].map(name => {
+          const r = svg.querySelector(`a[href$="device=${name}"] rect`).getBoundingClientRect();
+          const x = r.x + r.width/2, y = r.y + r.height/2;
+          return {layer: vertical ? x : y, along: vertical ? y : x, width:r.width};
+        });
+      });
+      const before = await positions();
+      await page.click("#minus");
+      const after = await positions();
+      assert(after.every((p,i) => Math.abs(p.layer - before[i].layer) < 1 && p.width < before[i].width));
+      assert(after[3].along - after[2].along < before[3].along - before[2].along);
+      await page.click("#fit");
+      const fitted = await positions();
+      assert(fitted.every((p,i) => Math.abs(p.layer - before[i].layer) < 1), "fit preserves layer centers");
+      await page.click("#orientation");
+      await page.click("#orientation");
+    };
+    await checkLayerZoom();
+    const expandedLayout = await cableLayout();
+    for (const device of ["node-1", "leaf-a0", "spine-a0"]) {
+      // The center of a server can be a clickable NIC name.
+      await loc(`#detail a[href$="device=${device}"] rect`).click({position:{x:12,y:12}});
+      assert.equal(await page.inputValue("#device"), device);
+      assert.equal(await hostBoxes.count(), 2);
+      assert.deepEqual(await cableLayout(), expandedLayout);
+    }
+    const ends = expandedLayout.flatMap(([, path]) =>
+      [path.split(" ")[0].slice(1), path.split(" ").at(-1)]);
+    assert.equal(new Set(ends).size, ends.length, "each cable has distinct endpoints");
+    await page.selectOption("#device", "");
     assert.equal(await loc(".cable.access").count(), 2 * cards * ports);
     assert.equal(await loc(".cable.uplink").count(), cards);
     assert.equal(
@@ -1999,6 +2147,7 @@ const cards = Number(n),
       assert.equal(await loc(`#device option[value="${name}"]`).textContent(), `${code} · [${name.toUpperCase()}]`);
     }
     await page.click("#orientation");
+    await checkLayerZoom();
     const layers = await loc("#detail svg text").allTextContents();
     for (const label of ["H · 服务器", "L · Leaf", "S · Spine"])
       assert(layers.some((text) => text.startsWith(label)));
@@ -2020,13 +2169,18 @@ const cards = Number(n),
       assert.match(await page.innerText("#routes"), /主备 · 备用/);
     }
     await page.selectOption("#plane", "B");
+    assert.equal(await hostBoxes.count(), 2);
     assert.equal(await loc(".cable.access").count(), cards * ports);
     for (let r = 0; r < cards; r++) {
       await page.selectOption("#rail", String(r));
+      await checkRailNICs(r);
       assert.equal(await page.inputValue("#plane"), r % 2 ? "B" : "A");
       assert.equal(await loc(".cable.access").count(), 2 * ports);
       assert.equal(await loc(".cable.uplink").count(), 1);
     }
+    await page.click("#grouping");
+    assert.equal(await hostBoxes.count(), 1);
+    assert.equal(await page.inputValue("#rail"), String(cards - 1));
     await page.click("#reset");
     await page.selectOption("#device", "node-1");
     assert.equal(
@@ -2077,7 +2231,7 @@ const cards = Number(n),
     }
     if (scenario === "dual" || scenario === "eight") {
       const name = scenario === "dual" ? "enp1s0f0" : "enp8s0f0";
-      const nic = loc(`#detail a.nicLink[href$="port=${name}"]`);
+      const nic = loc(`#detail a.nicLink[aria-label="[NODE-1] · ${name}"]`);
       assert.equal(await nic.count(), 1);
       await nic.locator("text").last().click();
       await loc(".tabs a[aria-current][href$='tab=network']").waitFor();
@@ -2624,6 +2778,21 @@ const cards = Number(n),
       }
       return [...rows.values()];
     });
+    if (scenario === "dual") {
+      for (const count of [1, 15]) {
+        await mockView(view => {
+          const sw = view.Devices.find(d => d.Name === "leaf-a0");
+          sw.Snapshot.Interfaces.length = count;
+        }, { times: 1 });
+        await page.reload();
+        await loc(".portGrid").waitFor();
+        assert.deepEqual(await portRows(), [Array.from({ length: count }, (_, i) => String(i + 1))]);
+        assert.equal(await loc(".portGrid").evaluate(grid => getComputedStyle(grid).gridTemplateRows.split(" ").length), 1);
+        if (count > 1) assert.equal(await loc('.portLayout [aria-pressed="true"]').getAttribute("data-rows"), "1");
+      }
+      await page.reload();
+      await loc(".portGrid").waitFor();
+    }
     assert.deepEqual(await portRows(), [
       ["1","3","5","7","9","11","13","15"],
       ["2","4","6","8","10","12","14","16"],
@@ -2753,8 +2922,14 @@ const cards = Number(n),
         return route.fulfill({json: Ports.length === 1 ? vlanBefore :
           {Ports:{[Ports[0]]:{Mode:"access",VLANs:"5"}, [Ports[1]]:{Mode:"access",VLANs:"7"}}}});
       });
+      const vlanTask = { ID:31, State:"queued", Created:100, Actor:"admin", Action:"config.vlanApply", Target:sw.Name+" #1 / Eth1/1" };
+      const doneTask = {...vlanTask, State:"succeeded", Finished:101, Result:{DeviceRevision:sw.Revision,Ports:{"Eth1/1":{Mode:"trunk",VLANs:"20-21"}}}};
+      await page.route("**/api/v1/tasks/31", route => route.fulfill({json:doneTask}));
+      await page.route("**/api/v1/tasks", route => route.fulfill({json:{Items:[doneTask,
+        {...vlanTask,ID:30,State:"check_failed",Finished:101,Error:"Eth1/2 VLAN 不一致 <test>"}
+      ]}}));
       await page.route(vlanURL+"apply", route => route.fulfill({json:route.request().postDataJSON().Confirm ?
-        {Ports:{"Eth1/1":{Mode:"trunk", VLANs:"20-21"}}} :
+        vlanTask :
         {...vlanBefore, Commands:["switchport mode trunk","switchport trunk allowed-vlan 20-21"],Digest:"d".repeat(64)}}));
       await loc("[data-port-more]:enabled").first().click();
       await loc("[data-edit-port=vlan]:visible").click();
@@ -2772,8 +2947,13 @@ const cards = Number(n),
       await page.click("[data-apply-vlan]");
       await lldpReview.filter({hasText:"allowed-vlan"}).waitFor();
       await lldpReview.locator("[data-accept]").click();
-      await lldpReview.filter({hasText:"已回读确认"}).waitFor();
+      await lldpReview.filter({hasText:"任务中心 #31"}).waitFor();
       await lldpReview.locator("[data-cancel]").click();
+      await page.click("#openTasks");
+      await loc("#taskPanel").filter({hasText:"对账通过"}).waitFor();
+      assert.match(await loc("#taskPanel").innerText(), /对账失败.*Eth1.2 VLAN 不一致 <test>/s);
+      await page.click("#dismiss");
+      await loc("[data-port-value]").nth(2).locator(".portMatch").waitFor();
       assert(await lldpCell.locator(".portMatch").isVisible());
       await loc("[data-pick-port]").nth(1).check();
       await page.click("[data-configure=vlan]");

@@ -177,11 +177,16 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 				return zero, fmt.Errorf("%s 非动态二层聚合端口，不能自动变更", name)
 			}
 			if target.Group != 0 {
-				if s.Aggregate == "Bridge-Aggregation" {
-					if v, ok := plan.MemberVLANs[name]; ok && from.LACP == "off" && !req.MigrateVLAN &&
-						(v.Mode != "access" || v.VLANs != "1") {
+				if s.JoinVLAN != nil && from.LACP == "off" && !req.MigrateVLAN && s.Aggregate != "Eth-Trunk" {
+					v, ok := plan.MemberVLANs[name]
+					if !ok || v.ReadOnly {
+						return zero, model.PortConflict(fmt.Sprintf("%s 无法确认二层 VLAN 配置，不能加入聚合组", name))
+					}
+					if v != (model.PortSettings{Mode: "access", VLANs: "1"}) {
 						return zero, model.PortConflict(fmt.Sprintf("%s 已有 VLAN 配置，请勾选迁移到聚合口并重新预览", name))
 					}
+				}
+				if s.Aggregate == "Bridge-Aggregation" {
 					target.Aggregate = s.Aggregate
 				}
 				if s.PrepareGroup != nil && from != target {

@@ -259,6 +259,9 @@ func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (m
 			if p.Switch == nil {
 				p.Switch = &model.PortSettings{}
 			}
+			if ag.LACP != "off" {
+				p.Switch = &model.PortSettings{LLDP: p.Switch.LLDP, Mode: "member", ReadOnly: true}
+			}
 			p.Switch.LACP, p.Switch.Group = ag.LACP, ag.Group
 		}
 	}

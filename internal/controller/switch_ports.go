@@ -81,7 +81,10 @@ func (ports portMap) checkGroups(requirePair bool) error {
 		if v.Group == 0 {
 			continue
 		}
-		if p, ok := first[v.Group]; ok && (p.LACP != v.LACP || p.Mode != v.Mode || p.VLANs != v.VLANs || p.PVID != v.PVID) {
+		// Hardware applies LACP separately. Standalone VLAN targets may be
+		// stale or unmanaged. The driver compares live VLANs before migration.
+		// FakeNOS applies all features together and requires identical targets.
+		if p, ok := first[v.Group]; ok && (p.LACP != v.LACP || requirePair && (p.Mode != v.Mode || p.VLANs != v.VLANs || p.PVID != v.PVID)) {
 			return fmt.Errorf("聚合组 %d 的 LACP 模式和 VLAN 配置须一致，请同时选择所有成员", v.Group)
 		}
 		first[v.Group] = v

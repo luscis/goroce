@@ -425,6 +425,10 @@ binding["SHA256"] = "bad"`, 1)
 	if revision() != rev+2 {
 		t.Fatal("stale retry superseded a newer scan")
 	}
+	if _, err := i.db.Exec("UPDATE node_scans SET expires=unixepoch() WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	scanRequest("", "", cfg.Token, 401)
 	// A newly issued script upgrades the same node, even across OS releases.
 	// Simulate a release change before starting the next download.
 	updated := bytes.Replace(i.bins["amd64"].data, []byte("GoRoCE test"), []byte("GoRoCE next"), 1)

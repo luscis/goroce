@@ -134,7 +134,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
       ["PFC 3", "rx_prio3_pause", "tx_prio3_pause"],
       [tr("PFC 暂停时长", "PFC pause duration"), "rx_prio3_pause_duration", "tx_prio3_pause_duration"],
       ["ECN", "rx_ecn_marks", "tx_ecn_marks"],
-      ["CNP", "rp_cnp_handled", "np_cnp_sent", [tr("处理", "Handled"), tr("发送", "Sent")]],
+      ["CNP", "rp_cnp_handled", "np_cnp_sent", [tr("RP 处理", "RP handled"), tr("NP 发送", "NP sent")]],
       ["RoCE", "np_ecn_marked_roce_packets", "roce_adp_retrans", ["ECN", tr("重传", "Retransmits")]],
     ].filter(([,rx,tx]) => available(rx) || available(tx));
     const values = (keys, labels = ["RX", "TX"]) => keys.map((key,i) =>

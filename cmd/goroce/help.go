@@ -19,7 +19,7 @@ Controller
   api       List and call controller API operations
   serve     Start the console and API for discovery or a planned fabric
   check     Validate a topology YAML file and count devices and uplinks
-  token     Locate or reset the administrator token
+  token     Locate, recover or rotate the administrator token
   invite    Issue one-time scripts to register or upgrade Linux nodes
   enroll    Prepare Linux nodes for join or add devices from JSON
   inspect   Read a remote device snapshot as JSON
@@ -69,18 +69,28 @@ var topics = map[string]commandHelp{
 		"goroce check -inventory examples/pilot.yaml",
 	},
 	"token": {
-		"token <path|reset> [options]",
-		"path   Print the administrator token file path without revealing the token.\nreset  Write a new token. Restart the controller to invalidate the old token and sessions.",
-		"goroce token path -port 8080\n  goroce help token reset",
+		"token <path|recover|rotate|reset> [options]",
+		"path     Print the administrator token file path.\nrecover  Replace an expired or lost administrator token locally.\nrotate   Replace the administrator token before expiry.\nreset    Alias for recover.",
+		"goroce token path -port 8080\n  goroce help token recover",
 	},
 	"token path": {
 		"token path [options]",
 		"Print the administrator token file path. GoRoCE checks -token-file, then\nGOROCE_TOKEN_FILE, then the current user’s configuration directory.",
 		"goroce token path -port 8080",
 	},
+	"token recover": {
+		"token recover [options]",
+		"Run locally as the controller service user. Write a new administrator token\nto the configured private file. The old token and its sessions stop working\non the next request. The default lifetime is 30 days.",
+		"goroce token recover -port 8080",
+	},
+	"token rotate": {
+		"token rotate [options]",
+		"Rotate the administrator token locally. Use the same port or token file as serve.\nOnly the path is printed. Reload clients that use the previous token.",
+		"goroce token rotate -port 8080",
+	},
 	"token reset": {
 		"token reset [options]",
-		"Write a new administrator token. Use the same port or token file as serve.\nRestart the controller to invalidate the old administrator token and sessions.",
+		"Write a new administrator token. Use the same port or token file as serve.\nThe old token and its sessions stop working without a restart.",
 		"goroce token reset -port 8080",
 	},
 	"invite": {

@@ -24,7 +24,7 @@ type CLI struct {
 // MyPower overwrites the pager with 13 spaces. Preserve any indentation
 // that follows, since the LLDP table uses fixed-width columns.
 var myPowerPage = regexp.MustCompile(`(?m)^---MORE---(?: {13})?`)
-var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*(\(config(?: interface (?:ethernet|port-channel) [0-9/]+|-if(?:-[a-zA-Z0-9/]+)?)?\)\s*#|[>#])$`)
+var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*(\(config(?: interface (?:ethernet|port-channel) [0-9/]+|-link-aggregation[0-9]+|-if(?:-[a-zA-Z0-9/]+)?)?\)\s*#|[>#])$`)
 var switchEscape = regexp.MustCompile("\x1b" + `\[[0-9;?]*[a-zA-Z~]`)
 
 func (cli *CLI) Read() (string, string, error) {

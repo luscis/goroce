@@ -221,7 +221,7 @@ func TestQoSChange(t *testing.T) {
 			}))
 			defer endpoint.Close()
 			op, review := "test-operator", "test-reviewer"
-			m := &monitor{db: db, client: *endpoint.Client(), auth: "lab-test", keys: map[string]string{"operator": op, "reviewer": review},
+			m := &monitor{db: db, client: *endpoint.Client(), auth: "lab-test", roles: map[string]tokenSource{"operator": staticTokenSource(op), "reviewer": staticTokenSource(review)},
 				endpoints: map[string]int{"node-1": endpoint.Listener.Addr().(*net.TCPAddr).Port, "leaf-a0": endpoint.Listener.Addr().(*net.TCPAddr).Port}, expected: map[string]map[string]metric{}, latest: map[string][]metric{}}
 			plan := fabric.Plan{Switches: []fabric.Switch{{Name: "leaf-a0", PortPrefix: "Eth1/", Plane: "A"}}, Hosts: []fabric.Host{{Name: "node-1", Connections: []fabric.Connection{{Leaf: "leaf-a0", LeafPort: 1, Netdev: "enp1s0f0"}}}}}
 			h, err := m.routes(plan, http.NotFoundHandler())

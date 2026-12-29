@@ -3,7 +3,8 @@ const credentials = (() => {
     ["credentials", "admin"].includes(p),
   );
   const path = "/api/v1/credentials";
-  const title = tr("凭据管理", "Credentials");
+  const canExport = currentUser.Permissions.some(p => p === "admin" || p === "credential_export");
+  const title = allowed ? tr("凭据管理", "Credentials") : tr("下载凭据", "Download credentials");
   const kinds = {
     controller: tr("控制器密钥", "Controller key"),
     password: tr("用户名和密码（SSH / Telnet）", "Username and password (SSH / Telnet)"),
@@ -213,7 +214,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
           <div class="row"><label><input type="checkbox" name="All">${tr("全选","Select all")}</label><small role="status"></small></div>
           <div class="exportProfiles">${items.map(c => `<label><input type="checkbox" name="ID" value="${c.ID}"><span>${esc(c.Name)} <small>${esc(c.User)} · ${kinds[c.Kind]}</small></span></label>`).join("")}</div>
         </fieldset>
-        <label>${tr("重新输入管理员登录令牌","Re-enter your administrator token")}<input type="password" name="Token" required autocomplete="off" spellcheck="false"></label>
+        <label>${tr("重新输入当前登录令牌","Re-enter your login token")}<input type="password" name="Token" required autocomplete="off" spellcheck="false"></label>
         <label>${tr("文件口令（至少 6 个字符，不能使用登录令牌）","Archive passphrase (at least 6 characters, different from your token)")}<input type="password" name="Passphrase" autocomplete="new-password" required minlength="6"></label>
         <label>${tr("确认文件口令","Confirm passphrase")}<input type="password" name="Confirm" autocomplete="new-password" required minlength="6"></label>
         <div role="alert"></div><div class="actions"><button type="button">${tr("取消","Cancel")}</button><button type="submit" class="add" disabled>${tr("验证并下载加密 ZIP","Verify and download encrypted ZIP")}</button></div>
@@ -235,7 +236,8 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       update();
       form.querySelector("[type=button]").onclick = () => {
         form.reset();
-        run(list);
+        if (allowed) run(list);
+        else $("#preferences").close();
       };
       form.onsubmit = e => {
         e.preventDefault();
@@ -258,11 +260,19 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
           download.download = "goroce-credentials.zip";
           download.click();
           setTimeout(() => URL.revokeObjectURL(download.href), 30000);
-          await list();
+          if (allowed) await list();
+          else $("#preferences").close();
         });
       };
     }
     async function list(active) {
+      if (!allowed) {
+        const items = await api("GET", "/export");
+        if (!root.isConnected) return;
+        if (!items.length) root.textContent = tr("暂无凭据", "No credentials yet");
+        else exportForm(items);
+        return;
+      }
       const { Items, Managed, PublicKey, Fingerprint } = await api();
       if (!root.isConnected) return;
       const columns = [tr("凭据名称", "Credential"), tr("用户名", "Username"),
@@ -287,7 +297,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         <td><code>${esc(n.Fingerprint || "—")}</code></td></tr>`).join("");
       root.innerHTML = `<div class="credentialList">
         <div class="row"><strong>SSH / Telnet · ${Items.length}</strong><div class="actions">
-          ${currentUser.Permissions.includes("admin") ? `<button id="exportCredentials" ${Items.length ? "" : "disabled"}>${tr("导出 CSV","Export CSV")}</button>` : ""}
+          ${canExport ? `<button id="exportCredentials" ${Items.length ? "" : "disabled"}>${tr("导出 CSV","Export CSV")}</button>` : ""}
           <button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div></div>
         <div role="alert"></div>
         <gr-pages grouped><div class="tableScroll"><table aria-label="${title}">
@@ -488,5 +498,5 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       return data;
     };
   }
-  return { title, allowed, manage, bind };
+  return { title, allowed, canExport, manage, bind };
 })();

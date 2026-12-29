@@ -17,6 +17,7 @@ import (
 
 	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
+	"github.com/luscis/goroce/internal/tokenfile"
 )
 
 // Original lab images model every NIC and switch port at 100 Gbps.
@@ -77,7 +78,7 @@ type monitor struct {
 	db         *sql.DB
 	endpoints  map[string]int
 	auth       string
-	keys       map[string]string
+	roles      map[string]tokenSource
 	expected   map[string]map[string]metric
 	mu         sync.RWMutex
 	latest     map[string][]metric
@@ -371,7 +372,7 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 func startLab(dir string, inv inventory, plan fabric.Plan, next http.Handler) (http.Handler, error) {
 	m := inv.performance
 	db := inv.db
-	m.keys = map[string]string{}
+	m.roles = map[string]tokenSource{}
 	m.client = http.Client{Timeout: 800 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	b, err := os.ReadFile(filepath.Join(dir, "endpoints.json"))
 	if err != nil {
@@ -380,18 +381,24 @@ func startLab(dir string, inv inventory, plan fabric.Plan, next http.Handler) (h
 	if err = json.Unmarshal(b, &m.endpoints); err != nil {
 		return nil, err
 	}
-	for _, k := range []string{"auth", "operator", "reviewer"} {
-		b, e := os.ReadFile(filepath.Join(dir, k))
-		if e != nil {
-			return nil, e
-		}
-		if len(b) < 32 {
-			return nil, fmt.Errorf("invalid lab credential")
-		}
-		m.keys[k] = string(b)
+	b, err = os.ReadFile(filepath.Join(dir, "auth"))
+	if err != nil {
+		return nil, err
 	}
-	m.auth = m.keys["auth"]
-	if m.keys["operator"] == m.keys["reviewer"] {
+	if len(b) < 32 {
+		return nil, fmt.Errorf("invalid lab credential")
+	}
+	m.auth = string(b)
+	for _, role := range []string{"operator", "reviewer"} {
+		source := fileTokenSource(filepath.Join(dir, role), tokenfile.DefaultDays)
+		if _, expires := source(); expires == 0 {
+			return nil, fmt.Errorf("invalid lab %s token", role)
+		}
+		m.roles[role] = source
+	}
+	operator, _ := m.roles["operator"]()
+	reviewer, _ := m.roles["reviewer"]()
+	if operator == reviewer {
 		return nil, fmt.Errorf("separate reviewer required")
 	}
 	mux, err := m.routes(plan, next)

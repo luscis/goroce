@@ -3,6 +3,7 @@ package maipu
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
@@ -81,8 +82,90 @@ func portChanges(from, to model.PortSettings) ([]string, error) {
 }
 
 func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.PortPlan, error) {
-	profile := portcfg.SSHProfile{ReadPorts: readPorts, EnableLLDP: "lldp run", Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Changes: portChanges,
+	profile := portcfg.SSHProfile{Join: joinVLAN, ReadPorts: readPorts, EnableLLDP: "lldp run", Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Changes: portChanges,
 		Interface: func(name string) string { return strings.Replace(name, "te0/", "tengigabitethernet0/", 1) },
-		Prompt:    func(name string) string { return "(config-if-" + name + ")#" }}
+		Prompt: func(name string) string {
+			if strings.HasPrefix(name, "link-aggregation ") {
+				return "(config-" + strings.ReplaceAll(name, " ", "") + ")#"
+			}
+			return "(config-if-" + name + ")#"
+		}}
 	return profile.Run(ctx, d.address, d.config, req)
+}
+
+func joinVLAN(cli *transport.CLI, s *portcfg.Session) {
+	s.Aggregate = "link-aggregation "
+	s.PrepareGroup = func(id int, _ string) ([]string, error) {
+		n := strconv.Itoa(id)
+		cmd := "show link-aggregation group " + n
+		raw, err := cli.Run(cmd)
+		if err != nil {
+			return nil, err
+		}
+		reply := strings.TrimSpace(strings.TrimPrefix(raw, cmd))
+		if reply == "Link Aggregation "+n+" does not exist." {
+			return []string{"link-aggregation " + n + " mode lacp"}, nil
+		}
+		if strings.TrimSpace(strings.Split(reply, "\n")[0]) != "Link Aggregation "+n || field(reply, "Type") != "switchport" || field(reply, "Mode") != "LACP" {
+			return nil, model.PortConflict("无法确认迈普二层 LACP 聚合组，已停止下发")
+		}
+		return nil, nil
+	}
+	s.JoinVLAN = &portcfg.JoinVLAN{
+		CheckDown: portcfg.DownPorts(func() ([]model.Interface, error) {
+			raw, err := cli.Run("show interface switchport brief")
+			if err != nil {
+				return nil, err
+			}
+			return ports(raw)
+		}),
+		ReadGroup: func(id int) (model.PortSettings, error) {
+			name := s.Aggregate + strconv.Itoa(id)
+			raw, err := cli.Run("show running-config interface " + name)
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			lines, err := portcfg.InterfaceLines(raw, name)
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			v, err := portcfg.ParseSwitchport(lines, "1")
+			if err != nil {
+				return v, err
+			}
+			pvid := "1"
+			if v.Mode == "access" {
+				pvid = v.VLANs
+			}
+			for _, line := range lines {
+				if n, ok := strings.CutPrefix(line, "switchport trunk pvid vlan "); ok {
+					pvid = n
+				}
+			}
+			n, _ := strconv.Atoi(pvid)
+			return portVLAN(lines, n)
+		},
+		NewGroup: func(name string, v model.PortSettings) ([]string, error) {
+			lines, err := portChanges(model.PortSettings{Mode: "access", VLANs: "1"}, v)
+			if err != nil {
+				return nil, err
+			}
+			return append(append([]string{"interface " + name}, lines...), "exit"), nil
+		},
+		Member: func(name string, v, to model.PortSettings) ([]string, error) {
+			cmds := []string{"interface " + strings.Replace(name, "te0/", "tengigabitethernet0/", 1)}
+			if v.Mode == "trunk" {
+				reset, err := portChanges(v, model.PortSettings{Mode: "trunk", VLANs: "1", PVID: 1})
+				if err != nil {
+					return nil, err
+				}
+				cmds = append(cmds, reset...)
+				cmds = append(cmds, "switchport mode access")
+			}
+			if v.Mode == "access" && v.VLANs != "1" {
+				cmds = append(cmds, "switchport access vlan 1")
+			}
+			return append(cmds, "link-aggregation "+strconv.Itoa(to.Group)+" "+to.LACP, "exit"), nil
+		},
+	}
 }

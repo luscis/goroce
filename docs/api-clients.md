@@ -40,6 +40,8 @@ print(client.list_operations(query={"limit": 10}))
 | 设备列表 | `list-devices` | `list_devices()` |
 | 查看拓扑 | `get-topology` | `get_topology()` |
 | 管理员查看 Token | `list-tokens` | `list_tokens()` |
+| 轮转有效授权 Token | `rotate-token ID` | `rotate_token(id)` |
+| 轮转默认管理员 Token | `rotate-default-token -session -file -` | `rotate_default_token(body)` |
 | 查看凭据 | `list-credentials` | `list_credentials()` |
 | 加密导出 CSV | `export-credentials -session -file - -out backup.zip` | `export_credentials(body)` |
 | 手动扫描 | `scan-device 51` | `scan_device(51)` |
@@ -69,7 +71,7 @@ preview = client.apply_device_qos(device_id, {
 print(preview)
 ```
 
-`update-qos` 保存目标。交换机实际下发需要核对预览命令，使用相同版本、`Confirm: true` 和预览返回的 `Digest` 再次调用 `apply-device-qos`。服务器网卡使用 `apply-qos`，Bond 使用 `apply-bond`，均受控制器原有权限及版本检查约束。
+`update-qos` 保存目标。交换机实际下发需要核对预览命令，使用相同版本、`Confirm: true` 和预览返回的 `Digest` 再次调用 `apply-device-qos`。服务器网卡使用 `apply-qos`，Bond 使用 `apply-bond`，均受控制器原有权限及版本检查约束。真机下发确认返回任务编号。通过 `./goroce api get-task ID` 或 `client.get_task(id)` 查询[对账结果](api-reference.md#任务中心)。
 
 ### SSH 主机密钥
 
@@ -105,7 +107,7 @@ while True:
 
 ### 下载与事件流
 
-- 导出凭据须使用管理员会话。CLI 的令牌文件应存放会话密钥，SDK 用 `Client(url, session=session_key)`。请求体的 `IDs` 是选中的凭据编号数组，`Token` 是原管理员登录令牌，`Passphrase` 是独立文件口令（至少 6 个字符）。请通过标准输入或内存传入敏感字段。返回的加密 ZIP 中包含 `credentials.csv`，解压后请按明文凭据保管。
+- 下载凭据须使用管理员或有 `credential_export` 权限的会话。可通过 `GET /api/v1/credentials/export` 查询可选凭据。CLI 的令牌文件应存放会话密钥，SDK 用 `Client(url, session=session_key)`。请求体的 `IDs` 是选中的凭据编号数组，`Token` 是当前会话的原登录令牌，`Passphrase` 是独立文件口令（至少 6 个字符）。请通过标准输入或内存传入敏感字段。返回的加密 ZIP 中包含 `credentials.csv`，解压后请按明文凭据保管。
 - `binary` 操作要求显式指定 `-out 新文件` 或 `-out -`。例如 `./goroce api issue-join-scripts -file nodes.json -out node-1.py`，输入为 `[{"Name":"node-1","Target":"10.20.0.21"}]`。单台返回脚本，多台返回 ZIP。脚本含一次性凭据。CLI 对新文件设置私有权限并拒绝覆盖已有文件。SDK 返回 `bytes`。
 - Join 的预检、二进制下载、注册和节点扫描使用 HTTPS 注册地址及对应的邀请或扫描令牌。下载前需完成预检。实验室控制接口使用实验室角色令牌。
 - 普通发现模式下，`-sync-interval 0` 停用性能采集，性能和事件接口可能返回 404。实验室相关路由也依赖对应功能开启。

@@ -53,7 +53,9 @@ func TestAccessPermissions(t *testing.T) {
 	var list []accessKey
 	qosCall(t, h, "GET", "tokens", scenarioToken, nil, 200, &list)
 	raw, _ := json.Marshal(list)
-	if len(list) != 1 || list[0].LastUsed == 0 || bytes.Contains(raw, []byte(key.Token)) || !reflect.DeepEqual(list[0].Permissions, []string{"network", "qos"}) {
+	if len(list) != 2 || !list[0].Default || list[0].ID != 0 || list[0].LastUsed == 0 ||
+		!reflect.DeepEqual(list[0].Permissions, []string{"admin"}) || bytes.Contains(raw, []byte(scenarioToken)) ||
+		list[1].Default || list[1].LastUsed == 0 || bytes.Contains(raw, []byte(key.Token)) || !reflect.DeepEqual(list[1].Permissions, []string{"network", "qos"}) {
 		t.Fatal("bad metadata")
 	}
 	req := httptest.NewRequest("GET", "http://localhost:8080/api/v1/tokens", nil)

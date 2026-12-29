@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -64,6 +65,10 @@ func (i inventory) applyBond(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "配置数据库不可用", 500)
 		return
 	}
+	if runningTask(r) == nil {
+		i.submit(w, r, req, i.applyBond)
+		return
+	}
 	dev, err := i.scanDriver(node)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
@@ -93,7 +98,39 @@ func (i inventory) applyBond(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 502)
 		return
 	}
-	_, _, err = i.snapshot(ctx, rawID)
-	result.Refreshed = err == nil
+	beginCheck(r)
+	raw, _, err = i.snapshot(r.Context(), rawID)
+	var after driver.Snapshot
+	if err != nil || json.Unmarshal(raw, &after) != nil {
+		http.Error(w, "Bond 已下发，对账扫描失败", 502)
+		return
+	}
+	if req.Action == "apply" {
+		found := false
+		for _, bond := range after.Bonds {
+			if bond.Name != goal.Bond.Name {
+				continue
+			}
+			found = true
+			if !goal.Bond.Remove && (bond.Mode != goal.Bond.Mode || !sameMembers(bond.Members, goal.Bond.Members)) {
+				http.Error(w, "Bond 模式或成员与目标不一致", 409)
+				return
+			}
+		}
+		if found == goal.Bond.Remove {
+			http.Error(w, "Bond 回读与目标不一致", 409)
+			return
+		}
+	}
+	result.Refreshed = true
 	json.NewEncoder(w).Encode(result)
+}
+
+func sameMembers(a, b []string) bool {
+	for _, name := range b {
+		if !slices.Contains(a, name) {
+			return false
+		}
+	}
+	return len(a) == len(b)
 }

@@ -90,7 +90,7 @@ func portSettings(feature string, lines []string) (model.PortSettings, error) {
 }
 
 func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.PortPlan, error) {
-	profile := portcfg.SSHProfile{EnableLLDP: "feature lldp", Start: startCLI, Valid: ethernet.Valid, Global: globalLLDP, Parse: portSettings,
+	profile := portcfg.SSHProfile{Join: joinVLAN, EnableLLDP: "feature lldp", Start: startCLI, Valid: ethernet.Valid, Global: globalLLDP, Parse: portSettings,
 		Interface: func(name string) string { return "Ethernet" + strings.TrimPrefix(ethernet.Short(name), "Eth") },
 		Prompt:    func(string) string { return "(config-if)#" },
 		Changes: func(from, to model.PortSettings) ([]string, error) {
@@ -121,4 +121,58 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 			return append(lines, pvid...), nil
 		}}
 	return profile.Run(ctx, d.address, d.config, req)
+}
+
+// NX-OS checks the VLAN of the joining port against the port-channel.
+// Keep the physical VLAN compatible until membership takes effect.
+func joinVLAN(cli *transport.CLI, s *portcfg.Session) {
+	s.Aggregate = "port-channel"
+	s.PrepareGroup = func(id int, _ string) ([]string, error) {
+		raw, err := cli.Run("show interface | json")
+		if err != nil {
+			return nil, err
+		}
+		if _, err = nxPorts(raw); err != nil {
+			return nil, err
+		}
+		name := s.Aggregate + strconv.Itoa(id)
+		for _, row := range nxRows(nxObject(raw), "interface") {
+			if strings.EqualFold(nxValue(row, "interface"), name) {
+				return nil, nil
+			}
+		}
+		return []string{"interface " + name, "switchport", "exit"}, nil
+	}
+	check := portcfg.DownPorts(func() ([]model.Interface, error) {
+		raw, err := cli.Run("show interface | json")
+		if err != nil {
+			return nil, err
+		}
+		return nxPorts(raw)
+	})
+	s.JoinVLAN = &portcfg.JoinVLAN{
+		CheckDown: func(name string) error { return check(ethernet.Short(name)) },
+		ReadGroup: func(id int) (model.PortSettings, error) {
+			name := s.Aggregate + strconv.Itoa(id)
+			raw, err := cli.Run("show running-config interface " + name)
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			lines, err := portcfg.InterfaceLines(raw, name)
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			return portSettings("vlan", lines)
+		},
+		NewGroup: func(name string, v model.PortSettings) ([]string, error) {
+			lines, err := portcfg.Switchport(model.PortSettings{Mode: "access", VLANs: "1"}, v, "switchport trunk allowed vlan ")
+			if err != nil {
+				return nil, err
+			}
+			if v.PVID != 0 {
+				lines = append(lines, "switchport trunk native vlan "+strconv.Itoa(v.PVID))
+			}
+			return append(append([]string{"interface " + name}, lines...), "exit"), nil
+		},
+	}
 }

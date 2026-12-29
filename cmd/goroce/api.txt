@@ -4,13 +4,18 @@ logout                  DELETE /session
 list-tokens             GET    /tokens
 issue-token             POST   /tokens                     json
 edit-token              PATCH  /tokens/{id}                json
+rotate-token            POST   /tokens/{id}/rotate
+rotate-default-token    POST   /tokens/default/rotate       json
 revoke-token            DELETE /tokens/{id}
+list-tasks              GET    /tasks
+get-task                GET    /tasks/{id}
 list-operations         GET    /operations
 list-credentials        GET    /credentials
 create-credential       POST   /credentials                json
 update-credential       PUT    /credentials/{id}           json
 delete-credential       DELETE /credentials/{id}
 get-public-key          GET    /credentials/{id}/public-key
+list-export-credentials GET    /credentials/export
 export-credentials      POST   /credentials/export         json binary
 trust-host              POST   /credentials/trust-host     json
 get-topology            GET    /topology

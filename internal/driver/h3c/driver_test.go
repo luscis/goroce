@@ -205,3 +205,12 @@ func TestTrunkPVIDAndPortRemoval(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberCleanup(t *testing.T) {
+	v := model.PortSettings{Mode: "trunk", VLANs: "99,200", PVID: 99}
+	got, err := migrateMember("p1", v, model.PortSettings{LACP: "passive", Group: 12})
+	want := []string{"interface p1", "port trunk permit vlan 1", "port trunk pvid vlan 1", "undo port trunk permit vlan 99 200", "port link-type access", "port link-aggregation group 12", "lacp mode passive", "quit"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatal(got, err)
+	}
+}

@@ -111,16 +111,30 @@ func portVLAN(lines []string, pvid int) (model.PortSettings, error) {
 	return v, nil
 }
 
-func readPorts(cli *transport.CLI, feature string, names []string) (map[string]model.PortSettings, error) {
+func readPorts(cli *transport.CLI, feature string, names []string) (model.PortPlan, error) {
+	plan := model.PortPlan{Global: true}
 	brief, err := cli.Run("show interface switchport brief")
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
 	raw, err := cli.Run(vlanCommand)
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
-	return selectedPorts(feature, names, brief, raw)
+	plan.Ports, err = selectedPorts(feature, names, brief, raw)
+	if err == nil && feature == "lacp" {
+		// Membership and VLAN must come from the same pair of tables.
+		blocks, _ := switchportBlocks(raw)
+		pvids := briefPVIDs(brief)
+		vlans := map[string]model.PortSettings{}
+		for _, name := range names {
+			if v, e := portVLAN(blocks[name], pvids[name]); e == nil {
+				vlans[name] = v
+			}
+		}
+		portcfg.MemberVLANs(&plan, vlans)
+	}
+	return plan, err
 }
 
 func selectedPorts(feature string, names []string, brief, raw string) (map[string]model.PortSettings, error) {

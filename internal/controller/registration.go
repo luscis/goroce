@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/luscis/goroce/internal/node"
+	"github.com/luscis/goroce/internal/tokenfile"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -228,7 +229,7 @@ func (i inventory) accept(w http.ResponseWriter, r *http.Request) {
 	token := base64.RawURLEncoding.EncodeToString(secret[:])
 	digest := sha256.Sum256([]byte(token))
 	if err == nil {
-		_, err = tx.Exec("INSERT OR REPLACE INTO node_scans(id,hash) VALUES(?,?)", id, digest[:])
+		_, err = tx.Exec("INSERT OR REPLACE INTO node_scans(id,hash,expires) VALUES(?,?,unixepoch()+?)", id, digest[:], tokenfile.DefaultDays*86400)
 	}
 	if err == nil {
 		err = setSyncTarget(tx, id, true)

@@ -41,6 +41,7 @@ func (q QoS) Validate(sw bool) error {
 // or priority, so absent observations must stay distinct from zero.
 type RoCEQoS struct {
 	ECNPriority    int         `json:",omitempty"`
+	MissingECN     []string    `json:",omitempty"` // UP 3 sysfs controls confirmed absent, never inferred from unreadable values.
 	Trust          string      `json:",omitempty"`
 	CMAToS         *int        `json:",omitempty"`
 	CNPDSCP        *int        `json:",omitempty"`

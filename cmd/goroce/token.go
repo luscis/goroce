@@ -8,7 +8,7 @@ import (
 
 func tokenCommand(args []string) error {
 	name := "token"
-	if len(args) > 0 && (args[0] == "path" || args[0] == "reset") {
+	if len(args) > 0 && (args[0] == "path" || args[0] == "reset" || args[0] == "recover" || args[0] == "rotate") {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -28,7 +28,7 @@ func tokenCommand(args []string) error {
 		return err
 	}
 	if name == "token" || fs.NArg() != 0 {
-		return fmt.Errorf("Usage  goroce token <path|reset> [options]. Run goroce help token for details")
+		return fmt.Errorf("Usage  goroce token <path|recover|rotate|reset> [options]. Run goroce help token for details")
 	}
 	path, err := tokenfile.Path(*file, *port)
 	if err != nil {
@@ -41,6 +41,6 @@ func tokenCommand(args []string) error {
 	if err := tokenfile.Reset(path); err != nil {
 		return err
 	}
-	fmt.Printf("New administrator token written to %s. Restart the corresponding GoRoCE controller.\n", path)
+	fmt.Printf("New administrator token written to %s. The controller reads it on the next request.\n", path)
 	return nil
 }

@@ -96,7 +96,7 @@ func TestBondLab(t *testing.T) {
 		json.NewEncoder(w).Encode(sample{Name: leaf, Simulated: true, Ports: []reading{{Port: "Eth1/1", Peer: node, Remote: "eth0", Switch: &modes}, {Port: "Eth1/2", Peer: node, Remote: "eth1", Switch: &modes}}})
 	}))
 	defer sw.Close()
-	m := &monitor{db: db, client: *server.Client(), keys: map[string]string{"operator": "op", "reviewer": "review"}, endpoints: map[string]int{node: server.Listener.Addr().(*net.TCPAddr).Port, leaf: sw.Listener.Addr().(*net.TCPAddr).Port}, expected: map[string]map[string]metric{}, latest: map[string][]metric{}}
+	m := &monitor{db: db, client: *server.Client(), roles: map[string]tokenSource{"operator": staticTokenSource("op"), "reviewer": staticTokenSource("review")}, endpoints: map[string]int{node: server.Listener.Addr().(*net.TCPAddr).Port, leaf: sw.Listener.Addr().(*net.TCPAddr).Port}, expected: map[string]map[string]metric{}, latest: map[string][]metric{}}
 	plan := fabric.Plan{Switches: []fabric.Switch{{Name: leaf, Plane: "A", PortPrefix: "Eth1/"}}, Hosts: []fabric.Host{{Name: node, Connections: []fabric.Connection{{Leaf: leaf, LeafPort: 1, Netdev: "eth0"}, {Leaf: leaf, LeafPort: 2, Netdev: "eth1"}}}}}
 	h, err := m.routes(plan, http.NotFoundHandler())
 	if err != nil {

@@ -85,3 +85,35 @@ func CheckDown(read func(string) (string, error), name string) error {
 	}
 	return fmt.Errorf("%s 未确认处于 DOWN 状态，已停止 VLAN 迁移", name)
 }
+
+// Check one status table per preview or confirmation, including all members.
+func DownPorts(read func() ([]model.Interface, error)) func(string) error {
+	var states map[string]string
+	return func(name string) error {
+		if states == nil {
+			list, err := read()
+			if err != nil {
+				return err
+			}
+			states = map[string]string{}
+			for _, p := range list {
+				states[p.Name] = p.State
+			}
+		}
+		if states[name] != "down" {
+			return model.PortConflict(fmt.Sprintf("%s 未确认处于 DOWN 状态，已停止 VLAN 迁移", name))
+		}
+		return nil
+	}
+}
+
+func MemberVLANs(plan *model.PortPlan, vlans map[string]model.PortSettings) {
+	plan.MemberVLANs = map[string]model.PortSettings{}
+	for name, ag := range plan.Ports {
+		if ag.LACP != "off" {
+			plan.MemberVLANs[name] = model.PortSettings{Mode: "member", ReadOnly: true}
+		} else if v, ok := vlans[name]; ok {
+			plan.MemberVLANs[name] = v
+		}
+	}
+}

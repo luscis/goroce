@@ -2,18 +2,48 @@ package controller
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/yeka/zip"
 )
+
+const credentialExportPermission = "credential_export"
+
+// Export-only tokens need the selection list, not device bindings or host keys.
+func (i inventory) exportChoices(w http.ResponseWriter, r *http.Request) {
+	type choice struct {
+		ID               int64
+		Name, User, Kind string
+	}
+	fail := func() { http.Error(w, errCredential.Error(), http.StatusInternalServerError) }
+	rows, err := i.db.QueryContext(r.Context(), "SELECT id,name,username,kind FROM ssh_credentials ORDER BY name")
+	if err != nil {
+		fail()
+		return
+	}
+	defer rows.Close()
+	items := []choice{}
+	for rows.Next() {
+		var c choice
+		if err := rows.Scan(&c.ID, &c.Name, &c.User, &c.Kind); err != nil {
+			fail()
+			return
+		}
+		c.Kind = credentialKind(c.Kind)
+		items = append(items, c)
+	}
+	if rows.Err() != nil {
+		fail()
+		return
+	}
+	json.NewEncoder(w).Encode(items)
+}
 
 type credentialExport struct {
 	IDs        []int64
@@ -21,44 +51,19 @@ type credentialExport struct {
 	Passphrase string
 }
 
-// Require a live administrator session and the original login token on every
-// download. A bearer header alone must never count as both checks.
-func (s *sessions) confirmExport(who identity, token string) bool {
-	now := time.Now().Unix()
-	digest := sha256.Sum256([]byte(token))
-	s.Lock()
-	defer s.Unlock()
-	login, ok := s.active[who.key]
-	if !ok || login.expires <= now || login.digest != who.digest || login.exportBlockedUntil > now {
-		return false
-	}
-	valid := subtle.ConstantTimeCompare(digest[:], login.digest[:]) == 1
-	if valid {
-		login.exportFailures = 0
-	} else {
-		login.exportFailures++
-		if login.exportFailures >= 5 {
-			login.exportFailures = 0
-			login.exportBlockedUntil = now + 60
-		}
-	}
-	s.active[who.key] = login
-	return valid
-}
-
 func (i inventory) exportCredentials(s *sessions) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		who := r.Context().Value(identityKey{}).(identity)
 		if who.key == ([32]byte{}) {
-			http.Error(w, "请先使用管理员令牌登录，再导出凭据", http.StatusForbidden)
+			http.Error(w, "请先使用有下载凭据权限的令牌登录", http.StatusForbidden)
 			return
 		}
 		var in credentialExport
 		if !readInput(w, r, &in) {
 			return
 		}
-		if !s.confirmExport(who, in.Token) {
-			http.Error(w, "管理员令牌验证失败，连续失败 5 次后请等待 1 分钟", http.StatusForbidden)
+		if !s.confirmToken(who, in.Token) {
+			http.Error(w, "登录令牌验证失败，连续失败 5 次后请等待 1 分钟", http.StatusForbidden)
 			return
 		}
 		if utf8.RuneCountInString(strings.TrimSpace(in.Passphrase)) < 6 || strings.TrimSpace(in.Passphrase) == in.Token {

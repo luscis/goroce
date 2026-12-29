@@ -353,7 +353,8 @@ const capacity = (() => {
           button.setAttribute("aria-pressed", button.dataset.rows === rows);
       }
       const saved = localStorage.getItem(key);
-      const defaultRows = rack.childElementCount > 32 ? "4" : "2";
+      const count = rack.childElementCount;
+      const defaultRows = count < 16 ? "1" : count <= 32 ? "2" : "4";
       arrange(choices.some(b => b.dataset.rows === saved) ? saved : defaultRows);
       layout.onclick = e => {
         const rows = e.target.dataset.rows;

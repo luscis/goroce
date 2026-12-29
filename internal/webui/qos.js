@@ -89,22 +89,23 @@ function mountQoS(
   const portGrid = (key, label) =>
     `<div class="maskGrid">${interfaces.map((i) => `<label title="${esc([i.Name, i.peer].filter(Boolean).join(" · "))}"><input type="checkbox" name="${key}" value="${esc(i.Name)}" aria-label="${esc(i.Name)} ${label}"><span>${esc(i.Name.slice(skip))}</span></label>`).join("")}</div>`;
   root.innerHTML = `<form class="qos">
- <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(server ? tr("配置节点的 RDMA 优先级、拥塞响应和优先级流控。", "Set RDMA priority, congestion response and priority flow control.") : tr("选择交换机端口，分别设置 ECN 标记与 PFC 流控。", "Select ports and configure ECN marking and PFC independently."))}</h2><small>RoCEv2</small></div>
- <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · NP/RP 3 · PFC 3", "Node readback · NP/RP 3 · PFC 3")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
+ <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(rocePriorityLimit)}</h2><small>RoCEv2</small></div>
+ <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · UP 3 · NP / RP / PFC", "Node readback · UP 3 · NP / RP / PFC")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
+ ${server ? '<div class="ecnWarning failure" role="alert" hidden></div>' : ""}
  <fieldset${server ? "" : ' class="portMask"'}><legend>${icon("overview")}${tr("RDMA 流量分类 / ECN", "RDMA traffic classification / ECN")}</legend>
  <div class="qosFields single"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<input name="RDMAPriority" readonly value="3"></label>
  <small><span class="priorityHint">${tr("RDMA 数据 · DSCP 26 → UP 3 → 队列 3", "RDMA data · DSCP 26 → UP 3 → queue 3")}${server ? tr(" · RoCE ToS 106（ECN 位 2）", " · RoCE ToS 106 (ECN bits 2)") : ""}</span><br>
- ${server ? tr("ECN 优先级 3（NP/RP） · CNP DSCP 48 → UP 6", "ECN priority 3 (NP/RP) · CNP DSCP 48 → UP 6")
+ ${server ? tr("NP 和 RP 均按 RDMA 数据优先级启用（enable/3）。", "NP and RP both use the RDMA data priority (enable/3).")
    : onyx ? tr("按端口的实际 TC 映射回读 ECN，信任模式和 TC 见下表。", "ECN readback follows each port’s TC mapping. See trust and TC below.")
    : nxos ? tr("回读 CoS 3 的 PFC 和 QoS 组 3 的出口策略。", "Reading PFC for CoS 3 and the egress policy for QoS group 3.")
    : maipu ? tr("PFC 表未列出的端口显示未知。", "PFC is unknown for ports missing from the table.")
    : tr("请核对交换机的实际队列映射。", "Verify the switch queue mapping.")}</small></div>
  ${
    server
-     ? `<div class="qosFields cnpFields">
- <label><span>${tr("CNP 优先级（UP）", "CNP priority (UP)")} · DSCP 48</span><input name="CNPPriority" readonly value="6"></label>
- <label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP" required><option value="" disabled></option>${onOff}</select></label>
- <label>${tr("RP · 发送端响应 CNP", "RP · Sender responds to CNPs")}<select name="RP" required><option value="" disabled></option>${onOff}</select></label></div>`
+     ? `<div class="qosFields">
+ <label>${tr("NP · 接收端通知", "NP · Receiver notification")}<select name="NP" required><option value="" disabled></option>${onOff}</select></label>
+ <label>${tr("RP · 发送端响应", "RP · Sender reaction")}<select name="RP" required><option value="" disabled></option>${onOff}</select></label>
+ <small>${tr("接收端 NP 收到带 CE 标记的数据后发回 CNP。发送端 RP 收到 CNP 后降低对应流的速率。", "The receiver’s NP sends a CNP for CE-marked data. The sender’s RP slows that flow when the CNP arrives.")}</small></div>`
      : `<div class="qosFields thresholds"><label>${tr("队列标记", "Queue marking")}<select name="Marking" required>${switchRead ? '<option value="" disabled selected></option>' : ""}${onOff}</select></label>
  <label>${tr("Kmin · 起始阈值 (KiB)", "Kmin · Start threshold (KiB)")}<input name="MinKiB" type="number" min="0" max="1073741823" required></label>
  <label>${tr("Kmax · 结束阈值 (KiB)", "Kmax · End threshold (KiB)")}<input name="MaxKiB" type="number" min="1" max="1073741824" required></label>
@@ -121,6 +122,12 @@ function mountQoS(
  ${portGrid("enabled", tr("启用 RDMA / ECN", "Enable RDMA / ECN"))}
  <small>${tr("选中端口共用 RDMA 优先级和 ECN 参数。未选端口关闭 ECN 标记，不改变 PFC。", "Selected ports share RDMA priority and ECN settings. Unselected ports disable ECN marking and retain their PFC settings.")}</small>`}
  </fieldset>
+ ${server ? `<fieldset><legend>${icon("reverse")}${tr("CNP 拥塞通知回程", "CNP feedback path")}</legend>
+ <div class="qosFields single">
+ <label>${tr("CNP 优先级（UP）", "CNP priority (UP)")}<input name="CNPPriority" readonly value="6"></label>
+ <small>${tr("CNP 回包 · DSCP 48 → UP 6", "CNP feedback · DSCP 48 → UP 6")}<br>
+ ${tr("UP 6 用于转发反馈报文。下发时保留 NP 和 RP 的 enable/6 原值。", "UP 6 carries feedback packets. Applying settings preserves enable/6 for both NP and RP.")}</small></div>
+ </fieldset>` : ""}
  <fieldset><legend>${icon("tune")}${tr("优先级流量控制（PFC）· 可选", "Priority flow control (PFC) · Optional")}</legend>
  <div class="qosFields${server ? " single" : ""}"><label><span class="pfcTarget"></span><select name="PFC"><option value="">${tr("保持原配置", "Keep current settings")}</option>${onOff}</select></label>
  ${server ? "" : `<label class="pfcPriority">${tr("PFC 优先级", "PFC priority")}<select name="PFCPriority">${priorities}</select></label>`}
@@ -271,6 +278,16 @@ function mountQoS(
   }
   function nodeSettings() {
     const values = {}, labels = {};
+    const warning = form.querySelector(".ecnWarning");
+    const missing = interfaces.flatMap(i => {
+      const roles = roceDetails(i)?.MissingECN;
+      return roles?.length ? [i.Name + " (" + roles.join("/") + ")"] : [];
+    });
+    warning.hidden = !missing.length;
+    warning.textContent = missing.length ? missing.join(", ") + tr(
+      " 缺少优先级 3 的 ECN 控制接口（enable/3）。无法下发整组配置，包括 PFC。请检查节点驱动后重新读取。",
+      " lacks priority 3 ECN controls (enable/3). This blocks the entire update, including PFC. Check the node driver and reload."
+    ) : "";
     for (const key of ["NP", "RP", "PFC"]) {
       const ports = interfaces.map((i) => reading(i)?.[key]);
       const known = new Set(ports.filter((v) => v != null));
@@ -485,7 +502,8 @@ function mountQoS(
     if (apply)
       apply.disabled =
         !saved || priority !== 3 || !!form.dataset.dirty || !revision ||
-        !deviceRead || deviceRead.Cached || savedPriority !== priority || JSON.stringify(value()) !== JSON.stringify(saved);
+        !deviceRead || deviceRead.Cached || !form.querySelector(".ecnWarning").hidden ||
+        savedPriority !== priority || JSON.stringify(value()) !== JSON.stringify(saved);
     preview.disabled =
       !saved ||
       priority !== savedPriority ||
@@ -718,7 +736,19 @@ function mountQoS(
       }
       submitted = true;
       report(tr("正在下发并回读交换机端口…", "Applying and verifying switch ports…"));
-      await request(url, "POST", { ...target, Digest: plan.Digest, Confirm: true });
+      const task = await request(url, "POST", { ...target, Digest: plan.Digest, Confirm: true });
+      if (task.State === "queued") {
+        account.trackTask(task, (msg, bad) => {
+          status(msg);
+          if (bad) review.failure(msg);
+          else review.progress(msg);
+        }, async result => {
+          if (!form.isConnected) return;
+          device.Revision = Math.max(device.Revision, result.DeviceRevision);
+          if (form.dataset.dirty !== "1") await load(true);
+        });
+        return;
+      }
       await load(true);
       report(tr("已回读核验端口变更，标记概率未下发。", "Port changes verified. Probability was omitted."));
     } catch (err) {
@@ -763,6 +793,15 @@ function mountQoS(
           "POST",
           { Revision: revision, Confirm: true },
         );
+        if (result.State === "queued") {
+          account.trackTask(result, status, async () => {
+            if (!form.isConnected) return;
+            const latest = (await request("/api/v1/devices")).find(d => d.ID === id);
+            if (latest) { device.Revision = latest.Revision; device.Snapshot = latest.Snapshot; }
+            if (form.dataset.dirty !== "1") await load();
+          });
+          return;
+        }
         if (result.Refreshed) {
           const devices = await request("/api/v1/devices");
           const latest = devices.find((d) => d.ID === id);

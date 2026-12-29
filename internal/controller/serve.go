@@ -19,6 +19,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	src := fs.String("inventory", "", "Path to the planned topology YAML file")
 	db := fs.String("db", "goroce.db", "SQLite database file")
 	tokenFile := fs.String("token-file", "", "Controller API token file")
+	adminDays := fs.Int("admin-token-days", tokenfile.DefaultDays, "Administrator token lifetime in days (1-365)")
 	loginSSH := fs.String("login-ssh", "", "Publish an SSH retrieval command on the login page for [user@]host")
 	joinAddr := fs.String("join-addr", "", "Node registration address (defaults to -https-addr or 127.0.0.1:0)")
 	binDir := fs.String("node-bin-dir", "", "Directory with goroce-linux-amd64 or goroce-linux-arm64 builds. Linux defaults to the running binary")
@@ -67,7 +68,14 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := tokenfile.Load(*tokenFile, *port, true)
+	if *adminDays < 1 || *adminDays > 365 {
+		return fmt.Errorf("admin-token-days must be between 1 and 365")
+	}
+	tokenPath, err := tokenfile.Path(*tokenFile, *port)
+	if err != nil {
+		return err
+	}
+	_, err = tokenfile.Load(tokenPath, *port, true)
 	if err != nil {
 		return err
 	}
@@ -111,7 +119,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	pool := newDiagnosticPool()
 	defer pool.close()
 	inv := inventory{mailer: newMailNotifier(), diagnosticsPool: pool, db: store, open: driver.Open, legacy: *legacy, bins: bins,
-		login: login}
+		admin: fileAdministrator(tokenPath, *adminDays), login: login}
 	if *syncInterval > 0 {
 		inv.syncer = &deviceSync{interval: *syncInterval, diagnosticInterval: *diagnosticInterval, parallel: *syncParallel}
 		if *switchCollection {
@@ -145,7 +153,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 			return err
 		}
 	}
-	api, err := inv.handler(ui, token)
+	api, err := inv.handler(ui, "")
 	if err != nil {
 		return err
 	}

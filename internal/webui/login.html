@@ -83,9 +83,9 @@ footer svg{width:14px}
 </details>
 <details>
 <summary><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v6l3 2"/></svg><span data-en="Recover access">恢复访问</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
-<p data-en="If the file exists, use the instructions above. For a lost delegated token, ask an administrator to revoke it and issue a replacement.">管理员令牌文件还在时，按上方步骤取回。若丢失的是授权令牌，请联系管理员撤销并重新签发。</p>
+<p data-en="If the token is still valid, use the instructions above. For a lost delegated token, ask an administrator to revoke it and issue a replacement.">管理员令牌仍有效时，按上方步骤取回。若丢失的是授权令牌，请联系管理员撤销并重新签发。</p>
 {{if .Reset}}
-<p data-en="Only if the administrator token is lost or compromised, run this from the controller installation directory as the service account. Restart the service to invalidate the old administrator token and all sessions, then retrieve the new token above.">仅当管理员令牌丢失或泄露时，用服务账号在控制器安装目录执行重置。重启服务后，原管理员令牌和所有会话失效。再按上方步骤获取新令牌。</p>
+<p data-en="If the administrator token expired, was lost or was compromised, run this locally on the controller as the service account. The old token and its sessions stop working immediately. Retrieve the new token above.">管理员令牌过期、丢失或泄露时，用服务账号在控制器安装目录执行恢复命令。旧令牌及其会话立即失效，无需重启。再按上方步骤获取新令牌。</p>
 <div class="command"><code>{{.Reset}}</code></div>
 {{else}}<p data-en="Contact the deployment administrator for recovery.">请联系部署管理员恢复访问。</p>{{end}}
 </details>

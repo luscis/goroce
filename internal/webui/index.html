@@ -4,7 +4,7 @@
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 <title>{{if .Discovered}}接线发现{{else}}{{.Name}}{{end}} · GoRoCE</title>
 <style>
-:root{color-scheme:dark;--rail:218px}
+:root{color-scheme:dark;--rail:224px}
 *{box-sizing:border-box}
 body{margin:0;background:#000;color:#e3e7ed;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
 header{position:fixed;inset:0 auto 0 0;width:var(--rail);border-right:1px solid #26292c;background:#090a0c;padding:16px 10px;display:flex;flex-direction:column}
@@ -47,6 +47,7 @@ svg text{font:14px system-ui;fill:#e4ecf6}svg text:first-of-type{font-size:12px;
 .tiles a:hover{border-color:var(--blue);text-decoration:none}
 .tiles small{display:block;font-size:12px}.tiles i{display:block;margin:7px 0 2px;height:4px;border-radius:2px;background:linear-gradient(to right,var(--accent) var(--ratio),#343a43 var(--ratio))}
 @media(min-width:831px){
+:root:lang(en){--rail:264px}
 nav a{min-height:44px}
 .compact{--rail:66px}
 .compact header span,.compact nav em,.compact footer div{display:none}
@@ -201,7 +202,7 @@ button[data-more] .actionIcon{stroke-width:2.5}
 .specs .free{--lamp:#929fab;--lamp-bg:#242b33}
 .specs .unknown{--lamp:#f4bc65;--lamp-bg:#372d1f}
 .legend i,.cardPort i,.socket:before{background:var(--lamp);display:block;width:8px;height:8px;border-radius:2px;flex:none}
-.portGrid{grid-auto-flow:column;grid-template-rows:repeat(var(--port-rows,2),auto);grid-auto-columns:minmax(32px,1fr);gap:6px;margin:14px -2px 0;padding:2px;overflow-x:auto}
+.portGrid{grid-auto-flow:column;grid-template-rows:repeat(var(--port-rows,1),auto);grid-auto-columns:minmax(32px,1fr);gap:6px;margin:14px -2px 0;padding:2px;overflow-x:auto}
 .specs .socket{padding:0;min-height:39px;display:grid;justify-items:center;align-content:center;gap:5px;background:var(--lamp-bg);border:1px solid color-mix(in srgb,var(--lamp) 45%,transparent);border-radius:4px;font:12px ui-monospace,monospace;color:#dfebf4;overflow-wrap:anywhere}
 .socket:before{content:"";height:4px;width:14px}
 .portHint{display:block;margin-top:10px;overflow-wrap:anywhere}

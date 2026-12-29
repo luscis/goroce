@@ -353,6 +353,36 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 #stats article:focus-within { outline:2px solid var(--accent) }
 section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 #overviewCongestion { display:flex;align-items:center;gap:8px;background:#321a20;color:#ffb5aa;border:1px solid #74353d;border-radius:10px;padding:12px 16px;margin-bottom:14px }
+.roceOverview { container-type:inline-size }
+.roceFlow {
+  display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:12px 18px;
+  grid-template-areas:"sender data receiver" "sender feedback receiver";
+  font-size:13px;color:var(--secondary);
+}
+.roceHost {
+  display:grid;align-content:center;gap:5px;padding:14px 16px;
+  background:var(--inset);border:1px solid var(--edge);border-radius:8px;
+}
+.roceHost.sender { grid-area:sender }
+.roceHost.receiver { grid-area:receiver }
+.roceHost strong,.roceData small { display:flex;align-items:center;gap:7px }
+.roceHost strong { font-size:15px;margin-bottom:3px }
+.roceHost b,.roceHost .icon { color:var(--blue) }
+.roceData { grid-area:data;color:var(--blue) }
+.roceFeedback { grid-area:feedback;color:var(--plane-a) }
+.roceData,.roceFeedback { display:flex;justify-content:center;flex-wrap:wrap;gap:6px 14px;align-items:center }
+.roceFlow :is(.roceData,.roceFeedback) strong { color:inherit;font-size:14px }
+.roceFlow i { position:relative;flex-basis:100%;height:2px;background:currentColor }
+.roceFlow i::after { content:"";position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left:9px solid;border-right:0 }
+.roceFeedback i { transform:rotate(180deg) }
+.roceData small { color:var(--secondary);margin-top:5px }
+.roceOverview>small { display:block;margin-top:14px }
+@container (max-width:740px) {
+  .roceFlow { grid-template-columns:1fr;grid-template-areas:"data" "receiver" "feedback" "sender" }
+  .roceFlow i { display:none }
+  .roceData small { margin:0;flex-basis:100%;justify-content:center }
+  .roceHost { padding:10px 12px }
+}
 #assets .inventoryOverview .row { padding:0;margin:0;border:0;gap:10px 24px }
 .inventoryOverview .capacityBar { margin:12px 0 2px }
 .inventoryOverview details { margin-top:12px }
@@ -485,6 +515,7 @@ dialog pre { background:var(--inset);border-color:var(--edge);color:#b8cdf0;font
   #assets .panel>.row .actions { flex-wrap:wrap }
   #assets .buttons button { padding:5px 7px }
   #live>details { padding-inline:9px }
+  #canvas .tools .buttons { flex-wrap:wrap;row-gap:6px }
   .top .actions,.detailNav .buttons { max-width:100%;overflow:auto }
   h2,.panel h2 { font-size:14px }
 }
@@ -975,11 +1006,7 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   row-gap:6px;
 }
 .qos .qosFields.single { --fields:1 }
-.qos .qosFields.cnpFields { grid-template-columns:repeat(3,minmax(0,1fr)) }
 .qos .qosFields input[readonly] { color:var(--secondary);background:var(--inset) }
-@container (max-width:640px) {
-  .qos .qosFields.cnpFields { grid-template-columns:1fr }
-}
 .qos .qosFields + .qosFields { margin-top:16px }
 .qos .qosFields.thresholds { grid-template-columns:repeat(4,minmax(0,1fr)) }
 .qos .thresholds :is(input,select) { min-height:40px }
@@ -1005,7 +1032,7 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .envBar { min-width:0 }
 .brand .envBar { flex:1 }
 #environment { width:100%;max-width:min(44vw,320px);min-height:30px;padding:4px 7px;gap:4px;justify-content:space-between }
-#environment bdi,#envMenu bdi { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+#environment bdi,#envMenu bdi { min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
 #environment svg:first-child { display:none }
 #environment svg:last-child { transform:rotate(90deg);color:var(--secondary) }
 #envMenu {
@@ -1027,7 +1054,6 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 #envMenu .failure:empty,#canvas [data-env-edit] { display:none }
 #envMenu .buttons { justify-content:flex-end }
 @media(min-width:831px) {
-  body:not(.compact):has(.envBar) { --rail:264px }
   .compact .brand:has(.envBar) { flex-direction:column;padding-inline:0;gap:8px }
   .compact .brand .envBar { width:100% }
   .compact .brand #environment { justify-content:center }
@@ -1161,3 +1187,11 @@ dialog.switchCommandDialog[open] {
   #body .switchSetup > .actions { gap:6px }
   #body .switchSetup > .actions button { padding-inline:9px }
 }
+
+#openTasks { white-space:nowrap }
+#openTasks span { margin-left:6px;font-variant-numeric:tabular-nums }
+#preferences:has(#taskPanel) { width:min(750px,94vw) }
+#taskPanel .taskRows { margin:12px 0;max-height:55vh;overflow:auto }
+#taskPanel .taskRow { padding:14px 8px;display:grid;gap:6px;border-top:1px solid var(--edge);overflow-wrap:anywhere }
+#taskPanel .row,#taskPanel .actions { justify-content:space-between;flex-wrap:wrap }
+#taskPanel .failure { white-space:pre-wrap }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
+	"github.com/luscis/goroce/internal/tokenfile"
 	"github.com/luscis/goroce/internal/webui"
 )
 
@@ -40,6 +41,8 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
+	admin           *administrator
+	tasks           *taskQueue
 	hostKeys        *hostApprovals
 	mailer          *mailNotifier
 	performance     *monitor
@@ -92,7 +95,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS forget_report AFTER DELETE ON invitations BEGIN DELETE FROM join_reports WHERE hash=OLD.hash; END;
  CREATE TABLE IF NOT EXISTS node_installs(id INTEGER PRIMARY KEY,hostname TEXT,distro TEXT,version TEXT,arch TEXT,sha256 TEXT);
  CREATE TRIGGER IF NOT EXISTS forget_install AFTER DELETE ON devices BEGIN DELETE FROM node_installs WHERE id=OLD.id; END;
- CREATE TABLE IF NOT EXISTS node_scans(id INTEGER PRIMARY KEY, hash BLOB UNIQUE NOT NULL);
+ CREATE TABLE IF NOT EXISTS node_scans(id INTEGER PRIMARY KEY, hash BLOB UNIQUE NOT NULL, expires INTEGER NOT NULL);
  CREATE TRIGGER IF NOT EXISTS forget_node_scan AFTER DELETE ON devices BEGIN DELETE FROM node_scans WHERE id=OLD.id; END;
  CREATE TRIGGER IF NOT EXISTS revoke_node_scan AFTER UPDATE OF driver,target ON devices
  WHEN OLD.driver<>NEW.driver OR OLD.target<>NEW.target BEGIN DELETE FROM node_scans WHERE id=OLD.id; END;
@@ -112,9 +115,23 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS move_policy AFTER UPDATE OF name,driver,target ON devices BEGIN
  DELETE FROM port_policy WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND (NEW.driver<>OLD.driver OR NEW.target<>OLD.target);
  UPDATE port_policy SET device=NEW.name WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND device=OLD.name;
- END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema + mailSchema + eventSchema + qosAlertSchema)
+ END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema + mailSchema + eventSchema + qosAlertSchema + taskSchema)
 	if err != nil {
 		return nil, err
+	}
+	// Legacy scan credentials have no issue time. Give them one renewal
+	// window on upgrade, without extending their lifetime on restart.
+	var hasExpiry bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('node_scans') WHERE name='expires')").Scan(&hasExpiry); err != nil {
+		return nil, err
+	}
+	if !hasExpiry {
+		if _, err := tx.Exec("ALTER TABLE node_scans ADD COLUMN expires INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec("UPDATE node_scans SET expires=unixepoch()+?", tokenfile.DefaultDays*86400); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -123,7 +140,17 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	acl := accessControl{db: db, admin: token, sessions: &sessions{active: make(map[[32]byte]loginSession)}}
+	if inv.admin == nil {
+		inv.admin = &administrator{read: staticTokenSource(token), days: tokenfile.DefaultDays}
+	}
+	acl := accessControl{db: db, admin: inv.admin, sessions: &sessions{active: make(map[[32]byte]loginSession)}}
+	applyLock := new(sync.RWMutex)
+	if inv.reg != nil {
+		applyLock = &inv.reg.applyLock
+	}
+	inv.tasks = &taskQueue{db: db, lock: applyLock}
+	mux.HandleFunc("GET /api/v1/tasks", acl.require("", inv.tasks.list))
+	mux.HandleFunc("GET /api/v1/tasks/{id}", acl.require("", inv.tasks.list))
 	acl.routes(mux)
 	webui.RegisterInventory(mux, func(h http.HandlerFunc) http.HandlerFunc { return acl.require("", h) })
 	if inv.performance != nil {
@@ -197,10 +224,6 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	if inv.httpsAddr != "" && inv.reg != nil && inv.reg.info.Controller == inv.httpsAddr {
 		join = inv.joinHandler()
 	}
-	applyLock := new(sync.RWMutex)
-	if inv.reg != nil {
-		applyLock = &inv.reg.applyLock
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		originBase := consoleOrigin(r, inv.httpsAddr)
 		if originBase == "" {
@@ -232,18 +255,8 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && (strings.HasPrefix(r.URL.Path, "/api/v1/devices") || strings.HasPrefix(r.URL.Path, "/api/v1/credentials") || strings.HasPrefix(r.URL.Path, "/api/v1/qos") || strings.HasPrefix(r.URL.Path, "/api/v1/network")) {
 			portApply := strings.HasSuffix(r.URL.Path, "/ports/lacp/apply") || strings.HasSuffix(r.URL.Path, "/ports/lldp/apply") || strings.HasSuffix(r.URL.Path, "/ports/vlan/apply")
-			if portApply || strings.HasSuffix(r.URL.Path, "/qos/apply") || r.URL.Path == "/api/v1/network/bond" {
-				if !applyLock.TryLock() {
-					http.Error(w, "设备正在变更，请稍后重试", 409)
-					return
-				}
-				defer applyLock.Unlock()
-				// Port configuration claims both read sessions for its own switch only.
-				if inv.syncer != nil && !portApply {
-					inv.syncer.gate.Lock()
-					defer inv.syncer.gate.Unlock()
-				}
-			} else {
+			// Confirmations take the exclusive lock in the task worker.
+			if !portApply && !strings.HasSuffix(r.URL.Path, "/qos/apply") && r.URL.Path != "/api/v1/network/bond" {
 				if !applyLock.TryRLock() {
 					http.Error(w, "设备正在变更，请稍后重试", 409)
 					return

@@ -83,3 +83,12 @@ func TestOnyxMemberWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregatePrompt(t *testing.T) {
+	for _, mode := range []string{"(config-link-aggregation12)#", "(config interface port-channel 12)#", "(config-if)#"} {
+		c := CLI{in: io.Discard, out: strings.NewReader("leaf" + mode)}
+		if err := c.ConfigureStep("switchport mode access", mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

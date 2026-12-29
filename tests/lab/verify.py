@@ -14,7 +14,7 @@ def get(path):
 
 
 def call(action, role="operator", code=200, **fields):
-    token = Path(role).read_text() if role else ""
+    token = Path(role).read_text().strip() if role else ""
     headers = {
         "Authorization": "Bearer " + token,
         "X-GoRoCE": "local",

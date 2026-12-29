@@ -29,6 +29,17 @@ func (i inventory) switchQoS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请先预览并确认最新目标", 400)
 		return
 	}
+	if !req.Confirm {
+		if !i.tasks.lock.TryLock() {
+			http.Error(w, "设备正在变更，请稍后重试", 409)
+			return
+		}
+		defer i.tasks.lock.Unlock()
+		if i.syncer != nil {
+			i.syncer.gate.Lock()
+			defer i.syncer.gate.Unlock()
+		}
+	}
 	a, code, err := i.scanAsset(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), code)
@@ -78,6 +89,10 @@ func (i inventory) switchQoS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "配置数据库不可用", 500)
 		return
 	}
+	if req.Confirm && runningTask(r) == nil {
+		i.submit(w, r, req, i.switchQoS)
+		return
+	}
 	d, err := i.scanDriver(a)
 	if err != nil {
 		http.Error(w, connectionError(err).Error(), 400)
@@ -100,6 +115,15 @@ func (i inventory) switchQoS(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		http.Error(w, err.Error(), 502)
+		return
+	}
+	if req.Confirm {
+		beginCheck(r)
+		if err := i.checkLossless(r.Context(), a.ID, targets, true); err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]int64{"DeviceRevision": a.Revision + 1})
 		return
 	}
 	json.NewEncoder(w).Encode(struct {

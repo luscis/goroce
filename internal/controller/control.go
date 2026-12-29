@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -113,11 +114,7 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 			actor = op.Actor
 		}
 	} else if len(r.Header.Values("Authorization")) == 1 {
-		for _, k := range []string{"operator", "reviewer"} {
-			if m.keys[k] != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+m.keys[k])) == 1 {
-				actor = k
-			}
-		}
+		actor = m.labRole(r.Header.Get("Authorization"))
 	}
 	if actor == "" {
 		http.Error(w, "unauthorized", 401)
@@ -398,4 +395,25 @@ func (m *monitor) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	json.NewEncoder(w).Encode(c)
+}
+
+// Recheck both role files on every change so rotation takes effect without
+// restarting the lab. A shared token must never authorize its own review.
+func (m *monitor) labRole(header string) string {
+	value, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok || value == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(value))
+	var actor string
+	for role, source := range m.roles {
+		key, expires := source()
+		if subtle.ConstantTimeCompare(key[:], digest[:]) == 1 {
+			if actor != "" || expires <= time.Now().Unix() {
+				return ""
+			}
+			actor = role
+		}
+	}
+	return actor
 }

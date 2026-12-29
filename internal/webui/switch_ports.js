@@ -211,7 +211,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       const warning = body.EnableLACP && plan.Global === false
         ? tr("将开启整台交换机的 LACP，其他已配置的聚合组也可能开始协商。", "Enabling LACP switch-wide may start negotiation on other groups.")
         : body.MigrateVLAN
-        ? tr("将成员 VLAN 应用于聚合口。华为会先移除成员口上的独立 VLAN 配置。移出成员时，VLAN 保留在聚合口。", "Apply member VLANs to the aggregate. Huawei clears standalone member VLANs before joining. Removing members leaves VLANs on the aggregate.")
+        ? tr("迁移实时 VLAN，按设备要求清理独立配置。核验后清除所选物理口的 VLAN 目标，移出成员时 VLAN 保留在聚合口。", "Move live VLANs to the group and reset standalone settings as required. Verification clears physical VLAN targets. Removing members keeps the group VLAN.")
         : enableGlobal
         ? tr("将开启整台交换机的 LLDP，并开启所选端口的收发。其他端口也可能按现有配置开始收发 LLDP 报文。", "This enables LLDP switch-wide and enables both directions on the selected ports. Other ports may also start advertising or receiving LLDP under their current settings.")
         : feature === "lldp"
@@ -219,12 +219,27 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
         : feature === "lacp"
         ? tr("加入、切换或移出聚合组可能中断流量，请确认对端配置一致。移出成员会保留逻辑聚合接口。", "Membership changes may interrupt traffic. Check the peer configuration. Removing a member keeps the logical aggregate.")
         : tr("VLAN 变更可能中断业务或管理连接。Trunk 允许列表将替换为目标列表。请确认目标 VLAN 已创建，端口已排空。", "VLAN changes may interrupt traffic or management access. The target replaces the trunk allowed list. Verify that the VLANs exist and the ports are drained.");
-      if (!await review.confirm(warning + tr("仅修改运行配置，中断时可能部分生效。", " Running configuration may be partially updated if interrupted.")) || !root.isConnected) {
+      const extra = body.MigrateVLAN && body.EnableLACP ? tr("将迁移 VLAN 并清除物理口 VLAN 目标。"," VLANs will move to the group and physical VLAN targets will be cleared.") : "";
+      if (!await review.confirm(warning + extra + tr("仅修改运行配置，中断时可能部分生效。", " Running configuration may be partially updated if interrupted.")) || !root.isConnected) {
         text = tr("已取消，未下发。", "Cancelled without applying.");
         return;
       }
       review.progress(tr("正在下发并回读…", "Applying and verifying…"));
       const verified = await request(url, "POST", { ...body, Confirm:true, Digest:plan.Digest });
+      if (verified.State === "queued") {
+        account.trackTask(verified, (msg, bad) => {
+          if (root.isConnected) message(msg, bad);
+          if (bad) review.failure(msg);
+          else review.progress(msg);
+        }, async result => {
+          if (!root.isConnected || d.Revision > result.DeviceRevision) return;
+          d.Revision = result.DeviceRevision;
+          if (result.Revision) policy = await request(endpoint);
+          observe(feature, ports, result);
+        });
+        text = tr("已提交任务 #", "Submitted task #") + verified.ID;
+        return;
+      }
       if (verified.DeviceRevision) d.Revision = verified.DeviceRevision;
       observe(feature, ports, verified);
       text = (enableGlobal ? tr("已回读确认全局 LLDP 和所选端口收发均已开启。", "Verified global LLDP and both directions on the selected ports.")
@@ -257,7 +272,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
     const mixed = source => new Set(ports.map(name => value(source, name))).size > 1;
     const pick = `<option value="">${tr("请选择", "Select")}</option>`;
     const off = `<option value="off">${tr("关闭", "Off")}</option>`;
-    const migrate = write && feature === "lacp" && [huaweiDriver,comwareDriver].includes(d.Driver);
+    const migrate = write && feature === "lacp" && supportsPortApply(d.Driver);
     const globalLACP = write && feature === "lacp" && switchModel(d.Driver) === "nvidia-msn2010-cb2f";
     let enabled, memberVLANs;
     const fields = {
@@ -313,6 +328,9 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
         if (!field) continue;
         const hidden = f.Group.disabled || (field === f.EnableLACP && enabled !== false) ||
           (field === f.MigrateVLAN && ports.some(name => actual(name)?.LACP !== "off"));
+        if (!hidden && field.disabled && field === f.MigrateVLAN && memberVLANs)
+          field.checked = ports.every(name => ["access","trunk"].includes(memberVLANs[name]?.Mode)) &&
+            ports.some(name => d.Driver === huaweiDriver || memberVLANs[name].Mode === "trunk" || memberVLANs[name].VLANs !== "1");
         field.disabled = field.parentNode.hidden = hidden;
         if (hidden) field.checked = false;
       }

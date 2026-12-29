@@ -9,10 +9,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -204,5 +206,15 @@ func TestChassisRequired(t *testing.T) {
 		if nexus93180.MatchString(raw) {
 			t.Fatal(raw)
 		}
+	}
+}
+
+func TestPortChannelVLAN(t *testing.T) {
+	s := portcfg.Session{}
+	joinVLAN(nil, &s)
+	got, err := s.JoinVLAN.NewGroup("port-channel12", model.PortSettings{Mode: "trunk", VLANs: "99,500", PVID: 500})
+	want := []string{"interface port-channel12", "switchport mode trunk", "switchport trunk allowed vlan 99,500", "switchport trunk native vlan 500", "exit"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatal(got, err)
 	}
 }

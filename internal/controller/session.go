@@ -22,18 +22,45 @@ type sessions struct {
 	active map[[32]byte]loginSession
 }
 type loginSession struct {
-	digest             [32]byte
-	expires            int64
-	exportFailures     int
-	exportBlockedUntil int64
+	digest              [32]byte
+	expires             int64
+	confirmFailures     int
+	confirmBlockedUntil int64
 }
+
+// Sensitive operations require both a live session and its original token.
+func (s *sessions) confirmToken(who identity, token string) bool {
+	now := time.Now().Unix()
+	digest := sha256.Sum256([]byte(token))
+	s.Lock()
+	defer s.Unlock()
+	login, ok := s.active[who.key]
+	if !ok || login.expires <= now || login.digest != who.digest || login.confirmBlockedUntil > now {
+		return false
+	}
+	valid := subtle.ConstantTimeCompare(digest[:], login.digest[:]) == 1
+	if valid {
+		login.confirmFailures = 0
+	} else {
+		login.confirmFailures++
+		if login.confirmFailures >= 5 {
+			login.confirmFailures = 0
+			login.confirmBlockedUntil = now + 60
+		}
+	}
+	s.active[who.key] = login
+	return valid
+}
+
 type identity struct {
-	Name        string
-	Permissions []string
-	Expires     int64
-	Session     string `json:",omitempty"`
-	digest      [32]byte
-	key         [32]byte
+	tokenID      int64
+	Name         string
+	Permissions  []string
+	Expires      int64
+	TokenExpires int64
+	Session      string `json:",omitempty"`
+	digest       [32]byte
+	key          [32]byte
 }
 type identityKey struct{}
 
@@ -63,7 +90,7 @@ func (a accessControl) require(permission string, next http.HandlerFunc) http.Ha
 				scheme, value, ok = "Session", cookie.Value, true
 			}
 		}
-		if !ok || len(r.Header.Values("Authorization")) > 1 || value == "" || a.admin == "" {
+		if !ok || len(r.Header.Values("Authorization")) > 1 || value == "" {
 			deny()
 			return
 		}
@@ -95,8 +122,13 @@ func (a accessControl) require(permission string, next http.HandlerFunc) http.Ha
 			return
 		}
 		op := auditEntry(r)
-		admin := sha256.Sum256([]byte(a.admin))
+		admin, expiry := a.admin.read()
 		if subtle.ConstantTimeCompare(who.digest[:], admin[:]) == 1 {
+			if expiry <= now {
+				deny()
+				return
+			}
+			who.TokenExpires = expiry
 			who.Name = "admin"
 			who.Permissions = []string{"admin"}
 			op.Actor = "admin"
@@ -123,9 +155,11 @@ func (a accessControl) require(permission string, next http.HandlerFunc) http.Ha
 				return
 			}
 			op.Actor = "Token #" + strconv.FormatInt(id, 10) + " · " + who.Name
+			who.tokenID = id
 			who.Permissions = strings.Split(perms, ",")
-			who.Expires = min(who.Expires, exp)
+			who.TokenExpires = exp
 		}
+		who.Expires = min(who.Expires, who.TokenExpires)
 		ctx := context.WithValue(r.Context(), identityKey{}, who)
 		if r.URL.Path == "/api/v1/performance/stream" {
 			var cancel context.CancelFunc
@@ -195,7 +229,12 @@ func (a accessControl) watchStream(ctx context.Context, who identity, cancel con
 					return
 				}
 			}
-			if who.digest != sha256.Sum256([]byte(a.admin)) {
+			if who.tokenID == 0 {
+				current, exp := a.admin.read()
+				if current != who.digest || exp <= time.Now().Unix() {
+					return
+				}
+			} else {
 				var id int64
 				if a.db.QueryRowContext(ctx, "SELECT id FROM access_tokens WHERE digest=? AND revoked=0 AND expires>?", who.digest[:], time.Now().Unix()).Scan(&id) != nil {
 					return

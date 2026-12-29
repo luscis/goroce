@@ -47,7 +47,9 @@ By default, each server has 8 HCAs. Plane A carries rails R0, R2, R4, and R6. Pl
 
 The fabric has 512 leaf switches, 64 spine switches, 16,384 access links, and 16,384 uplinks. Use `--rails 2` to generate a plan with two HCAs per server.
 
-The [discovered topology](http://127.0.0.1:8080/topology) and [planned topology](http://127.0.0.1:1080/topology) open in a vertical layout. Both views scale to the available width up to 100%. You can zoom in further, switch to a horizontal layout, or select **Fit** to see the entire fabric. The 2,048 servers appear in eight groups in the center, flanked by the two planes. Select [a server](http://127.0.0.1:1080/topology?device=node-001) to check each HCA's rail, network interface, and leaf port. Select **Expand devices** to inspect individual connections.
+The [discovered topology](http://127.0.0.1:8080/topology) and [planned topology](http://127.0.0.1:1080/topology) open in a vertical layout. Both views scale to the available width up to 100%. You can zoom in, switch to a horizontal layout or expand all devices. Zooming out and **Fit** keep the center of each layer in place. Fit uses the available height in vertical mode and the available width in horizontal mode. The 2,048 servers appear in eight groups in the center, flanked by the two planes. Select [a server](http://127.0.0.1:1080/topology?device=node-001) to check each HCA's rail, network interface, and leaf port.
+
+Select **Expand devices** to show each switch and server separately, including servers connected to the same set of leaves. Each line represents one physical cable. Hover over it to see both ports. Changing the orientation, rail, or plane keeps the devices expanded. Select **Overview** to group them again with the current filters.
 
 ## Explore a 512-HCA plan
 
@@ -87,7 +89,7 @@ When adding a server with **Direct SSH**, select a saved credential by its name,
 
 In **Settings → Credentials → Add credential**, choose **SSH private key**. Generate a dedicated Ed25519 key pair, upload an unencrypted OpenSSH or PEM private key (up to 64 KiB), or paste the key. After saving, download the public key or copy the Linux install command. Authorize the target account, then select **Saved credential** on the server or switch.
 
-Administrators can select one or more entries under **Settings → Credentials → Export CSV**. Each download requires the current administrator login token and a separate archive passphrase of at least 6 characters. Five consecutive failed checks block exports for that session for one minute.
+Administrators and users with both credential permissions can select entries under **Settings → Credentials → Export CSV**. Users with download access alone can go directly to **Settings → Download credentials**. Each download requires the current login token and a separate archive passphrase of at least 6 characters. Five consecutive failed checks block exports for that session for one minute.
 
 Use a ZIP tool with AES-256 support to extract `credentials.csv` from `goroce-credentials.zip`. The UTF-8 CSV contains credential names, usernames, types and plaintext passwords or individual SSH private keys. Controller key references have an empty `Secret`. To prevent spreadsheet formulas from running, the exporter prefixes certain values with an apostrophe. Remove the first apostrophe only for the fields listed in `EscapedFields` to recover the original values. Protect the extracted plaintext file.
 
@@ -142,7 +144,7 @@ Demo mode generates temporary SSH credentials and a separate host key, then star
 
 ### Multiple rails and planes
 
-Run `./goroce serve -inventory examples/multirail.yaml -db rails.db -port 8081`, open [Topology](http://127.0.0.1:8081/topology), and filter connections by rail and plane. The separate database preserves your existing plan. See [fabric constraints and expansion calculations](roce-fabric-design.md#多轨道与多平面).
+Run `./goroce serve -inventory examples/multirail.yaml -db rails.db -port 8081`, open [Topology](http://127.0.0.1:8081/topology), and filter connections by rail and plane. Selecting a rail expands the servers and lists the interfaces on that rail inside each node. Select an interface on an enrolled server to view its details. If a plan omits an interface name, the node shows the HCA name and port number. **All rails** restores the previous grouping. The separate database preserves your existing plan. See [fabric constraints and expansion calculations](roce-fabric-design.md#多轨道与多平面).
 
 ### Console settings
 
@@ -168,7 +170,7 @@ On first start, `serve` generates a random 32-byte administrator token and saves
 - macOS — `~/Library/Application Support/GoRoCE/8080.token`
 - Linux — `~/.config/GoRoCE/8080.token`
 
-Override the path with `-token-file` or `GOROCE_TOKEN_FILE`. The command-line flag takes precedence. Custom tokens must contain at least 32 characters. Restart the service after replacing the token file.
+Override the path with `-token-file` or `GOROCE_TOKEN_FILE`. The command-line flag takes precedence. Custom tokens must contain at least 32 characters. Administrator tokens last 30 days by default. Set `serve -admin-token-days` to 1–365 days to change this. Generated tokens use their issue time. Legacy and custom tokens use the file modification time and may already be expired on upgrade.
 
 Open the [login page](http://127.0.0.1:8080/login) and expand **Get your initial token**. GoRoCE builds read and reset commands using the controller’s `-token-file`, `GOROCE_TOKEN_FILE`, or default path. Relative paths resolve from the service working directory. Visitors can see custom paths, so keep sensitive information out of file names and directories.
 
@@ -188,18 +190,21 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 Run `./goroce token path -port 8080` from the controller installation directory to locate a default file. For manual lookup or reset of a custom path, supply the same `-token-file` or environment variable as the service.
 
-If the administrator token file still exists, you can read it directly. If the file is lost or the token is compromised, use the command under **Recover access** (`./goroce token reset -port 8080` for the default instance) and restart the corresponding instance. The command atomically replaces the file with permissions `0600` and prints only the path. **The old administrator token remains valid until restart.** Restarting invalidates all sessions. Read the new token and sign in again.
+As the service user on the controller, run `./goroce token recover -port 8080` after expiry, loss or exposure. The previous `token reset` command remains an alias. For planned rotation, run `./goroce token rotate -port 8080`. You can also check the default token’s status and expiry in the first row of **Settings → Tokens & permissions**. Select **Rotate**, enter the current token, copy the replacement and sign in again. The default token has fixed administrator access and cannot be revoked. For custom paths, replace `-port 8080` with `-token-file PATH`. Both commands atomically replace the private file (mode `0600`) and print only its path. The old token and its sessions stop working on the next request without a restart. Read the new token, sign in again and update clients using the old value.
 
-Resetting the administrator token leaves the controller's SSH keys, device inventory, and separately issued access tokens unchanged. If you lose an access token, ask an administrator to revoke and reissue it under **Settings → Tokens & permissions**.
+Administrator token replacement leaves the controller's SSH keys, inventory and separately issued access tokens unchanged.
 
 Unauthenticated page requests redirect to the login page. The API returns `401` for missing or invalid credentials and `403` for insufficient permissions. Device SSH credentials and lab change approval tokens are separate.
 
-Only administrators can list, issue, change permissions on, or revoke tokens. Under **Settings → Tokens & permissions**, search by name, ID or permission and filter by active, expired or revoked status. Tables show 10 entries per page by default. New tokens are valid for 1–365 days. GoRoCE displays the plaintext token once and stores only its digest and management metadata. Revocation takes effect on the next request.
+Node rescan tokens last 30 days, starting at upgrade for existing nodes. Issue and run a fresh node upgrade script to rotate the token. Expiry leaves scheduled controller scans running. Lab approval tokens also last 30 days. Run `./goroce token rotate -token-file PATH` separately for the `operator` and `reviewer` files in the lab directory.
+
+Only administrators can list, issue, change permissions on, rotate or revoke tokens. Under **Settings → Tokens & permissions**, search by name, ID or permission and filter by active, expired or revoked status. Tables show 10 entries per page by default. The console defaults to 30 days and accepts 1–365 days. Rotation preserves the ID, name and permissions and starts a new term of the same length. The old value and associated sessions expire immediately. Issue a new token for expired or revoked entries. GoRoCE displays the plaintext token once and stores only its digest and management metadata. Revocation takes effect on the next request. When creating or editing a token, **Select all** toggles every delegable permission, including credential downloads. Administrator access stays separate.
 
 | Permission | Allowed actions |
 | --- | --- |
 | `devices` | Add, edit and delete devices. |
 | `credentials` | Manage SSH credentials. Binding and issuing scripts also require `devices`. |
+| `credential_export` | Download encrypted archives containing passwords and individual SSH private keys. Grant this separately from `credentials`. |
 | `apply` | Apply NIC ECN and PFC settings with the `qos` permission. |
 | `scan` | Scan devices. Grant both `devices` and `scan` to scan automatically after enrollment. |
 | `network` | Save desired interface, VLAN, and IP address settings. |
@@ -273,6 +278,10 @@ The controller aggregates the latest valid byte rates every two seconds. Gaps in
 
 On the dashboard, expand **Needs review** to search by device, interface or reason. **View congestion alerts** opens active and historical congestion events in the selected scope. Expand **Devices needing attention** to open devices awaiting enrollment or a successful scan.
 
+**RoCEv2 priorities and congestion feedback** shows the fixed GoRoCE mappings. Follow the blue arrow from A to B for RDMA data and the green arrow back to A for CNPs. Check [Lossless settings](#lossless-settings) for device readings.
+
+![A sends RDMA data on UP 3. After a switch marks congestion, B’s NP sends a CNP on UP 6 and A’s RP slows the affected UP 3 flow.](images/roce-priorities.en.png)
+
 **Device enrollment** estimates additional HCAs in the selected environment. Choose one port per card (default) or two on the same Leaf. Spare ports are counted separately on each Leaf, excluding known cabling, unknown states and failed scans. A plan with no enrolled switches uses unallocated planned ports.
 
 Expand **Expansion estimates by Spine**. Each Spine can accept as many Leaves as its free ports allow after dividing by the uplinks per Leaf and rounding down. The lowest limit applies to the group. Independent groups add capacity. A new Leaf uses the smallest port count in its group, with all ports beyond the uplinks available for HCAs. Total additional HCAs include existing spare capacity. Groups with insufficient data are excluded. Check port speeds, optics and reservations before cabling.
@@ -327,6 +336,10 @@ Use `serverdefaults` in a plan to set default server specifications, or supply a
 
 The [automated test scenarios and instructions](../tests/README.md) cover dual-HCA servers, eight-HCA multi-rail fabrics, LACP, active-backup bonding, topology display, monitoring, and alerts.
 
+## Tasks
+
+Open **Tasks** at the top of the dashboard to follow hardware port changes, lossless settings and bond operations. You can leave the page after confirmation. The controller reads back the configuration after applying it. Only **Verified** indicates a match. If a task fails or is interrupted, inspect the error and read the device before retrying.
+
 ## Switch ports
 
 Search across all server or switch interface pages by name, local interface description, MAC, LLDP neighbor, or a displayed VLAN or IP address. Space-separated terms must all match. Matching collapsed NICs expand automatically. Filtering deselects excluded switch ports. **Select page** selects matches on the current page only.
@@ -348,7 +361,7 @@ On writable switches, **Save and preview** for LLDP, LACP and VLAN also requires
 - **LLDP** can enable both directions. If global LLDP is off, the preview includes the command to enable it. Other ports may start sending or receiving LLDP according to their existing configuration. Confirmation enables global LLDP first, configures the selected ports and verifies both levels. Scan again to refresh neighbors. Off disables LLDP on the selected ports and preserves the global setting.
 - **VLAN** accepts a single Access VLAN or a Trunk list such as `120,130-135`, from 1 to 4094. Create the VLANs first. Use **Add** or **Remove** to edit the list, or reset the port to Access VLAN 1. The list replaces the entire trunk allow list. Drain traffic and keep independent management access. Huawei supports converting default Hybrid ports to Access or Trunk. Custom Hybrid settings require manual review.
 - **LACP** supports Active, Passive and Off. Huawei S5720S-28P-SI-AC uses `mode lacp` on Eth-Trunk and requires default member VLAN settings. Use a supported group number and consistent VLAN and mode settings. Removing a member preserves the logical aggregate. Manual and routed groups are protected. Simulated groups require at least two members.
-  - For Huawei and H3C, select a mode and choose **Move member VLANs and PVID to the aggregate**. All ports must be down, unaggregated and share identical VLAN settings. New groups receive the VLAN settings first. Existing groups must already match. Huawei previews the removal of standalone VLAN settings. Removing members leaves VLANs on the group.
+  - For Huawei, H3C, Onyx, NX-OS and Maipu, select a mode and choose **Move member VLANs and PVID to the aggregate**. All ports must be down, unaggregated and share identical VLAN settings. New groups receive the VLAN settings first. Existing groups must already match. Review the platform-specific member resets. NX-OS keeps matching VLANs during the join. Successful reconciliation clears the selected physical VLAN targets. Removing members leaves VLANs on the group.
   - If global LACP is disabled on Onyx, **Also enable LACP switch-wide** can start negotiation on other groups. The default changes membership only.
   - These options apply only to the current preview and confirmation. They are never saved as port targets.
 
@@ -381,7 +394,18 @@ Open **Lossless settings** on a switch or server's details page to review the fi
 
 With `scan` permission, **Lossless settings** on a managed or Linux inventory node shows cached priority 3 NP, RP and PFC. Click **Reload** to read the node before applying changes. The page shows the read time and saved target separately. Check the per-interface readings for mixed or missing values. Reading settings leaves the saved target and device configuration unchanged.
 
-RDMA data uses DSCP 26, user priority 3 and queue 3. The ECN NP/RP controls use `enable/3`. CNP feedback uses DSCP 48 and priority 6. Its priority is read-only. The per-PF table shows observed trust, CMA ToS, CNP DSCP and mappings. A dash indicates missing data.
+**GoRoCE supports only the default DSCP mappings for RDMA and CNP.** This product limit fixes RDMA at DSCP 26 → UP 3 and CNP at DSCP 48 → UP 6. Both NIC roles, NP and RP, use the priority of the data flow they control. PFC is separate.
+
+For an RDMA flow from A to B, follow the [congestion feedback sequence](https://docs.nvidia.com/nvidia-winof-2-documentation-v24-1.pdf#page=51) below. The roles reverse for traffic from B to A.
+
+| Step | User priority | Action |
+|---|---|---|
+| RDMA data (A → B) | DSCP 26 → UP 3 | A sends data with a target CMA default ToS of 106. A congested switch can set the ECN field to CE. |
+| Notification point (NP) at B | UP 3, `roce_np/enable/3` | The receiver detects the CE mark and sends feedback to the original sender. |
+| Congestion notification packet (CNP, B → A) | DSCP 48 → UP 6 | The separate priority lets switches queue feedback separately from congested data. |
+| Reaction point (RP) at A | UP 3, `roce_rp/enable/3` | The sender processes the CNP and slows the affected RDMA flow. |
+
+Check trust, CMA ToS, CNP DSCP and both mappings for each PF before checking the NP and RP controls. If a switch reports CE marks, compare **NP sent** at B with **RP handled** at A in **Live performance**. A dash indicates missing data.
 
 Confirming a server change that enables NP, RP or PFC sets DSCP trust on each PF and maps 26 to UP 3 and 48 to UP 6 with [mlnx_qos](https://docs.nvidia.com/networking/display/MLNXOFEDv23040533/quality-of-service-qos.pdf#page=10). Enabling NP or RP sets CNP DSCP 48 and CMA ToS 106. Other DSCP mappings and the NP/RP controls for priority 6 remain unchanged. Verify switch classification and queue mappings separately.
 
@@ -401,7 +425,7 @@ Confirming a server change that enables NP, RP or PFC sets DSCP trust on each PF
 
 **Switch scan alerts.** Manual and background scans compare priority 3 readings against saved per-port targets on Onyx, NX-OS and SONiC. The switch list shows the affected port count. Expand **Scan alert** on a switch to see the observed and target values. Select **Lossless settings only** in the event history to review changes and clearances. Identical scans do not repeat alerts. Failed scans and missing readings retain confirmed differences. The comparison skips unmanaged PFC ports and the local-only marking probability on Onyx.
 
-**Switches.** Configure ECN marking, Kmin and Kmax in KiB, and marking probability (1–100%) for the switch. Select priorities and ports separately for RDMA/ECN and PFC. The desired configuration disables ECN marking on ports excluded from RDMA/ECN and preserves existing PFC settings on ports excluded from PFC. Copying the current RDMA port selection to PFC is a one-time action. You can edit either selection independently afterward.
+**Switches.** Configure ECN marking, Kmin and Kmax in KiB, and marking probability (1–100%) for the switch. Select RDMA/ECN ports at the fixed UP 3. Choose PFC ports and priority independently. The desired configuration disables ECN marking on ports excluded from RDMA/ECN and preserves existing PFC settings on ports excluded from PFC. Copying the current RDMA port selection to PFC is a one-time action. You can edit either selection independently afterward.
 
 The SONiC driver attempts to read each port's PFC mask and the green WRED curve for queue 3 from the [QoS tables](https://github.com/sonic-net/sonic-buildimage/blob/master/files/build_templates/qos_config.j2). Missing or unsupported values and thresholds that cannot be expressed exactly in KiB appear as unknown.
 

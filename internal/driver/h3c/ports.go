@@ -282,6 +282,7 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 
 func (d device) portSession(s *session) portcfg.Session {
 	join := &portcfg.JoinVLAN{
+		Member:    migrateMember,
 		CheckDown: func(name string) error { return portcfg.CheckDown(s.read, name) },
 		ReadGroup: func(id int) (model.PortSettings, error) {
 			n := strconv.Itoa(id)
@@ -441,4 +442,24 @@ func (s *session) interfaceConfigs(names []string) (map[string][]string, error) 
 		loaded[kind] = true
 	}
 	return blocks, nil
+}
+
+func migrateMember(name string, v, to model.PortSettings) ([]string, error) {
+	lines := []string{"interface " + name}
+	if v.Mode == "access" && v.VLANs != "1" {
+		lines = append(lines, "undo port access vlan")
+	}
+	if v.Mode == "trunk" {
+		reset, err := changes(name, v, model.PortSettings{Mode: "trunk", VLANs: "1", PVID: 1})
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, reset[1:len(reset)-1]...)
+		lines = append(lines, "port link-type access")
+	}
+	join, err := changes(name, model.PortSettings{LACP: "off"}, to)
+	if err != nil {
+		return nil, err
+	}
+	return append(lines, join[1:]...), nil
 }

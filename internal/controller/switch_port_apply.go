@@ -50,6 +50,11 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !req.Confirm {
+			if !i.tasks.lock.TryLock() {
+				http.Error(w, "设备正在变更，请稍后重试", 409)
+				return
+			}
+			defer i.tasks.lock.Unlock()
 			auditEntry(r).Action = "config." + feature + "Preview"
 		}
 	}
@@ -67,7 +72,7 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 	initial := a
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	if i.syncer != nil {
+	if i.syncer != nil && (!req.Confirm || runningTask(r) != nil) {
 		i.syncer.gate.RLock()
 		defer i.syncer.gate.RUnlock()
 		release := i.syncer.claimManual(ctx, a.ID)
@@ -100,8 +105,7 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "该设备端口仅支持读取", 400)
 		return
 	}
-	if req.MigrateVLAN && dev.platform != driver.HuaweiS5720S && dev.platform != driver.H3CComware ||
-		req.EnableLACP && dev.platform != driver.NvidiaSN2010 {
+	if req.EnableLACP && dev.platform != driver.NvidiaSN2010 {
 		http.Error(w, "该驱动不支持所选 LACP 前置操作", 400)
 		return
 	}
@@ -156,6 +160,10 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op.Target += fmt.Sprintf(" / %s · v%d", strings.Join(request.Ports, ", "), req.Revision)
+	if req.Confirm && runningTask(r) == nil {
+		i.submit(w, r, req, i.switchPortCommand)
+		return
+	}
 	d, err := i.scanDriver(a)
 	if err != nil {
 		http.Error(w, connectionError(err).Error(), 400)
@@ -179,6 +187,22 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Confirm {
+		beginCheck(r)
+		checkCtx, finishCheck := context.WithTimeout(r.Context(), 45*time.Second)
+		defer finishCheck()
+		current, err := sw.SwitchPorts(checkCtx, driver.PortRequest{Feature: feature, Ports: req.Ports})
+		if err != nil {
+			http.Error(w, "已下发，对账回读失败 · "+err.Error(), 502)
+			return
+		}
+		for _, name := range req.Ports {
+			v, ok := current.Ports[name]
+			if !ok || v != plan.Ports[name] || current.Global != plan.Global || current.MemberVLANs[name] != plan.MemberVLANs[name] {
+				http.Error(w, name+" 下发后对账不一致，请重新回读", 409)
+				return
+			}
+		}
+		plan.Commands, plan.Digest = nil, ""
 		// Preserve unrelated observations. Only store verified values from
 		// this write, never the requested target or a stale preview.
 		for idx := range dev.nics {
@@ -213,18 +237,58 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		raw, err := json.Marshal(dev.nics)
-		var updated int64
-		if err == nil {
-			result, e := i.db.ExecContext(ctx, `UPDATE devices SET snapshot=json_set(snapshot,'$.Interfaces',json(?)),revision=revision+1 WHERE id=? AND revision=?`, string(raw), a.ID, a.Revision)
-			if e == nil {
-				updated, _ = result.RowsAffected()
-			}
-		}
-		if updated != 1 {
-			http.Error(w, "设备已回读确认，快照更新失败，请重新扫描后再操作", 409)
+		if err != nil || i.storePortReadback(checkCtx, a.ID, a.Revision, string(raw), req, policy, &plan) != nil {
+			http.Error(w, "设备已回读确认，快照或目标已变化，请重新扫描后再操作", 409)
 			return
 		}
 		plan.DeviceRevision = a.Revision + 1
 	}
 	json.NewEncoder(w).Encode(plan)
+}
+
+// Retire standalone VLAN targets only after both membership and aggregate
+// VLAN have been verified. A concurrent target edit must survive a slow write.
+func (i inventory) storePortReadback(ctx context.Context, id, revision int64, snapshot string, req portCommandRequest, policy portTargets, plan *driver.PortPlan) error {
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE devices SET snapshot=json_set(snapshot,'$.Interfaces',json(?)),revision=revision+1 WHERE id=? AND revision=?`, snapshot, id, revision)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return errors.New("设备已变化")
+	}
+	if req.MigrateVLAN {
+		if plan.GroupVLAN == nil {
+			return errors.New("缺少聚合口 VLAN 回读")
+		}
+		changed := false
+		for _, name := range req.Ports {
+			v := policy.Ports[name]
+			if v.Mode != "" {
+				v.Mode, v.VLANs, v.PVID = "", "", 0
+				policy.Ports[name] = v
+				changed = true
+			}
+		}
+		if changed {
+			policy.Revision++
+			body, err := json.Marshal(policy)
+			if err != nil {
+				return err
+			}
+			result, err = tx.ExecContext(ctx, `UPDATE switch_ports SET body=? WHERE asset=? AND json_extract(CAST(body AS TEXT),'$.Revision')=?`, body, id, req.Revision)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				return errors.New("端口目标已变化")
+			}
+			plan.Revision = policy.Revision
+		}
+	}
+	return tx.Commit()
 }

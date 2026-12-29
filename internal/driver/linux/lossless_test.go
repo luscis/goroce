@@ -56,13 +56,28 @@ def run(*args):
     raise RuntimeError("unexpected command")
 data=dict(Ports=[dict(Name="p2p1_0",Bond="bond0",IB="mlx5_0",PCI=pci.name)],QoS=dict(NP=True,RP=True,PFC=True))
 (pci/"physfn").symlink_to(NET)
-assert apply(data)["Status"]=="preflight" and hw==original
+assert apply(data)==dict(Status="preflight",Port=1,Stage="pf",Reason="invalid") and hw==original
 (pci/"physfn").unlink()
 data["Ports"][0]["Bond"]=""
-assert apply(data)["Status"]=="preflight" and hw==original
+assert apply(data)["Stage"]=="bond" and hw==original
 data["Ports"][0]["Bond"]="bond0"
+for role in ("np","rp"):
+    path=nic/("ecn/roce_"+role+"/enable/3")
+    path.unlink()
+    assert apply(data)==dict(Status="preflight",Port=1,Stage=role.upper(),Reason="missing")
+    assert hw==original and mapping==initial
+    path.write_text("0")
+real_run=run
+for err,code in ((PermissionError("secret"),"denied"), (FileNotFoundError(),"missing"),
+                 (subprocess.TimeoutExpired("secret",6),"timeout"), (subprocess.CalledProcessError(1,"secret"),"command")):
+    def run(*args): raise err
+    assert apply(data)==dict(Status="preflight",Port=1,Stage="qos",Reason=code)
+    assert hw==original
+run=real_run
 fail=True
-assert apply(data)["Status"]=="rolled_back" and hw==original and mapping==initial
+result=apply(data)
+assert result["Status"]=="rolled_back" and result["Stage"]=="tos" and result["Phase"]=="write"
+assert hw==original and mapping==initial
 assert (nic/"ecn/roce_np/enable/3").read_text().strip()=="0"
 fail=False
 ignore=True
@@ -82,7 +97,7 @@ data["QoS"]["PFC"]=False
 assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]
 del mapping[48]
 mapping[26]=0
-assert apply(data)["Status"]=="preflight" and mapping[26]==0
+assert apply(data)["Stage"]=="dscp48" and mapping[26]==0
 data["QoS"]=dict(NP=False,RP=False)
 assert apply(data)==dict(Status="verified",Changed=2) and mapping[26]==0
 `
@@ -113,22 +128,59 @@ func TestRoCEClassification(t *testing.T) {
 		t.Fatal("missing Linux inventory")
 	}
 	script := prefix + `
-def read(path):
-    return {"ecn/roce_np/enable/3":"1","ecn/roce_rp/enable/3":"0",
-            "ecn/roce_np/enable/6":"0","ecn/roce_rp/enable/6":"1",
-            "ecn/roce_np/cnp_dscp":"48"}[str(path)]
+import tempfile
+work=tempfile.TemporaryDirectory()
+net=pathlib.Path(work.name)
+for path,val in [("roce_np/enable/3","1"),("roce_rp/enable/3","0"),("roce_np/enable/6","0"),("roce_rp/enable/6","1"),("roce_np/cnp_dscp","48")]:
+    p=net/"ecn"/path
+    p.parent.mkdir(parents=True,exist_ok=True)
+    p.write_text(val)
 table="Priority trust state: dscp\n prio:3 dscp:27,26, 25,\n prio:6 dscp:49,48,\n prio:0 dscp:07,00,\n"
 def command(*args):
     return {"dcb":"3:on", "mlnx_qos":table, "cma_roce_tos":"106\n"}[args[0]]
-config,details=qos(pathlib.Path("."),"mlx5_0")
+config,details=qos(net,"mlx5_0")
 assert config==dict(NP=True,RP=False,PFC=True)
 assert details==dict(Trust="dscp",ECNPriority=3,CMAToS=106,CNPDSCP=48,
                      DSCPToPriority={26:3,27:3,25:3,48:6,49:6,7:0,0:0})
 assert not dscp_priorities(table+"prio:5 dscp:26,\n")
 table=table.replace("state: dscp","state: pcp")
-assert "DSCPToPriority" not in qos(pathlib.Path("."),"mlx5_0")[1]
+assert "DSCPToPriority" not in qos(net,"mlx5_0")[1]
+(net/"ecn/roce_np/enable/3").unlink()
+(net/"ecn/roce_rp/enable/3").write_text("unknown")
+assert qos(net,"mlx5_0")[1]["MissingECN"]==["NP"]
+(net/"ecn/roce_rp/enable/3").unlink()
+config,details=qos(net,"mlx5_0")
+assert config==dict(PFC=True) and details["MissingECN"]==["NP","RP"]
 `
 	if out, err := exec.Command("python3", "-c", script).CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestNICFailureDetails(t *testing.T) {
+	on := true
+	q := model.QoS{NP: &on, RP: &on, PFC: &on}
+	ports := []model.Interface{{Name: "p2p1", RDMA: &probe.Port{}}, {Name: "p2p2", RDMA: &probe.Port{}}}
+	for _, tc := range []struct {
+		reply string
+		want  []string
+	}{
+		{`{"Status":"preflight","Port":1,"Stage":"NP","Reason":"missing","Detail":"secret"}`, []string{"p2p1 预检失败", "缺少优先级 3 的 ECN NP", "/sys/class/net/p2p1/ecn/roce_np/enable/3", "未写入任何网卡配置"}},
+		{`{"Status":"preflight","Port":2,"Stage":"RP","Reason":"denied"}`, []string{"p2p2", "roce_rp/enable/3", "权限不足"}},
+		{`{"Status":"preflight","Port":1,"Stage":"qos","Reason":"missing"}`, []string{"找不到 mlnx_qos"}},
+		{`{"Status":"rolled_back","Port":1,"Stage":"tos","Reason":"timeout"}`, []string{"cma_roce_tos", "超过 6 秒", "已回滚"}},
+		{`{"Status":"unknown","Port":2,"Stage":"pfc","Phase":"verify"}`, []string{"PFC", "回读", "无法确认回滚"}},
+		{`{"Status":"preflight","Port":123,"Stage":"secret","Reason":"secret"}`, []string{"未返回具体检查项"}},
+	} {
+		d := device{shell: transport.Shell{Run: func(context.Context, string, string) ([]byte, error) { return []byte(tc.reply), nil }}}
+		_, err := ApplyNIC(context.Background(), d, ports, q)
+		if err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatal(err)
+		}
+		for _, part := range tc.want {
+			if !strings.Contains(err.Error(), part) {
+				t.Errorf("missing %q in %v", part, err)
+			}
+		}
 	}
 }

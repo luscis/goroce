@@ -34,6 +34,7 @@ type PortRequest struct {
 }
 
 type PortPlan struct {
+	Revision       int64                   `json:",omitempty"`
 	MemberVLANs    map[string]PortSettings `json:",omitempty"`
 	GroupVLAN      *PortSettings           `json:",omitempty"`
 	DeviceRevision int64                   `json:",omitempty"`

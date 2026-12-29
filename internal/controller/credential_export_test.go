@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,6 +72,36 @@ func TestCredentialExport(t *testing.T) {
 	ids := []int64{a, b, c}
 	download("Bearer "+scenarioToken, scenarioToken, passphrase, ids, 403)
 	download(login(delegated.Token), scenarioToken, passphrase, ids, 403)
+	manager := login(delegated.Token)
+	download(manager, delegated.Token, passphrase, ids, 403)
+	qosCall(t, h, "GET", "credentials/export", delegated.Token, nil, 403, nil)
+	var exporter accessKey
+	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{
+		"Name": "backup", "Days": 1, "Permissions": []string{"credential_export"},
+	}, 201, &exporter)
+	var choices []map[string]any
+	qosCall(t, h, "GET", "credentials/export", exporter.Token, nil, 200, &choices)
+	if len(choices) != 4 {
+		t.Fatal("missing credential choices")
+	}
+	for _, item := range choices {
+		if len(item) != 4 || item["ID"] == nil || item["Name"] == nil || item["Kind"] == nil || item["User"] == nil {
+			t.Fatal("unexpected credential metadata")
+		}
+	}
+	qosCall(t, h, "GET", "credentials", exporter.Token, nil, 403, nil)
+	qosCall(t, h, "POST", "credentials", exporter.Token, credentialInput{}, 403, nil)
+	download("Bearer "+exporter.Token, exporter.Token, passphrase, ids, 403)
+	session := login(exporter.Token)
+	download(session, scenarioToken, passphrase, ids, 403)
+	download(session, exporter.Token, passphrase, ids, 200)
+	tokenPath := "tokens/" + strconv.FormatInt(exporter.ID, 10)
+	qosCall(t, h, "PATCH", tokenPath, scenarioToken, map[string]any{"Permissions": []string{"credentials"}}, 204, nil)
+	download(session, exporter.Token, passphrase, ids, 403)
+	qosCall(t, h, "PATCH", tokenPath, scenarioToken, map[string]any{"Permissions": []string{"credentials", "credential_export"}}, 204, nil)
+	download(session, exporter.Token, passphrase, ids, 200)
+	qosCall(t, h, "DELETE", tokenPath, scenarioToken, nil, 204, nil)
+	download(session, exporter.Token, passphrase, ids, 401)
 	download(admin, "wrong", passphrase, ids, 403)
 	download(admin, scenarioToken, scenarioToken, ids, 400)
 	download(admin, scenarioToken, "82519", ids, 400)

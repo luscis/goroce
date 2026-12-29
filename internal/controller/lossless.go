@@ -59,6 +59,10 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "配置数据库不可用", 500)
 		return
 	}
+	if runningTask(r) == nil {
+		i.submit(w, r, req, i.applyNIC)
+		return
+	}
 	dev, err := i.scanDriver(node)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
@@ -71,7 +75,35 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 502)
 		return
 	}
-	_, _, err = i.snapshot(r.Context(), strconv.FormatInt(id, 10))
-	result.Refreshed = err == nil
+	beginCheck(r)
+	targets := map[string]driver.QoS{}
+	for _, nic := range snap.Interfaces {
+		if nic.IsRDMAPF() {
+			targets[nic.Name] = *p.QoS
+		}
+	}
+	if err := i.checkLossless(r.Context(), id, targets, false); err != nil {
+		http.Error(w, err.Error(), 502)
+		return
+	}
+	result.Refreshed = true
 	json.NewEncoder(w).Encode(result)
+}
+
+func (i inventory) checkLossless(ctx context.Context, id int64, targets map[string]driver.QoS, sw bool) error {
+	raw, _, err := i.snapshot(ctx, strconv.FormatInt(id, 10))
+	var snap driver.Snapshot
+	if err != nil || json.Unmarshal(raw, &snap) != nil || len(targets) == 0 {
+		return fmt.Errorf("配置已下发，无损参数对账扫描失败，请重新扫描")
+	}
+	observed := qosFrom(snap, 0, sw)
+	match := func(want, got *bool) bool { return want == nil || got != nil && *want == *got }
+	for name, want := range targets {
+		got := observed.Ports[name]
+		if got == nil || !match(want.NP, got.NP) || !match(want.RP, got.RP) || !match(want.PFC, got.PFC) || !match(want.Marking, got.Marking) ||
+			want.Marking != nil && *want.Marking && (want.MinKiB != got.MinKiB || want.MaxKiB != got.MaxKiB) {
+			return fmt.Errorf("%s 无损参数回读缺失或与目标不一致", name)
+		}
+	}
+	return nil
 }

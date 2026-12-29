@@ -46,7 +46,7 @@ func TestSwitchPorts(t *testing.T) {
 		json.NewEncoder(w).Encode(s)
 	}))
 	defer endpoint.Close()
-	m := &monitor{db: db, client: *endpoint.Client(), keys: map[string]string{"operator": "operator", "reviewer": "reviewer"},
+	m := &monitor{db: db, client: *endpoint.Client(), roles: map[string]tokenSource{"operator": staticTokenSource("operator"), "reviewer": staticTokenSource("reviewer")},
 		endpoints: map[string]int{sw: endpoint.Listener.Addr().(*net.TCPAddr).Port, "node-1": 1}, expected: map[string]map[string]metric{}, latest: map[string][]metric{}}
 	plan := fabric.Plan{Switches: []fabric.Switch{{Name: sw, PortPrefix: "Eth1/", Plane: "A"}}, Hosts: []fabric.Host{{Name: "node-1", Connections: []fabric.Connection{
 		{Leaf: sw, LeafPort: 1, Netdev: "enp1s0f0"}, {Leaf: sw, LeafPort: 2, Netdev: "enp1s0f1"},

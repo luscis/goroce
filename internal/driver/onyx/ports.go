@@ -86,6 +86,10 @@ func readVLANPorts(cli *transport.CLI) (model.PortPlan, error) {
 }
 
 func parseSwitchports(raw string) (model.PortPlan, error) {
+	return switchportTable(raw, onyxPort.MatchString)
+}
+
+func switchportTable(raw string, valid func(string) bool) (model.PortPlan, error) {
 	plan := model.PortPlan{Global: true, Ports: map[string]model.PortSettings{}}
 	header := false
 	for _, line := range strings.Split(raw, "\n") {
@@ -94,7 +98,7 @@ func parseSwitchports(raw string) (model.PortPlan, error) {
 			header = true
 			continue
 		}
-		if !header || len(f) < 3 || !onyxPort.MatchString(f[0]) {
+		if !header || len(f) < 3 || !valid(f[0]) {
 			continue
 		}
 		mode := strings.ToLower(f[1])
@@ -147,7 +151,7 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 		return model.PortPlan{}, errors.New("无法核实 Onyx 型号或命令权限")
 	}
 	groups := map[int]string{}
-	return (portcfg.Session{EnableLACP: "lacp", LACP: true, PrepareGroup: func(group int, _ string) ([]string, error) {
+	return (portcfg.Session{Aggregate: "port-channel ", JoinVLAN: joinVLAN(cli), EnableLACP: "lacp", LACP: true, PrepareGroup: func(group int, _ string) ([]string, error) {
 		switch groups[group] {
 		case "":
 			return []string{"interface port-channel " + strconv.Itoa(group), "exit"}, nil
@@ -176,12 +180,30 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 				default:
 					return plan, errors.New("无法确认 Onyx 全局 LACP 状态")
 				}
+				vlans, e := readVLANPorts(cli)
+				if e != nil {
+					return plan, e
+				}
+				portcfg.MemberVLANs(&plan, vlans.Ports)
 				return plan, nil
 			}
 			if feature == "lldp" {
 				return readLLDPPorts(cli)
 			}
-			return readVLANPorts(cli)
+			plan, err := readVLANPorts(cli)
+			if err != nil {
+				return plan, err
+			}
+			ag, err := readAggregation(cli, ports)
+			if err != nil {
+				return plan, err
+			}
+			for name, v := range ag.Ports {
+				if v.LACP != "off" {
+					plan.Ports[name] = model.PortSettings{Mode: "member", ReadOnly: true}
+				}
+			}
+			return plan, nil
 		},
 		Apply: func(lines []string) error { return applyPortCommands(cli, lines) },
 	}).Run(req)
@@ -294,4 +316,37 @@ func readChannels(cli *transport.CLI, ports []string, groups map[int]string) (mo
 		plan.Ports[port] = v
 	}
 	return plan, nil
+}
+
+func joinVLAN(cli *transport.CLI) *portcfg.JoinVLAN {
+	return &portcfg.JoinVLAN{
+		CheckDown: portcfg.DownPorts(func() ([]model.Interface, error) { return readStatus(cli) }),
+		ReadGroup: func(id int) (model.PortSettings, error) {
+			raw, err := cli.Run("show interfaces switchport")
+			if err != nil {
+				return model.PortSettings{}, err
+			}
+			name := "Po" + strconv.Itoa(id)
+			plan, err := switchportTable(raw, func(n string) bool { return n == name })
+			return plan.Ports[name], err
+		},
+		NewGroup: func(name string, v model.PortSettings) ([]string, error) {
+			lines, err := portcfg.Switchport(model.PortSettings{Mode: "access", VLANs: "1"}, v, "switchport trunk allowed-vlan ")
+			if err != nil {
+				return nil, err
+			}
+			return append(append([]string{"interface " + name}, lines...), "exit"), nil
+		},
+		Member: func(name string, v, to model.PortSettings) ([]string, error) {
+			lines := []string{"interface ethernet " + strings.TrimPrefix(name, "Eth")}
+			if v.Mode == "trunk" {
+				lines = append(lines, "switchport mode access")
+			}
+			if v.Mode != "access" || v.VLANs != "1" {
+				lines = append(lines, "switchport access vlan 1")
+			}
+			lines = append(lines, portcfg.ChannelGroup(model.PortSettings{}, to)...)
+			return append(lines, "exit"), nil
+		},
+	}
 }

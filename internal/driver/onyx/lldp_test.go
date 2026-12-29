@@ -233,6 +233,7 @@ func TestReadOnyxLACP(t *testing.T) {
 				{"show lacp interfaces ethernet 1/1", "Port: 1/1\r\nChannel Group: 10\r\nLACP Activity: Active"},
 				{"show lacp interfaces ethernet 1/2", "Port: 1/2\r\nChannel Group: 10\r\nLACP Activity: Passive"},
 				{"show lacp", "Port-channel Module Admin Status: disabled"},
+				{"show interfaces switchport", "Interface Mode Access vlan Allowed vlans\r\nEth1/4 access 99"},
 			} {
 				line, err := in.ReadString('\n')
 				if err != nil || line != step[0]+"\n" {
@@ -252,7 +253,7 @@ func TestReadOnyxLACP(t *testing.T) {
 	if e := <-done; e != nil {
 		t.Fatal(e)
 	}
-	if err != nil || plan.Ports["Eth1/1"] != (model.PortSettings{LACP: "active", Group: 10}) || plan.Ports["Eth1/2"].LACP != "passive" || plan.Ports["Eth1/3"] != (model.PortSettings{LACP: "static", Group: 11}) || plan.Ports["Eth1/4"].LACP != "off" {
+	if err != nil || plan.MemberVLANs["Eth1/4"].VLANs != "99" || plan.Ports["Eth1/1"] != (model.PortSettings{LACP: "active", Group: 10}) || plan.Ports["Eth1/2"].LACP != "passive" || plan.Ports["Eth1/3"] != (model.PortSettings{LACP: "static", Group: 11}) || plan.Ports["Eth1/4"].LACP != "off" {
 		t.Fatal(plan, err)
 	}
 }
@@ -267,5 +268,18 @@ func TestDownLACPMembers(t *testing.T) {
 	ports, err := onyxStatus("Eth1/21 inherited Down Unknown Auto\nEth1/22 inherited Up 100G Auto")
 	if err != nil || len(ports) != 2 || ports[0].State != "down" || ports[1].State != "up" {
 		t.Fatal(ports, err)
+	}
+}
+
+func TestOnyxMigration(t *testing.T) {
+	v := model.PortSettings{Mode: "access", VLANs: "99"}
+	join := joinVLAN(nil)
+	group, err := join.NewGroup("port-channel 12", v)
+	if err != nil || !slices.Equal(group, []string{"interface port-channel 12", "switchport access vlan 99", "exit"}) {
+		t.Fatal(group, err)
+	}
+	got, err := join.Member("Eth1/2", v, model.PortSettings{LACP: "active", Group: 12})
+	if err != nil || !slices.Equal(got, []string{"interface ethernet 1/2", "switchport access vlan 1", "channel-group 12 mode active", "exit"}) {
+		t.Fatal(got, err)
 	}
 }

@@ -53,9 +53,11 @@ const account = (() => {
     dialog.showModal();
   }
   let epoch = 0;
+  let rotatingDefault = false;
   dialog.onclose = () => {
     epoch++;
     dialog.replaceChildren();
+    if (rotatingDefault) leave();
   };
   $("#about").onclick = () => {
     const entries = [
@@ -100,6 +102,7 @@ const account = (() => {
       "管理和使用 SSH 凭据、签发节点脚本",
       "Manage and use SSH credentials, issue node scripts",
     ),
+    credential_export: tr("下载凭据（含密码和独立 SSH 私钥）", "Download credentials, including passwords and individual SSH private keys"),
     scan: tr("扫描设备", "Scan devices"),
     network: tr("保存网卡、交换机端口、VLAN 和地址", "Save NIC, switch port, VLAN and IP settings"),
     qos: tr(
@@ -109,6 +112,8 @@ const account = (() => {
     audit: tr("查看审计记录", "View audit records"),
   };
   const endpoint = "/api/v1/tokens";
+  const defaultName = tr("默认管理员令牌", "Default administrator token");
+  const rotateDefaultPath = "/default/rotate";
   const when = (t) =>
     t ? new Date(t * 1000).toLocaleString(english ? "en" : "zh-CN") : "—";
   async function api(method = "GET", suffix = "", body) {
@@ -124,6 +129,12 @@ const account = (() => {
     });
     const payload = r.ok && r.status !== 204 ? await r.json() : null;
     if (epoch !== generation || !dialog.open) throw Error();
+    if (!r.ok && suffix === rotateDefaultPath) {
+      if (r.status === 403)
+        throw Error(tr("请核对当前管理员令牌，连续失败 5 次后请等待 1 分钟。", "Check the current administrator token. After five failed attempts, wait one minute."));
+      if (r.status === 401 || r.status === 409) dialog.close();
+      else throw Error(tr("轮转失败，请检查控制器的令牌文件和写入权限。", "Rotation failed. Check the token file and write permissions on the controller."));
+    }
     if (!r.ok)
       throw Error(
         r.status === 401
@@ -169,9 +180,9 @@ const account = (() => {
         : `<label>${tr("名称", "Name")}<input name="Name" maxlength="64" required autocomplete="off"></label>
   <label>${tr("有效天数（1–365）", "Valid for (1–365 days)")}<input name="Days" type="number" min="1" max="365" value="30" required></label>`
     }
-  <fieldset><legend>${icon("approve")}${tr("授权范围", "Permissions")}</legend>${Object.entries(
-    scopes,
-  )
+  <fieldset><legend>${icon("approve")}${tr("授权范围", "Permissions")}</legend>
+  <label><input id="allPermissions" type="checkbox">${tr("全选", "Select all")}</label>
+  ${Object.entries(scopes)
     .map(
       ([s, label]) =>
         `<label><input name="permission" type="checkbox" value="${s}" ${key?.Permissions.includes(s) ? "checked" : ""}>${label}</label>`,
@@ -180,7 +191,19 @@ const account = (() => {
   <small>${tr("仅授予勾选的权限。设备录入后自动扫描还需扫描权限。", "Only selected permissions are granted. Automatic scans also require scan access.")}</small>
   <div role="alert"></div><div class="actions"><button class="add" type="submit">${key ? tr("保存权限", "Save permissions") : tr("生成令牌", "Generate token")}</button><button id="cancelKey" type="button">${tr("取消", "Cancel")}</button></div></form>`;
     $("#cancelKey").onclick = () => run(list);
-    $("#keyEditor").onsubmit = (e) => {
+    const form = $("#keyEditor"), all = $("#allPermissions");
+    const permissions = [...form.querySelectorAll("[name=permission]")];
+    function syncAll() {
+      const count = permissions.filter(input => input.checked).length;
+      all.checked = count === permissions.length;
+      all.indeterminate = count > 0 && count < permissions.length;
+    }
+    form.querySelector("fieldset").onchange = e => {
+      if (e.target === all) for (const input of permissions) input.checked = all.checked;
+      syncAll();
+    };
+    syncAll();
+    form.onsubmit = (e) => {
       e.preventDefault();
       const data = new FormData(e.target),
         Permissions = data.getAll("permission");
@@ -197,24 +220,67 @@ const account = (() => {
           Days: Number(data.get("Days")),
           Permissions,
         });
-        body.innerHTML = `<h3>${icon("key")}${esc(result.Name)}</h3><p>${tr("令牌只显示这一次，请立即复制并妥善保存。", "This token is shown once. Copy and store it securely.")}</p><input readonly id="issuedToken" aria-label="Token" autocomplete="off"><div role="alert"></div><div class="actions"><button class="add" id="copyKey">${tr("复制令牌", "Copy token")}</button><button id="doneKey">${tr("完成", "Done")}</button></div>`;
-        $("#issuedToken").value = result.Token;
-        $("#copyKey").onclick = async (e) => {
-          const btn = e.currentTarget,
-            field = $("#issuedToken");
-          try {
-            await navigator.clipboard.writeText(field.value);
-            btn.textContent = tr("已复制", "Copied");
-          } catch {
-            field.select();
-            btn.textContent = tr("请手动复制", "Copy manually");
-          }
-        };
-        $("#doneKey").onclick = () => {
-          $("#issuedToken").value = "";
-          run(showAllKeys);
-        };
+        showSecret(result);
       });
+    };
+  }
+  function confirmDefaultRotation(key) {
+    const days = Math.round((key.Expires - key.Created) / 86400);
+    $("#prefBody").innerHTML = `<form id="rotateDefault">
+      <h3>${icon("key")}${tr("轮转默认管理员令牌", "Rotate default administrator token")}</h3>
+      <p>${tr(`旧令牌和所有使用它的会话将立即失效，包括当前会话。新令牌有效期为 ${days} 天，管理员权限保持不变。`,
+        `The old token and all its sessions, including this one, will stop working immediately. The new token keeps administrator access for ${days} days.`)}</p>
+      <label>${tr("当前管理员令牌", "Current administrator token")}<input type="password" name="Token" autocomplete="off" required spellcheck="false"></label>
+      <div role="alert"></div><div class="actions"><button type="submit" class="danger">${tr("确认轮转", "Rotate")}</button>
+      <button type="button" id="cancelKey">${tr("取消", "Cancel")}</button></div></form>`;
+    $("#cancelKey").onclick = () => run(list);
+    const form = $("#rotateDefault");
+    form.elements.Token.focus();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        const Token = form.elements.Token.value.trim().replace(/^Bearer\s+/i, "");
+        form.reset();
+        // Polling may see the invalidated session before the rotation
+        // response arrives. Keep the one-time secret visible until dismissal.
+        rotatingDefault = true;
+        try {
+          showSecret(await api("POST", rotateDefaultPath, { Token }));
+        } catch (err) {
+          rotatingDefault = false;
+          if (!dialog.open) leave();
+          throw err;
+        }
+      });
+    };
+  }
+  function showSecret(result) {
+    const body = $("#prefBody");
+    body.innerHTML = `<h3>${icon("key")}${esc(result.Name)}</h3><p>${tr("令牌只显示这一次，请立即复制并妥善保存。", "This token is shown once. Copy and store it securely.")}</p><input readonly id="issuedToken" aria-label="Token" autocomplete="off"><div role="alert"></div><div class="actions"><button class="add" id="copyKey">${tr("复制令牌", "Copy token")}</button><button id="doneKey">${tr("完成", "Done")}</button></div>`;
+    $("#issuedToken").value = result.Token;
+    if (result.Default) {
+      body.querySelector("h3").textContent = defaultName;
+      body.querySelector("p").textContent = tr(
+        "新令牌已写入控制器，页面仅显示一次。请复制并更新客户端，关闭后用新令牌重新登录。",
+        "The controller saved the new token. Copy it now, update your clients and sign in again after closing this window.",
+      );
+      $("#doneKey").textContent = tr("重新登录", "Sign in again");
+    }
+    $("#copyKey").onclick = async (e) => {
+      const btn = e.currentTarget,
+        field = $("#issuedToken");
+      try {
+        await navigator.clipboard.writeText(field.value);
+        btn.textContent = tr("已复制", "Copied");
+      } catch {
+        field.select();
+        btn.textContent = tr("请手动复制", "Copy manually");
+      }
+    };
+    $("#doneKey").onclick = () => {
+      $("#issuedToken").value = "";
+      if (result.Default) return dialog.close();
+      run(showAllKeys);
     };
   }
   const keyStates = {
@@ -223,7 +289,9 @@ const account = (() => {
     revoked: tr("已撤销", "Revoked"),
   };
   const grants = {
+    admin: tr("管理员（固定）", "Administrator (fixed)"),
     devices: tr("设备管理", "Inventory"), scan: tr("扫描设备", "Scan"),
+    credential_export: tr("下载凭据", "Download credentials"),
     credentials: tr("SSH 凭据", "SSH credentials"), network: tr("网络配置", "Network"),
     qos: tr("无损参数", "QoS"), apply: tr("下发配置", "Apply"), audit: tr("审计", "Audit"),
   };
@@ -265,15 +333,17 @@ const account = (() => {
       for (const k of keys) {
         const status = k.Revoked ? "revoked" : k.Expires > now ? "active" : "expired";
         if (state.value && state.value !== status) continue;
-        const fields = [k.Name, "#" + k.ID, ...k.Permissions.flatMap(p => [p, grants[p], scopes[p]])].join(" ").toLowerCase();
+        const fields = [k.Name, k.Default ? defaultName + " default" : "#" + k.ID, ...k.Permissions.flatMap(p => [p, grants[p], scopes[p]])].join(" ").toLowerCase();
         if (!terms.every(term => fields.includes(term))) continue;
         matches.push([
-          `${esc(k.Name)} <small>#${k.ID}</small>`,
+          k.Default ? `<strong>${defaultName}</strong>` : `${esc(k.Name)} <small>#${k.ID}</small>`,
           `<span class="keyStatus ${status}">${keyStates[status]}</span>`,
           k.Permissions.map(p => `<span title="${esc(scopes[p] || p)}">${esc(grants[p] || p)}</span>`).join(" · "),
           timestamp(k.Created), timestamp(k.Expires), timestamp(k.LastUsed),
+          k.Default ? `<button data-default-rotate>${tr("轮转", "Rotate")}</button>` :
           status === "active" ? `<div class="actions">
             <button data-grant="${k.ID}">${tr("编辑权限", "Edit permissions")}</button>
+            <button data-rotate="${k.ID}">${tr("轮转", "Rotate")}</button>
             <button class="danger" data-revoke="${k.ID}">${tr("撤销", "Revoke")}</button></div>` : "—",
         ]);
       }
@@ -296,10 +366,25 @@ const account = (() => {
     $("#newKey").onclick = () => edit();
     $("#refreshKeys").onclick = () => run(list);
     rows.onclick = async (event) => {
-      const btn = event.target.closest("[data-grant],[data-revoke]");
+      if (event.target.closest("[data-default-rotate]")) return confirmDefaultRotation(keys.find(k => k.Default));
+      const btn = event.target.closest("[data-grant],[data-rotate],[data-revoke]");
       if (!btn) return;
-      const key = keys.find(k => k.ID === Number(btn.dataset.grant || btn.dataset.revoke));
+      const key = keys.find(k => k.ID === Number(btn.dataset.grant || btn.dataset.rotate || btn.dataset.revoke));
       if (btn.dataset.grant) return edit(key);
+      if (btn.dataset.rotate) {
+        const days = Math.round((key.Expires - key.Created) / 86400);
+        const confirmed = await actionDialog({
+          title: tr("轮转令牌", "Rotate token"),
+          subject: key.Name + " · #" + key.ID,
+          message: tr(
+            `旧令牌及其会话立即失效。权限保持不变，新令牌从现在起有效 ${days} 天。请同步更新使用此令牌的客户端。`,
+            `The old token and its sessions will stop working immediately. The new token keeps its permissions and is valid for ${days} days from now. Update clients that use it.`,
+          ),
+          action: tr("确认轮转", "Rotate"),
+        });
+        if (confirmed) run(async () => showSecret(await api("POST", "/" + key.ID + "/rotate")));
+        return;
+      }
       const confirmed = await actionDialog({
         title: tr("撤销令牌", "Revoke token"),
         subject: key.Name + " · #" + key.ID,
@@ -313,7 +398,7 @@ const account = (() => {
       });
     };
   }
-  $("#openCredentials").hidden = !credentials.allowed;
+  $("#openCredentials").hidden = !credentials.allowed && !credentials.canExport;
   $("#openCredentials").onclick = () => credentials.manage(open);
   $("#openAccess").hidden = !admin;
   $("#openAccess").onclick = () => {
@@ -329,7 +414,7 @@ const account = (() => {
     user.Name + " · " + permissions + " · " + when(user.Expires);
   let leaving = false;
   function leave() {
-    if (leaving) return;
+    if (leaving || (rotatingDefault && dialog.open)) return;
     leaving = true;
     document.documentElement.style.visibility = "hidden";
     location.replace(
@@ -353,8 +438,8 @@ const account = (() => {
       "Save the latest priority 3 settings first.",
     "设备正在变更，请稍后重试": "Device changes in progress. Retry later.",
     "请选择 SSH 凭据": "Select SSH credentials.",
-    "请先使用管理员令牌登录，再导出凭据": "Sign in with the administrator token before exporting credentials.",
-    "管理员令牌验证失败，连续失败 5 次后请等待 1 分钟": "Token verification failed. After five failed attempts, wait one minute.",
+    "请先使用有下载凭据权限的令牌登录": "Sign in with a token permitted to download credentials.",
+    "登录令牌验证失败，连续失败 5 次后请等待 1 分钟": "Token verification failed. After five failed attempts, wait one minute.",
     "文件口令至少需要 6 个字符，且不能使用登录令牌": "Use at least 6 characters and a passphrase different from your login token.",
     "请至少选择一条凭据": "Select at least one credential.",
     "凭据编号无效或重复": "Invalid or duplicate credential ID.",
@@ -491,7 +576,7 @@ const account = (() => {
     open(
       "key",
       tr("退出登录", "Sign out"),
-      `<p>${esc(user.Name)} · ${esc(permissions)}</p><small>${tr("登录到期", "Session expires")} ${when(user.Expires)}</small><div role="alert"></div><div class="actions"><button id="signOut" class="danger">${glyph("key")}${tr("退出登录", "Sign out")}</button></div>`,
+      `<p>${esc(user.Name)} · ${esc(permissions)}</p><small>${tr("令牌到期", "Token expires")} ${when(user.TokenExpires)}</small><small>${tr("登录到期", "Session expires")} ${when(user.Expires)}</small><div role="alert"></div><div class="actions"><button id="signOut" class="danger">${glyph("key")}${tr("退出登录", "Sign out")}</button></div>`,
     );
     $("#signOut").onclick = () =>
       run(async () => {
@@ -539,6 +624,7 @@ const account = (() => {
     "device.revoke": tr("撤销节点脚本", "Revoke node script"),
     "device.test": tr("测试连接", "Test connection"),
     "credential.list": tr("查看凭据列表", "List credentials"),
+    "credential.export_list": tr("查看可下载凭据", "List downloadable credentials"),
     "credential.export": tr("加密导出凭据", "Export encrypted credentials"),
     "credential.trust": tr("信任 SSH 主机密钥", "Trust SSH host key"),
     "credential.public": tr("查看 SSH 公钥", "View SSH public key"),
@@ -575,6 +661,7 @@ const account = (() => {
     "token.issue": tr("签发令牌", "Issue token"),
     "token.list": tr("查看令牌", "List tokens"),
     "token.edit": tr("编辑权限", "Edit permissions"),
+    "token.rotate": tr("轮转令牌", "Rotate token"),
     "token.revoke": tr("撤销令牌", "Revoke token"),
     "lab.control": tr("仿真操作", "Lab action"),
     "lab.plan": tr("生成变更", "Propose change"),
@@ -613,7 +700,7 @@ const account = (() => {
       action: esc(actions[op.Action] || op.Action),
       target: esc(auditTarget(op)),
       time: esc(when(op.At)),
-      result: `<span class="${ok ? "validKey" : "failure"}">${ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
+      result: `<span class="${ok ? "validKey" : "failure"}">${op.Status === 202 ? tr("已提交", "Submitted") : ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
     };
   }
 
@@ -734,6 +821,7 @@ const account = (() => {
   }
   $("#openAudit").onclick = showAudit;
   return {
+    trackTask: mountTasks({ open, request, actions, when, auditTarget }),
     errorText,
     request,
     check,

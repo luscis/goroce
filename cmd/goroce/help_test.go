@@ -70,8 +70,8 @@ func TestCLIHelp(t *testing.T) {
 	if _, err := os.Stat(os.Getenv("GOROCE_TOKEN_FILE")); !os.IsNotExist(err) {
 		t.Fatal("help wrote a token")
 	}
-	if got := output("token", "reset"); !strings.Contains(got, "Restart") {
-		t.Fatal("missing restart instructions")
+	if got := output("token", "reset"); !strings.Contains(got, "on the next request") {
+		t.Fatal("missing live rotation instructions")
 	}
 	for _, args := range [][]string{{"help", "unknown"}, {"help", "token", "reset", "-port", "9999"}, {"unknown"}} {
 		if runCLI(args) == nil {

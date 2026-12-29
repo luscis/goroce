@@ -12,6 +12,9 @@ import (
 //go:embed mail.js
 var mailJS string
 
+//go:embed tasks.js
+var tasksJS string
+
 //go:embed access.js
 var accessJS string
 
@@ -94,7 +97,7 @@ func Register(m *http.ServeMux) {
 // RegisterInventory keeps the same URLs and loading order for bundled scripts.
 func RegisterInventory(m *http.ServeMux, protect func(http.HandlerFunc) http.HandlerFunc) {
 	for path, data := range map[string]string{
-		"access.js":       mailJS + "\n" + accessJS,
+		"access.js":       mailJS + "\n" + tasksJS + "\n" + accessJS,
 		"credentials.js":  credentialsJS,
 		"devices.js":      nodePlanJS + diagnosticsJS + devicesJS,
 		"switch_ports.js": switchPortsJS,
