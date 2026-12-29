@@ -94,7 +94,9 @@ footer { border-color:var(--edge) }
 #mailForm [hidden] { display:none }
 #mailForm :is(section,fieldset,.mailEvents,label,input,select) { min-width:0 }
 #mailForm .row { margin:0;gap:10px }
-#mailForm .mailTabs [aria-pressed=true] { border-color:var(--blue);background:var(--selected);color:var(--blue) }
+/* The pressed tab owns the shared border even when its neighbor is hovered. */
+#mailForm .mailTabs [aria-pressed=true] { z-index:2;border-color:var(--blue);background:var(--selected);color:var(--blue) }
+#mailForm .mailTabs button:focus-visible { outline-offset:-4px }
 #mailForm .mailCheck { display:inline-flex;align-items:center;gap:7px }
 #mailForm input[type=checkbox] { accent-color:var(--blue);margin:0;min-height:0;width:15px;height:15px;flex:none }
 #mailForm :is(.smtpFields,.smtpLogin,.recipientHead,.mailEvents) { display:grid;align-items:center;gap:12px }

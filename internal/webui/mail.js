@@ -94,6 +94,12 @@ async function mountMail(panel, request) {
     f.ClearPassword.parentElement.hidden = !config.PasswordSet;
   }
   f.Security.value = config.Security;
+  const defaultPorts = {starttls:587, tls:465, none:25};
+  f.Security.onchange = () => {
+    const port = f.Port.valueAsNumber;
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || Object.values(defaultPorts).includes(port))
+      f.Port.value = defaultPorts[f.Security.value];
+  };
   f.ClearPassword.onchange = () => { f.Password.value = ""; f.Password.disabled = f.ClearPassword.checked; };
   passwordState();
   config.Recipients?.forEach(add);

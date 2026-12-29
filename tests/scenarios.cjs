@@ -139,11 +139,33 @@ const cards = Number(n),
       await openMail();
       const mail = loc("#mailForm");
       assert.equal(await mail.locator("[name=Enabled]").isChecked(), false);
+      const security = mail.locator("[name=Security]"), smtpPort = mail.locator("[name=Port]");
+      assert.equal(await smtpPort.inputValue(), "587");
+      for (const [mode, port] of [["tls", "465"], ["none", "25"], ["starttls", "587"]]) {
+        await security.selectOption(mode);
+        assert.equal(await smtpPort.inputValue(), port);
+      }
+      await smtpPort.fill("2525");
+      await security.selectOption("tls");
+      assert.equal(await smtpPort.inputValue(), "2525");
+      await smtpPort.fill("");
+      await security.selectOption("starttls");
+      assert.equal(await smtpPort.inputValue(), "587");
+      const checkMailBorder = async () => {
+        await mail.locator('[data-panel][aria-pressed="false"]').hover();
+        assert(await mail.locator(".mailTabs .buttons").evaluate(group => {
+          const left = group.firstElementChild.getBoundingClientRect();
+          const edge = document.elementFromPoint(left.right - 0.5, left.y + left.height / 2);
+          return edge.closest("button")?.getAttribute("aria-pressed") === "true";
+        }));
+      };
+      await checkMailBorder();
       await mail.locator("[name=Host]").fill("smtp.example.org");
       await mail.locator("[name=Username]").fill("alerts");
       await mail.locator("[name=Password]").fill("test-only-secret");
       await mail.locator("[name=From]").fill("sender@example.org");
       await mail.locator("[data-panel=receivers]").click();
+      await checkMailBorder();
       for (const [address, event] of [["first@example.org","pfc"],["second@example.org","scan"]]) {
         await mail.locator("#addRecipient").click();
         const item = mail.locator("fieldset").last();
