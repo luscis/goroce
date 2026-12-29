@@ -496,7 +496,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         "连续 3 次采样 ECN ≥ 10% 且队列深度 > 0，告警不代表链路已满载。",
         "Three samples with ECN ≥ 10% and queue depth > 0. This does not establish saturation.",
       )}</span><span>${s.LinkGbps > 0 ? s.LinkGbps + " Gbps · " : ""}P99 ${x.Physical ? "—" : s.P99 + " μs"}</span></div>
-      <details class="alertTrend" ${s.Observation && !s.Observation.Bytes ? "hidden" : ""}>${trafficTrend(s)}</details>
+      <details class="alertTrend" open ${s.Observation && !s.Observation.Bytes ? "hidden" : ""}>${trafficTrend(s)}</details>
       <div class="flowEvidence">${deviceFlow(x, s, id, dialog)}</div>
       ${ranked.length ? `<details class="simPaths"><summary>${tr("模拟器逐路径计数", "Simulator path counters")} · ${ranked.length}</summary>
       <small>${tr("仅供对照，未用于推测入口。模拟计数覆盖", "For comparison only. Excluded from ingress analysis. Coverage")} ${num(percent(covered))}%</small>

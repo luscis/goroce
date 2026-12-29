@@ -1543,7 +1543,8 @@ const cards = Number(n),
     await loc("#log [data-impact]").click();
     const impact = loc("#live dialog");
     await impact.locator(".portDetails > summary").waitFor();
-    assert.equal(await impact.locator(".portTraffic:visible, .buckets:visible").count(), 0);
+    assert.equal(await impact.locator(".portTraffic:visible").count(), 0);
+    assert.equal(await impact.locator(".alertTrend .bucket:visible").count(), 5);
     await impact.locator(".portDetails > summary").click();
     await impact.locator(".portTraffic").waitFor();
     assert.equal(await impact.locator(".portTraffic tbody tr").count(), cards * ports);
@@ -1559,6 +1560,8 @@ const cards = Number(n),
     assert.match(await rates.innerText(), /0.02%/);
     assert.match(await impact.locator("#impactTitle").innerText(), /\[NODE-1\]/);
     assert.match(await impact.locator(".alertReason").innerText(), /连续 3 次.*ECN.*10%.*队列深度/);
+    await impact.locator(".alertTrend > summary").click();
+    assert(await impact.locator(".alertTrend .buckets").isHidden());
     await impact.locator(".alertTrend > summary").click();
     assert.equal(await impact.locator(".buckets:visible").count(), 1);
     const totals = await impact.locator(".windowTitle:has(.rx)").innerText();
@@ -1630,7 +1633,7 @@ const cards = Number(n),
     await page.fill("#eventSearch", "leaf-b0 Eth1/16 拥塞");
     await loc("#log [data-impact]").click();
     await impact.locator(".portDetails > summary").waitFor();
-    assert.equal(await impact.locator("details[open]").count(), 0);
+    assert.deepEqual(await impact.locator("details[open]").evaluateAll(items => items.map(el => el.className)), ["alertTrend"]);
     assert.match(
       await impact.locator(".alertRates ~ .alertTrend + .flowEvidence > .windowTitle").innerText(),
       /可能的上游路径/,
