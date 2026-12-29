@@ -339,7 +339,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       const title = x.IsSwitch ? tr("交换机端口流量", "Switch traffic") : tr("服务器网卡流量", "Server NIC traffic");
       const coverage = tr(`${valid.length}/${rows.length} 个监控端口计数完整`, `${valid.length}/${rows.length} monitored ports cover this window`);
       const summary = valid.length ? ` · RX ${totals("RXBytes")} · TX ${totals("TXBytes")}` : "";
-      const counters = `<details class="portDetails"><summary>${title} · ${rows.length}</summary>
+      const counters = `<details class="portDetails"${x.IsSwitch ? " open" : ""}><summary>${title} · ${rows.length}</summary>
         <div class="windowTitle"><strong>${esc(deviceLabel(name))}</strong><small>${coverage}${summary}</small></div>
         <small>${timing}</small><div class="portTraffic">${traffic}</div></details>`;
       if (!x.IsSwitch)
@@ -580,9 +580,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         if (next.PostPending && Date.now() - Date.parse(next.At) < 10000) return;
         dialog.querySelector(".alertTrend").innerHTML = trafficTrend(next);
         const flow = dialog.querySelector(".flowEvidence");
-        const expanded = flow.querySelector(".portDetails")?.open;
+        const expanded = flow.querySelector(":scope > .portDetails")?.open;
         flow.innerHTML = deviceFlow(x, next, id, dialog);
-        if (expanded && flow.querySelector(".portDetails")) flow.querySelector(".portDetails").open = true;
+        const ports = flow.querySelector(":scope > .portDetails");
+        if (ports && expanded !== undefined) ports.open = expanded;
         refreshTrend = null;
       };
       refreshTrend();

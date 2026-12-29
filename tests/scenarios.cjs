@@ -326,7 +326,7 @@ const cards = Number(n),
       await page.keyboard.press("Escape");
       await dialog.locator('.snapshotFull[aria-label="全屏"]').waitFor();
       assert.equal(await dialog.locator(".upstream[open]").count(), 2);
-      assert.equal(await dialog.locator(".portTraffic").count(), 3);
+      assert.equal(await dialog.locator(".portTraffic:visible").count(), 3);
       assert.match(await dialog.innerText(), /可能性 1\.1\.1.*\[ONE\] · eth0.*\[LEAF-A\]/s);
       assert.match(await dialog.locator(".flowPath").first().innerText(), /拥塞出口/);
       assert.match(await dialog.locator(".flowPath").last().innerText(), /上游出口/);
@@ -1641,7 +1641,12 @@ const cards = Number(n),
     await page.fill("#eventSearch", "leaf-b0 Eth1/16 拥塞");
     await loc("#log [data-impact]").click();
     await impact.locator(".portDetails > summary").waitFor();
-    assert.deepEqual(await impact.locator("details[open]").evaluateAll(items => items.map(el => el.className)), ["alertTrend"]);
+    assert.deepEqual(await impact.locator("details[open]").evaluateAll(items => items.map(el => el.className)), ["alertTrend", "portDetails"]);
+    const switchPorts = impact.locator(".flowEvidence > .portDetails");
+    assert(await switchPorts.locator(".portTraffic").isVisible());
+    await switchPorts.locator("summary").click();
+    assert(await switchPorts.locator(".portTraffic").isHidden());
+    await switchPorts.locator("summary").click();
     assert.match(
       await impact.locator(".alertRates ~ .alertTrend + .flowEvidence > .windowTitle").innerText(),
       /可能的上游路径/,
