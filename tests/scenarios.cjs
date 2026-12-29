@@ -2183,11 +2183,20 @@ const cards = Number(n),
       const checks = loc("[data-pick-port]");
       await checks.nth(0).check();
       await checks.nth(1).check();
-      await page.click("[data-configure]");
+      await page.click("[data-configure=lldp]");
       const editor = loc("#portEditor");
       await editor.locator("[name=LLDP]").selectOption("on");
+      assert.equal(await editor.locator("[name=LACP],[name=Mode]").count(), 0);
+      await editor.locator("[type=submit]").click();
+      await editor.waitFor({state:"hidden"});
+      await page.click("[data-configure=lacp]");
       await editor.locator("[name=LACP]").selectOption("active");
       await editor.locator("[name=Group]").fill("10");
+      assert.equal(await editor.locator("[name=LLDP],[name=Mode]").count(), 0);
+      await editor.locator("[type=submit]").click();
+      await editor.waitFor({state:"hidden"});
+      await page.click("[data-configure=vlan]");
+      assert.equal(await editor.locator("[name=LLDP],[name=LACP]").count(), 0);
       await editor.locator("[name=Mode]").selectOption("trunk");
       await editor.locator("[name=VLANs]").fill("130-132,120");
       await editor.locator("[type=submit]").click();
@@ -2200,7 +2209,7 @@ const cards = Number(n),
         assert.match(await row.innerText(), /开启.*Active · Po10.*Trunk · 120,130-132/s);
       }
       assert.equal(await loc(".detailCard tbody tr").nth(2).locator(".portTarget").count(), 0);
-      await selectedNeighbor.locator("[data-edit-port]").click();
+      await selectedNeighbor.locator("[data-edit-port=lacp]").click();
       await editor.locator("[data-remove]").click();
       await decision.waitFor();
       await page.keyboard.press("Escape");
@@ -2370,13 +2379,64 @@ const cards = Number(n),
       sw.CredentialID = 1;
       sw.QoSAlerts = {"Eth1/2": [{Field:"Kmax", Observed:"3000", Target:"4000"}]};
       await mockView(view => { view.Devices = devices; });
+      const lldpURL = `**/api/v1/devices/${sw.ID}/ports/lldp/`;
+      const lldpBefore = { Global: true, Ports: { "Eth1/1": {LLDP:"rx"} } };
+      let lldpCommits = 0;
+      await page.route(lldpURL + "read", route => route.fulfill({ json: lldpBefore }));
+      await page.route(lldpURL + "apply", route => {
+        const req = route.request().postDataJSON();
+        assert.deepEqual(req.Ports, ["Eth1/1"]);
+        assert.equal(req.DeviceRevision, sw.Revision);
+        if (req.Confirm) {
+          assert.equal(req.Digest, "b".repeat(64));
+          lldpCommits++;
+          return route.fulfill({json:{Global:true, Ports:{"Eth1/1":{LLDP:"on"}}}});
+        }
+        return route.fulfill({json:{...lldpBefore, Commands:["interface ethernet 1/1","lldp transmit","exit"], Digest:"b".repeat(64)}});
+      });
+      await go(`/switches?id=${sw.ID}&tab=ports`);
+      const lldpCell = loc("[data-port-value]").first();
+      await loc("[data-pick-port]").first().check();
+      await page.click("[data-configure=lldp]");
+      await loc("#portEditor .portReading").filter({hasText:"仅接收"}).waitFor();
+      assert(await loc("[data-apply-lldp]").isDisabled());
+      await page.selectOption("#portEditor [name=LLDP]", "on");
+      await page.click("[data-apply-lldp]");
+      const lldpReview = loc("dialog.switchCommandDialog");
+      await lldpReview.waitFor();
+      assert.match(await lldpReview.innerText(), /interface ethernet 1\/1.*lldp transmit/s);
+      await lldpReview.locator("[data-cancel]").click();
+      assert.equal(lldpCommits, 0);
+      await page.click("[data-configure=lldp]");
+      await page.click("[data-apply-lldp]");
+      await lldpReview.locator("[data-accept]").click();
+      await lldpReview.filter({hasText:"已回读确认"}).waitFor();
+      assert.equal(lldpCommits, 1);
+      assert(await lldpCell.locator(".portMatch").isVisible());
+      await lldpReview.locator("[data-cancel]").click();
+      const vlanURL = `**/api/v1/devices/${sw.ID}/ports/vlan/`;
+      const vlanBefore = { Ports:{"Eth1/1":{Mode:"access", VLANs:"1"}} };
+      await page.route(vlanURL+"read", route => route.fulfill({json:vlanBefore}));
+      await page.route(vlanURL+"apply", route => route.fulfill({json:route.request().postDataJSON().Confirm ?
+        {Ports:{"Eth1/1":{Mode:"trunk", VLANs:"20-21"}}} :
+        {...vlanBefore, Commands:["switchport mode trunk","switchport trunk allowed-vlan 20-21"],Digest:"d".repeat(64)}}));
+      await loc("[data-edit-port=vlan]").first().click();
+      await loc(".portReading").filter({hasText:"Access"}).waitFor();
+      await page.selectOption("#portEditor [name=Mode]", "trunk");
+      await page.fill("#portEditor [name=VLANs]", "20-21");
+      await page.click("[data-apply-vlan]");
+      await lldpReview.filter({hasText:"allowed-vlan"}).waitFor();
+      await lldpReview.locator("[data-accept]").click();
+      await lldpReview.filter({hasText:"已回读确认"}).waitFor();
+      await lldpReview.locator("[data-cancel]").click();
+      assert(await lldpCell.locator(".portMatch").isVisible());
       const Ports = Object.fromEntries(sw.Snapshot.Interfaces.map((p) =>
         [p.Name, { Marking: false, PFC: false }]));
       Ports["Eth1/2"] = { Marking: true, MinKiB: 3000, MaxKiB: 3000, PFC: true };
       const Onyx = { "Eth1/2": { Trust: "L3", TrafficClass: 3, Minimum: "3000 KB", Maximum: "3000 KB" } };
       await page.route(/\/api\/v1\/devices\/\d+\/qos(?:\?refresh=1)?$/, (route) =>
         route.fulfill({ json: { Revision: sw.Revision, Time: sw.Snapshot.Time, Ports, Onyx } }));
-      await page.reload({ waitUntil: "domcontentloaded" });
+      await go(`/switches?id=${sw.ID}&tab=qos`);
       await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
       assert.match(await page.innerText(".nodeCurrent"), /ECN 1 . 16.*PFC 1 . 16/);
       await page.click(".qosAlert summary");

@@ -122,6 +122,22 @@ class Operations:
         """PUT /api/v1/devices/{id}/ports"""
         return self._request('PUT', '/devices/{id}/ports'.format(id=self._segment(id, "id")), query=query, body=body)
 
+    def read_port_lldp(self, id, body, *, query=None):
+        """POST /api/v1/devices/{id}/ports/lldp/read"""
+        return self._request('POST', '/devices/{id}/ports/lldp/read'.format(id=self._segment(id, "id")), query=query, body=body)
+
+    def apply_port_lldp(self, id, body, *, query=None):
+        """POST /api/v1/devices/{id}/ports/lldp/apply"""
+        return self._request('POST', '/devices/{id}/ports/lldp/apply'.format(id=self._segment(id, "id")), query=query, body=body)
+
+    def read_port_vlan(self, id, body, *, query=None):
+        """POST /api/v1/devices/{id}/ports/vlan/read"""
+        return self._request('POST', '/devices/{id}/ports/vlan/read'.format(id=self._segment(id, "id")), query=query, body=body)
+
+    def apply_port_vlan(self, id, body, *, query=None):
+        """POST /api/v1/devices/{id}/ports/vlan/apply"""
+        return self._request('POST', '/devices/{id}/ports/vlan/apply'.format(id=self._segment(id, "id")), query=query, body=body)
+
     def read_device_qos(self, id, *, query=None):
         """GET /api/v1/devices/{id}/qos"""
         return self._request('GET', '/devices/{id}/qos'.format(id=self._segment(id, "id")), query=query)

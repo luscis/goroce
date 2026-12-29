@@ -68,6 +68,8 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 | `sonic-ssh` | SONiC | No | State and counters. With access to QoS tables, reads priority 3 PFC and the green WRED curve for queue 3 |
 | `fakenos` | FakeNOS `cisco_nxos` simulator | Yes | Check port state and cabling and rehearse changes in the [integration lab](tests/lab/README.md) |
 
+Onyx, Cisco, Maipu and Huawei support separate previews and confirmed changes for [port LLDP enablement and VLAN settings](docs/usage.en.md#switch-ports).
+
 ### Inspect one device
 
 Use `inspect` to print a single snapshot without enrolling the device. Replace the example OpenSSH aliases with hosts configured for non-interactive login and verified host keys. FakeNOS takes a `host:port` target. See [local FakeNOS setup](docs/usage.en.md#test-locally-with-fakenos) for credentials.

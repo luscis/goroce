@@ -203,6 +203,8 @@ SSH 交换机只能选择已有凭据，或使用控制器已配置的 SSH 证�
 
 迈普、Cisco 和 NVIDIA 三款硬件驱动在每个 SSH 会话首次采集、核对或下发前校验型号。迈普读取 `show version` 的 Hardware Model，Cisco 读取 `show version | json` 的 chassis_id，NVIDIA 读取 `show inventory` 的 CHASSIS 料号。Onyx 的 `x86onie` 无法区分机型。旧名称 `nxos-ssh`、`onyx-ssh` 分别兼容上述 Cisco 和 NVIDIA 型号，也执行型号校验。无需重建已有设备。
 
+上述四款硬件驱动支持[端口 LLDP 开启和 VLAN 配置](usage.md#交换机端口)。采集使用只读权限即可，下发时账号需要对应的配置权限。端口下发已用模拟会话验证，尚待各机型实机验收。命令核对资料包括 [Huawei LLDP](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_s/en/content/s/38_edesk_lldp_neighbors_failing/edesk_lldp_neighbors_failing_edesk002.html)、[Cisco NX-OS LLDP](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/system-management/cisco-nexus-9000-series-nx-os-system-management-configuration-guide-103x/m-configuring-lldp.pdf#page=7)、[NVIDIA Onyx 手册](https://docs.nvidia.com/networking/display/nvidia-onyx-user-manual-v3-10-4706-lts-2022-lts-u7.4706%20LTS%20%282022%20LTS%20U7%29.pdf#page=890) 和迈普的第三方 [LLDP](https://cnttshop.vn/docs/configure-lldp-basic-functions-example)、[VLAN](https://cnttshop.vn/blogs/chuyen-muc-ve-maipu/cau-hinh-vlan-trunking-dhcp-server-tren-switch-maipu-bang-cli) 示例。
+
 **Huawei S5720S-28P-SI-AC 接入**
 
 1. 在「交换机 → 新增交换机」选择「Huawei S5720S-28P-SI-AC · VRP · Telnet」。填写管理地址和端口，选择已保存的「用户名和密码（SSH / Telnet）」凭据。可以和 SSH 设备选择同一条凭据，更新密码会影响所有绑定设备。Telnet 明文传输用户名和密码，仅在隔离管理网使用。SSH 私钥、控制器密钥和别名不能用于 Telnet。

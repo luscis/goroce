@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/luscis/goroce/internal/driver/model"
 )
 
 const switchSchema = `
@@ -46,57 +48,6 @@ func (v switchPort) overlay(p switchPort) switchPort {
 	return v
 }
 
-func normalizeVLANs(mode, raw string) (string, error) {
-	if mode == "" && raw == "" {
-		return "", nil
-	}
-	bad := fmt.Errorf("Access 需要一个 VLAN，Trunk 支持逗号及范围，例如 120,130-135。有效范围为 1–4094")
-	if (mode != "access" && mode != "trunk") || len(raw) > 512 {
-		return "", bad
-	}
-	var tags [4096]bool
-	for _, item := range strings.Split(raw, ",") {
-		a, b, ranged := strings.Cut(strings.TrimSpace(item), "-")
-		lo, err := strconv.Atoi(a)
-		if err != nil || lo < 1 || lo > 4094 || a != strconv.Itoa(lo) {
-			return "", bad
-		}
-		hi := lo
-		if ranged {
-			hi, err = strconv.Atoi(b)
-			if err != nil || hi <= lo || hi > 4094 || b != strconv.Itoa(hi) {
-				return "", bad
-			}
-		}
-		for i := lo; i <= hi; i++ {
-			if tags[i] {
-				return "", fmt.Errorf("VLAN %d 重复", i)
-			}
-			tags[i] = true
-		}
-	}
-	var out []string
-	for i := 1; i <= 4094; i++ {
-		if !tags[i] {
-			continue
-		}
-		start := i
-		for tags[i+1] {
-			i++
-		}
-		part := strconv.Itoa(start)
-		if i > start {
-			part += "-" + strconv.Itoa(i)
-		}
-		out = append(out, part)
-	}
-	s := strings.Join(out, ",")
-	if mode == "access" && strings.ContainsAny(s, ",-") {
-		return "", bad
-	}
-	return s, nil
-}
-
 func (p *switchPort) normalize() error {
 	if *p == (switchPort{}) || (p.LLDP != "" && p.LLDP != "on" && p.LLDP != "off") {
 		return fmt.Errorf("请指定有效的端口配置")
@@ -113,7 +64,7 @@ func (p *switchPort) normalize() error {
 	default:
 		return fmt.Errorf("无效 LACP 模式")
 	}
-	tags, err := normalizeVLANs(p.Mode, p.VLANs)
+	tags, err := model.NormalizeVLANs(p.Mode, p.VLANs)
 	if err == nil {
 		p.VLANs = tags
 	}
@@ -166,12 +117,17 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 		Ports    []string
 		Settings *switchPort
 		Clear    bool
+		Feature  string
 	}
 	if r.Method == "PUT" {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || len(req.Ports) == 0 || req.Clear != (req.Settings == nil) {
 			http.Error(w, "请指定端口与配置", 400)
+			return
+		}
+		if req.Feature != "" && (!req.Clear || (req.Feature != "lldp" && req.Feature != "lacp" && req.Feature != "vlan")) {
+			http.Error(w, "无效的端口配置项", 400)
 			return
 		}
 		if !req.Clear {
@@ -213,7 +169,22 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 			}
 			seen[name] = true
 			if req.Clear {
-				delete(cur.Ports, name)
+				target := cur.Ports[name]
+				switch req.Feature {
+				case "lldp":
+					target.LLDP = ""
+				case "lacp":
+					target.LACP, target.Group = "", 0
+				case "vlan":
+					target.Mode, target.VLANs = "", ""
+				default:
+					target = switchPort{}
+				}
+				if target == (switchPort{}) {
+					delete(cur.Ports, name)
+				} else {
+					cur.Ports[name] = target
+				}
 			} else {
 				cur.Ports[name] = cur.Ports[name].overlay(*req.Settings)
 			}

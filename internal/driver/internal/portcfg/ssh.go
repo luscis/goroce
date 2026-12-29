@@ -1,0 +1,90 @@
+package portcfg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/luscis/goroce/internal/driver/internal/transport"
+	"github.com/luscis/goroce/internal/driver/model"
+	"golang.org/x/crypto/ssh"
+)
+
+// SSHProfile describes the two platforms with a running-config interface view.
+type SSHProfile struct {
+	Start     func(*transport.CLI) error
+	Valid     func(string) bool
+	Interface func(string) string
+	Prompt    func(string) string
+	Global    func(*transport.CLI) (bool, error)
+	Parse     func(string, []string) (model.PortSettings, error)
+	Changes   func(model.PortSettings, model.PortSettings) ([]string, error)
+}
+
+func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientConfig, req model.PortRequest) (model.PortPlan, error) {
+	cli, closeCLI, err := transport.ConnectSwitch(ctx, address, config)
+	if err != nil {
+		return model.PortPlan{}, errors.New("交换机连接失败")
+	}
+	defer closeCLI()
+	if err := p.Start(cli); err != nil {
+		return model.PortPlan{}, errors.New("无法核实交换机型号或命令权限")
+	}
+	s := Session{Address: address, Host: cli.Hostname, Platform: cli.ProductModel, Valid: p.Valid, Enter: "configure terminal", Leave: "exit"}
+	s.Read = func(feature string, ports []string) (model.PortPlan, error) {
+		plan := model.PortPlan{Global: true, Ports: map[string]model.PortSettings{}}
+		if feature == "lldp" {
+			plan.Global, err = p.Global(cli)
+			if err != nil || !plan.Global {
+				return plan, err
+			}
+		}
+		for _, name := range ports {
+			port := p.Interface(name)
+			raw, err := cli.Run("show running-config interface " + port)
+			if err != nil {
+				return plan, fmt.Errorf("%s 配置读取失败", name)
+			}
+			lines, err := InterfaceLines(raw, port)
+			if err != nil {
+				return plan, err
+			}
+			goal, err := p.Parse(feature, lines)
+			if err != nil {
+				return plan, fmt.Errorf("%s: %w", name, err)
+			}
+			plan.Ports[name] = goal
+		}
+		return plan, nil
+	}
+	s.Changes = func(name string, from, to model.PortSettings) ([]string, error) {
+		lines, err := p.Changes(from, to)
+		if err != nil {
+			return nil, err
+		}
+		return append(append([]string{"interface " + p.Interface(name)}, lines...), "exit"), nil
+	}
+	s.Apply = func(commands []string) error {
+		mode := "(config)#"
+		if err := cli.ConfigureStep(s.Enter, mode); err != nil {
+			return errors.New("无法进入配置模式")
+		}
+		for _, line := range commands {
+			if name, ok := strings.CutPrefix(line, "interface "); ok {
+				mode = p.Prompt(name)
+			}
+			if line == "exit" {
+				mode = "(config)#"
+			}
+			if err := cli.ConfigureStep(line, mode); err != nil {
+				return fmt.Errorf("已停止于 %s，部分配置可能已生效，请重新回读", line)
+			}
+		}
+		if err := cli.ConfigureStep(s.Leave, "#"); err != nil {
+			return errors.New("无法确认退出配置模式，请重新回读")
+		}
+		return nil
+	}
+	return s.Run(req)
+}

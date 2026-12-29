@@ -665,6 +665,10 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .portDiff { margin:12px 0 }
 .portPair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 #portEditor [hidden] { display:none }
+.portActions { display:flex;gap:4px;flex-wrap:wrap }
+.portActions button { padding:4px 7px;font-size:12px }
+#portEditor .actions { display:flex;gap:8px;flex-wrap:wrap }
+#portEditor .portReading { font-size:13px;line-height:1.6;max-height:9em;overflow:auto;overflow-wrap:anywhere }
 #portEditor .danger { margin-right:auto }
 
 .bondBox { margin:0 0 16px; padding:12px 14px; border:1px solid var(--edge); border-radius:8px; background:var(--inset) }

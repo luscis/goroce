@@ -56,6 +56,10 @@
 |---|---|---|---|---|
 | `GET /devices/{id}/ports` | `get-ports ID` | `get_ports(id)` | 已认证 | 读取交换机端口目标和版本 |
 | `PUT /devices/{id}/ports` | `update-ports ID -file FILE` | `update_ports(id, body)` | network | Revision、Ports，加 Settings 或 Clear=true |
+| `POST /devices/{id}/ports/lldp/read` | `read-port-lldp ID -file FILE` | `read_port_lldp(id, body)` | scan | 回读 LLDP，提交 DeviceRevision 和可选的 Ports |
+| `POST /devices/{id}/ports/lldp/apply` | `apply-port-lldp ID -file FILE` | `apply_port_lldp(id, body)` | scan + network + apply | 预览 LLDP，提交 DeviceRevision、端口目标 Revision 和 Ports。确认时另加 Confirm=true 和 Digest |
+| `POST /devices/{id}/ports/vlan/read` | `read-port-vlan ID -file FILE` | `read_port_vlan(id, body)` | scan | 回读 VLAN，提交 DeviceRevision 和可选的 Ports |
+| `POST /devices/{id}/ports/vlan/apply` | `apply-port-vlan ID -file FILE` | `apply_port_vlan(id, body)` | scan + network + apply | 预览 VLAN，提交 DeviceRevision、端口目标 Revision 和 Ports。确认时另加 Confirm=true 和 Digest |
 | `GET /devices/{id}/qos` | `read-device-qos ID` | `read_device_qos(id)` | scan | 查询 refresh=1 强制回读，默认允许使用缓存 |
 | `POST /devices/{id}/qos/check` | `check-device-qos ID -file FILE` | `check_device_qos(id, body)` | scan | 设备 Revision，可选 Port，执行核对命令 |
 | `POST /devices/{id}/qos/apply` | `apply-device-qos ID -file FILE` | `apply_device_qos(id, body)` | scan + qos + apply | DeviceRevision 和目标 Revision 用于预览。确认时再加 Confirm=true 和 Digest |

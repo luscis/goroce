@@ -68,6 +68,8 @@ go build -o ./goroce ./cmd/goroce
 | `sonic-ssh` | SONiC | 暂不支持 | 状态和计数器。有权读取 QoS 表时，可采集优先级 3 的 PFC 和队列 3 的 WRED 绿色曲线 |
 | `fakenos` | FakeNOS `cisco_nxos` 仿真器 | 支持 | 验证端口状态和接线，可配合[集成实验环境](tests/lab/README.md)演练变更 |
 
+Onyx、Cisco、迈普和 Huawei 可在[交换机端口](docs/usage.md#交换机端口)分别预览并下发 LLDP 开启和 VLAN 配置。
+
 ### 单台设备检查
 
 `inspect` 输出设备快照，不写入设备清单。请将示例中的 OpenSSH 别名替换为已核验主机公钥且可免交互登录的实际别名。FakeNOS 使用 `主机:端口`，凭据配置见[交换机准备](docs/device-onboarding.md#交换机准备)。

@@ -450,6 +450,9 @@ function mountDevices(initial, signal, groups) {
           "FakeNOS cisco_nxos simulator. Select credentials or use the controller environment.",
         ),
       }[joined ? "registered" : switchModel(selection.value)];
+      if (!joined && supportsPortApply(selection.value)) {
+        $("#hint").textContent += tr(" 支持开启端口 LLDP 和设置 VLAN，下发需配置权限。", " Enabling port LLDP and setting VLANs require configuration access.");
+      }
     };
     selection.onchange = hint;
     hint();
@@ -743,7 +746,7 @@ function mountDevices(initial, signal, groups) {
         ...(configure ? Array(3).fill('<div data-port-value>—</div>') : []),
         esc(i.MAC || "—"),
         ...(configure
-          ? [`<button data-edit-port disabled>${glyph("edit")}${tr("配置", "Configure")}</button>`]
+          ? [`<div class="portActions">${["lldp","lacp","vlan"].map(k => `<button data-edit-port="${k}" disabled>${k.toUpperCase()}</button>`).join("")}</div>`]
           : []),
         ...(isServer
           ? [

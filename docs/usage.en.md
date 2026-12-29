@@ -321,9 +321,17 @@ The [automated test scenarios and instructions](../tests/README.md) cover dual-H
 
 ## Switch ports
 
-Open **Switches → Interfaces** on an enrolled switch. Select physical ports and use **Configure ports** to set LLDP, LACP mode and port-channel ID, and Access or Trunk VLANs. A group needs two or more members with matching LACP and VLAN settings. On leaf-a0, select Eth1/4 and Eth1/9 for active group 10 with tagged VLAN 120 to match node-004.
+Open **Switches → Interfaces** and select LLDP, LACP or VLAN on a port, or select several physical ports and use the corresponding toolbar button. Each setting opens in its own dialog. **Save target** requires `network`. Clearing a target removes just that setting from the controller and leaves the device unchanged.
 
-The `network` permission allows saving targets locally and previewing simulated changes. Hardware switch drivers only collect data. For supported FakeNOS ports on plane A, review the proposed change under **Live performance**. Execution and rollback require separate lab authorization and drain confirmation.
+Onyx MSN2010, Cisco Nexus 93180YC-FX3, Maipu NSS5820 and Huawei S5720S support live LLDP and VLAN reads with `scan` permission. The dialog shows current settings alongside any saved target. **Save and preview** also requires `network`, `apply` and switch configuration privileges. Review the differences and exact commands before confirming. Cancelling leaves the target saved. The controller checks for changes again before writing and verifies each selected port afterward.
+
+- **LLDP** can enable both directions when global LLDP is already enabled. Off saves a target only.
+- **VLAN** accepts a single Access VLAN or a Trunk list such as `120,130-135`, from 1 to 4094. Create the VLANs first. The list replaces the entire trunk allow list. Drain traffic and keep independent management access. Huawei supports converting default Hybrid ports to Access or Trunk. Custom Hybrid settings require manual review.
+- **LACP** supports Active, Passive and Off targets. Groups 1–4096 require at least two members with matching LACP and VLAN settings. Hardware LACP changes are unavailable.
+
+Commands affect the running configuration. If interrupted, some changes may have taken effect. Read the ports again before retrying. Persist verified changes separately on the device.
+
+For supported FakeNOS ports on plane A, review the proposed change under **Live performance**. Execution and rollback require separate lab authorization and drain confirmation.
 
 ## Network interfaces, VLANs, and IP addresses
 

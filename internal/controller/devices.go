@@ -166,6 +166,10 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 
 	mux.HandleFunc("GET /api/v1/devices/{id}/ports", acl.require("", inv.switchPorts))
 	mux.HandleFunc("PUT /api/v1/devices/{id}/ports", record(db, "config.ports", acl.require("network", inv.switchPorts)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lldp/read", record(db, "device.lldpRead", acl.require("scan", inv.switchPortCommand)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lldp/apply", record(db, "config.lldpApply", acl.require("apply", inv.switchPortCommand)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/ports/vlan/read", record(db, "device.vlanRead", acl.require("scan", inv.switchPortCommand)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/ports/vlan/apply", record(db, "config.vlanApply", acl.require("apply", inv.switchPortCommand)))
 	mux.HandleFunc("POST /api/v1/lab/ports/preview", record(db, "lab.plan", acl.require("network", next.ServeHTTP)))
 	mux.HandleFunc("POST /api/v1/lab/bond/preview", record(db, "lab.plan", acl.require("network", next.ServeHTTP)))
 	mux.HandleFunc("POST /api/v1/network/bond", record(db, "config.bondApply", acl.require("apply", inv.applyBond)))
@@ -225,13 +229,15 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 			w.Header().Set("Content-Type", "application/json")
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && (strings.HasPrefix(r.URL.Path, "/api/v1/devices") || strings.HasPrefix(r.URL.Path, "/api/v1/credentials") || strings.HasPrefix(r.URL.Path, "/api/v1/qos") || strings.HasPrefix(r.URL.Path, "/api/v1/network")) {
-			if strings.HasSuffix(r.URL.Path, "/qos/apply") || r.URL.Path == "/api/v1/network/bond" {
+			portApply := strings.HasSuffix(r.URL.Path, "/ports/lldp/apply") || strings.HasSuffix(r.URL.Path, "/ports/vlan/apply")
+			if portApply || strings.HasSuffix(r.URL.Path, "/qos/apply") || r.URL.Path == "/api/v1/network/bond" {
 				if !applyLock.TryLock() {
 					http.Error(w, "设备正在变更，请稍后重试", 409)
 					return
 				}
 				defer applyLock.Unlock()
-				if inv.syncer != nil {
+				// Port configuration claims both read sessions for its own switch only.
+				if inv.syncer != nil && !portApply {
 					inv.syncer.gate.Lock()
 					defer inv.syncer.gate.Unlock()
 				}

@@ -11,6 +11,9 @@ type (
 	Driver           = model.Driver
 	UnsupportedModel = model.UnsupportedModel
 	CommandResult    = model.CommandResult
+	PortPlan         = model.PortPlan
+	PortRequest      = model.PortRequest
+	PortSettings     = model.PortSettings
 	Capabilities     = model.Capabilities
 	Neighbor         = model.Neighbor
 	Disk             = model.Disk

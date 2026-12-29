@@ -28,6 +28,10 @@ get-diagnostics         GET    /devices/{id}/diagnostics
 update-plan             PUT    /devices/{id}/plan          json
 get-ports               GET    /devices/{id}/ports
 update-ports            PUT    /devices/{id}/ports         json
+read-port-lldp          POST   /devices/{id}/ports/lldp/read json
+apply-port-lldp         POST   /devices/{id}/ports/lldp/apply json
+read-port-vlan          POST   /devices/{id}/ports/vlan/read json
+apply-port-vlan         POST   /devices/{id}/ports/vlan/apply json
 read-device-qos         GET    /devices/{id}/qos
 check-device-qos        POST   /devices/{id}/qos/check     json
 apply-device-qos        POST   /devices/{id}/qos/apply     json
