@@ -68,7 +68,7 @@
 | `POST /devices/{id}/qos/apply` | `apply-device-qos ID -file FILE` | `apply_device_qos(id, body)` | scan + qos + apply | DeviceRevision 和目标 Revision 用于预览。确认时再加 Confirm=true 和 Digest |
 | `GET /qos` | `get-qos` | `get_qos()` | 已认证 | 查询 id、name，可选 port。规划设备用 plan、name |
 | `PUT /qos` | `update-qos -file FILE` | `update_qos(body)` | qos | 查询同读取，提交目标 Revision、QoS、优先级及端口范围 |
-| `POST /qos/apply` | `apply-qos -file FILE` | `apply_qos(body)` | qos + apply | 查询 id、name。提交策略 Revision 和 Confirm=true，实际下发到服务器网卡 |
+| `POST /qos/apply` | `apply-qos -file FILE` | `apply_qos(body)` | qos + apply | 查询 id、name。提交策略 Revision 和 Confirm=true，下发到服务器 RoCE 物理口（PF），含 Bond 成员，跳过 VF，无需 VLAN |
 | `GET /network` | `get-network` | `get_network()` | 已认证 | 查询 id、name，规划设备用 plan、name |
 | `PUT /network` | `update-network -file FILE` | `update_network(body)` | network | 查询同读取，提交 Revision、Bonds 和 Links |
 | `POST /network/bond` | `apply-bond -file FILE` | `apply_bond(body)` | network + apply | 查询 id、name。提交 Action（apply 或 rollback）、Bond、Revision、Confirm=true |

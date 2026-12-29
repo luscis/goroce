@@ -20,7 +20,7 @@ type NICResult struct {
 	Refreshed bool
 }
 
-func ApplyNIC(ctx context.Context, dev model.Driver, interfaces []model.Interface, tags map[string][]int, q model.QoS) (NICResult, error) {
+func ApplyNIC(ctx context.Context, dev model.Driver, interfaces []model.Interface, q model.QoS) (NICResult, error) {
 	var result NICResult
 	d, ok := dev.(device)
 	if !ok || q.Validate(false) != nil {
@@ -28,18 +28,13 @@ func ApplyNIC(ctx context.Context, dev model.Driver, interfaces []model.Interfac
 	}
 	type nic struct {
 		Name, Bond, PCI, IB string
-		VLANs               []int
 	}
 	var ports []nic
 	for _, p := range interfaces {
-		if p.RDMA == nil {
+		if !p.IsRDMAPF() {
 			continue
 		}
-		parent := p.Name
-		if p.Bond != "" {
-			parent = p.Bond
-		}
-		ports = append(ports, nic{p.Name, p.Bond, p.PCI, p.RDMA.Device, tags[parent]})
+		ports = append(ports, nic{p.Name, p.Bond, p.PCI, p.RDMA.Device})
 	}
 	if len(ports) == 0 {
 		return result, errors.New("未找到可配置的网卡")
@@ -57,7 +52,7 @@ func ApplyNIC(ctx context.Context, dev model.Driver, interfaces []model.Interfac
 		case "verified":
 			return result, nil
 		case "preflight":
-			return result, errors.New("预检失败，请核对 VLAN、物理网卡、mlx5 工具及权限")
+			return result, errors.New("预检失败，请核对物理口（PF）、Bond 成员关系、mlx5 工具及权限")
 		case "rolled_back":
 			return result, errors.New("下发失败，已回滚并核验原配置")
 		}

@@ -337,18 +337,18 @@ MSR36-40、WX2510H 和 NetworkOS E550 仅支持查看。MSR36-40 路由器的端
 
 「添加配置」中填写 VLAN ID 后，可指定 VLAN 设备名称（`VLANDevice`），例如 `ipsan-0`。留空时按 `父接口.VLAN ID` 命名，例如 `bond1-roce.852`。名称在同一服务器内唯一，限 1–15 个英文字母、数字、下划线、点或短横线，首字符不能是点或短横线。默认名称过长时需自行指定短名称。未打标签的接口不填写此项。保存只更新目标，另行下发 Bond 时才使用目标名称创建 VLAN 子接口。
 
-在服务器详情的「网络接口」中查看物理口、HCA 和 Bond 成员，并为物理网卡或 Bond 主接口添加配置。非无损接口的 VLAN 留空表示不打标签，标签范围是 1–4094。同一父接口可添加多条不同的 VLAN 记录。每条记录可独立设置管理状态、MTU，以及逗号分隔的 IPv4/IPv6 CIDR 地址。Linux inventory 和已更新的托管节点通过 `ip -j -d address show` 读取最近的网络配置。未采集到数据时显示无回读。
+在服务器详情的「网络接口」中查看物理口、HCA 和 Bond 成员，并为物理网卡或 Bond 主接口添加配置。VLAN 留空表示不打标签，标签范围是 1–4094。同一父接口可添加多条不同的 VLAN 记录。每条记录可独立设置管理状态、MTU，以及逗号分隔的 IPv4/IPv6 CIDR 地址。Linux inventory 和已更新的托管节点通过 `ip -j -d address show` 读取最近的网络配置。未采集到数据时显示无回读。
 
 目标保存在本地 SQLite 中，不修改设备。每份规划内部、已接入服务器之间分别检查重复 IP，当前按单一地址空间校验，不区分 VRF。检查范围限已保存的目标。GET 和 PUT 使用 `/api/v1/network?id=5&name=node-001` 或 `/api/v1/network?plan=dual-plane-2048-8rail&name=node-001`。使用具备 network 权限的会话或令牌提交上次读取的 Revision 以及完整 Links 数组。VLAN 为 0 表示不打标签，MTU 为 0、Up 为 null 分别表示保持对应设置。清空目标传空数组。版本或其他服务器的目标地址冲突返回 409，保留旧记录。
 
 ## 无损参数
 
-服务器启用无损必须使用 VLAN 1–4094。先在节点实际启用 VLAN，再保存网络目标。对于已绑定 SSH 凭据的 Linux 采集节点，排空业务后单独确认「下发网卡配置」。下发仅支持优先级 3 的 mlx5 物理网卡，含 Bond 成员。控制器核验 VLAN、配置 DSCP 信任、ECN、CNP DSCP 48、ToS 106 和指定的 PFC 动作，并回读核验。详见[运维和下线手册](device-onboarding.md)。
+服务器无损配置直接作用于 RoCE 物理口（PF），无需先配置 VLAN 或保存网络目标。可以直接在物理口或 Bond 上配置 IP。下发时跳过 VF，保留现有 VLAN 和 IP 地址。对于已绑定 SSH 凭据的 Linux 采集节点，排空业务后单独确认「下发网卡配置」。下发仅支持优先级 3 的 mlx5 物理网卡，含 Bond 成员。控制器核验 PF 身份和 Bond 成员关系，配置 DSCP 信任、ECN、CNP DSCP 48、ToS 106 和指定的 PFC 动作，并回读核验。详见[运维和下线手册](device-onboarding.md)。
 
 进入交换机或服务器详情的 **无损参数** 页签，设置整台设备的 RDMA 优先级、ECN 和可选 PFC。可按接口核对 LLDP 对端、实际回读与已保存目标。RDMA 优先级（UP）取值 0–7，默认 3。选择优先级不会自动开启 PFC，也不会修改 DSCP 或硬件队列映射。当前采集和仿真使用 DSCP 26、优先级 3、队列 3 的基线。其他优先级只保存目标，核对显示未知。
 
 - 有 `scan` 权限时，已托管节点或 Linux inventory 节点的「无损参数」页默认显示优先级 3 的 NP、RP 和 PFC 缓存。下发前点击「重新读取」获取节点当前值。页面分别显示当前值、读取时间和已保存目标。各卡值不一致或缺少回读时，核对下方逐口明细再选择。回读不保存目标，也不下发配置。
-- 同一节点的所有 RoCE 网卡共用 NP 通知和 RP 响应设置，包含 Bond 的各个 RDMA 成员口。Linux inventory 尝试读取 [MLNX_EN 的 ECN sysfs 开关](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58)和 [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html) 的优先级 3 状态。
+- 同一节点的所有 RoCE 物理口（PF）共用 NP 通知和 RP 响应设置，包含 Bond 的各个 RDMA 成员口。Linux inventory 尝试读取 [MLNX_EN 的 ECN sysfs 开关](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58)和 [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html) 的优先级 3 状态。
 - 手动或后台扫描 Onyx、NX-OS 和 SONiC 交换机时，按端口核对已保存目标与优先级 3 的回读。交换机列表显示告警端口数，详情页可展开「扫描告警」查看差异。「告警与事件」的「仅看无损配置」可查看差异和解除记录。相同差异不重复告警，扫描失败或缺少回读时保留已确认的差异。未指定的 PFC 端口不参与 PFC 核对。Onyx 的标记概率仅保存在本地，不下发，也不参与核对。
 - 交换机统一配置 ECN 标记开关、Kmin 和 Kmax（KiB）及标记概率（1–100%）。RDMA / ECN 和 PFC 分别选择优先级和端口。未选 RDMA / ECN 的端口关闭 ECN 标记。未选 PFC 的端口保留原有 PFC 配置。复制当前 RDMA 端口选择只复制一次，之后两组选择互不影响。SONiC 驱动尝试读取 [QoS 表](https://github.com/sonic-net/sonic-buildimage/blob/master/files/build_templates/qos_config.j2) 中端口的 PFC 掩码、队列 3 对应的 WRED 绿色曲线。缺失、不支持或不能精确表示为 KiB 的参数显示为未知。
 - `maipu-nss5820-54xqfp` 仅接入迈普 NSS5820-54XQFP(V1)。端口统计按至少 5 秒采样，ECN 和 PFC 仅供[只读核对](device-onboarding.md#交换机准备)。

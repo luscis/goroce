@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,55 +10,6 @@ import (
 
 	"github.com/luscis/goroce/internal/driver"
 )
-
-func (p policy) lossless() bool {
-	q := p.QoS
-	return q != nil && (q.NP != nil && *q.NP || q.RP != nil && *q.RP || q.PFC != nil && *q.PFC)
-}
-
-// Bond members share a tagged parent. Once a network target is saved it
-// supersedes discovery, including an explicitly empty target.
-func (d policyDevice) vlans(tx *sql.Tx, id int64, next *networkPolicy) (map[string][]int, error) {
-	explicit := next != nil
-	if next == nil {
-		realm, name := d.scope, d.name
-		if id > 0 {
-			realm, name = "asset", strconv.FormatInt(id, 10)
-		}
-		var b []byte
-		next = &networkPolicy{Links: d.observed}
-		err := tx.QueryRow("SELECT body FROM network_policy WHERE realm=? AND device=?", realm, name).Scan(&b)
-		if err == nil {
-			explicit = true
-			next = &networkPolicy{}
-			if err = json.Unmarshal(b, next); err != nil {
-				return nil, err
-			}
-		} else if err != sql.ErrNoRows {
-			return nil, err
-		}
-	}
-	if err := d.bondParents(next.Bonds); err != nil {
-		return nil, err
-	}
-	tags := map[string][]int{}
-	for _, l := range next.Links {
-		if !d.parents[l.Interface] || (l.Up != nil && !*l.Up) {
-			continue
-		}
-		if l.VLAN > 0 && l.VLAN <= 4094 {
-			tags[l.Interface] = append(tags[l.Interface], l.VLAN)
-		} else if len(l.Addresses) > 0 || explicit {
-			return nil, fmt.Errorf("%s · 无损网卡必须使用 VLAN 1–4094", l.Interface)
-		}
-	}
-	for _, parent := range keys(d.parents) {
-		if len(tags[parent]) == 0 {
-			return nil, fmt.Errorf("%s · 无损网卡必须使用 VLAN 1–4094", parent)
-		}
-	}
-	return tags, nil
-}
 
 func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 	if !permitted(r, "qos") {
@@ -85,7 +35,7 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	d, err := resolvePolicy(tx, id, "", r.URL.Query().Get("name"))
-	if err != nil || d.sw || len(d.parents) == 0 {
+	if err != nil || d.sw || len(d.ports) == 0 {
 		http.Error(w, "未找到服务器网卡，请核对设备与扫描结果", 404)
 		return
 	}
@@ -94,14 +44,6 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 	if err != nil || p.Revision != req.Revision || p.Conflict || p.QoS == nil || p.QoS.Validate(false) != nil || *p.RDMAPriority != 3 {
 		http.Error(w, "请保存优先级 3 的最新网卡策略", 409)
 		return
-	}
-	var tags map[string][]int
-	if p.lossless() {
-		tags, err = d.vlans(tx, id, nil)
-		if err != nil {
-			http.Error(w, err.Error(), 409)
-			return
-		}
 	}
 	node, raw, ok := linuxWriteTarget(tx, id)
 	if !ok {
@@ -124,7 +66,7 @@ func (i inventory) applyNIC(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	result, err := driver.ApplyNIC(ctx, dev, snap.Interfaces, tags, *p.QoS)
+	result, err := driver.ApplyNIC(ctx, dev, snap.Interfaces, *p.QoS)
 	if err != nil {
 		http.Error(w, err.Error(), 502)
 		return

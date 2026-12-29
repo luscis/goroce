@@ -19,8 +19,8 @@ func ApplyBond(ctx context.Context, dev Driver, req BondRequest) (NICResult, err
 	return linux.ApplyBond(ctx, dev, req)
 }
 
-func ApplyNIC(ctx context.Context, dev Driver, interfaces []Interface, tags map[string][]int, q QoS) (NICResult, error) {
-	return linux.ApplyNIC(ctx, dev, interfaces, tags, q)
+func ApplyNIC(ctx context.Context, dev Driver, interfaces []Interface, q QoS) (NICResult, error) {
+	return linux.ApplyNIC(ctx, dev, interfaces, q)
 }
 
 func OpenNXSession(ctx context.Context, d Driver) (*NXSession, error) {

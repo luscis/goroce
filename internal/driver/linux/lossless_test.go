@@ -17,7 +17,7 @@ func TestApplyNIC(t *testing.T) {
 import tempfile
 work=tempfile.TemporaryDirectory()
 NET=pathlib.Path(work.name)
-nic=NET/"ens1"
+nic=NET/"p2p1_0"
 pci=NET/"0000:02:00.0"
 (pci/"infiniband/mlx5_0").mkdir(parents=True)
 (pci/"driver").symlink_to(NET/"mlx5_core")
@@ -31,12 +31,10 @@ for path,val in [("roce_np/enable/3","0"),("roce_rp/enable/3","0"),("roce_np/cnp
     p.write_text(val)
 hw=dict(trust="pcp",pfc="1,0,0,0,0,0,0,0",tos="0")
 original=hw.copy()
-vlan=5
 fail=False
 def run(*args):
-    if args[0]=="ip":
-        return json.dumps([dict(ifname="storage",ifindex=3,link="bond0",flags=["UP"],linkinfo=dict(info_kind="vlan",info_data=dict(id=vlan)))])
     if args[0]=="mlnx_qos":
+        assert args[2]==nic.name
         if len(args)>3:
             k,v=args[3][2:].split("=")
             hw[k]=v
@@ -47,9 +45,13 @@ def run(*args):
             hw["tos"]=args[-1]
         return hw["tos"]
     raise RuntimeError("unexpected command")
-data=dict(Ports=[dict(Name="ens1",Bond="bond0",IB="mlx5_0",PCI=pci.name,VLANs=[120])],QoS=dict(NP=True,RP=True,PFC=True))
+data=dict(Ports=[dict(Name="p2p1_0",Bond="bond0",IB="mlx5_0",PCI=pci.name)],QoS=dict(NP=True,RP=True,PFC=True))
+(pci/"physfn").symlink_to(NET)
 assert apply(data)["Status"]=="preflight" and hw==original
-vlan=120
+(pci/"physfn").unlink()
+data["Ports"][0]["Bond"]=""
+assert apply(data)["Status"]=="preflight" and hw==original
+data["Ports"][0]["Bond"]="bond0"
 fail=True
 assert apply(data)["Status"]=="rolled_back" and hw==original
 assert (nic/"ecn/roce_np/enable/3").read_text().strip()=="0"
@@ -58,6 +60,8 @@ assert apply(data)==dict(Status="verified",Changed=6)
 assert hw==dict(trust="dscp",pfc="1,0,0,1,0,0,0,0",tos="106")
 assert (nic/"ecn/roce_np/cnp_dscp").read_text().strip()=="48"
 assert apply(data)["Changed"]==0
+(nic/"master").unlink()
+data["Ports"][0]["Bond"]=""
 data["QoS"]["PFC"]=False
 assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]
 `
@@ -71,7 +75,12 @@ assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]
 		}
 		return []byte(`{"Status":"verified","Changed":3}`), nil
 	}}}
-	result, err := ApplyNIC(context.Background(), d, []model.Interface{{Name: "ens1", RDMA: &probe.Port{Device: "mlx5_0"}}}, map[string][]int{"ens1": {120}}, model.QoS{NP: &on, RP: &on})
+	q := model.QoS{NP: &on, RP: &on}
+	vf := model.Interface{Name: "vf0", RDMA: &probe.Port{Device: "mlx5_1"}, VirtualFunction: true}
+	if _, err := ApplyNIC(context.Background(), d, []model.Interface{vf}, q); err == nil {
+		t.Fatal("VF alone must not trigger a write")
+	}
+	result, err := ApplyNIC(context.Background(), d, []model.Interface{{Name: "p2p1_0", RDMA: &probe.Port{Device: "mlx5_0"}}, vf}, q)
 	if err != nil || result.Changed != 3 {
 		t.Fatal(err, result)
 	}

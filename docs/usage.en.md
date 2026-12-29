@@ -355,7 +355,7 @@ For supported FakeNOS ports on plane A, review the proposed change under **Live 
 
 ## Network interfaces, VLANs, and IP addresses
 
-Open **Interfaces** on a server's details page to inspect physical ports, HCAs, and bond members. Add settings to a physical network interface or a bond master. For interfaces without lossless settings, leave the VLAN blank for untagged traffic or enter a VLAN ID from 1 to 4094. A parent interface can have multiple entries with distinct VLANs. Each entry has its own administrative state, MTU, and comma-separated list of IPv4 or IPv6 addresses in CIDR notation.
+Open **Interfaces** on a server's details page to inspect physical ports, HCAs, and bond members. Add settings to a physical network interface or a bond master. Leave the VLAN blank for untagged traffic or enter a VLAN ID from 1 to 4094. A parent interface can have multiple entries with distinct VLANs. Each entry has its own administrative state, MTU, and comma-separated list of IPv4 or IPv6 addresses in CIDR notation.
 
 After entering a VLAN ID, specify a VLAN device name (`VLANDevice`) such as `ipsan-0`, or leave it blank to use `parent.VLAN_ID`, for example `bond1-roce.852`. Choose a unique name on the server using 1–15 ASCII letters, digits, underscores, dots or hyphens. The first character cannot be a dot or hyphen. Supply a shorter name if the default exceeds the limit. Omit this field for untagged interfaces. Saving updates the target only. Applying a bond uses the target names for its VLAN interfaces.
 
@@ -372,7 +372,7 @@ To save changes, use a session or token with `network` permission. Send the last
 
 ## Lossless settings
 
-Each lossless NIC or bond requires an active VLAN (1–4094). Provision VLANs on the node first. Explicitly applying a saved priority 3 policy to an authenticated Linux inventory node checks mlx5 NICs, configures DSCP trust, ECN, CNP DSCP 48, ToS 106 and optional PFC, then verifies readback. Drain traffic before applying. Hardware validation is pending.
+Server lossless settings apply to RoCE physical functions (PFs), including bond members. You can use untagged traffic and assign IP addresses directly to a PF or bond. Saving and applying the policy requires no network target or VLAN. Applying it skips VFs and preserves VLANs and IP addresses. Explicitly applying a saved priority 3 policy to an authenticated Linux inventory node checks mlx5 NICs, configures DSCP trust, ECN, CNP DSCP 48, ToS 106 and optional PFC, then verifies readback. Drain traffic before applying. Hardware validation is pending.
 
 Open **Lossless settings** on a switch or server's details page to configure device-wide RDMA priority, ECN, and optional PFC. Compare each interface's LLDP peer and observed settings with the saved configuration.
 

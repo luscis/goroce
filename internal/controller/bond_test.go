@@ -46,14 +46,14 @@ func TestBondTargets(t *testing.T) {
 	}
 	on := true
 	qosCall(t, h, "PUT", "qos"+url, scenarioToken, policy{QoS: &driver.QoS{NP: &on, RP: &on}}, 200, nil)
-	data.Links[0].VLAN = 0
-	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 400, nil)
+	data.Links[0] = driver.Network{Interface: b.Name}
+	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 200, &data)
 	data.Bonds = []driver.Bond{}
 	data.Links = []driver.Network{{Interface: "enp1s0f0", VLAN: 120}, {Interface: "enp1s0f1", VLAN: 121}}
-	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 200, nil)
+	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 200, &data)
 	var token accessKey
 	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "net", "Days": 1, "Permissions": []string{"network"}}, 201, &token)
-	qosCall(t, h, "POST", "network/bond"+url, token.Token, map[string]any{"Action": "apply", "Confirm": true, "Revision": 2, "Bond": "bond0"}, 403, nil)
+	qosCall(t, h, "POST", "network/bond"+url, token.Token, map[string]any{"Action": "apply", "Confirm": true, "Revision": data.Revision, "Bond": "bond0"}, 403, nil)
 }
 
 func TestBondLab(t *testing.T) {

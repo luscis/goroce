@@ -196,17 +196,6 @@ func (i inventory) network(w http.ResponseWriter, r *http.Request) {
 	for i, link := range next.Links {
 		next.Links[i].VLANDevice = vlanDevice(link)
 	}
-	qos, e := d.read(tx)
-	if e != nil {
-		fail()
-		return
-	}
-	if qos.lossless() {
-		if _, e = d.vlans(tx, id, &next); e != nil {
-			http.Error(w, e.Error(), 400)
-			return
-		}
-	}
 	if _, err = tx.Exec("DELETE FROM network_policy WHERE realm=? AND device=?", realm, device); err != nil {
 		fail()
 		return

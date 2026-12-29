@@ -149,7 +149,7 @@ func validBond(b driver.Bond) error {
 	return nil
 }
 
-// Rebuild the parent set for IP ownership and RoCE VLAN checks without
+// Rebuild the parent set for IP ownership without
 // overwriting the observed interfaces used for cabling and diagnostics.
 func (d *policyDevice) bondParents(bonds []driver.Bond) error {
 	if len(bonds) == 0 {
@@ -189,7 +189,6 @@ func (d *policyDevice) bondParents(bonds []driver.Bond) error {
 		}
 	}
 	d.network = map[string]bool{}
-	d.parents = map[string]bool{}
 	for _, n := range d.nics {
 		parent := owners[n.Name]
 		if n.Bond != "" && !changed[n.Bond] {
@@ -199,9 +198,6 @@ func (d *policyDevice) bondParents(bonds []driver.Bond) error {
 			parent = n.Name
 		}
 		d.network[parent] = true
-		if n.RDMA != nil {
-			d.parents[parent] = true
-		}
 	}
 	return nil
 }

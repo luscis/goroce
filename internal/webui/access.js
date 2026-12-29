@@ -343,8 +343,8 @@ const account = (() => {
     "请逐个核对并确认要修订的网卡和接线": "Review and confirm each planned NIC and link separately.",
     "规划网卡名称无效或重复，或 RDMA 设备名无效": "Invalid or duplicate NIC name, or invalid RDMA device.",
     "请完整填写本端网卡、对端设备和端口，每个物理端口只能规划一条接线": "Specify both endpoints. A physical port can have only one planned link.",
-    "预检失败，请核对 VLAN、物理网卡、mlx5 工具及权限":
-      "Preflight failed. Check VLANs, physical NICs, mlx5 tools and permissions.",
+    "预检失败，请核对物理口（PF）、Bond 成员关系、mlx5 工具及权限":
+      "Preflight failed. Check PFs, bond membership, mlx5 tools and permissions.",
     "下发失败，已回滚并核验原配置":
       "Apply failed. Previous settings restored and verified.",
     "无法确认下发结果，请重扫并核对网卡配置":
@@ -417,8 +417,8 @@ const account = (() => {
     "请指定 0–7 的 PFC 优先级和至少一个 PFC 端口":
       "Choose a PFC priority from 0 to 7 and at least one port.",
     端口不存在或重复: "Port not found or selected more than once.",
-    "服务器全部 RoCE 网卡共用无损参数，不支持单卡例外":
-      "All RoCE NICs on this server must share lossless settings.",
+    "服务器全部 RoCE 物理口（PF）共用无损参数，不支持单卡例外":
+      "All RoCE PFs on this server must share lossless settings.",
     保存无损参数失败: "Could not save lossless settings.",
     请先保存本设备的无损参数: "Save lossless settings for this device first.",
     请核对设备类型和接口: "Check the device type and interface.",
@@ -460,10 +460,6 @@ const account = (() => {
         'Could not send "$1". Check the connection and read the settings again.')
       .replace(/^已停止于「([^」]+)」，未收到完整的设备响应，请检查连接并重新回读$/,
         'Stopped at "$1". Incomplete device response. Check the connection and read the settings again.')
-      .replace(
-        "无损网卡必须使用 VLAN 1–4094",
-        "Lossless NICs require a VLAN from 1 to 4094",
-      )
       .replace(
         / 的 VLAN 重复，请合并到同一条配置$/,
         " has duplicate VLAN entries. Merge them into a single row.",

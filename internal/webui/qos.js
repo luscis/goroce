@@ -45,11 +45,12 @@ function mountQoS(
   root,
   { id, name, server, interfaces, device, request, writable = false },
 ) {
+  if (server) interfaces = interfaces.filter(i => !i.VirtualFunction);
   if (!interfaces.length) {
     root.textContent = server
       ? tr(
-          "未发现 RDMA 网卡，请先扫描服务器。",
-          "No RDMA NICs found. Scan the server first.",
+          "未发现 RDMA 物理口（PF），请先扫描服务器。",
+          "No RDMA physical functions (PFs) found. Scan the server first.",
         )
       : tr(
           "未发现端口，请先扫描交换机。",
@@ -132,7 +133,7 @@ function mountQoS(
  <button type="button" class="preview" hidden>${glyph("preview")}${tr("生成仿真变更", "Preview simulated changes")}</button>
  <button type="button" class="refresh">${glyph("reload")}${tr("重新读取", "Reload")}</button></div>
  <small role="status"></small></div>
- ${server ? `<small>${tr("启用无损需为每个 RoCE 接口或 Bond 主接口配置 VLAN 1–4094。下发前须在节点启用对应 VLAN。", "Each RoCE NIC or bond requires VLAN 1–4094. Enable the VLAN on the node before applying.")}</small>` : ""}
+ ${server ? `<small>${tr("无损配置下发到 RoCE 物理口（PF），包括 Bond 的成员口。无需配置 VLAN，现有 VLAN 和 IP 地址保持不变。", "Lossless settings apply to RoCE physical functions (PFs), including bond members. VLANs are optional. Existing VLANs and IP addresses stay unchanged.")}</small>` : ""}
  <small class="scope"></small></form>
  <details class="panel qosObserved" ${server || switchRead ? "open" : ""}><summary>${icon("reconcile")}${tr("接口回读与目标核对", "Observed and saved settings")} · ${interfaces.length}${tr(" 个接口", " interfaces")}${panelNote(tr("逐口对比设备回读值与已保存的无损参数。", "Compare observed and desired lossless settings on each port."))}</summary><div></div></details>`;
   const form = root.querySelector("form"),
@@ -466,7 +467,7 @@ function mountQoS(
     if (server)
       show(
         ".coverage",
-        `${tr("本节点全部 RoCE 网卡", "All RoCE NICs on this node")} · ${interfaces.length}${tr(" 个接口", " interfaces")}`,
+        `${tr("本节点全部 RoCE 物理口（PF）", "All RoCE PFs on this node")} · ${interfaces.length}${tr(" 个接口", " interfaces")}`,
       );
     else {
       const n = mask().length;
@@ -741,8 +742,8 @@ function mountQoS(
       form.inert = true;
       status(
         tr(
-          "正在核对 VLAN、下发并回读…",
-          "Checking VLANs, applying and verifying…",
+          "正在核对物理口（PF）、下发并回读…",
+          "Checking PFs, applying and verifying…",
         ),
       );
       try {

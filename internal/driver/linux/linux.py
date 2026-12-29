@@ -244,7 +244,7 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         physical = counters.get(key + "_phy")
         if physical is not None:
             counters[key] = physical
-    if "RDMA" in row and not interfaces_only:
+    if "RDMA" in row and not row.get("VirtualFunction") and not interfaces_only:
         row["QoS"] = qos(net)
     interfaces.append(row)
 

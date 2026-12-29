@@ -28,14 +28,6 @@ def qos_state(name):
 def plan(data):
     q = data["QoS"]
     enabled = q["NP"] or q["RP"] or q.get("PFC")
-    rows = json.loads(run("ip", "-j", "-d", "address", "show"))
-    names = {x["ifindex"]: x["ifname"] for x in rows}
-    tags = set()
-    for row in rows:
-        info = row.get("linkinfo", {})
-        if info.get("info_kind") == "vlan" and "UP" in row.get("flags", []):
-            parent = row.get("link") or names.get(row.get("link_index"))
-            tags.add((parent, info.get("info_data", {}).get("id")))
     changes = []
     ibs = set()
     for port in data["Ports"]:
@@ -50,12 +42,6 @@ def plan(data):
         master = net / "master"
         actual = master.resolve().name if (master / "bonding").is_dir() else ""
         require(actual == bond)
-        if enabled:
-            require(port["VLANs"] and all(1 <= v <= 4094 and (bond or name, v) in tags
-                                          for v in port["VLANs"]))
-            require(not any(r["ifname"] == (bond or name) and
-                            any(a.get("scope") == "global" for a in r.get("addr_info", []))
-                            for r in rows))
         trust, mask = qos_state(name)
         if enabled:
             changes.append(("trust", name, trust, "dscp"))

@@ -118,3 +118,9 @@ type Interface struct {
 	Counters                          map[string]*uint64
 	RDMA                              *probe.Port `json:",omitempty"`
 }
+
+// IsRDMAPF selects physical RDMA interfaces, including bond members.
+// The Linux writer revalidates the PCI function on the host before use.
+func (n Interface) IsRDMAPF() bool {
+	return n.RDMA != nil && !n.VirtualFunction
+}

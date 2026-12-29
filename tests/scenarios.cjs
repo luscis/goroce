@@ -645,6 +645,7 @@ const cards = Number(n),
       const priority = ".qos [name=RDMAPriority]";
       assert.equal(await loc(".qos fieldset:has([name=RDMAPriority]) legend").innerText(), "RDMA 流量分类 / ECN");
       if (server) {
+        assert.match(await page.innerText("form.qos"), /物理口（PF）.*无需配置 VLAN/s);
         const rdma = loc(".qos fieldset:has([name=RDMAPriority])");
         assert.equal(await rdma.locator("[name=NP], [name=RP]").count(), 2);
         assert.equal(await rdma.locator("[name=PFC]").count(), 0);

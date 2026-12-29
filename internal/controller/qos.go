@@ -72,6 +72,13 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			q = qosFrom(snap, a.Revision, sw)
+		} else if !sw && json.Unmarshal(raw, &snap) == nil {
+			// Older cached reads may include VFs alongside the physical ports.
+			for _, nic := range snap.Interfaces {
+				if nic.VirtualFunction {
+					delete(q.Ports, nic.Name)
+				}
+			}
 		}
 		q.Cached = true
 		json.NewEncoder(w).Encode(q)
@@ -122,7 +129,7 @@ func qosFrom(s driver.Snapshot, revision int64, sw bool) qosReading {
 		if nic.NXQoS != nil {
 			nx[nic.Name] = nic.NXQoS
 		}
-		if sw || nic.RDMA != nil {
+		if sw || nic.IsRDMAPF() {
 			ports[nic.Name] = nic.QoS
 		}
 	}
@@ -147,7 +154,6 @@ type policyDevice struct {
 	readOnlyPorts bool
 	ports         map[string]bool
 	network       map[string]bool
-	parents       map[string]bool
 	observed      []driver.Network
 }
 
@@ -156,7 +162,7 @@ func assetPolicyScope(id int64, mode, target string) string {
 }
 
 func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, error) {
-	d := policyDevice{name: name, parents: map[string]bool{}, ports: map[string]bool{}, network: map[string]bool{}}
+	d := policyDevice{name: name, ports: map[string]bool{}, network: map[string]bool{}}
 	missing := fmt.Errorf("设备不存在或未发现可配置接口，请刷新后重试")
 	var blob []byte
 	if id > 0 && planName == "" {
@@ -178,11 +184,8 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 					name = nic.Bond
 				}
 				d.network[name] = true
-				if nic.RDMA != nil {
-					d.parents[name] = true
-				}
 			}
-			if d.sw || nic.RDMA != nil {
+			if d.sw || nic.IsRDMAPF() {
 				d.ports[nic.Name] = true
 			}
 		}
@@ -216,7 +219,6 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 					port = c.Bond
 				}
 				d.network[port] = true
-				d.parents[port] = true
 			}
 			break
 		}
@@ -405,14 +407,8 @@ func (i inventory) qos(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if next.EnabledPorts != nil || next.PFCPorts != nil || next.PFCPriority != nil {
-		http.Error(w, "服务器全部 RoCE 网卡共用无损参数，不支持单卡例外", 400)
+		http.Error(w, "服务器全部 RoCE 物理口（PF）共用无损参数，不支持单卡例外", 400)
 		return
-	}
-	if !d.sw && next.lossless() {
-		if _, e := d.vlans(tx, id, nil); e != nil {
-			http.Error(w, e.Error(), 400)
-			return
-		}
 	}
 	next.Revision++
 	data, _ := json.Marshal(next)
