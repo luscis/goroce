@@ -96,9 +96,13 @@ make verify
 
 ## 当前版本 · 1.0.1-beta
 
-- **交换机** · 真实设备只读。「无损参数 → 等价命令」可按端口预览 Onyx、NX-OS 命令或 SONiC 配置片段，控制器不会执行。NX-OS 驱动已通过模拟 SSH 会话测试，待真机验收。
+- **交换机** · 在「无损参数 → 等价命令 → 核对命令」执行固定的只读查询，查看 Onyx、NX-OS 和 SONiC 的输出。已绑定 SSH 凭据的 Onyx 交换机还可预览并确认下发优先级 3 的端口变更。NX-OS 和 SONiC 的配置命令仅供预览。NX-OS 驱动已通过模拟 SSH 会话测试，待真机验收。
 - **Linux 网卡** · 首批适配目标为 NVIDIA/Mellanox ConnectX-4 和 ConnectX-5，待真机验收。仅绑定凭据的直连节点和支持远程命令的主动加入节点可下发[网卡无损配置](docs/device-onboarding.md#24-日常运维和网卡变更)或 [Bond 配置](docs/bonds.md)。执行前需单独授权、排空业务并确认。
 
 ## 相关文档
+
+- [API 接口速查](docs/api-reference.md) · 按功能查找 HTTP 路径、CLI、Python 方法、权限和常用参数。
+
+- [CLI 与 Python SDK](docs/api-clients.md) · 运行 `./goroce api list` 查看全部接口。Python 3.9 及以上版本可运行 `python3 -m pip install ./sdk/python` 安装。
 
 [设备接入](docs/device-onboarding.md) · [操作与配置手册](docs/usage.md) · [部署与验收](docs/mvp.md) · [架构设计](docs/roce-fabric-design.md) · [开发计划](docs/TODO.md)

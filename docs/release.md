@@ -21,6 +21,13 @@ Join share this port. In **Servers → Issue scripts**, check that both
 `amd64` and `arm64` appear before issuing a script. Transfer each script to
 its assigned node and run it with Python 3 as the collection user.
 
+## CLI and Python SDK
+
+Run `./goroce api list` for the operation catalog and `./goroce help api` for
+connection options. Install the bundled SDK with `python3 -m pip install
+./sdk/python` in a virtual environment or set `PYTHONPATH=$PWD/sdk/python`.
+See [the client guide](sdk/python/README.md) for authentication and examples.
+
 ## Upgrade an existing controller
 
 Keep the database, controller key, credentials and existing service options.

@@ -16,6 +16,7 @@ Usage
   goroce help [command]
 
 Controller
+  api       List and call controller API operations
   serve     Start the console and API for discovery or a planned fabric
   check     Validate a topology YAML file and count devices and uplinks
   token     Locate or reset the administrator token
@@ -46,6 +47,14 @@ type commandHelp struct {
 }
 
 var topics = map[string]commandHelp{
+	"api": {
+		"api list | api OPERATION [ID|NAME] [options]",
+		"Run goroce api list to see available operations. Use -file for JSON requests.\nUse GOROCE_TOKEN or a private token file. Remote controllers require HTTPS.",
+		`goroce api list
+  goroce api list-devices
+  goroce api get-qos -q id=51 -q name=leaf-15-1
+  goroce api test-device -file -`,
+	},
 	"serve": {
 		"serve [-discover | -inventory FILE] [options]",
 		"Start the controller. The console defaults to 127.0.0.1.\nOmit both -discover and -inventory to load the last saved plan.",

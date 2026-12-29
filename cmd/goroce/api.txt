@@ -1,0 +1,62 @@
+login                   POST   /session
+get-session             GET    /session
+logout                  DELETE /session
+list-tokens             GET    /tokens
+issue-token             POST   /tokens                     json
+edit-token              PATCH  /tokens/{id}                json
+revoke-token            DELETE /tokens/{id}
+list-operations         GET    /operations
+list-credentials        GET    /credentials
+create-credential       POST   /credentials                json
+update-credential       PUT    /credentials/{id}           json
+delete-credential       DELETE /credentials/{id}
+get-public-key          GET    /credentials/{id}/public-key
+trust-host              POST   /credentials/trust-host     json
+get-topology            GET    /topology
+get-navigation          GET    /navigation
+list-environments       GET    /topology/labels
+create-environment      POST   /topology/labels            json
+update-environment      PUT    /topology/labels            json
+list-devices            GET    /devices
+verify-access           POST   /devices/auth
+test-device             POST   /devices/test               json
+create-device           POST   /devices                    json
+update-device           PUT    /devices/{id}               json
+delete-device           DELETE /devices/{id}
+scan-device             POST   /devices/{id}/scan
+get-diagnostics         GET    /devices/{id}/diagnostics
+update-plan             PUT    /devices/{id}/plan          json
+get-ports               GET    /devices/{id}/ports
+update-ports            PUT    /devices/{id}/ports         json
+read-device-qos         GET    /devices/{id}/qos
+check-device-qos        POST   /devices/{id}/qos/check     json
+apply-device-qos        POST   /devices/{id}/qos/apply     json
+get-qos                 GET    /qos
+update-qos              PUT    /qos                        json
+apply-qos               POST   /qos/apply                  json
+get-network             GET    /network
+update-network          PUT    /network                    json
+apply-bond              POST   /network/bond               json
+get-performance         GET    /performance
+get-congestion          GET    /performance/congestion
+get-traffic             GET    /performance/traffic
+get-trend               GET    /performance/trend
+stream-performance      GET    /performance/stream         stream
+list-events             GET    /events
+get-event               GET    /events/{id}
+get-mail                GET    /mail
+update-mail             PUT    /mail                       json
+test-mail               POST   /mail/test                  json
+list-join-scripts       GET    /join-scripts
+issue-join-scripts      POST   /join-scripts               json binary
+revoke-join-script      DELETE /join-scripts/{name}
+check-join              POST   /join/check                 json
+download-node           GET    /join/binary                binary
+register-node           POST   /join                       json
+request-node-scan       POST   /join/scan
+list-changes            GET    /changes
+list-lab-audit          GET    /audit
+preview-lab             POST   /lab/preview                json
+preview-lab-ports       POST   /lab/ports/preview          json
+preview-lab-bond        POST   /lab/bond/preview           json
+control-lab             POST   /lab                        json

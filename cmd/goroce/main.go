@@ -44,6 +44,8 @@ func runCLI(args []string) error {
 		}
 		fmt.Println("GoRoCE", buildinfo.Version)
 		return nil
+	case "api":
+		return apiCommand(fs, args)
 	case "token":
 		return tokenCommand(args)
 	case "invite":

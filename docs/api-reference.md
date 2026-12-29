@@ -1,0 +1,110 @@
+# GoRoCE API 接口速查
+
+先按[客户端指南](api-clients.md)配置地址和认证。表中 HTTP 路径省略 `/api/v1`，命令省略 `./goroce api`，Python 方法省略 `client.`。每行代表一个独立的 HTTP 方法和路径组合。
+
+- `ID` 和 `NAME` 是路径参数。`FILE` 为 JSON 文件，使用 `-file -` 可从标准输入读取。`OUT` 为新建的私有文件，使用 `-out -` 可写入标准输出。
+- 查询参数通过 CLI 的 `-q key=value` 或 Python 的 `query={"key": value}` 指定。表中 Python 的 `body` 是字典或列表。参数列列出常用字段，具体格式见[示例](api-clients.md)。
+- “已认证”表示有效的 Bearer Token 或会话。多个权限以加号连接时需同时具备。管理员具有控制台管理权限。节点注册与实验室控制使用各自的专用令牌。
+- 修改前先读取对应资源的版本。设备、端口目标、网络配置和无损策略各自维护版本，不能混用。
+
+## 会话、令牌与审计
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `POST /session` | `login` | `login()` | Bearer | 换取 Session，响应只在登录时返回会话密钥 |
+| `GET /session` | `get-session` | `get_session()` | Session | 查询当前身份、权限和到期时间 |
+| `DELETE /session` | `logout` | `logout()` | Session | 退出并使会话失效 |
+| `GET /tokens` | `list-tokens` | `list_tokens()` | admin | 列出令牌元数据，不返回明文 |
+| `POST /tokens` | `issue-token -file FILE` | `issue_token(body)` | admin | Name、Days（1–365）、Permissions。明文 Token 仅签发时返回 |
+| `PATCH /tokens/{id}` | `edit-token ID -file FILE` | `edit_token(id, body)` | admin | 只提交 Permissions，替换原权限列表 |
+| `DELETE /tokens/{id}` | `revoke-token ID` | `revoke_token(id)` | admin | 按 ID 撤销令牌 |
+| `GET /operations` | `list-operations` | `list_operations()` | audit | 查询 limit（1–25）、before、since、q、group、result（ok 或 failed） |
+
+## 凭据与主机信任
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /credentials` | `list-credentials` | `list_credentials()` | credentials | 列出凭据及引用情况 |
+| `POST /credentials` | `create-credential -file FILE` | `create_credential(body)` | credentials | Name、User、Kind、Secret。生成密钥用 Kind=key 和 Generate=true，省略 Secret |
+| `PUT /credentials/{id}` | `update-credential ID -file FILE` | `update_credential(id, body)` | credentials | 按 ID 更新凭据，字段同创建 |
+| `DELETE /credentials/{id}` | `delete-credential ID` | `delete_credential(id)` | credentials | 删除未使用的凭据 |
+| `GET /credentials/{id}/public-key` | `get-public-key ID` | `get_public_key(id)` | credentials | 读取 PublicKey 和 Fingerprint |
+| `POST /credentials/trust-host` | `trust-host -file FILE` | `trust_host(body)` | admin | 只提交 Target、Fingerprint、Challenge，先独立核验指纹 |
+
+## 拓扑、环境与设备
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /topology` | `get-topology` | `get_topology()` | 已认证 | 获取当前规划或发现的拓扑 |
+| `GET /navigation` | `get-navigation` | `get_navigation()` | 已认证 | 获取导航、环境和设备信息 |
+| `GET /topology/labels` | `list-environments` | `list_environments()` | 已认证 | 列出现有环境 |
+| `POST /topology/labels` | `create-environment -file FILE` | `create_environment(body)` | devices | 用 Label 创建环境 |
+| `PUT /topology/labels` | `update-environment -file FILE` | `update_environment(body)` | devices | Label 配合 ID 或 Devices，二者择一 |
+| `GET /devices` | `list-devices` | `list_devices()` | 已认证 | 获取设备、快照和设备 Revision |
+| `POST /devices/auth` | `verify-access` | `verify_access()` | 已认证 | 验证当前凭据，成功返回 204 |
+| `POST /devices/test` | `test-device -file FILE` | `test_device(body)` | scan + devices | 测试连接，使用凭据另需 credentials |
+| `POST /devices` | `create-device -file FILE` | `create_device(body)` | devices | Name、Driver、Target、AccessMethod，按接入方式提供凭据或规划 |
+| `PUT /devices/{id}` | `update-device ID -file FILE` | `update_device(id, body)` | devices | 提交完整设备参数。使用或更换凭据需 credentials |
+| `DELETE /devices/{id}` | `delete-device ID` | `delete_device(id)` | devices | 按设备 ID 删除资产 |
+| `POST /devices/{id}/scan` | `scan-device ID` | `scan_device(id)` | scan | 扫描单台设备并更新快照 |
+| `GET /devices/{id}/diagnostics` | `get-diagnostics ID` | `get_diagnostics(id)` | scan | 查询设备诊断 |
+| `PUT /devices/{id}/plan` | `update-plan ID -file FILE` | `update_plan(id, body)` | devices | 提交设备 Revision 和 Plan |
+
+## 端口、无损策略与网络
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /devices/{id}/ports` | `get-ports ID` | `get_ports(id)` | 已认证 | 读取交换机端口目标和版本 |
+| `PUT /devices/{id}/ports` | `update-ports ID -file FILE` | `update_ports(id, body)` | network | Revision、Ports，加 Settings 或 Clear=true |
+| `GET /devices/{id}/qos` | `read-device-qos ID` | `read_device_qos(id)` | scan | 查询 refresh=1 强制回读，默认允许使用缓存 |
+| `POST /devices/{id}/qos/check` | `check-device-qos ID -file FILE` | `check_device_qos(id, body)` | scan | 设备 Revision，可选 Port，执行核对命令 |
+| `POST /devices/{id}/qos/apply` | `apply-device-qos ID -file FILE` | `apply_device_qos(id, body)` | scan + qos + apply | DeviceRevision 和目标 Revision 用于预览。确认时再加 Confirm=true 和 Digest |
+| `GET /qos` | `get-qos` | `get_qos()` | 已认证 | 查询 id、name，可选 port。规划设备用 plan、name |
+| `PUT /qos` | `update-qos -file FILE` | `update_qos(body)` | qos | 查询同读取，提交目标 Revision、QoS、优先级及端口范围 |
+| `POST /qos/apply` | `apply-qos -file FILE` | `apply_qos(body)` | qos + apply | 查询 id、name。提交策略 Revision 和 Confirm=true，实际下发到服务器网卡 |
+| `GET /network` | `get-network` | `get_network()` | 已认证 | 查询 id、name，规划设备用 plan、name |
+| `PUT /network` | `update-network -file FILE` | `update_network(body)` | network | 查询同读取，提交 Revision、Bonds 和 Links |
+| `POST /network/bond` | `apply-bond -file FILE` | `apply_bond(body)` | network + apply | 查询 id、name。提交 Action（apply 或 rollback）、Bond、Revision、Confirm=true |
+
+## 性能与事件
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /performance` | `get-performance` | `get_performance()` | 已认证 | 查询 environment，返回最新设备指标 |
+| `GET /performance/congestion` | `get-congestion` | `get_congestion()` | 已认证 | 查询 environment，返回拥塞统计 |
+| `GET /performance/traffic` | `get-traffic` | `get_traffic()` | 已认证 | 查询 environment、since，读取流量趋势 |
+| `GET /performance/trend` | `get-trend` | `get_trend()` | 已认证 | 查询 device（设备名）、port，可选 environment |
+| `GET /performance/stream` | `stream-performance` | `stream_performance()` | 已认证 | 查询 environment，返回 SSE 事件流 |
+| `GET /events` | `list-events` | `list_events()` | 已认证 | 查询 environment、type（congestion、pfc 或 qos） |
+| `GET /events/{id}` | `get-event ID` | `get_event(id)` | 已认证 | 按事件 ID 查看详情，可选查询 environment |
+
+## 邮件通知
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /mail` | `get-mail` | `get_mail()` | admin | 读取邮件配置和版本 |
+| `PUT /mail` | `update-mail -file FILE` | `update_mail(body)` | admin | 提交 Revision 和邮件配置，可用 Password 或 ClearPassword 更新密码 |
+| `POST /mail/test` | `test-mail -file FILE` | `test_mail(body)` | admin | 提交已保存的 Address 和配置 Revision，发送测试邮件 |
+
+## 脚本签发与节点注册
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /join-scripts` | `list-join-scripts` | `list_join_scripts()` | devices + credentials | 查询待执行脚本、注册地址和支持的架构 |
+| `POST /join-scripts` | `issue-join-scripts -file FILE -out OUT` | `issue_join_scripts(body)` | devices + credentials | 提交节点对象数组，单台下载 Python 脚本，多台下载 ZIP |
+| `DELETE /join-scripts/{name}` | `revoke-join-script NAME` | `revoke_join_script(name)` | devices + credentials | 按节点名称撤销未使用的脚本 |
+| `POST /join/check` | `check-join -file FILE` | `check_join(body)` | 邀请令牌 | 通过 HTTPS 提交注册预检信息 |
+| `GET /join/binary` | `download-node -out OUT` | `download_node()` | 邀请令牌 | 通过预检后下载对应架构的节点程序 |
+| `POST /join` | `register-node -file FILE` | `register_node(body)` | 邀请令牌 | 提交主机信息和程序 SHA256，完成注册 |
+| `POST /join/scan` | `request-node-scan` | `request_node_scan()` | 扫描令牌 | 已注册节点请求控制器回连扫描 |
+
+## 实验室
+
+| HTTP | CLI | Python | 身份或权限 | 参数与行为 |
+|---|---|---|---|---|
+| `GET /changes` | `list-changes` | `list_changes()` | 已认证 | 实验室变更记录 |
+| `GET /audit` | `list-lab-audit` | `list_lab_audit()` | 已认证 | 实验室审计记录，与操作审计分开 |
+| `POST /lab/preview` | `preview-lab -file FILE` | `preview_lab(body)` | qos | 实验室无损配置预览，Action=plan |
+| `POST /lab/ports/preview` | `preview-lab-ports -file FILE` | `preview_lab_ports(body)` | network | 实验室端口预览，Action=plan |
+| `POST /lab/bond/preview` | `preview-lab-bond -file FILE` | `preview_lab_bond(body)` | network | 实验室 Bond 预览，Action=plan |
+| `POST /lab` | `control-lab -file FILE` | `control_lab(body)` | 角色令牌 | 实验室使用 operator 或 reviewer 执行相应的操作或审批 |

@@ -100,10 +100,14 @@ just the two node programs. See the [release guide](docs/release.md).
 
 ## Current release · 1.0.1-beta
 
-- **Switches.** Access to physical switches is read-only. Under **Lossless settings → Equivalent commands**, preview per-port Onyx and NX-OS commands or SONiC configuration fragments. The controller never executes them. The NX-OS driver has passed simulated SSH tests and awaits hardware validation.
+- **Switches.** Run fixed read-only checks under **Lossless settings → Equivalent commands → Verification commands** for Onyx, NX-OS and SONiC. Onyx switches with bound SSH credentials also support preview and confirmation of priority 3 port changes. NX-OS and SONiC configuration commands are preview only. NX-OS has passed simulated SSH tests and awaits hardware validation.
 - **Linux NICs.** The initial targets are NVIDIA/Mellanox ConnectX-4 and ConnectX-5. Hardware validation is pending. Applying [lossless settings](docs/usage.en.md#lossless-settings) or [bond configurations](docs/bonds.md) requires a direct SSH node with bound credentials or a joined node that allows remote commands. Obtain separate authorization, drain traffic, and confirm before applying changes.
 
 ## Documentation
+
+- [API reference in Chinese](docs/api-reference.md) · Look up HTTP routes, CLI commands, Python methods, permissions and request parameters.
+
+- [CLI and Python SDK](sdk/python/README.md) · Run `./goroce api list` to see all operations. Install the SDK with `python3 -m pip install ./sdk/python` on Python 3.9 or later.
 
 [Operations and configuration guide](docs/usage.en.md)
 

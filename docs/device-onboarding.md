@@ -84,8 +84,10 @@ grep -Fq -- "$pub" "$HOME/.ssh/authorized_keys" ||
   printf '\nrestrict %s GoRoCE-controller\n' "$pub" >> "$HOME/.ssh/authorized_keys"
 ```
 
-3. 在控制器侧通过可信渠道核验设备 SSH 主机公钥，录入服务账户的 `~/.ssh/known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 指定的文件。非默认端口使用 `[地址]:端口`。直连凭据使用实际主机名或 IP，端口单独填写。测试连接仅采集，不保存资产。
+3. 直连凭据使用实际主机名或 IP，端口单独填写。管理员点击「测试连接」或单台设备的「重新扫描」后，首次连接会显示地址、算法和 SHA256 指纹。先通过设备控制台或可信的运维记录核对，匹配后点击「信任并重试」。取消不会添加主机密钥。密钥变化时连接会被阻止，请核实设备身份和换钥记录。测试连接不保存资产。
 4. 在「新增服务器」选择「SSH 直连」和已有凭据，填写名称及地址，测试通过后保存并扫描。批量方式使用 `./goroce enroll -file servers.json -scan`，清单示例为 `[{"Name":"node-001","Driver":"linux-ssh","AccessMethod":"ssh","Target":"10.20.0.21:22","CredentialID":1}]`。编号以凭据管理页面为准。
+
+服务器和交换机的 SSH 直连都使用控制器服务账户的 `~/.ssh/known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 指定的文件。控制器需要写权限才能在网页确认。批量接入可预先录入核验过的主机公钥，非默认端口使用 `[地址]:端口`。也可通过 [CLI 或 Python SDK](api-clients.md) 核对单台设备。
 
 ### 2.2 主动加入与批量分发
 
