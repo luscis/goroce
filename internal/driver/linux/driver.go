@@ -17,7 +17,12 @@ import (
 var linuxHardware string
 
 //go:embed linux.py
-var linuxInventory string
+var inventoryScript string
+
+//go:embed dscp.py
+var dscpScript string
+
+var linuxInventory = dscpScript + "\n" + inventoryScript
 
 func pythonCommand(script string) string {
 	return "python3 -c '" + strings.ReplaceAll(script, "'", "'\\''") + "'"

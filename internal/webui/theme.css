@@ -975,6 +975,11 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   row-gap:6px;
 }
 .qos .qosFields.single { --fields:1 }
+.qos .qosFields.cnpFields { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.qos .qosFields input[readonly] { color:var(--secondary);background:var(--inset) }
+@container (max-width:640px) {
+  .qos .qosFields.cnpFields { grid-template-columns:1fr }
+}
 .qos .qosFields + .qosFields { margin-top:16px }
 .qos .qosFields.thresholds { grid-template-columns:repeat(4,minmax(0,1fr)) }
 .qos .thresholds :is(input,select) { min-height:40px }

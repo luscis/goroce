@@ -107,6 +107,7 @@ type Snapshot struct {
 type Interface struct {
 	Description                       string        `json:",omitempty"`
 	Switch                            *PortSettings `json:",omitempty"`
+	RoCEQoS                           *RoCEQoS      `json:",omitempty"`
 	NXQoS                             *NXQoS        `json:",omitempty"`
 	OnyxQoS                           *OnyxQoS      `json:",omitempty"`
 	Speed                             string        `json:",omitempty"`

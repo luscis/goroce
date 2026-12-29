@@ -343,8 +343,8 @@ const account = (() => {
     "请逐个核对并确认要修订的网卡和接线": "Review and confirm each planned NIC and link separately.",
     "规划网卡名称无效或重复，或 RDMA 设备名无效": "Invalid or duplicate NIC name, or invalid RDMA device.",
     "请完整填写本端网卡、对端设备和端口，每个物理端口只能规划一条接线": "Specify both endpoints. A physical port can have only one planned link.",
-    "预检失败，请核对物理口（PF）、Bond 成员关系、mlx5 工具及权限":
-      "Preflight failed. Check PFs, bond membership, mlx5 tools and permissions.",
+    "预检失败，请核对 PF、Bond 成员关系、DSCP 映射、优先级 3 的 NP/RP、mlx5 工具及权限":
+      "Preflight failed. Check PFs, bond membership, DSCP mappings, priority 3 NP/RP, mlx5 tools and permissions.",
     "下发失败，已回滚并核验原配置":
       "Apply failed. Previous settings restored and verified.",
     "无法确认下发结果，请重扫并核对网卡配置":
@@ -409,8 +409,8 @@ const account = (() => {
     "设备或接口不存在，请刷新后重试":
       "Device or interface not found. Refresh and try again.",
     无法读取无损参数: "Could not load lossless settings.",
-    "RDMA 优先级须为 0–7 的整数":
-      "RDMA priority must be an integer from 0 to 7.",
+    "RDMA 数据优先级固定为 3，请重新保存目标":
+      "RDMA data priority is fixed at 3. Save the target again.",
     "无损参数已更新，请重新读取":
       "Lossless settings have changed. Reload before saving.",
     请选择启用端口: "Select the ports to enable.",

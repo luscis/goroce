@@ -377,11 +377,13 @@ To save changes, use a session or token with `network` permission. Send the last
 
 Server lossless settings apply to RoCE physical functions (PFs), including bond members. You can use untagged traffic and assign IP addresses directly to a PF or bond. Saving and applying the policy requires no network target or VLAN. Applying it skips VFs and preserves VLANs and IP addresses. Explicitly applying a saved priority 3 policy to an authenticated Linux inventory node checks mlx5 NICs, configures DSCP trust, ECN, CNP DSCP 48, ToS 106 and optional PFC, then verifies readback. Drain traffic before applying. Hardware validation is pending.
 
-Open **Lossless settings** on a switch or server's details page to configure device-wide RDMA priority, ECN, and optional PFC. Compare each interface's LLDP peer and observed settings with the saved configuration.
+Open **Lossless settings** on a switch or server's details page to review the fixed RDMA priority and configure ECN and optional PFC. Compare each interface's LLDP peer and observed settings with the saved configuration.
 
 With `scan` permission, **Lossless settings** on a managed or Linux inventory node shows cached priority 3 NP, RP and PFC. Click **Reload** to read the node before applying changes. The page shows the read time and saved target separately. Check the per-interface readings for mixed or missing values. Reading settings leaves the saved target and device configuration unchanged.
 
-RDMA user priority (UP) ranges from 0 to 7 and defaults to 3. Selecting a priority leaves PFC, DSCP, and hardware queue mappings unchanged. Collection and simulation currently use a baseline of DSCP 26, priority 3, and queue 3. GoRoCE saves other priorities but reports their comparison status as unknown.
+RDMA data uses DSCP 26, user priority 3 and queue 3. The ECN NP/RP controls use `enable/3`. CNP feedback uses DSCP 48 and priority 6. Its priority is read-only. The per-PF table shows observed trust, CMA ToS, CNP DSCP and mappings. A dash indicates missing data.
+
+Confirming a server change that enables NP, RP or PFC sets DSCP trust on each PF and maps 26 to UP 3 and 48 to UP 6 with [mlnx_qos](https://docs.nvidia.com/networking/display/MLNXOFEDv23040533/quality-of-service-qos.pdf#page=10). Enabling NP or RP sets CNP DSCP 48 and CMA ToS 106. Other DSCP mappings and the NP/RP controls for priority 6 remain unchanged. Verify switch classification and queue mappings separately.
 
 **Servers.** All RoCE interfaces on a node share notification point (NP) and reaction point (RP) settings, including RDMA ports in a bond. The Linux inventory driver attempts to read the [MLNX_EN ECN sysfs controls](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58) and the priority 3 state from [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html).
 
@@ -409,7 +411,7 @@ The SONiC driver attempts to read each port's PFC mask and the green WRED curve 
 
 Use the same endpoint for `GET` and `PUT`, for example `/api/v1/qos?id=5&name=node-001`. For `PUT`, follow these rules.
 
-- Send the last `Revision` you read, the device-wide `RDMAPriority`, and the `QoS` object. If an older client omits `RDMAPriority`, GoRoCE preserves its existing value.
+- Send the last `Revision` you read, the device-wide `RDMAPriority`, and the `QoS` object. If an older client omits `RDMAPriority`, GoRoCE preserves its existing value. Legacy profiles with another priority must be saved explicitly with priority 3 before applying.
 - For switches, include the `EnabledPorts` array. An empty array disables RDMA/ECN on all ports in the saved configuration.
 - When explicitly setting `QoS.PFC`, include `PFCPriority` (0–7) and a nonempty `PFCPorts` array. Omit `QoS.PFC` to preserve the device's existing PFC configuration.
 - Concurrent updates that conflict return `409`. If legacy per-port settings differ, review and save the device-wide settings again.

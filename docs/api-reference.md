@@ -63,12 +63,12 @@
 | `POST /devices/{id}/ports/lldp/apply` | `apply-port-lldp ID -file FILE` | `apply_port_lldp(id, body)` | scan + network + apply | 预览 LLDP，提交 DeviceRevision、端口目标 Revision 和 Ports。目标为 on 且 Global=false 时预览包含全局开启命令，可能影响其他端口。确认时另加 Confirm=true 和 Digest |
 | `POST /devices/{id}/ports/vlan/read` | `read-port-vlan ID -file FILE` | `read_port_vlan(id, body)` | scan | 回读 VLAN，提交 DeviceRevision 和可选的 Ports |
 | `POST /devices/{id}/ports/vlan/apply` | `apply-port-vlan ID -file FILE` | `apply_port_vlan(id, body)` | scan + network + apply | 预览 VLAN，提交 DeviceRevision、端口目标 Revision 和 Ports。确认时另加 Confirm=true 和 Digest |
-| `GET /devices/{id}/qos` | `read-device-qos ID` | `read_device_qos(id)` | scan | 查询 refresh=1 强制回读，默认允许使用缓存 |
+| `GET /devices/{id}/qos` | `read-device-qos ID` | `read_device_qos(id)` | scan | 查询 refresh=1 强制回读，默认允许使用缓存。服务器 RoCE 按 PF 返回 Trust、ECNPriority、CMAToS、CNPDSCP 和 DSCPToPriority，缺失表示未知 |
 | `POST /devices/{id}/qos/check` | `check-device-qos ID -file FILE` | `check_device_qos(id, body)` | scan | 设备 Revision，可选 Port，执行核对命令 |
 | `POST /devices/{id}/qos/apply` | `apply-device-qos ID -file FILE` | `apply_device_qos(id, body)` | scan + qos + apply | DeviceRevision 和目标 Revision 用于预览。确认时再加 Confirm=true 和 Digest |
 | `GET /qos` | `get-qos` | `get_qos()` | 已认证 | 查询 id、name，可选 port。规划设备用 plan、name |
-| `PUT /qos` | `update-qos -file FILE` | `update_qos(body)` | qos | 查询同读取，提交目标 Revision、QoS、优先级及端口范围 |
-| `POST /qos/apply` | `apply-qos -file FILE` | `apply_qos(body)` | qos + apply | 查询 id、name。提交策略 Revision 和 Confirm=true，下发到服务器 RoCE 物理口（PF），含 Bond 成员，跳过 VF，无需 VLAN |
+| `PUT /qos` | `update-qos -file FILE` | `update_qos(body)` | qos | 查询同读取，提交目标 Revision、QoS、固定的 RDMAPriority=3 及端口范围。PFC 单独配置 |
+| `POST /qos/apply` | `apply-qos -file FILE` | `apply_qos(body)` | qos + apply | 查询 id、name。提交策略 Revision 和 Confirm=true，下发到服务器 RoCE 物理口（PF），含 Bond 成员，跳过 VF，无需 VLAN。启用无损时自动设置信任和 DSCP 映射 26 → 3、48 → 6，NP/RP 对应优先级 3 |
 | `GET /network` | `get-network` | `get_network()` | 已认证 | 查询 id、name，规划设备用 plan、name |
 | `PUT /network` | `update-network -file FILE` | `update_network(body)` | network | 查询同读取，提交 Revision、Bonds 和 Links |
 | `POST /network/bond` | `apply-bond -file FILE` | `apply_bond(body)` | network + apply | 查询 id、name。提交 Action（apply 或 rollback）、Bond、Revision、Confirm=true |

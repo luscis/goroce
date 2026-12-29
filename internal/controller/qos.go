@@ -20,14 +20,15 @@ import (
 // One revision per device. An empty port key distinguishes shared parameters
 // from legacy per-interface entries in the same database.
 // A traffic priority is independent from PFC and from the physical queue.
-// The current simulator and collectors only cover priority 3.
-const labPriority = 3
+// Data and switch queue targets use priority 3. CNP feedback uses priority 6.
+const rdmaPriority = 3
 
 type qosReading struct {
 	Revision int64
 	Time     time.Time
 	Cached   bool `json:",omitempty"`
 	Ports    map[string]*driver.QoS
+	RoCE     map[string]*driver.RoCEQoS `json:",omitempty"`
 	Onyx     map[string]*driver.OnyxQoS `json:",omitempty"`
 	NXOS     map[string]*driver.NXQoS   `json:",omitempty"`
 }
@@ -77,6 +78,7 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 			for _, nic := range snap.Interfaces {
 				if nic.VirtualFunction {
 					delete(q.Ports, nic.Name)
+					delete(q.RoCE, nic.Name)
 				}
 			}
 		}
@@ -122,6 +124,7 @@ func qosFrom(s driver.Snapshot, revision int64, sw bool) qosReading {
 	ports := make(map[string]*driver.QoS)
 	details := map[string]*driver.OnyxQoS{}
 	nx := map[string]*driver.NXQoS{}
+	roce := map[string]*driver.RoCEQoS{}
 	for _, nic := range s.Interfaces {
 		if nic.OnyxQoS != nil {
 			details[nic.Name] = nic.OnyxQoS
@@ -129,11 +132,14 @@ func qosFrom(s driver.Snapshot, revision int64, sw bool) qosReading {
 		if nic.NXQoS != nil {
 			nx[nic.Name] = nic.NXQoS
 		}
+		if !sw && nic.IsRDMAPF() && nic.RoCEQoS != nil {
+			roce[nic.Name] = nic.RoCEQoS
+		}
 		if sw || nic.IsRDMAPF() {
 			ports[nic.Name] = nic.QoS
 		}
 	}
-	return qosReading{Revision: revision, Time: s.Time, Ports: ports, Onyx: details, NXOS: nx}
+	return qosReading{Revision: revision, Time: s.Time, Ports: ports, RoCE: roce, Onyx: details, NXOS: nx}
 }
 
 type policy struct {
@@ -230,7 +236,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 }
 
 func (d policyDevice) read(tx *sql.Tx) (policy, error) {
-	priority := labPriority
+	priority := rdmaPriority
 	current := policy{RDMAPriority: &priority}
 	rows, err := tx.Query("SELECT port,body FROM port_policy WHERE scope=? AND device=? ORDER BY port", d.scope, d.name)
 	if err != nil {
@@ -357,8 +363,8 @@ func (i inventory) qos(w http.ResponseWriter, r *http.Request) {
 		// Older clients omit this field. Preserve the device's saved priority.
 		next.RDMAPriority = current.RDMAPriority
 	}
-	if *next.RDMAPriority < 0 || *next.RDMAPriority > 7 {
-		http.Error(w, "RDMA 优先级须为 0–7 的整数", 400)
+	if *next.RDMAPriority != rdmaPriority {
+		http.Error(w, "RDMA 数据优先级固定为 3，请重新保存目标", 400)
 		return
 	}
 	if err = next.QoS.Validate(d.sw); err != nil {
@@ -441,8 +447,8 @@ func (m *monitor) checkedTarget(name, port string, sw bool) (*driver.QoS, int64,
 	if err != nil || p.QoS == nil {
 		return nil, 0, missing
 	}
-	if *p.RDMAPriority != labPriority || p.PFCPriority != nil && *p.PFCPriority != labPriority {
-		return nil, 0, fmt.Errorf("仿真仅支持 RDMA 与 PFC 优先级 %d，当前目标只可保存", labPriority)
+	if *p.RDMAPriority != rdmaPriority || p.PFCPriority != nil && *p.PFCPriority != rdmaPriority {
+		return nil, 0, fmt.Errorf("仿真仅支持 RDMA 与 PFC 优先级 %d，当前目标只可保存", rdmaPriority)
 	}
 	return p.target(port, sw), p.Revision, nil
 }

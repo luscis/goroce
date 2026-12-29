@@ -90,15 +90,21 @@ function mountQoS(
     `<div class="maskGrid">${interfaces.map((i) => `<label title="${esc([i.Name, i.peer].filter(Boolean).join(" · "))}"><input type="checkbox" name="${key}" value="${esc(i.Name)}" aria-label="${esc(i.Name)} ${label}"><span>${esc(i.Name.slice(skip))}</span></label>`).join("")}</div>`;
   root.innerHTML = `<form class="qos">
  <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(server ? tr("配置节点的 RDMA 优先级、拥塞响应和优先级流控。", "Set RDMA priority, congestion response and priority flow control.") : tr("选择交换机端口，分别设置 ECN 标记与 PFC 流控。", "Select ports and configure ECN marking and PFC independently."))}</h2><small>RoCEv2</small></div>
- <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · 优先级 3", "Node readback · priority 3")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
+ <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · NP/RP 3 · PFC 3", "Node readback · NP/RP 3 · PFC 3")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
  <fieldset${server ? "" : ' class="portMask"'}><legend>${icon("overview")}${tr("RDMA 流量分类 / ECN", "RDMA traffic classification / ECN")}</legend>
- <div class="qosFields single"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<select name="RDMAPriority">${priorities}</select></label>
- <small>${tr("指定 RoCE 流量所属的优先级，不会自动开启 PFC 或修改 DSCP、队列映射。", "Set the priority for RoCE traffic. This leaves PFC, DSCP and queue mappings unchanged.")}<br><span class="priorityHint"></span></small></div>
+ <div class="qosFields single"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<input name="RDMAPriority" readonly value="3"></label>
+ <small><span class="priorityHint">${tr("RDMA 数据 · DSCP 26 → UP 3 → 队列 3", "RDMA data · DSCP 26 → UP 3 → queue 3")}${server ? tr(" · RoCE ToS 106（ECN 位 2）", " · RoCE ToS 106 (ECN bits 2)") : ""}</span><br>
+ ${server ? tr("ECN 优先级 3（NP/RP） · CNP DSCP 48 → UP 6", "ECN priority 3 (NP/RP) · CNP DSCP 48 → UP 6")
+   : onyx ? tr("按端口的实际 TC 映射回读 ECN，信任模式和 TC 见下表。", "ECN readback follows each port’s TC mapping. See trust and TC below.")
+   : nxos ? tr("回读 CoS 3 的 PFC 和 QoS 组 3 的出口策略。", "Reading PFC for CoS 3 and the egress policy for QoS group 3.")
+   : maipu ? tr("PFC 表未列出的端口显示未知。", "PFC is unknown for ports missing from the table.")
+   : tr("请核对交换机的实际队列映射。", "Verify the switch queue mapping.")}</small></div>
  ${
    server
-     ? `<div class="qosFields"><label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP" required><option value="" disabled></option>${onOff}</select></label>
- <label>${tr("RP · 发送端响应 CNP", "RP · Sender responds to CNPs")}<select name="RP" required><option value="" disabled></option>${onOff}</select></label>
- <small>${tr("NP 收到拥塞标记后通知发送端，RP 收到通知后调整发送速率。", "The receiver reports congestion marks to the sender, which then adjusts its transmission rate.")}</small></div>`
+     ? `<div class="qosFields cnpFields">
+ <label><span>${tr("CNP 优先级（UP）", "CNP priority (UP)")} · DSCP 48</span><input name="CNPPriority" readonly value="6"></label>
+ <label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP" required><option value="" disabled></option>${onOff}</select></label>
+ <label>${tr("RP · 发送端响应 CNP", "RP · Sender responds to CNPs")}<select name="RP" required><option value="" disabled></option>${onOff}</select></label></div>`
      : `<div class="qosFields thresholds"><label>${tr("队列标记", "Queue marking")}<select name="Marking" required>${switchRead ? '<option value="" disabled selected></option>' : ""}${onOff}</select></label>
  <label>${tr("Kmin · 起始阈值 (KiB)", "Kmin · Start threshold (KiB)")}<input name="MinKiB" type="number" min="0" max="1073741823" required></label>
  <label>${tr("Kmax · 结束阈值 (KiB)", "Kmax · End threshold (KiB)")}<input name="MaxKiB" type="number" min="1" max="1073741824" required></label>
@@ -169,6 +175,23 @@ function mountQoS(
     if (deviceRead) return deviceRead.Ports[i.Name];
     return switchRead ? i.QoS : samples.get(i.Name)?.QoS || i.QoS;
   }
+  function roceDetails(i) {
+    return deviceRead ? deviceRead.RoCE?.[i.Name] : i.RoCEQoS;
+  }
+  function mappedUP(details, dscp) {
+    return details?.Trust === "dscp" ? details.DSCPToPriority?.[dscp] : undefined;
+  }
+  function roceReading(i) {
+    const d = roceDetails(i);
+    if (!d) return "—";
+    const marking = dscp => dscp == null ? "—" : `DSCP ${dscp} → UP ${mappedUP(d, dscp) ?? "—"}`;
+    const tos = d.CMAToS;
+    return [
+      d.Trust ? tr("信任 ", "Trust ") + d.Trust.toUpperCase() : "",
+      "RDMA " + (tos == null ? "—" : marking(tos >> 2) + " · ToS " + tos),
+      "CNP " + marking(d.CNPDSCP),
+    ].filter(Boolean).map(esc).join("<br>");
+  }
   function switchDetails(i) {
     if (nxos) return deviceRead ? deviceRead.NXOS?.[i.Name] : i.NXQoS;
     return deviceRead ? deviceRead.Onyx?.[i.Name] : i.OnyxQoS;
@@ -233,7 +256,7 @@ function mountQoS(
       : deviceRead ? tr("交换机实时回读", "Live switch read")
       : canRead ? tr("回读失败，显示上次扫描", "Read failed. Showing last scan") : tr("上次扫描", "Last scan");
     show(".nodeSource", source + " · " + new Date(deviceRead?.Time || device.Snapshot.Time).toLocaleString(uiLocale));
-    fields.RDMAPriority.value = fields.PFCPriority.value = "3";
+    fields.PFCPriority.value = "3";
     checks.forEach((c, i) => c.checked = !!reads[i]?.Marking);
     pfcChecks.forEach((c, i) => c.checked = !!reads[i]?.PFC);
     const same = active.every((q) => q.MinKiB === active[0].MinKiB && q.MaxKiB === active[0].MaxKiB && q.Probability === active[0].Probability);
@@ -271,8 +294,7 @@ function mountQoS(
       " · " + tr("当前", "Current: ") + labels.PFC;
     return values;
   }
-  function fillNode(q, priority) {
-    fields.RDMAPriority.value = String(priority);
+  function fillNode(q) {
     for (const key of ["NP", "RP", "PFC"])
       fields[key].value = q?.[key] == null ? "" : q[key] ? "on" : "off";
   }
@@ -329,6 +351,7 @@ function mountQoS(
         tr("接口", "Interface"),
         tr("对端", "Peer"),
         tr("ECN / PFC 回读", "Observed ECN / PFC"),
+        ...(server && id ? [tr("PF 优先级与 DSCP 回读", "PF priority and DSCP readback")] : []),
         tr("已保存目标", "Saved target"),
         tr("ECN / PFC 核对", "ECN / PFC comparison"),
       ],
@@ -364,7 +387,8 @@ function mountQoS(
         return [
           esc(i.Name),
           esc(i.peer || "—"),
-          esc(switchRead ? switchText(i) : qosText(server ? reading(i) : actual, server)),
+          esc(switchRead ? switchText(i) : qosText(actual, server)),
+          ...(server && id ? [roceReading(i)] : []),
           !goal
             ? "—"
             : server
@@ -392,8 +416,8 @@ function mountQoS(
         "Switch readback covers priority 3. PFC shows the operational state with admin mode and operational state in parentheses. Saving updates the local target only.",
       ) : writable
         ? tr(
-            "仅下发优先级 3。启用时使用 DSCP 信任，ECN 配置 CNP DSCP 48、RoCE ToS 106。保存后需单独确认下发。",
-            "Apply supports priority 3 with DSCP trust, CNP DSCP 48 and RoCE ToS 106. Apply separately after saving.",
+            "启用无损时自动配置 PF 的 DSCP 信任和两条映射。PFC 单独设置。",
+            "Enabling lossless operation sets DSCP trust and both PF mappings. PFC is configured separately.",
           )
         : !id
           ? tr(
@@ -418,26 +442,6 @@ function mountQoS(
       server
         ? tr("优先级 " + priority + " 的 PFC", "PFC for priority " + priority)
         : tr("PFC 动作", "PFC action"),
-    );
-    show(
-      ".priorityHint",
-      maipu && priority === 3 ? tr(
-        "PFC 表未列出的端口显示未知。", "PFC is unknown for ports missing from the table.",
-      ) : nxos && priority === 3 ? tr(
-        "回读 CoS 3 的 PFC 和 QoS 组 3 的出口策略。请核对入口分类到 QoS 组的映射。",
-        "Reading PFC for CoS 3 and the egress policy for QoS group 3. Verify ingress classification separately.",
-      ) : onyx && priority === 3 ? tr(
-        "按各端口的优先级 3 到流量类（TC）映射读取 ECN。端口信任模式和 TC 见下方回读表。",
-        "ECN follows each port’s priority 3 traffic class. See trust mode and TC in the readback table.",
-      ) : priority === 3
-        ? tr(
-            "当前仿真使用 DSCP 26、优先级 3、队列 3。实际流量分类需在设备侧核对。",
-            "This simulation uses DSCP 26, priority 3 and queue 3. Verify actual traffic classification on the device.",
-          )
-        : tr(
-            "当前仅可保存该优先级的目标。采集与仿真变更只支持优先级 3。",
-            "You can save this priority as a target. Collection and simulated changes support priority 3 only.",
-          ),
     );
     if (!server) {
       const manage = !!fields.PFC.value;
@@ -549,7 +553,6 @@ function mountQoS(
       syncPFC(policy);
       delete form.dataset.dirty;
       savedPriority = policy.RDMAPriority ?? 3;
-      fields.RDMAPriority.value = String(savedPriority);
       revision = policy.Revision;
       enabled = (policy.EnabledPorts || []).sort();
       checks.forEach(
@@ -563,11 +566,11 @@ function mountQoS(
         switchSettings();
       } else if (useSaved) {
         const current = nodeSettings();
-        if (saved && (savedPriority !== 3 || !deviceRead)) fillNode(saved, savedPriority);
-        else fillNode({ NP: current.NP, RP: current.RP }, 3);
+        if (saved && (savedPriority !== 3 || !deviceRead)) fillNode(saved);
+        else fillNode({ NP: current.NP, RP: current.RP });
         useSaved.hidden = !saved;
       } else if (server) {
-        fillNode(saved || { NP: true, RP: true }, savedPriority);
+        fillNode(saved || { NP: true, RP: true });
       } else {
         const reads = interfaces.map(reading);
         const same = reads.every((v) => JSON.stringify(v) === JSON.stringify(reads[0]));
@@ -583,6 +586,8 @@ function mountQoS(
               "旧端口目标不一致，请确认整机参数后保存",
               "Existing port targets differ. Review the device settings before saving.",
             )
+          : savedPriority !== 3
+            ? tr("旧目标的 RDMA 优先级不是 3，请重新保存。", "Save again to replace the legacy RDMA priority with 3.")
           : revision
             ? tr("版本 ", "Revision ") + revision
             : tr("尚未保存", "Not saved"),
@@ -598,12 +603,11 @@ function mountQoS(
   }
   if (useSaved) useSaved.onclick = () => {
     if (switchRead) {
-      fields.RDMAPriority.value = String(savedPriority);
       fields.PFCPriority.value = String(savedPfcPriority);
       checks.forEach((c) => c.checked = enabled.includes(c.value));
       pfcChecks.forEach((c) => c.checked = pfcPorts.includes(c.value));
       fillSwitch(saved, saved.PFC);
-    } else fillNode(saved, savedPriority);
+    } else fillNode(saved);
     delete form.dataset.dirty;
     commands?.target();
     update();
@@ -731,7 +735,14 @@ function mountQoS(
       const confirmed = await actionDialog({
         title: tr("下发无损配置", "Apply QoS settings"),
         subject: deviceLabel(name) + " · v" + revision,
-        message: qosText(saved, true, true) + "\n" + interfaces.map((i) => i.Name).join(", "),
+        message: [
+          qosText(saved, true, true),
+          "ECN NP/RP · UP 3",
+          saved.NP || saved.RP || saved.PFC
+            ? tr("启用 DSCP 信任", "Enable DSCP trust") + " · RDMA DSCP 26 → UP 3 · CNP DSCP 48 → UP 6" : "",
+          saved.NP || saved.RP ? "RoCE ToS 106 · CNP DSCP 48" : "",
+          interfaces.map((i) => i.Name).join(", "),
+        ].filter(Boolean).join("\n"),
         warning: tr(
           "请确认以上物理接口的业务已排空。",
           "Confirm traffic has been drained from the listed NICs.",

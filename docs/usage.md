@@ -348,7 +348,14 @@ MSR36-40、WX2510H 和 NetworkOS E550 仅支持查看。MSR36-40 路由器的端
 
 服务器无损配置直接作用于 RoCE 物理口（PF），无需先配置 VLAN 或保存网络目标。可以直接在物理口或 Bond 上配置 IP。下发时跳过 VF，保留现有 VLAN 和 IP 地址。对于已绑定 SSH 凭据的 Linux 采集节点，排空业务后单独确认「下发网卡配置」。下发仅支持优先级 3 的 mlx5 物理网卡，含 Bond 成员。控制器核验 PF 身份和 Bond 成员关系，配置 DSCP 信任、ECN、CNP DSCP 48、ToS 106 和指定的 PFC 动作，并回读核验。详见[运维和下线手册](device-onboarding.md)。
 
-进入交换机或服务器详情的 **无损参数** 页签，设置整台设备的 RDMA 优先级、ECN 和可选 PFC。可按接口核对 LLDP 对端、实际回读与已保存目标。RDMA 优先级（UP）取值 0–7，默认 3。选择优先级不会自动开启 PFC，也不会修改 DSCP 或硬件队列映射。当前采集和仿真使用 DSCP 26、优先级 3、队列 3 的基线。其他优先级只保存目标，核对显示未知。
+在服务器和交换机详情的 **无损参数** 页签，RDMA 数据优先级固定为 3，PFC 单独配置。下表列出产品目标。接口回读表单独显示每个 PF 的信任模式、CMA ToS、CNP DSCP 和实际 DSCP 映射。缺少读数时显示「—」。
+
+| 流量 | DSCP | 优先级（UP） | 处理方式 |
+|---|---|---|---|
+| RDMA 数据 | 26 | 3 | 数据队列 3，RoCE ToS 106，ECN 的 NP/RP 读写 `enable/3` |
+| CNP 拥塞反馈 | 48 | 6 | CNP 优先级只读，保留 `enable/6` 原值 |
+
+在服务器上确认下发并启用 NP、RP 或 PFC 时，控制器自动开启 PF 的 DSCP 信任，并通过 [mlnx_qos](https://docs.nvidia.com/networking/display/MLNXOFEDv23040533/quality-of-service-qos.pdf#page=10) 设置上述两条映射。开启 NP 或 RP 才会写入 CNP DSCP 和 CMA ToS。下发保留其他 DSCP 映射，交换机信任模式及队列映射需单独核对。
 
 - 有 `scan` 权限时，已托管节点或 Linux inventory 节点的「无损参数」页默认显示优先级 3 的 NP、RP 和 PFC 缓存。下发前点击「重新读取」获取节点当前值。页面分别显示当前值、读取时间和已保存目标。各卡值不一致或缺少回读时，核对下方逐口明细再选择。回读不保存目标，也不下发配置。
 - 同一节点的所有 RoCE 物理口（PF）共用 NP 通知和 RP 响应设置，包含 Bond 的各个 RDMA 成员口。Linux inventory 尝试读取 [MLNX_EN 的 ECN sysfs 开关](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58)和 [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html) 的优先级 3 状态。
@@ -361,5 +368,5 @@ MSR36-40、WX2510H 和 NetworkOS E550 仅支持查看。MSR36-40 路由器的端
 - **Onyx 端口下发**。需绑定 SSH 凭据，具备设备配置权限以及控制器的 `scan`、`qos` 和 `apply` 权限。保存优先级 3 目标或「载入已保存目标」，点击「预览并下发交换机端口配置」。检查所有变更，特别是未选 ECN 的端口会关闭 ECN。排空业务后再确认。确认前重新核对设备、目标和端口状态，执行后回读核验。仅修改运行配置，未写入启动配置。中断时可能仅部分生效，请立即回读。PFC 模式影响端口所有优先级，控制器不修改全局 PFC 掩码，也不强制应答设备确认提示。Onyx 命令不支持指定标记概率，该值只保存在本地。
 - 对 Onyx 交换机，有 `scan` 权限时，「无损参数」默认展示优先级 3 的缓存配置，点击「重新读取」可回读当前配置。ECN 和 PFC 分别勾选运行中启用的端口，逐口表显示信任模式、TC、阈值及 PFC 管理模式和运行状态。各端口阈值不同时请查看明细。相对阈值保留百分比，标记概率未回读时留空。设备允许两个阈值相同，保存本地目标仍需 Kmin 小于 Kmax 并填写概率。可点击「载入已保存目标」切换至本地配置。
 - 其余设备的 PFC 默认保持原配置。显式选择开启或关闭才设置所选优先级的 PFC 目标。配置状态和 PFC 帧计数分别展示。
-- 使用具备 qos 权限的会话或令牌保存目标，每台设备共享一份参数和一个版本号。规划与已接入设备分别存储，不会自动修改硬件。GET 和 PUT 使用同一地址，例如 `/api/v1/qos?id=5&name=node-001`。PUT 需传入上次读取的 Revision、整机 RDMAPriority 和 QoS 对象。旧客户端省略 RDMAPriority 时保留原值。交换机还需提交 EnabledPorts 数组，空数组表示全不启用 RDMA / ECN。显式设置 `QoS.PFC` 时同时提交 `PFCPriority`（0–7）和非空的 `PFCPorts` 数组。省略 `QoS.PFC` 表示保持设备原配置。并发冲突返回 409。旧版各端口参数有差异时，需重新确认整机参数并保存。
+- 使用具备 qos 权限的会话或令牌保存目标，每台设备共享一份参数和一个版本号。规划与已接入设备分别存储，不会自动修改硬件。GET 和 PUT 使用同一地址，例如 `/api/v1/qos?id=5&name=node-001`。PUT 需传入上次读取的 Revision、整机 RDMAPriority 和 QoS 对象。旧客户端省略 RDMAPriority 时沿用原值。历史目标若为其他优先级，须显式提交 3 后才能下发。交换机还需提交 EnabledPorts 数组，空数组表示全不启用 RDMA / ECN。显式设置 `QoS.PFC` 时同时提交 `PFCPriority`（0–7）和非空的 `PFCPorts` 数组。省略 `QoS.PFC` 表示保持设备原配置。并发冲突返回 409。旧版各端口参数有差异时，需重新确认整机参数并保存。
 - 仅提供完整配置基线的 [A 平面实验室仿真端口](../tests/lab/README.md)支持生成变更，执行前需要独立审批与排空确认。旧版节点可保存目标，无法回读时不执行。

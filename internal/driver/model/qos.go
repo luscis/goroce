@@ -2,7 +2,8 @@ package model
 
 import "fmt"
 
-// QoS describes RoCE priority 3. Nil means unobserved on reads, unmanaged on writes.
+// QoS covers RDMA data on UP 3 and server NP/RP on UP 3.
+// Nil means unobserved on reads, unmanaged on writes.
 type QoS struct {
 	NP          *bool `json:",omitempty"`
 	RP          *bool `json:",omitempty"`
@@ -34,6 +35,16 @@ func (q QoS) Validate(sw bool) error {
 		return fmt.Errorf("需满足 0 ≤ Kmin < Kmax ≤ 1073741824 KiB，标记概率为 1–100%%")
 	}
 	return nil
+}
+
+// RoCEQoS is read-only PF classification data. Zero is a valid DSCP, ToS
+// or priority, so absent observations must stay distinct from zero.
+type RoCEQoS struct {
+	ECNPriority    int         `json:",omitempty"`
+	Trust          string      `json:",omitempty"`
+	CMAToS         *int        `json:",omitempty"`
+	CNPDSCP        *int        `json:",omitempty"`
+	DSCPToPriority map[int]int `json:",omitempty"`
 }
 
 // OnyxQoS preserves observations which don't fit a writable QoS target.

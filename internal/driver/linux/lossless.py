@@ -22,7 +22,7 @@ def qos_state(name):
     trust = re.search(r"Priority trust[^\n:]*:\s*(dscp|pcp)\b", text, re.I)
     mask = re.search(r"^\s*enabled\s+((?:[01][ \t]+){7}[01])\s*$", text, re.M)
     require(trust and mask)
-    return trust.group(1).lower(), mask.group(1).split()
+    return trust.group(1).lower(), mask.group(1).split(), dscp_priorities(text)
 
 
 def plan(data):
@@ -42,9 +42,13 @@ def plan(data):
         master = net / "master"
         actual = master.resolve().name if (master / "bonding").is_dir() else ""
         require(actual == bond)
-        trust, mask = qos_state(name)
+        trust, mask, mapping = qos_state(name)
         if enabled:
             changes.append(("trust", name, trust, "dscp"))
+            for dscp, priority in ((26, 3), (48, 6)):
+                # PCP mode may hide the table until DSCP trust is enabled.
+                old = mapping[dscp] if trust == "dscp" else None
+                changes.append(("mapping", (name, dscp), old, priority))
         if "PFC" in q:
             updated = mask.copy()
             updated[3] = str(int(q["PFC"]))
@@ -72,12 +76,20 @@ def read(kind, target):
         return target.read_text().strip()
     if kind == "tos":
         return run("cma_roce_tos", "-d", target)
+    if kind == "mapping":
+        name, dscp = target
+        trust, _, mapping = qos_state(name)
+        require(trust == "dscp")
+        return mapping[dscp]
     return qos_state(target)[int(kind == "pfc")]
 
 
 def write(kind, target, value):
     if kind == "sys":
         target.write_text(value + "\n")
+    elif kind == "mapping":
+        name, dscp = target
+        run("mlnx_qos", "-i", name, "--dscp2prio=set,%d,%d" % (dscp, value))
     elif kind == "tos":
         run("cma_roce_tos", "-d", target, "-t", value)
     else:
@@ -90,6 +102,8 @@ def apply(data):
     try:
         steps = plan(data)
         for kind, target, old, new in steps:
+            if kind == "mapping" and old is None:
+                old = read(kind, target)
             if old == new:
                 continue
             require(read(kind, target) == old)
@@ -100,14 +114,17 @@ def apply(data):
     except Exception:
         if not attempted:
             return dict(Status="preflight")
+        restored = True
         for k, t, old in reversed(attempted):
             try:
                 if read(k, t) != old:
                     write(k, t, old)
+                # Check mappings before restoring PCP trust hides them again.
+                require(read(k, t) == old)
             except Exception:
-                pass
+                restored = False
         try:
-            if all(read(k, t) == old for k, t, old, _ in steps):
+            if restored and all(read(k, t) == old for k, t, old, _ in steps if old is not None):
                 return dict(Status="rolled_back")
         except Exception:
             pass

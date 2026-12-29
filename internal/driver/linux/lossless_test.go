@@ -25,20 +25,29 @@ nic.mkdir()
 (nic/"device").symlink_to(pci)
 (NET/"bond0/bonding").mkdir(parents=True)
 (nic/"master").symlink_to(NET/"bond0")
-for path,val in [("roce_np/enable/3","0"),("roce_rp/enable/3","0"),("roce_np/cnp_dscp","10")]:
+for path,val in [("roce_np/enable/3","0"),("roce_rp/enable/3","0"),("roce_np/enable/6","0"),("roce_rp/enable/6","0"),("roce_np/cnp_dscp","10")]:
     p=nic/"ecn"/path
     p.parent.mkdir(parents=True,exist_ok=True)
     p.write_text(val)
 hw=dict(trust="pcp",pfc="1,0,0,0,0,0,0,0",tos="0")
 original=hw.copy()
+mapping={26:0,48:1,33:4}
+initial=mapping.copy()
+ignore=False
 fail=False
 def run(*args):
     if args[0]=="mlnx_qos":
         assert args[2]==nic.name
         if len(args)>3:
             k,v=args[3][2:].split("=")
-            hw[k]=v
-        return "Priority trust state: "+hw["trust"]+"\n    enabled  "+hw["pfc"].replace(",","  ")+"\n"
+            if k=="dscp2prio":
+                op,dscp,priority=v.split(",")
+                assert op=="set" and int(dscp) in (26,48)
+                if not ignore: mapping[int(dscp)]=int(priority)
+            else:
+                hw[k]=v
+        table="" if hw["trust"]=="pcp" else "".join("  prio:%d dscp:%02d,\n"%(v,k) for k,v in mapping.items())
+        return "Priority trust state: "+hw["trust"]+"\n    enabled  "+hw["pfc"].replace(",","  ")+"\n"+table
     if args[0]=="cma_roce_tos":
         if len(args)>3:
             if fail: raise RuntimeError("hardware error")
@@ -53,10 +62,17 @@ data["Ports"][0]["Bond"]=""
 assert apply(data)["Status"]=="preflight" and hw==original
 data["Ports"][0]["Bond"]="bond0"
 fail=True
-assert apply(data)["Status"]=="rolled_back" and hw==original
+assert apply(data)["Status"]=="rolled_back" and hw==original and mapping==initial
 assert (nic/"ecn/roce_np/enable/3").read_text().strip()=="0"
 fail=False
-assert apply(data)==dict(Status="verified",Changed=6)
+ignore=True
+assert apply(data)["Status"]=="rolled_back" and hw==original and mapping==initial
+ignore=False
+assert apply(data)==dict(Status="verified",Changed=8)
+assert mapping=={26:3,48:6,33:4}
+for role in ("np","rp"):
+    assert (nic/("ecn/roce_"+role+"/enable/3")).read_text().strip()=="1"
+    assert (nic/("ecn/roce_"+role+"/enable/6")).read_text().strip()=="0"
 assert hw==dict(trust="dscp",pfc="1,0,0,1,0,0,0,0",tos="106")
 assert (nic/"ecn/roce_np/cnp_dscp").read_text().strip()=="48"
 assert apply(data)["Changed"]==0
@@ -64,6 +80,11 @@ assert apply(data)["Changed"]==0
 data["Ports"][0]["Bond"]=""
 data["QoS"]["PFC"]=False
 assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]
+del mapping[48]
+mapping[26]=0
+assert apply(data)["Status"]=="preflight" and mapping[26]==0
+data["QoS"]=dict(NP=False,RP=False)
+assert apply(data)==dict(Status="verified",Changed=2) and mapping[26]==0
 `
 	if out, err := exec.Command("python3", "-c", script).CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -83,5 +104,31 @@ assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]
 	result, err := ApplyNIC(context.Background(), d, []model.Interface{{Name: "p2p1_0", RDMA: &probe.Port{Device: "mlx5_0"}}, vf}, q)
 	if err != nil || result.Changed != 3 {
 		t.Fatal(err, result)
+	}
+}
+
+func TestRoCEClassification(t *testing.T) {
+	prefix, _, ok := strings.Cut(linuxInventory, "\ninterfaces = []")
+	if !ok {
+		t.Fatal("missing Linux inventory")
+	}
+	script := prefix + `
+def read(path):
+    return {"ecn/roce_np/enable/3":"1","ecn/roce_rp/enable/3":"0",
+            "ecn/roce_np/enable/6":"0","ecn/roce_rp/enable/6":"1",
+            "ecn/roce_np/cnp_dscp":"48"}[str(path)]
+table="Priority trust state: dscp\n prio:3 dscp:27,26, 25,\n prio:6 dscp:49,48,\n prio:0 dscp:07,00,\n"
+def command(*args):
+    return {"dcb":"3:on", "mlnx_qos":table, "cma_roce_tos":"106\n"}[args[0]]
+config,details=qos(pathlib.Path("."),"mlx5_0")
+assert config==dict(NP=True,RP=False,PFC=True)
+assert details==dict(Trust="dscp",ECNPriority=3,CMAToS=106,CNPDSCP=48,
+                     DSCPToPriority={26:3,27:3,25:3,48:6,49:6,7:0,0:0})
+assert not dscp_priorities(table+"prio:5 dscp:26,\n")
+table=table.replace("state: dscp","state: pcp")
+assert "DSCPToPriority" not in qos(pathlib.Path("."),"mlx5_0")[1]
+`
+	if out, err := exec.Command("python3", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
 	}
 }

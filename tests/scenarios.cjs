@@ -631,8 +631,12 @@ const cards = Number(n),
           assert.equal(new URL(route.request().url()).search, reads ? "?refresh=1" : "");
           const result = await (await route.fetch()).json();
           result.Cached = reads === 0;
-          for (const [i, name] of Object.keys(result.Ports).entries())
+          result.RoCE = {};
+          for (const [i, name] of Object.keys(result.Ports).entries()) {
             result.Ports[name] = { NP: reads > 0 && i === 0, RP: true, PFC: true };
+            result.RoCE[name] = { ECNPriority: 3, Trust: "dscp", CMAToS: 106, CNPDSCP: 48,
+              DSCPToPriority: {26: 3, 48: reads && i === 0 ? 0 : 6} };
+          }
           reads++;
           await route.fulfill({ json: result });
         }, { times: 2 });
@@ -649,26 +653,40 @@ const cards = Number(n),
         const rdma = loc(".qos fieldset:has([name=RDMAPriority])");
         assert.equal(await rdma.locator("[name=NP], [name=RP]").count(), 2);
         assert.equal(await rdma.locator("[name=PFC]").count(), 0);
+        assert.deepEqual(await rdma.locator("input, select").evaluateAll(els => els.map(el => el.name)),
+          ["RDMAPriority", "CNPPriority", "NP", "RP"]);
+        assert.match(await rdma.innerText(), /DSCP 26.*ToS 106.*ECN 优先级 3.*CNP 优先级（UP） · DSCP 48/s);
+        const cnp = rdma.locator("[name=CNPPriority]");
+        assert(await cnp.evaluate(el => el.readOnly));
+        assert.equal(await cnp.inputValue(), "6");
+        assert.match(await page.innerText(".qosObserved"), /RDMA DSCP 26 → UP 3.*CNP DSCP 48 → UP 6/s);
         assert.match(await page.innerText(".nodeSource"), /节点缓存/);
         assert.match(await page.innerText(".nodeCurrent"), /NP 关闭.*RP 开启.*PFC 开启/);
         assert.equal(await page.inputValue(".qos [name=NP]"), "off");
         await page.click(".qos .refresh");
         await loc(".nodeCurrent").filter({ hasText: "各卡不一致" }).waitFor();
+        assert.equal(await cnp.inputValue(), "6");
+        assert.match(await page.innerText(".qosObserved"), /CNP DSCP 48 → UP 0/);
         assert.equal(await page.inputValue(".qos [name=NP]"), "");
         await page.selectOption(".qos [name=NP]", "on");
       }
       const helpLayout = await loc(".qosFields").evaluateAll((rows) => rows.map((row) => {
-        const hint = row.querySelector(":scope > small, .ecnHelp summary").getBoundingClientRect();
         const controls = [...row.querySelectorAll("select,input")].map(el => el.getBoundingClientRect());
+        if (row.classList.contains("cnpFields")) {
+          return controls.every((c, i) => i === 0 ||
+            (c.left >= controls[i-1].right && Math.abs(c.top - controls[i-1].top) < 2) ||
+            c.top >= controls[i-1].bottom);
+        }
+        const hint = row.querySelector(":scope > small, .ecnHelp summary").getBoundingClientRect();
         return controls.every(c => hint.left >= c.right
           ? Math.abs(hint.top + hint.height / 2 - c.top - c.height / 2) < 1
           : hint.top >= c.bottom);
       }));
       assert.deepEqual(helpLayout, [true, true, true]);
-      const up = server ? "0" : "7";
-      assert.equal(await page.inputValue(priority), "3");
-      assert.equal(await loc(priority + " option").count(), 8);
-      await page.selectOption(priority, up);
+      const up = "3";
+      assert.equal(await page.inputValue(priority), up);
+      assert(await loc(priority).evaluate(el => el.readOnly));
+      assert.match(await page.innerText(".qos .priorityHint"), /DSCP 26 → UP 3 → 队列 3/);
       assert.equal(await page.inputValue(".qos [name=PFC]"), "");
       if (server)
         assert.match(
@@ -706,8 +724,6 @@ const cards = Number(n),
         );
         await page.selectOption(".qos [name=PFCPriority]", "2");
         await loc('[name=pfcEnabled][value="Eth1/1"]').check();
-        await page.selectOption(priority, "4");
-        await page.selectOption(priority, up);
         assert.equal(await checks.count(), 16);
         for (const [pick, count] of [
           ["none", 0],
@@ -2912,7 +2928,6 @@ const cards = Number(n),
       const applyPort = loc(".applySwitch");
       assert(await applyPort.isDisabled());
       await page.click(".useSaved");
-      await page.selectOption(".qos [name=RDMAPriority]", "3");
       await page.selectOption(".qos [name=PFCPriority]", "3");
       await page.click(".qos [type=submit]");
       await loc(".applySwitch:enabled").waitFor();

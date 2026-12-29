@@ -93,24 +93,14 @@ func TestQoSTargets(t *testing.T) {
 		t.Fatal("missing default priority", shared)
 	}
 	shared.EnabledPorts = nil
-	for _, v := range []int{-1, 8} {
+	for _, v := range []int{-1, 0, 2, 6, 7, 8} {
 		shared.RDMAPriority = &v
 		qosCall(t, handler, "PUT", node, scenarioToken, shared, 400, nil)
-	}
-	for _, v := range []int{0, 7} {
-		shared.RDMAPriority = &v
-		qosCall(t, handler, "PUT", node, scenarioToken, shared, 200, nil)
-		var saved policy
-		qosCall(t, handler, "GET", node+"&port=enp129s0f0", scenarioToken, nil, 200, &saved)
-		if saved.RDMAPriority == nil || *saved.RDMAPriority != v || saved.QoS.PFC != nil {
-			t.Fatal("priority changed PFC", saved)
-		}
-		shared = saved
 	}
 	shared.RDMAPriority = nil
 	var retained policy
 	qosCall(t, handler, "PUT", node, scenarioToken, shared, 200, &retained)
-	if retained.RDMAPriority == nil || *retained.RDMAPriority != 7 {
+	if retained.RDMAPriority == nil || *retained.RDMAPriority != 3 || retained.QoS.PFC != nil {
 		t.Fatal("older client lost priority", retained)
 	}
 	marking.Revision = 1
@@ -131,6 +121,8 @@ func TestQoSTargets(t *testing.T) {
 	}
 	priority, flow := 6, 2
 	stored.RDMAPriority = &priority
+	qosCall(t, handler, "PUT", leaf, scenarioToken, stored, 400, nil)
+	stored.RDMAPriority = nil
 	stored.PFCPriority = &flow
 	stored.EnabledPorts = []string{"Eth1/3"}
 	stored.PFCPorts = []string{"Eth1/2"}
@@ -292,15 +284,10 @@ func TestQoSChange(t *testing.T) {
 			qosCall(t, h, "POST", "lab", op, map[string]any{"Action": "plan", "Name": name, "Port": port, "QoS": override}, 409, nil)
 			call("plan", op, false, 200)
 			shared.Revision = 1
-			other := 5
-			shared.RDMAPriority = &other
+			// A new revision invalidates the pending change even if the
+			// profile is saved again with the same values.
 			qosCall(t, h, "PUT", "qos?id=1&name="+name, scenarioToken, shared, 200, nil)
 			call("approve", review, false, 409)
-			call("plan", op, false, 409)
-			shared.Revision = 2
-			baseline := 3
-			shared.RDMAPriority = &baseline
-			qosCall(t, h, "PUT", "qos?id=1&name="+name, scenarioToken, shared, 200, nil)
 			call("plan", op, false, 200)
 			if c.State != "pending" || !*c.QoSAfter.PFC {
 				t.Fatal("PFC preservation or opt-in failed", c)
@@ -352,17 +339,22 @@ func TestNodeQoSReadback(t *testing.T) {
 		t.Fatal(err)
 	}
 	const url = "devices/1/qos"
+	tos, cnp := 106, 48
+	node.snap.Interfaces[0].RoCEQoS = &driver.RoCEQoS{
+		Trust: "dscp", ECNPriority: 3, CMAToS: &tos, CNPDSCP: &cnp,
+		DSCPToPriority: map[int]int{26: 3, 48: 6},
+	}
 	qosCall(t, h, "GET", url, "", nil, 401, nil)
 	var key accessKey
 	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "reader", "Days": 1, "Permissions": []string{"qos"}}, 201, &key)
 	qosCall(t, h, "GET", url, key.Token, nil, 403, nil)
 	for _, enabled := range []bool{true, false} {
 		node.snap.Interfaces[0].QoS = &driver.QoS{NP: &enabled, PFC: &enabled}
-		var got struct {
-			Revision int64
-			Ports    map[string]*driver.QoS
-		}
+		var got qosReading
 		scenarioCall(t, h, "GET", url, nil, &got)
+		if !reflect.DeepEqual(got.RoCE["enp1s0f0"], node.snap.Interfaces[0].RoCEQoS) {
+			t.Fatal("lost PF classification", got.RoCE)
+		}
 		q := got.Ports["enp1s0f0"]
 		if got.Revision != 4 || len(got.Ports) != 2 || q == nil || q.NP == nil || *q.NP != enabled ||
 			q.PFC == nil || *q.PFC != enabled || q.RP != nil || got.Ports["enp2s0f0"] != nil {

@@ -25,7 +25,26 @@ def command(*args):
         return ""
 
 
-def qos(net):
+def roce_classification(net, ib, text):
+    details = {"ECNPriority": 3}
+    cnp = number(read(net / "ecn/roce_np/cnp_dscp"))
+    if cnp is not None and cnp <= 63:
+        details["CNPDSCP"] = cnp
+    if re.fullmatch(r"mlx5_[0-9]+", ib):
+        tos = number(command("cma_roce_tos", "-d", ib).strip())
+        if tos is not None and tos <= 255:
+            details["CMAToS"] = tos
+    trust = re.search(r"Priority trust[^\n:]*:\s*(dscp|pcp)\b", text, re.I)
+    if trust:
+        details["Trust"] = trust.group(1).lower()
+    if details.get("Trust") == "dscp":
+        mapping = dscp_priorities(text)
+        if mapping:
+            details["DSCPToPriority"] = mapping
+    return details
+
+
+def qos(net, ib):
     config = {}
     for role in ("np", "rp"):
         flag = read(net / "ecn" / ("roce_" + role) / "enable" / "3")
@@ -35,12 +54,12 @@ def qos(net):
     for field in pfc.split():
         if field in ("3:on", "3:off"):
             config["PFC"] = field == "3:on"
+    text = command("mlnx_qos", "-i", net.name)
     if "PFC" not in config:
-        text = command("mlnx_qos", "-i", net.name)
         enabled = re.search(r"^\s*enabled\s+((?:[01][ \t]+){7}[01])\s*$", text, re.M)
         if enabled:
             config["PFC"] = enabled.group(1).split()[3] == "1"
-    return config or None
+    return config or None, roce_classification(net, ib, text)
 
 
 def connected_routes():
@@ -245,7 +264,7 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         if physical is not None:
             counters[key] = physical
     if "RDMA" in row and not row.get("VirtualFunction") and not interfaces_only:
-        row["QoS"] = qos(net)
+        row["QoS"], row["RoCEQoS"] = qos(net, row["RDMA"]["Device"])
     interfaces.append(row)
 
 

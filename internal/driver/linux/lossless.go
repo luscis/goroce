@@ -12,7 +12,9 @@ import (
 )
 
 //go:embed lossless.py
-var losslessScript string
+var nicScript string
+
+var losslessScript = dscpScript + "\n" + nicScript
 
 type NICResult struct {
 	Status    string
@@ -52,7 +54,7 @@ func ApplyNIC(ctx context.Context, dev model.Driver, interfaces []model.Interfac
 		case "verified":
 			return result, nil
 		case "preflight":
-			return result, errors.New("预检失败，请核对物理口（PF）、Bond 成员关系、mlx5 工具及权限")
+			return result, errors.New("预检失败，请核对 PF、Bond 成员关系、DSCP 映射、优先级 3 的 NP/RP、mlx5 工具及权限")
 		case "rolled_back":
 			return result, errors.New("下发失败，已回滚并核验原配置")
 		}

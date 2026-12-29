@@ -56,7 +56,7 @@ func (p policy) scanDifferences(port, mode string, observed *driver.QoS, previou
 		}
 		return strconv.FormatBool(*b)
 	}
-	if *p.RDMAPriority == labPriority && goal.Marking != nil {
+	if *p.RDMAPriority == rdmaPriority && goal.Marking != nil {
 		compare("ECN", flag(observed.Marking), flag(goal.Marking))
 		if *goal.Marking && (observed.Marking == nil || *observed.Marking) {
 			number := func(field string, known bool, value, target int) {
@@ -74,7 +74,7 @@ func (p policy) scanDifferences(port, mode string, observed *driver.QoS, previou
 			}
 		}
 	}
-	if goal.PFC != nil && p.PFCPriority != nil && *p.PFCPriority == labPriority {
+	if goal.PFC != nil && p.PFCPriority != nil && *p.PFCPriority == rdmaPriority {
 		compare("PFC", flag(observed.PFC), flag(goal.PFC))
 	}
 	return out

@@ -32,6 +32,7 @@ type (
 	Bond             = model.Bond
 	BondState        = model.BondState
 	QoS              = model.QoS
+	RoCEQoS          = model.RoCEQoS
 	NXQoS            = model.NXQoS
 	OnyxQoS          = model.OnyxQoS
 
