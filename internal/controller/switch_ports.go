@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
@@ -27,6 +28,7 @@ END;`
 type switchPort struct {
 	LLDP, LACP  string
 	Group       int
+	PVID        int `json:",omitempty"`
 	Mode, VLANs string
 }
 type portMap map[string]switchPort
@@ -43,7 +45,7 @@ func (v switchPort) overlay(p switchPort) switchPort {
 		v.LACP, v.Group = p.LACP, p.Group
 	}
 	if p.Mode != "" {
-		v.Mode, v.VLANs = p.Mode, p.VLANs
+		v.Mode, v.VLANs, v.PVID = p.Mode, p.VLANs, p.PVID
 	}
 	return v
 }
@@ -57,7 +59,7 @@ func (p *switchPort) normalize() error {
 		if p.Group != 0 {
 			return fmt.Errorf("未启用 LACP 时不能设置聚合组")
 		}
-	case "active", "passive":
+	case "active", "passive", "lacp-static", "lacp-dynamic":
 		if p.Group < 1 || p.Group > 4096 {
 			return fmt.Errorf("聚合组编号须为 1–4096")
 		}
@@ -67,25 +69,26 @@ func (p *switchPort) normalize() error {
 	tags, err := model.NormalizeVLANs(p.Mode, p.VLANs)
 	if err == nil {
 		p.VLANs = tags
+		err = model.ValidatePVID(p.Mode, tags, p.PVID)
 	}
 	return err
 }
 
-func (ports portMap) checkGroups() error {
+func (ports portMap) checkGroups(requirePair bool) error {
 	first := map[int]switchPort{}
 	counts := map[int]int{}
 	for _, v := range ports {
 		if v.Group == 0 {
 			continue
 		}
-		if p, ok := first[v.Group]; ok && (p.LACP != v.LACP || p.Mode != v.Mode || p.VLANs != v.VLANs) {
+		if p, ok := first[v.Group]; ok && (p.LACP != v.LACP || p.Mode != v.Mode || p.VLANs != v.VLANs || p.PVID != v.PVID) {
 			return fmt.Errorf("聚合组 %d 的 LACP 模式和 VLAN 配置须一致，请同时选择所有成员", v.Group)
 		}
 		first[v.Group] = v
 		counts[v.Group]++
 	}
 	for g, n := range counts {
-		if n < 2 {
+		if requirePair && n < 2 {
 			return fmt.Errorf("聚合组 %d 至少需要两个成员端口，请同时选择", g)
 		}
 	}
@@ -161,6 +164,16 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "PUT" {
+		if v := req.Settings; v != nil {
+			if v.PVID != 0 && !driver.SupportsPVID(d.platform) {
+				http.Error(w, "此设备不支持设置 Trunk PVID", 400)
+				return
+			}
+			if v.LACP != "" && v.LACP != "off" && (strings.HasPrefix(v.LACP, "lacp-") != (d.platform == driver.HuaweiS5720S)) {
+				http.Error(w, "聚合模式与设备不匹配", 400)
+				return
+			}
+		}
 		if cur.Revision != req.Revision {
 			http.Error(w, "端口目标已更新，请刷新后重试", 409)
 			return
@@ -180,7 +193,7 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 				case "lacp":
 					target.LACP, target.Group = "", 0
 				case "vlan":
-					target.Mode, target.VLANs = "", ""
+					target.Mode, target.VLANs, target.PVID = "", "", 0
 				default:
 					target = switchPort{}
 				}
@@ -194,7 +207,7 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		op.Target += " / " + strings.Join(req.Ports, ", ")
-		if err := cur.Ports.checkGroups(); err != nil {
+		if err := cur.Ports.checkGroups(d.platform == "fakenos"); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}

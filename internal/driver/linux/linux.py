@@ -143,6 +143,7 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         PCI=pci,
         PCIID=pciid,
         MAC=read(net / "address"),
+        Description=read(net / "ifalias"),
         Counters=counters,
     )
     row["Card"] = read(dev / "serial") or pci.rsplit(".", 1)[0]

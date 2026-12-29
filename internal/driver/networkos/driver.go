@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/luscis/goroce/internal/driver/internal/ethernet"
+	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -41,7 +42,7 @@ func (d device) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapsho
 }
 
 func (d device) snapshot(ctx context.Context, mode transport.ReadMode) (model.Snapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, model.ReadTimeout(mode == transport.Full))
 	defer cancel()
 	cli, closeCLI, err := transport.ConnectSwitch(ctx, d.address, d.config)
 	if err != nil {
@@ -104,11 +105,19 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 	if err != nil || mode == transport.Sample {
 		return s, err
 	}
-	on, err := globalLLDP(cli)
-	if err != nil {
-		return s, err
+	names := make([]string, len(s.Interfaces))
+	for i, p := range s.Interfaces {
+		names[i] = p.Name
 	}
-	if !on {
+	reader := portReader{cli}
+	vlans, _ := reader.read("vlan", names)
+	lldp, err := reader.read("lldp", names)
+	if err != nil && !lldp.Global {
+		portcfg.Record(s.Interfaces, vlans.Ports, nil)
+		return s, nil
+	}
+	portcfg.Record(s.Interfaces, vlans.Ports, &lldp)
+	if !lldp.Global {
 		s.LLDP = "disabled"
 		return s, nil
 	}
@@ -151,6 +160,9 @@ func ports(raw string) ([]model.Interface, error) {
 			continue
 		}
 		if p == nil {
+			continue
+		}
+		if ethernet.ReadDescription(p, line) {
 			continue
 		}
 		if addr, ok := strings.CutPrefix(line, "Hardware is Ethernet, address is "); ok {

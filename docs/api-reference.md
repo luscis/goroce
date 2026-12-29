@@ -56,10 +56,11 @@
 | HTTP | CLI | Python | 身份或权限 | 参数与行为 |
 |---|---|---|---|---|
 | `GET /devices/{id}/ports` | `get-ports ID` | `get_ports(id)` | 已认证 | 读取交换机端口目标和版本 |
-| `PUT /devices/{id}/ports` | `update-ports ID -file FILE` | `update_ports(id, body)` | network | Revision、Ports，加 Settings 或 Clear=true |
-| `POST /devices/{id}/ports/lacp/read` | `read-port-lacp ID -file FILE` | `read_port_lacp(id, body)` | scan | 回读 LACP 模式和聚合组，提交 DeviceRevision 和可选的 Ports。仅支持读取 |
+| `PUT /devices/{id}/ports` | `update-ports ID -file FILE` | `update_ports(id, body)` | network | Revision、Ports，加 Settings 或 Clear=true。Settings.PVID 仅用于支持该字段的 Trunk，省略保留原值，1 恢复默认 |
+| `POST /devices/{id}/ports/lacp/read` | `read-port-lacp ID -file FILE` | `read_port_lacp(id, body)` | scan | 回读 LACP 模式和聚合组，提交 DeviceRevision 和可选的 Ports |
+| `POST /devices/{id}/ports/lacp/apply` | `apply-port-lacp ID -file FILE` | `apply_port_lacp(id, body)` | scan + network + apply | 加入、切换或移出动态聚合组。预览提交 DeviceRevision、Revision 和 Ports，确认另加 Confirm=true 和 Digest |
 | `POST /devices/{id}/ports/lldp/read` | `read-port-lldp ID -file FILE` | `read_port_lldp(id, body)` | scan | 回读 LLDP，提交 DeviceRevision 和可选的 Ports |
-| `POST /devices/{id}/ports/lldp/apply` | `apply-port-lldp ID -file FILE` | `apply_port_lldp(id, body)` | scan + network + apply | 预览 LLDP，提交 DeviceRevision、端口目标 Revision 和 Ports。Global=false 时预览包含全局开启命令，可能影响其他端口。确认时另加 Confirm=true 和 Digest |
+| `POST /devices/{id}/ports/lldp/apply` | `apply-port-lldp ID -file FILE` | `apply_port_lldp(id, body)` | scan + network + apply | 预览 LLDP，提交 DeviceRevision、端口目标 Revision 和 Ports。目标为 on 且 Global=false 时预览包含全局开启命令，可能影响其他端口。确认时另加 Confirm=true 和 Digest |
 | `POST /devices/{id}/ports/vlan/read` | `read-port-vlan ID -file FILE` | `read_port_vlan(id, body)` | scan | 回读 VLAN，提交 DeviceRevision 和可选的 Ports |
 | `POST /devices/{id}/ports/vlan/apply` | `apply-port-vlan ID -file FILE` | `apply_port_vlan(id, body)` | scan + network + apply | 预览 VLAN，提交 DeviceRevision、端口目标 Revision 和 Ports。确认时另加 Confirm=true 和 Digest |
 | `GET /devices/{id}/qos` | `read-device-qos ID` | `read_device_qos(id)` | scan | 查询 refresh=1 强制回读，默认允许使用缓存 |

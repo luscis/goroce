@@ -2,8 +2,13 @@ function diagnosticPeriod(device) {
   return device.DiagnosticIntervalMS || 2000;
 }
 
+// Match checkRate in link_rate.go for raw samples and derived averages.
+function overLimit(rate, speed) {
+  return speed > 0 && rate > speed * (1.05 + 1e-12);
+}
+
 function markRate(text) {
-  return `${text} <span class="rateFlag" title="${tr("折算速率超过链路速率", "Calculated rate exceeds link speed")}">${tr("异常", "Invalid")}</span>`;
+  return `${text} <span class="rateFlag" title="${tr("折算速率超过链路速率的 105%", "Calculated rate exceeds 105% of link speed")}">${tr("异常", "Invalid")}</span>`;
 }
 
 function diagnosticCharts(interfaceRates) {
@@ -90,7 +95,7 @@ function diagnosticCharts(interfaceRates) {
     const invalid = {};
     if (interfaceRates && nic.LinkGbps > 0) {
       for (const key of ["rx_bytes","tx_bytes"]) {
-        if (delta[key] * 8e-9 > nic.LinkGbps * (1 + 1e-12)) invalid[key] = true;
+        if (overLimit(delta[key] * 8e-9, nic.LinkGbps)) invalid[key] = true;
       }
     }
     // Keep a gap at a new baseline so no line or delta crosses an outage.

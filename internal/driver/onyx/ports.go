@@ -55,9 +55,9 @@ func readLLDPPorts(cli *transport.CLI) (model.PortPlan, error) {
 	}
 	for _, line := range strings.Split(raw, "\n") {
 		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "lldp is disabled":
+		case "lldp is disabled", "lldp: disabled":
 			return plan, nil
-		case "lldp is enabled":
+		case "lldp is enabled", "lldp: enabled":
 			plan.Global = true
 		}
 	}
@@ -101,7 +101,7 @@ func parseSwitchports(raw string) (model.PortPlan, error) {
 		tags := f[2]
 		if mode == "trunk" {
 			allowed := f[2:]
-			if allowed[0] == "-" {
+			if allowed[0] == "-" || strings.EqualFold(allowed[0], "N/A") {
 				allowed = allowed[1:]
 			}
 			tags = strings.Join(allowed, " ")
@@ -124,8 +124,10 @@ func parseSwitchports(raw string) (model.PortPlan, error) {
 func onyxChanges(name string, from, to model.PortSettings) ([]string, error) {
 	var lines []string
 	var err error
-	if to.LLDP != "" {
-		lines, err = portcfg.LLDPDirections(from.LLDP)
+	if to.LACP != "" {
+		lines = portcfg.ChannelGroup(from, to)
+	} else if to.LLDP != "" {
+		lines, err = portcfg.LLDPDirections(from.LLDP, to.LLDP)
 	} else {
 		lines, err = portcfg.Switchport(from, to, "switchport trunk allowed-vlan ")
 	}
@@ -144,7 +146,7 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 	if err := startCLI(cli); err != nil {
 		return model.PortPlan{}, errors.New("无法核实 Onyx 型号或命令权限")
 	}
-	return (portcfg.Session{EnableLLDP: "lldp", Platform: cli.ProductModel, Address: d.address, Host: cli.Hostname, Valid: onyxPort.MatchString,
+	return (portcfg.Session{LACP: true, EnableLLDP: "lldp", Platform: cli.ProductModel, Address: d.address, Host: cli.Hostname, Valid: onyxPort.MatchString,
 		Enter: "configure terminal", Leave: "exit", Changes: onyxChanges,
 		Read: func(feature string, ports []string) (model.PortPlan, error) {
 			if feature == "lacp" {

@@ -17,8 +17,30 @@ func TestLinkRate(t *testing.T) {
 			t.Fatalf("speed %q => %g", input, got)
 		}
 	}
-	if checkRate(25, 25, 25).exceeded() || checkRate(37.56, 0, 0).exceeded() || !checkRate(25.01, 0, 25).RXOverLimit {
-		t.Fatal("limits must apply independently to each known direction")
+	for _, tc := range []struct {
+		rx, tx, speed float64
+		want          rateCheck
+	}{
+		{25.01, 25.343656, 25, rateCheck{}},
+		{26.25, 26.25, 25, rateCheck{}},
+		{26.25001, 26.25, 25, rateCheck{RXOverLimit: true}},
+		{105, 105.0001, 100, rateCheck{TXOverLimit: true}},
+		{37.56, 0, 0, rateCheck{}},
+	} {
+		if got := checkRate(tc.rx, tc.tx, tc.speed); got != tc.want {
+			t.Fatalf("checkRate(%g, %g, %g) = %+v, want %+v", tc.rx, tc.tx, tc.speed, got, tc.want)
+		}
+	}
+}
+
+func TestArchiveRateTolerance(t *testing.T) {
+	// Old archives may still flag a measurement inside the new tolerance.
+	s := &congestionSnapshot{Observation: &portObservation{Speed: "25G"}, TXGbps: 25.343656,
+		Buckets: []trafficBucket{{Seconds: 2, TX: 25.343656, rateCheck: rateCheck{TXOverLimit: true}}}, CandidateCount: 1}
+	x := metric{Physical: &portObservation{Speed: "25G"}, Snapshot: s}
+	x.checkArchivedRates()
+	if s.Buckets[0].TXOverLimit || s.Buckets[0].TX != 25.343656 || s.CandidateCount != 1 {
+		t.Fatalf("unexpected archived rate check: %+v", s)
 	}
 }
 
@@ -94,5 +116,63 @@ func TestRateLimitBeforeAlignment(t *testing.T) {
 	a := traceAnalysis{s: &congestionSnapshot{bounds: []time.Time{start, end}, AnalysisAt: end, AnalysisSeconds: 4}, batch: map[string][]metric{"leaf": {x}}}
 	if got := a.capture("leaf")[0]; got.Valid || got.Matched || got.TXBytes != 0 {
 		t.Fatal(got)
+	}
+	// At exactly 105%, the same window must retain the raw interval and
+	// participate in path analysis, even if the next interval is slower.
+	x.history[1].tx = 6562500000
+	if got := a.capture("leaf")[0]; !got.Valid || !got.Matched || got.TXBytes != 10000000000 {
+		t.Fatal(got)
+	}
+}
+
+// A legacy alert rejected the last pre-trigger sample and one follow-up
+// sample. The retained input data ends a second before the trigger.
+func TestReconstructArchivedExit(t *testing.T) {
+	event := func() metric {
+		at := time.Unix(200, 0).UTC()
+		exit := portTraffic{Port: "out", Peer: "host3", Remote: "eth0", LinkGbps: 25}
+		input := func(name, peer string, rates ...float64) portTraffic {
+			p := portTraffic{Port: name, Peer: peer, Remote: "eth0", Valid: true, Matched: true}
+			for k, rx := range rates {
+				dt := []float64{2, 2, 1}[k]
+				p.Buckets = append(p.Buckets, trafficBucket{RX: rx, Seconds: dt})
+				p.RXBytes += uint64(math.Round(rx * dt / 8e-9))
+			}
+			return p
+		}
+		snapshot := &congestionSnapshot{
+			At: at, AnalysisAt: at.Add(-time.Second + 22*time.Nanosecond), AnalysisSeconds: 5, TriggerIndex: preSlots, ByCycle: true, LinkGbps: 25,
+			Peer: exit.Peer, Remote: exit.Remote, Observation: &portObservation{Bytes: true},
+			Ports: []portTraffic{exit, input("in2", "host2", 2, 12, 12), input("in1", "host1", 4, 12, 12), input("other", "host4", 2, 4, 6), input("idle", "host1", 1, 1, 1)},
+		}
+		for _, tx := range []float64{12, 24, 25.01, 25.23, 22} {
+			snapshot.Buckets = append(snapshot.Buckets, trafficBucket{Seconds: 2, RX: 0.03, TX: tx, rateCheck: rateCheck{TXOverLimit: tx > 25}})
+		}
+		return metric{IsSwitch: true, Physical: snapshot.Observation, Snapshot: snapshot, Expected: "host3 eth0", reading: reading{Port: "out"}, Impact: &pathImpact{Examples: []pairImpact{{A: "host1", B: "host3"}, {A: "host3", B: "host2"}}}}
+	}
+	x := event()
+	x.checkArchivedRates()
+	s := x.Snapshot
+	p := s.Ports[0]
+	if !p.Valid || !p.Reconstructed || p.Matched || p.TXBytes != 12126250000 || p.RXBytes != 18750000 || len(p.Buckets) != 3 || p.Buckets[2].Seconds != 1 || s.Buckets[2].Seconds != 2 {
+		t.Fatalf("incorrect exit window: %+v", p)
+	}
+	if s.CandidateCount != 2 || len(s.Options) != 2 || s.Options[0].Port != "in1" || s.Options[1].Port != "in2" || !s.Options[0].Incomplete || s.Options[0].Range != nil || s.Options[0].Overlap != 5 {
+		t.Fatalf("unexpected inputs: %+v", s.Options)
+	}
+	for _, change := range []func(*congestionSnapshot){
+		func(s *congestionSnapshot) { s.Buckets[2].TX = 26.26 },
+		func(s *congestionSnapshot) { s.Buckets[2].TXOverLimit = false },
+		func(s *congestionSnapshot) { s.Buckets[1].Seconds = 0 },
+		func(s *congestionSnapshot) { s.AnalysisSeconds = 4 },
+		func(s *congestionSnapshot) { s.Ports[0].Peer = "changed" },
+		func(s *congestionSnapshot) { s.ByCycle = false },
+	} {
+		e := event()
+		change(e.Snapshot)
+		e.checkArchivedRates()
+		if e.Snapshot.Ports[0].Reconstructed || len(e.Snapshot.Options) != 0 {
+			t.Fatal(e.Snapshot)
+		}
 	}
 }

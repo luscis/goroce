@@ -69,6 +69,7 @@ const capacity = (() => {
       const link = state(i.State);
       groups.get(key).ports.push({
         name: i.Name,
+        description: i.Description,
         peer: peers.get(i.Name),
         status: link === "unknown" ? state(i.RDMA?.State) : link,
         raw: i.State || i.RDMA?.State,
@@ -265,17 +266,27 @@ const capacity = (() => {
         : ""
     }`;
   }
-  function port(p, planned) {
+  function port(p, planned, short) {
     const label = [
       p.name,
+      p.ports[0].description,
       planned ? tr("规划", "Planned") : p.ports[0].raw,
       labels[p.status],
       p.ports[0].peer,
     ]
       .filter(Boolean)
       .join(" · ");
-    const short = p.name.replace(/^(Eth(ernet)?\d+\/|Ethernet)/, "");
     return `<button type="button" class="socket ${p.status}" data-socket="${esc(p.name)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(short)}</button>`;
+  }
+  function sockets(items, planned) {
+    // Multiple slots or breakout lanes can share a trailing port number.
+    const ports = items.map(p => ({p, number: p.name.match(/\d+$/)?.[0]}));
+    const numbered = ports.every(v => v.number) &&
+      new Set(ports.map(v => Number(v.number))).size === ports.length;
+    if (numbered) ports.sort((a, b) => a.number - b.number);
+    return ports.map(({p, number}) =>
+      port(p, planned, numbered ? number : p.name.replace(/^(?:Eth(?:ernet)?|Ten-GigabitEthernet|GigabitEthernet)(?=\d)/i, ""))
+    ).join("");
   }
   function card(c, peer) {
     return `<div class="hcaSlot ${c.status}"><div class="row"><strong>${icon("hca")}${esc(c.model || "HCA")}</strong><span>${labels[c.status]}</span></div>
@@ -286,7 +297,7 @@ const capacity = (() => {
     c,
     server,
     hw,
-    { planned = false, simulated = false, peer } = {},
+    { planned = false, simulated = false, peer, name } = {},
   ) {
     const info = planned
       ? tr("按规划接线统计", "Based on planned connections.")
@@ -304,11 +315,16 @@ const capacity = (() => {
       : tr("端口分布", "Port layout");
     const grid = server
       ? c.items.map((c) => card(c, peer)).join("")
-      : c.items.map((p) => port(p, planned)).join("");
+      : sockets(c.items, planned);
+    const layout = server || c.items.length < 4 ? "" :
+      `<div class="portLayout" role="group" aria-label="${title}" data-device="${esc(name)}">
+        <button type="button" data-rows="2">${tr("双排", "2 rows")}</button>
+        <button type="button" data-rows="4">${tr("四排", "4 rows")}</button>
+      </div>`;
     return `<div class="specs">
     ${server ? '<div class="panel specCard">' + hardware(hw, planned, simulated) + "</div>" : ""}
     <div class="panel specCard">
-    <div class="row specTitle"><h2>${icon(server ? "hca" : "ports")}${title}${panelNote(info)}</h2></div>
+    <div class="row specTitle"><h2>${icon(server ? "hca" : "ports")}${title}${panelNote(info)}</h2>${layout}</div>
     <div class="rack"><div class="row"><strong>${icon("overview")}${server ? tr("HCA 总数", "Total HCAs") : tr("端口总数", "Total ports")}　${c.total ?? "—"}</strong><div class="legend">${[
       "used",
       "free",
@@ -326,6 +342,24 @@ const capacity = (() => {
   function bindPorts(root, portAction) {
     const rack = root.querySelector(".portGrid");
     if (!rack) return;
+    const layout = rack.closest(".specCard").querySelector(".portLayout");
+    if (layout) {
+      const key = "goroce.portRows." + layout.dataset.device;
+      function arrange(rows) {
+        rack.style.setProperty("--port-rows", rows);
+        for (const button of layout.querySelectorAll("button"))
+          button.setAttribute("aria-pressed", button.dataset.rows === rows);
+      }
+      const saved = localStorage.getItem(key);
+      arrange(["2", "4"].includes(saved) ? saved : rack.childElementCount > 32 ? "4" : "2");
+      layout.onclick = e => {
+        const rows = e.target.dataset.rows;
+        if (!rows) return;
+        arrange(rows);
+        localStorage.setItem(key, rows);
+        rack.querySelector(".selected")?.scrollIntoView({block:"nearest", inline:"nearest"});
+      };
+    }
     const hint = document.createElement("small");
     hint.className = "portHint";
     hint.textContent = tr(

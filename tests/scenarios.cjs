@@ -412,26 +412,27 @@ const cards = Number(n),
       const rawTraffic = dialog.locator(".rawTraffic");
       assert.equal(await combined.locator(".rx").last().innerText(), "98.92 Mbps");
       assert.equal(await combined.locator(".tx").nth(2).innerText(), "24.70 Gbps");
-      assert.equal(await combined.locator(".tx").last().innerText(), "—");
+      assert.equal(await combined.locator(".tx").last().innerText(), "TX · 2 周期均值 · 25.29 Gbps");
       assert.match(await dialog.innerText(), /全窗口均值 23\.71 Gbps/);
       assert.doesNotMatch(await dialog.innerText(), /37\.56 Gbps/);
       await rawTraffic.locator("summary").click();
       assert.equal(await rawTraffic.locator(".bucket .tx").last().innerText(), "37.56 Gbps 异常");
       await page.click(".snapshotClose");
       // Replay the Onyx counter deltas from 106512. Keep the 5 RX samples,
-      // flag the TX outlier independently and preserve the pre-alert mean.
-      const replay = async (durations, rates) => {
+      // accept the small TX overshoot and preserve the pre-alert mean.
+      const replay = async (durations, rates, customize) => {
         await page.route(/\/api\/v1\/events\/\d+/, async route => {
           const json = await (await route.fetch()).json();
           json.IsSwitch = true;
           const Buckets = rates.map((TX,i) => ({
-            TX, RX:0.06675, Seconds:durations[i], TXOverLimit:TX > 25,
+            TX, RX:0.06675, Seconds:durations[i], TXOverLimit:TX > 26.25,
           }));
           const Seconds = durations.reduce((sum,v) => sum + v, 0);
           Object.assign(json.Snapshot, {LinkGbps:25, ByCycle:true, TriggerIndex:3, PostPending:false,
             TXGbps:rates[2], RXGbps:0.06675, Seconds, Buckets, Options:[], CandidateCount:0,
             Ports:[{Port:json.Port, Valid:false}], RXBytes:0.06675 * Seconds / 8e-9,
             TXBytes:Buckets.reduce((sum,b) => sum + b.TX * b.Seconds / 8e-9, 0)});
+          customize?.(json);
           await route.fulfill({json});
         }, {times:1});
         await page.click("#log [data-impact]");
@@ -440,23 +441,39 @@ const cards = Number(n),
       await replay([2.009674799,1.993431209,1.997795458,2.002494556,2.001323502],
         [24.286939,24.701480,25.343656,24.948745,24.861503]);
       assert.match(await dialog.locator(".alertRates").innerText(), /24\.78 Gbps\s*99\.11%/);
-      assert.deepEqual(await combined.locator(".tx").allInnerTexts(),
-        ["TX · 3 周期均值 · 24.78 Gbps","24.95 Gbps","24.86 Gbps"]);
-      assert.equal(await combined.locator(".rx").count(),5);
+      assert.equal(await combined.count(), 0);
+      assert.equal(await dialog.locator(".bucket .tx").nth(2).innerText(),"25.34 Gbps");
+      await dialog.locator(".sampleDetails summary").click();
+      assert.doesNotMatch(await dialog.innerText(), /出口单周期速率超限|TX 25\.34 Gbps 异常/);
+      assert.match(await dialog.innerText(), /触发前 TX 峰值 25\.34 Gbps/);
+      await page.click(".snapshotClose");
+      await replay([2,2,2,2,2], [12.52,24.02,25.01,25.23,22.51], event => {
+        Object.assign(event.Snapshot, {AnalysisSeconds:5, AnalysisAt:event.Snapshot.At, CandidateCount:2,
+          Options:[{Port:"Eth1/12",Stop:"archive"},{Port:"Eth1/5",Stop:"archive"}].map(o => ({...o,Overlap:5,Incomplete:true})),
+          Ports:[{Port:event.Port,Valid:true,Reconstructed:true,RXBytes:18750000,TXBytes:12200000000},
+            {Port:"Eth1/12",Valid:true,Matched:true,Peer:"node-1",Remote:"nic0",RXBytes:5712500000,TXBytes:0},
+            {Port:"Eth1/5",Valid:true,Matched:true,Peer:"node-2",Remote:"nic0",RXBytes:5231250000,TXBytes:0}]});
+      });
+      assert.match(await dialog.innerText(), /同期候选入口 · 2.*Eth1\/12.*9\.14 Gbps.*Eth1\/5.*8\.37 Gbps/s);
+      assert.match(await dialog.innerText(), /19\.52 Gbps.*按归档周期重算/s);
+      assert.doesNotMatch(await dialog.innerText(), /出口计数未覆盖分析窗口|窗口不完整/);
+      await page.click(".snapshotClose");
+      await replay([2,2,2,2,2], [25,26,26.25,10,20]);
+      assert.equal(await combined.count(), 0);
+      assert.equal(await dialog.locator(".bucket .tx").nth(2).innerText(),"26.25 Gbps");
+      assert.doesNotMatch(await dialog.innerText(), /出口单周期速率超限/);
+      await page.click(".snapshotClose");
+      // The pre-alert rate is 26.5 Gbps even though the full window fits.
+      // Post-alert counters must not correct it or affect the reported mean.
+      await replay([1,2,3,2,2], [21,24,30,10,30]);
       await dialog.locator(".sampleDetails summary").click();
       assert.match(await dialog.innerText(), /出口单周期速率超限/);
-      assert.match(await dialog.locator(".sampleData").innerText(), /TX 25\.34 Gbps 异常/);
-      assert.doesNotMatch(await dialog.innerText(), /触发前 TX 峰值/);
-      await page.click(".snapshotClose");
-      // The pre-alert rate is 25.5 Gbps even though the full window fits.
-      // Post-alert counters must not correct it or affect the reported mean.
-      await replay([1,2,3,2,2], [21,24,28,10,30]);
       assert.equal(await dialog.locator(".alertRates .tx").innerText(), "—");
       assert.equal(await combined.locator(".tx").nth(2).innerText(),"—");
       assert.equal(await combined.locator(".tx.combined").innerText(),"TX · 2 周期均值 · 20.00 Gbps");
       await page.click(".snapshotClose");
-      // Onyx 107556. Both post-trigger intervals exceed 25 Gbps. Only
-      // the three-interval total fits, and it must not change the peak.
+      // Onyx 107556. The first post-trigger interval exceeds 105% of line rate.
+      // The three-interval mean fits and must not change the peak.
       await replay([1.995980994,1.995745153,2.409066132,1.621846605,1.980687285],
         [16.236799882,24.978379648,15.2953696,37.249640792,25.912075367]);
       assert.deepEqual(await combined.locator(".tx").allInnerTexts(),
@@ -466,11 +483,11 @@ const cards = Number(n),
       assert.match(await dialog.innerText(),/TX 全窗口均值 23\.08 Gbps/);
       assert.doesNotMatch(await dialog.innerText(),/37\.25 Gbps|25\.91 Gbps/);
       await rawTraffic.locator("summary").click();
-      assert.equal(await rawTraffic.locator(".rateFlag").count(),2);
+      assert.equal(await rawTraffic.locator(".rateFlag").count(),1);
       await page.click(".snapshotClose");
       await replay([2,2,0,2,2], [16,16,0,30,26]);
       assert.equal(await combined.locator(".tx.combined").count(),0);
-      assert.deepEqual(await combined.locator(".tx").allInnerTexts(),["16.00 Gbps","16.00 Gbps","—","—","—"]);
+      assert.deepEqual(await combined.locator(".tx").allInnerTexts(),["16.00 Gbps","16.00 Gbps","—","—","26.00 Gbps"]);
       await page.click(".snapshotClose");
       assert.deepEqual(errors, []);
       return;
@@ -2581,12 +2598,34 @@ const cards = Number(n),
     await checkTitleIcons();
     assert.equal(await loc(".socket.used").count(), used);
     assert.equal(await loc(".socket.free").count(), 16 - used);
+    const portRows = () => loc(".socket").evaluateAll(ports => {
+      const rows = new Map();
+      for (const port of ports) {
+        const top = port.getBoundingClientRect().top;
+        if (!rows.has(top)) rows.set(top, []);
+        rows.get(top).push(port.textContent);
+      }
+      return [...rows.values()];
+    });
+    assert.deepEqual(await portRows(), [
+      ["1","3","5","7","9","11","13","15"],
+      ["2","4","6","8","10","12","14","16"],
+    ]);
     await loc(".socket").first().click();
+    await page.click('.portLayout [data-rows="4"]');
+    assert.deepEqual(await portRows(), [
+      ["1","5","9","13"], ["2","6","10","14"],
+      ["3","7","11","15"], ["4","8","12","16"],
+    ]);
+    assert.equal(await loc(".socket.selected").getAttribute("data-socket"), "Eth1/1");
     assert.match(await page.innerText(".portHint"), /\[NODE-1\].*enp1s0f0/);
     await loc(".portHint .lldpDetails").click();
     assert.match(await lldp.innerText(), /Eth1\/1.*NODE-1.*enp1s0f0/s);
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 390, height: 830 });
+    assert.equal((await portRows()).length, 4);
+    await page.click('.portLayout [data-rows="2"]');
+    assert.equal((await portRows()).length, 2);
     assert(
       await page.evaluate(
         () =>
@@ -2602,6 +2641,7 @@ const cards = Number(n),
       sw.Driver = "onyx-ssh";
       sw.CredentialID = 1;
       sw.Snapshot.Interfaces.at(-1).MAC = "02:11:22:33:44:ff";
+      sw.Snapshot.Interfaces.at(-1).Description = "rack 7 <storage>";
       sw.QoSAlerts = {"Eth1/2": [{Field:"Kmax", Observed:"3000", Target:"4000"}]};
       await mockView(view => { view.Devices = devices; });
       const checkProtocol = async (protocol) => {
@@ -2629,6 +2669,8 @@ const cards = Number(n),
       });
       await go(`/switches?id=${sw.ID}&tab=ports`);
       const search = loc("#interfaceSearch");
+      await search.fill("rack 7");
+      assert.equal(await loc(".interfaceDescription:visible").first().innerText(), "rack 7 <storage>");
       await search.fill("0211-2233-44FF");
       assert((await page.innerText("#pageDesc")).includes(`SSH · ${sw.Target}`));
       const matched = loc(".detailCard tbody tr:visible");
@@ -2697,6 +2739,12 @@ const cards = Number(n),
       assert.equal(await loc("#portEditor [name=VLANs]").inputValue(), "1");
       await page.selectOption("#portEditor [name=Mode]", "trunk");
       await page.fill("#portEditor [name=VLANs]", "20-21");
+      await page.fill("#portEditor [name=Delta]", "22-24");
+      await page.click("#portEditor [data-include]");
+      assert.equal(await page.inputValue("#portEditor [name=VLANs]"), "20-24");
+      await page.fill("#portEditor [name=Delta]", "22-24");
+      await page.click("#portEditor [data-exclude]");
+      assert.equal(await page.inputValue("#portEditor [name=VLANs]"), "20-21");
       await page.click("[data-apply-vlan]");
       await lldpReview.filter({hasText:"allowed-vlan"}).waitFor();
       await lldpReview.locator("[data-accept]").click();
@@ -2725,16 +2773,19 @@ const cards = Number(n),
       await loc("[data-edit-port=lacp]:visible").click();
       const portEditor = loc("#portEditor");
       assert(await portEditor.locator("[name=LACP]").isDisabled());
-      assert(await portEditor.locator("[type=submit]").isDisabled());
+      assert(await portEditor.locator("[type=submit]").first().isDisabled());
       release();
       await portEditor.locator("[data-retry]").waitFor();
       assert.match(errors.pop(), /ports\/lacp\/read 502$/);
-      assert(await portEditor.locator("[type=submit]").isDisabled());
+      assert(await portEditor.locator("[type=submit]").first().isDisabled());
       await portEditor.locator("[data-retry]").click();
       await portEditor.locator(".portReading").filter({hasText:"Passive · Po14"}).waitFor();
       assert.equal(await portEditor.locator("[name=LACP]").inputValue(), "passive");
       assert.equal(await portEditor.locator("[name=Group]").inputValue(), "14");
-      assert.equal(await portEditor.locator("[data-apply-lacp]").count(), 0);
+      assert(await portEditor.locator("[data-apply-lacp]").isEnabled());
+      await portEditor.locator("[data-reset-port]").click();
+      assert.equal(await portEditor.locator("[name=LACP]").inputValue(), "off");
+      assert(await portEditor.locator("[name=Group]").isDisabled());
       await portEditor.locator("[data-cancel]").click();
       assert(await lldpCell.locator(".portMatch").isVisible());
       assert.match(await loc("[data-port-value]").nth(2).innerText(), /Access.*5.*Trunk.*20-21/s);
@@ -2918,10 +2969,13 @@ const cards = Number(n),
       assert.equal(await preview.innerText(), "show priority-flow-control interface tengigabitethernet 0/1\nshow ecn");
       sw.Snapshot.Interfaces = [
         {Name:"te0/20",State:"down",Switch:{Mode:"access",VLANs:"1"}},
-        {Name:"te0/48",State:"up",Switch:{Mode:"trunk",VLANs:"1,500"}},
+        {Name:"te0/48",State:"up",Switch:{Mode:"trunk",VLANs:"1,99,888,1000-1020",PVID:888}},
       ];
       await go(`/switches?id=${sw.ID}&tab=ports`);
-      await loc("[data-port-value]").filter({hasText:"Trunk · 1,500"}).waitFor();
+      const trunkCell = loc("[data-port-value]").filter({hasText:"PVID 888"});
+      await trunkCell.waitFor();
+      assert.equal(await trunkCell.innerText(), "Trunk · 1,99,888,1000-1020\nPVID 888");
+      assert.equal(await trunkCell.evaluate(cell => Math.round(cell.offsetHeight / parseFloat(getComputedStyle(cell).lineHeight))), 2);
       await loc("[data-port-value]").filter({hasText:"Access · 1"}).waitFor();
       assert.equal(await loc("[data-edit-port]:visible,[data-port-shortcut]:visible").count(), 0);
       await loc("[data-port-more]").last().click();

@@ -7,6 +7,15 @@ import (
 	"github.com/luscis/goroce/internal/probe"
 )
 
+// A full switch scan includes inventory, counters, neighbor details and
+// port configuration. Keep the shorter budget for performance samples.
+func ReadTimeout(fullSwitch bool) time.Duration {
+	if fullSwitch {
+		return 40 * time.Second
+	}
+	return 15 * time.Second
+}
+
 // UnsupportedModel only carries a driver-defined expectation, never raw CLI output.
 type UnsupportedModel string
 
@@ -96,6 +105,7 @@ type Snapshot struct {
 	Interfaces     []Interface
 }
 type Interface struct {
+	Description                       string        `json:",omitempty"`
 	Switch                            *PortSettings `json:",omitempty"`
 	NXQoS                             *NXQoS        `json:",omitempty"`
 	OnyxQoS                           *OnyxQoS      `json:",omitempty"`

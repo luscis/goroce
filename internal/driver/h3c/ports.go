@@ -215,37 +215,29 @@ func (s *session) readPorts(feature string, names []string) (model.PortPlan, err
 		for _, name := range names {
 			if v, ok := all.Ports[name]; ok {
 				plan.Ports[name] = v
+			} else if plan.Global {
+				// Comware omits disabled ports from the global LLDP table.
+				// Require positive evidence rather than interpreting omissions.
+				i := strings.IndexAny(name, "0123456789")
+				detail, e := s.read("display lldp status interface " + name[:i] + " " + name[i:])
+				if e != nil {
+					return plan, e
+				}
+				for _, line := range strings.Split(detail, "\n") {
+					if strings.EqualFold(strings.TrimSpace(line), "Port status of LLDP: Disable") {
+						plan.Ports[name] = model.PortSettings{LLDP: "off"}
+					}
+				}
 			}
 		}
 		return plan, nil
 	}
+	blocks, err := s.interfaceConfigs(names)
+	if err != nil {
+		return plan, err
+	}
 	cache := map[string]bool{}
-	blocks := map[string][]string{}
-	lastType := ""
 	for _, name := range names {
-		kind := name[:strings.IndexAny(name, "0123456789")]
-		if kind != lastType {
-			raw, err := s.read("display current-configuration interface " + kind)
-			if err != nil {
-				return plan, err
-			}
-			var port string
-			for _, line := range strings.Split(raw, "\n") {
-				line = strings.Join(strings.Fields(line), " ")
-				if n, ok := strings.CutPrefix(line, "interface "); ok {
-					port = strings.ReplaceAll(n, " ", "")
-					if _, duplicate := blocks[port]; duplicate {
-						return plan, errors.New("端口配置重复")
-					}
-					blocks[port] = nil
-				} else if line == "#" || line == "return" {
-					port = ""
-				} else if port != "" && line != "" {
-					blocks[port] = append(blocks[port], strings.ToLower(line))
-				}
-			}
-			lastType = kind
-		}
 		lines, ok := blocks[name]
 		if !ok {
 			return plan, fmt.Errorf("%s 未返回接口配置", name)
@@ -279,8 +271,42 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 	if s.chassis == MSR3640 && req.Feature != "lldp" {
 		return model.PortPlan{}, errors.New("MSR36-40 路由器仅支持读取 LLDP")
 	}
-	return (portcfg.Session{Address: d.address, Host: s.prompt, Platform: s.chassis, Enter: "system-view", Leave: "return", EnableLLDP: "lldp global enable",
-		Valid: func(name string) bool { return physical(s.chassis, name) }, Read: s.readPorts, Changes: changes, Apply: s.configure}).Run(req)
+	return d.portSession(s).Run(req)
+}
+
+func (d device) portSession(s *session) portcfg.Session {
+	return portcfg.Session{LACP: true, Aggregate: "Bridge-Aggregation", PrepareGroup: s.prepareGroup, PVID: true, Address: d.address, Host: s.prompt, Platform: s.chassis, Enter: "system-view", Leave: "return", EnableLLDP: "lldp global enable",
+		Valid: func(name string) bool { return physical(s.chassis, name) }, Read: s.readPorts, Changes: changes, Apply: s.configure}
+}
+
+// A dynamic bridge group can be shared. Never convert an existing
+// static group or delete an aggregate when removing a member.
+func (s *session) prepareGroup(group int, mode string) ([]string, error) {
+	name := "Bridge-Aggregation" + strconv.Itoa(group)
+	summary, err := s.read("display link-aggregation summary")
+	if err != nil {
+		return nil, err
+	}
+	if !strings.Contains(summary, "No link aggregation group exists.") {
+		raw, err := s.read("display current-configuration interface Bridge-Aggregation")
+		if err != nil {
+			return nil, err
+		}
+		table, err := portcfg.InterfaceBlocks(raw)
+		if err != nil {
+			return nil, err
+		}
+		if lines, ok := table[name]; ok {
+			if !slices.Contains(lines, "link-aggregation mode dynamic") {
+				return nil, errors.New("目标聚合组为静态聚合，不能自动转换")
+			}
+			return nil, nil
+		}
+		if len(table) == 0 {
+			return nil, errors.New("无法确认聚合组是否存在")
+		}
+	}
+	return []string{"interface " + name, "link-aggregation mode dynamic", "quit"}, nil
 }
 
 // Comware accepts up to ten VLAN IDs or ranges per command. Add the new
@@ -302,6 +328,21 @@ func changes(name string, from, to model.PortSettings) ([]string, error) {
 	}
 	lines := []string{"interface " + name}
 	switch {
+	case to.LACP != "":
+		if from.Group != 0 && from.Group != to.Group {
+			lines = append(lines, "undo port link-aggregation group")
+		}
+		if from.LACP == "passive" && to.LACP != "passive" {
+			lines = append(lines, "undo lacp mode")
+		}
+		if to.Group != 0 && to.Group != from.Group {
+			lines = append(lines, "port link-aggregation group "+strconv.Itoa(to.Group))
+		}
+		if to.LACP == "passive" && from.LACP != "passive" {
+			lines = append(lines, "lacp mode passive")
+		}
+	case to.LLDP == "off":
+		lines = append(lines, "undo lldp enable")
 	case to.LLDP == "on":
 		if from.LLDP == "off" {
 			lines = append(lines, "lldp enable")
@@ -314,7 +355,13 @@ func changes(name string, from, to model.PortSettings) ([]string, error) {
 		if from.Mode != "access" {
 			lines = append(lines, "port link-type access")
 		}
-		lines = append(lines, "port access vlan "+to.VLANs)
+		if to.VLANs == "1" {
+			if from.Mode == "access" {
+				lines = append(lines, "undo port access vlan")
+			}
+		} else {
+			lines = append(lines, "port access vlan "+to.VLANs)
+		}
 	case to.Mode == "trunk":
 		before := from.VLANs
 		if from.Mode != "trunk" {
@@ -328,16 +375,39 @@ func changes(name string, from, to model.PortSettings) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if from.PVID != 0 {
-			missing, _, err := portcfg.Difference(to.VLANs, strconv.Itoa(from.PVID))
-			if err != nil || missing != "" {
-				return nil, fmt.Errorf("允许列表须保留当前 PVID %d", from.PVID)
-			}
+		pvid, err := portcfg.PVIDCommands(from, to, "port trunk pvid vlan ", "port trunk pvid vlan 1")
+		if err != nil {
+			return nil, err
 		}
 		lines = append(lines, permit("", add)...)
+		lines = append(lines, pvid...)
 		lines = append(lines, permit("undo ", remove)...)
 	default:
 		return nil, errors.New("不支持的端口变更")
 	}
 	return append(lines, "quit"), nil
+}
+
+func (s *session) interfaceConfigs(names []string) (map[string][]string, error) {
+	blocks := map[string][]string{}
+	loaded := map[string]bool{}
+	for _, name := range names {
+		kind := name[:strings.IndexAny(name, "0123456789")]
+		if loaded[kind] {
+			continue
+		}
+		raw, err := s.read("display current-configuration interface " + kind)
+		if err != nil {
+			return blocks, err
+		}
+		table, err := portcfg.InterfaceBlocks(raw)
+		if err != nil {
+			return blocks, err
+		}
+		for port, lines := range table {
+			blocks[port] = lines
+		}
+		loaded[kind] = true
+	}
+	return blocks, nil
 }

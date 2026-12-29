@@ -140,6 +140,7 @@ type policy struct {
 }
 
 type policyDevice struct {
+	platform      string
 	nics          []driver.Interface
 	name, scope   string
 	sw            bool
@@ -164,6 +165,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 		if tx.QueryRow("SELECT driver,target,snapshot FROM devices WHERE id=? AND name=?", id, name).Scan(&mode, &target, &blob) != nil || json.Unmarshal(blob, &snap) != nil {
 			return d, missing
 		}
+		d.platform = driver.ModelDriver(mode)
 		d.scope = assetPolicyScope(id, mode, target)
 		d.sw = !strings.HasPrefix(mode, "linux")
 		d.readOnlyPorts = driver.ReadOnlyPorts(mode, snap.ProductModel)

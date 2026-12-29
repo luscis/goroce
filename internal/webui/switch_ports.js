@@ -1,3 +1,26 @@
+function changeVLANList(current, delta, add) {
+  function parse(raw) {
+    const ids = new Set();
+    for (const part of raw.split(",")) {
+      const match = /^([1-9]\d{0,3})(?:-([1-9]\d{0,3}))?$/.exec(part.trim());
+      const start = Number(match?.[1]), end = Number(match?.[2] || start);
+      if (!match || end < start || end > 4094) throw Error(tr("请填写 1–4094 的 VLAN 编号或范围。","Enter VLAN IDs or ranges from 1 to 4094."));
+      for (let id=start;id<=end;id++) ids.add(id);
+    }
+    return ids;
+  }
+  const ids = !current.trim() || current==="none" ? new Set() : parse(current);
+  for (const id of parse(delta)) add ? ids.add(id) : ids.delete(id);
+  const sorted = [...ids].sort((a,b)=>a-b), ranges = [];
+  for (let i=0;i<sorted.length;i++) {
+    const first=sorted[i];
+    while (sorted[i+1]===sorted[i]+1) i++;
+    ranges.push(first===sorted[i]? first : first+"-"+sorted[i]);
+  }
+  if (!ranges.length) throw Error(tr("Trunk 至少保留一个 VLAN。","Keep at least one VLAN in the trunk."));
+  return ranges.join(",");
+}
+
 function supportsPortApply(driver) {
   return ["nvidia-msn2010-cb2f", "cisco-93180yc-fx3", "maipu-nss5820-54xqfp", huaweiDriver, comwareDriver].includes(switchModel(driver));
 }
@@ -14,21 +37,21 @@ function aggregationText(v) {
   return modes[v.LACP] ? `${modes[v.LACP]} · ${group}${v.Group ?? 0}` : "";
 }
 
-function portVLANText(v) {
+function portVLANText(v, pvidSeparator = " · ") {
   if (!v?.Mode) return "";
   if (v.Mode === "access" && v.Allowed) return `Access · ${v.VLANs} · ${tr("允许", "Allowed")} ${v.Allowed}`;
   if (v.Mode === "routed") return tr("三层接口", "Routed port");
   if (v.Mode === "member") return tr("聚合成员", "Aggregate member");
   if (v.Mode === "hybrid" && v.Tagged)
-    return `Hybrid · Tagged ${v.Tagged} · Untagged ${v.Untagged} · PVID ${v.PVID}`;
+    return `Hybrid · Tagged ${v.Tagged} · Untagged ${v.Untagged}${pvidSeparator}PVID ${v.PVID}`;
   const mode = { access:"Access", trunk:"Trunk", hybrid:"Hybrid" }[v.Mode];
-  return mode ? `${mode} · ${v.VLANs}${v.PVID ? " · PVID " + v.PVID : ""}` : "";
+  return mode ? `${mode} · ${v.VLANs}${v.PVID ? pvidSeparator + "PVID " + v.PVID : ""}` : "";
 }
-function switchPortText(v) {
+function switchPortText(v, pvidSeparator) {
   return [
     { on: tr("开启", "On"), off: tr("关闭", "Off"), rx: tr("仅接收", "Receive only"), tx: tr("仅发送", "Transmit only") }[v?.LLDP] || "",
     aggregationText(v),
-    portVLANText(v),
+    portVLANText(v, pvidSeparator),
   ];
 }
 function switchChangeText(c) {
@@ -63,6 +86,8 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
   const canEdit = !readOnlyPorts(d) && allowed("network");
   const hardware = supportsPortApply(d.Driver) || d.Driver === e550Driver;
   const features = portFeatures(d);
+  const pvidCapable = [comwareDriver,huaweiDriver,"maipu-nss5820-54xqfp","cisco-93180yc-fx3"].includes(switchModel(d.Driver));
+  const stateText = (v, pvidSeparator) => switchPortText(v?.Mode === "trunk" && pvidCapable ? {...v,PVID:v.PVID||1} : v, pvidSeparator);
   const favoriteKey = "goroce.favorite.switchPort";
   let favorite = localStorage.getItem(favoriteKey);
   function renderFavorite() {
@@ -105,7 +130,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
     stage.hidden = !canEdit || !ports.length || !ports.every(p => observed.get(p)?.Plane === "A" && observed.get(p)?.Switch);
     stage.disabled = busy || !policy || !ports.every(p => policy.Ports[p]);
     const note = !canEdit ? tr("只读", "Read only")
-      : hardware ? tr("LLDP、VLAN 可分别预览并下发。LACP 仅保存目标。", "Preview and apply LLDP or VLAN separately. LACP saves targets only.")
+      : hardware ? tr("LLDP、LACP 和 VLAN 可分别回读、预览和下发。", "Read, preview and apply LLDP, LACP or VLAN separately.")
       : observed.size ? tr("上行为仿真回读，下行为已保存目标", "Lab reading above saved target")
       : tr("仅保存目标，不下发真机", "Targets only. No hardware writes.");
     message(tr(`已选 ${ports.length} 个端口`, `Selected ${ports.length} ports`) + " · " + note);
@@ -119,7 +144,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
   });
   function render() {
     rows.forEach((row,i) => {
-      const name = names[i], current = switchPortText(observed.get(name)?.Switch), target = switchPortText(policy.Ports[name]);
+      const name = names[i], current = stateText(observed.get(name)?.Switch, "\n"), target = switchPortText(policy.Ports[name], "\n");
       row.querySelectorAll("[data-port-value]").forEach((cell,j) => {
         cell.textContent = current[j] || "—";
         if (!target[j]) return;
@@ -127,7 +152,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
         note.textContent = tr("目标 ", "Target ") + target[j];
         const actual = observed.get(name)?.Switch, goal = policy.Ports[name];
         const match = j === 1 ? actual?.LACP === goal.LACP && (actual?.Group || 0) === (goal.Group || 0)
-          : j === 2 ? actual?.Mode === goal.Mode && actual?.VLANs === goal.VLANs : current[j] === target[j];
+          : j === 2 ? actual?.Mode === goal.Mode && actual?.VLANs === goal.VLANs && (!goal.PVID || (actual.PVID||1) === goal.PVID) : current[j] === target[j];
         note.className = match ? "portMatch" : "portTarget";
         cell.append(note);
       });
@@ -140,8 +165,10 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
   function observe(feature, ports, data) {
     for (const name of ports) {
       const state = { ...observed.get(name)?.Switch };
-      if (feature === "lldp") delete state.LLDP;
-      else if (feature === "lacp") { delete state.LACP; delete state.Group; delete state.Aggregate; }
+      if (feature === "lldp") {
+        delete state.LLDP;
+        if (data?.Global === false) state.LLDP = "off";
+      } else if (feature === "lacp") { delete state.LACP; delete state.Group; delete state.Aggregate; }
       else { delete state.Mode; delete state.VLANs; delete state.PVID; delete state.Allowed; delete state.Tagged; delete state.Untagged; delete state.ReadOnly; }
       Object.assign(state, data?.Ports?.[name]);
       observed.set(name, { Switch: state });
@@ -161,11 +188,11 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       const plan = await request(url, "POST", body);
       if (!root.isConnected) return;
       observe(feature, ports, plan);
-      const enableGlobal = feature === "lldp" && plan.Global === false;
+      const enableGlobal = feature === "lldp" && plan.Global === false && ports.some(name=>policy.Ports[name]?.LLDP==="on");
       const diff = ports.map(name => {
         const before = plan.Ports?.[name], target = { ...policy.Ports[name] };
-        if (feature === "vlan" && target.Mode === "trunk") target.PVID = before?.PVID;
-        return name + "   " + (switchPortText(before)[index] || "—") + " → " + switchPortText(target)[index];
+        if (feature === "vlan" && target.Mode === "trunk" && !target.PVID) target.PVID = before?.PVID;
+        return name + "   " + (stateText(before)[index] || "—") + " → " + stateText(target)[index];
       });
       if (enableGlobal) diff.unshift(tr("全局 LLDP   关闭 → 开启", "Global LLDP   Off → On"));
       review.output.textContent = [...diff, "", ...(plan.Commands || [])].join("\n");
@@ -177,14 +204,18 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       const warning = enableGlobal
         ? tr("将开启整台交换机的 LLDP，并开启所选端口的收发。其他端口也可能按现有配置开始收发 LLDP 报文。", "This enables LLDP switch-wide and enables both directions on the selected ports. Other ports may also start advertising or receiving LLDP under their current settings.")
         : feature === "lldp"
-        ? tr("仅开启所选端口的 LLDP 收发，保留全局设置。", "Enable LLDP on the selected ports only. Global settings stay unchanged.")
+        ? tr("仅修改所选端口的 LLDP 收发状态。关闭后邻居可能暂时保留。", "Only selected ports change. Neighbors can remain until they expire.")
+        : feature === "lacp"
+        ? tr("加入、切换或移出聚合组可能中断流量，请确认对端配置一致。移出成员会保留逻辑聚合接口。", "Membership changes may interrupt traffic. Check the peer configuration. Removing a member keeps the logical aggregate.")
         : tr("VLAN 变更可能中断业务或管理连接。Trunk 允许列表将替换为目标列表。请确认目标 VLAN 已创建，端口已排空。", "VLAN changes may interrupt traffic or management access. The target replaces the trunk allowed list. Verify that the VLANs exist and the ports are drained.");
       if (!await review.confirm(warning + tr("仅修改运行配置，中断时可能部分生效。", " Running configuration may be partially updated if interrupted.")) || !root.isConnected) {
         text = tr("已取消，未下发。", "Cancelled without applying.");
         return;
       }
       review.progress(tr("正在下发并回读…", "Applying and verifying…"));
-      observe(feature, ports, await request(url, "POST", { ...body, Confirm:true, Digest:plan.Digest }));
+      const verified = await request(url, "POST", { ...body, Confirm:true, Digest:plan.Digest });
+      if (verified.DeviceRevision) d.Revision = verified.DeviceRevision;
+      observe(feature, ports, verified);
       text = (enableGlobal ? tr("已回读确认全局 LLDP 和所选端口收发均已开启。", "Verified global LLDP and both directions on the selected ports.")
         : tr("已回读确认所选端口配置。", "Verified the selected ports.")) +
         (feature === "lldp" ? tr("邻居信息在下次扫描时更新。", " Neighbors refresh on the next scan.") : "");
@@ -204,10 +235,10 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
     if (!policy || busy || !ports.length) return;
     const label = feature.toUpperCase(), index = features.indexOf(feature);
     const read = canRead || simulator;
-    const write = canRead && feature !== "lacp" && canEdit && allowed("apply");
+    const write = canRead && canEdit && allowed("apply");
     const saved = name => policy.Ports[name];
     const actual = name => observed.get(name)?.Switch;
-    const value = (source, name) => switchPortText(source(name))[index];
+    const value = (source, name) => (source===actual ? stateText : switchPortText)(source(name))[index];
     const hasTarget = ports.some(name => value(saved, name));
     const describe = source => ports.map(name => name + " " + (value(source, name) || "—")).join(" · ");
     const mixed = source => new Set(ports.map(name => value(source, name))).size > 1;
@@ -215,15 +246,19 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
     const off = `<option value="off">${tr("关闭", "Off")}</option>`;
     const fields = {
       lldp: `<label>LLDP<select name="LLDP" required>${pick}<option value="on">${tr("开启收发", "Transmit and receive")}</option>${off}</select></label>`,
-      lacp: `<div class="portPair"><label>LACP<select name="LACP" required>${pick}<option value="active">Active</option><option value="passive">Passive</option>${off}</select></label>
+      lacp: `<div class="portPair"><label>LACP<select name="LACP" required>${pick}${d.Driver===huaweiDriver ? '<option value="lacp-static">LACP Static</option><option value="lacp-dynamic">LACP Dynamic</option>' : '<option value="active">Active</option><option value="passive">Passive</option>'}${off}</select></label>
         <label hidden>${tr("聚合组编号", "Port-channel ID")}<input name="Group" type="number" min="1" max="4096" required></label></div>`,
       vlan: `<div class="portPair"><label>${tr("VLAN 模式", "VLAN mode")}<select name="Mode" required>${pick}<option value="access">Access</option><option value="trunk">Trunk</option></select></label>
-        <label hidden><span></span><input name="VLANs" maxlength="512" required></label></div>`,
+        <label hidden><span></span><input name="VLANs" maxlength="512" required></label>
+        ${pvidCapable ? `<label hidden>Trunk PVID<input name="PVID" type="number" min="1" max="4094" placeholder="${tr("保留当前值","Keep current")}"></label>` : ""}</div>
+        <div class="portPair" data-vlan-edit hidden><label>${tr("增删 VLAN","Add or remove VLANs")}<input name="Delta" maxlength="512" placeholder="10,20-25"></label>
+        <div class="buttons"><button type="button" data-include>${tr("加入列表","Add")}</button><button type="button" data-exclude>${tr("移出列表","Remove")}</button></div></div>`,
     };
     const hints = {
-      lldp: write ? tr("只支持下发开启收发。关闭选项仅保存为目标。", "Only enabling LLDP can be applied. Off saves a target only.") : "",
-      lacp: tr("同组至少需要两个端口，模式和 VLAN 须一致。", "Select at least two members with matching LACP mode and VLAN settings."),
-      vlan: tr("Access 填写一个 VLAN，Trunk 填写允许列表，例如 120,130-135。", "Enter one access VLAN or an allowed trunk list such as 120,130-135."),
+      lldp: tr("关闭仅作用于所选端口。", "Disabling LLDP affects only the selected ports."),
+      lacp: simulator ? tr("同组至少需要两个端口，模式和 VLAN 须一致。", "Select at least two members with matching LACP mode and VLAN settings.")
+        : tr("同组成员的模式和 VLAN 须一致，关闭可移出聚合组。", "Use matching mode and VLANs within a group. Off removes membership."),
+      vlan: tr("Access 填写一个 VLAN，Trunk 填写允许列表，例如 120,130-135。", "Enter one access VLAN or an allowed trunk list such as 120,130-135.") + (pvidCapable ? tr(" PVID 留空保留原值，填 1 恢复默认。"," Leave PVID blank to preserve it, or enter 1 to reset." ) : ""),
     };
     popup("tune", tr("端口配置 · ", "Port settings · ") + label,
       `<form id="portEditor" data-feature="${feature}">
@@ -234,6 +269,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
           ${canEdit && !mixed(saved) ? `<button type="button" data-use-target>${tr("填入目标", "Use target")}</button>` : ""}</div>` : ""}
         ${canEdit ? fields[feature] : ""}
         <small>${canEdit ? hints[feature] + " " : ""}${write ? tr("下发前将预览命令并要求确认。", "Review and confirm commands before applying.") : tr("此处不下发真机。", "No hardware changes here.")}</small>
+        ${write ? `<button type="button" data-reset-port>${feature==="vlan" ? tr("恢复 Access VLAN 1","Reset to access VLAN 1") : feature==="lldp" ? tr("关闭端口 LLDP","Disable LLDP") : tr("移出聚合组","Remove from group")}</button>` : ""}
         <div class="failure" role="alert"></div>
         <div class="actions">
         ${canEdit ? `<button class="danger" type="button" data-remove>${tr("清除目标", "Clear target")}</button>` : ""}
@@ -251,24 +287,30 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       if (f.LLDP) f.LLDP.disabled = !ready;
       if (f.LACP) f.LACP.disabled = !ready;
       if (f.Mode) f.Mode.disabled = !ready;
-      if (f.Group) f.Group.disabled = f.Group.parentNode.hidden = !ready || !["active","passive"].includes(f.LACP.value);
+      if (f.Group) f.Group.disabled = f.Group.parentNode.hidden = !ready || !["active","passive","lacp-static","lacp-dynamic"].includes(f.LACP.value);
       if (f.VLANs) {
         f.VLANs.disabled = f.VLANs.parentNode.hidden = !ready || !f.Mode.value;
         const trunk = f.Mode.value === "trunk";
+        if(f.PVID) f.PVID.disabled = f.PVID.parentNode.hidden = !ready || !trunk;
+        form.querySelector("[data-vlan-edit]").hidden = !ready || !trunk;
+        f.Delta.disabled = !ready || !trunk;
         f.VLANs.parentNode.querySelector("span").textContent = trunk ? tr("允许的 VLAN","Allowed VLANs") : "VLAN ID";
         f.VLANs.placeholder = trunk ? "120,130-135" : "120";
       }
       if (remove) remove.disabled = !ready || !hasTarget;
       if (useTarget) useTarget.disabled = !ready;
       for (const b of form.querySelectorAll("[type=submit]")) b.disabled = !ready;
-      if (preview) preview.disabled = !ready || !applicable || (feature === "lldp" && f.LLDP.value !== "on");
+      if (preview) {
+        preview.disabled = !ready || !applicable || (feature==="lldp" && !f.LLDP.value);
+        form.querySelector("[data-reset-port]").disabled = !ready || !applicable;
+      }
     }
     function populate(source) {
       const shared = mixed(source) ? null : source(ports[0]);
-      for (const key of ["LLDP","LACP","Group","Mode","VLANs"]) {
+      for (const key of ["LLDP","LACP","Group","Mode","VLANs","PVID"]) {
         const field = f.namedItem(key);
         if (!field) continue;
-        const v = shared?.[key] || "";
+        const v = shared?.[key] || (key==="PVID" && shared?.Mode==="trunk" && source===actual ? 1 : "");
         // Keep receive-only LLDP and non-editable aggregation modes in
         // the reading. They must never default to an editable target.
         field.value = v;
@@ -277,6 +319,28 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
       sync();
     }
     form.onchange = sync;
+    const reset = form.querySelector("[data-reset-port]");
+    if (reset) reset.onclick = () => {
+      if (feature==="vlan") {
+        f.Mode.value="access";
+        f.VLANs.value="1";
+        if (f.PVID) f.PVID.value="";
+        f.Delta.value="";
+      } else f.namedItem(label).value="off";
+      sync();
+    };
+    if (f.Delta) {
+      const adjust = add => {
+        const alert = form.querySelector("[role=alert]");
+        try {
+          f.VLANs.value = changeVLANList(f.VLANs.value, f.Delta.value, add);
+          f.Delta.value="";
+          alert.textContent="";
+        } catch(e) { alert.textContent=e.message; }
+      };
+      form.querySelector("[data-include]").onclick = () => adjust(true);
+      form.querySelector("[data-exclude]").onclick = () => adjust(false);
+    }
     if (useTarget) useTarget.onclick = () => populate(saved);
     const active = () => form.isConnected && modal.open && root.isConnected;
     async function readCurrent() {
@@ -303,7 +367,9 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
               ? tr("全局 LLDP 未开启。选择「开启收发」并预览，可同时开启全局 LLDP。", "Global LLDP is off. Select Transmit and receive to preview enabling it switch-wide.")
               : tr("全局 LLDP 未开启。","Global LLDP is disabled.");
             ready = applicable = true;
-            populate(actual);
+            // Global disablement hides the configured per-port directions.
+            // Keep the effective state in the table without proposing a target.
+            populate(name => data.Ports?.[name]);
             return;
           }
         }
@@ -312,7 +378,7 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
           throw Error(tr("未读到端口配置 · ", "Missing port settings · ") + missing.join(", "));
         current.textContent = (mixed(actual) ? tr("端口配置不一致，未自动填入 · ", "Settings differ, fields left blank · ")
           : tr("当前配置 · ","Current · ")) + describe(actual);
-        if (feature === "vlan" && ports.some(name => actual(name)?.ReadOnly)) {
+        if ((feature === "vlan" && ports.some(name => actual(name)?.ReadOnly)) || (feature === "lacp" && ports.some(name=>["static","manual"].includes(actual(name)?.LACP) || actual(name)?.Aggregate==="Route-Aggregation"))) {
           current.textContent += tr("（包含只读端口）", " (includes read-only ports)");
           return;
         }
@@ -345,7 +411,11 @@ function mountSwitchPorts(root, d, request, popup, modal, lab) {
         if (clear) body.Feature = feature;
         else if (feature === "lldp") body.Settings = { LLDP:f.LLDP.value };
         else if (feature === "lacp") body.Settings = { LACP:f.LACP.value, Group:f.Group.disabled ? 0 : Number(f.Group.value) };
-        else body.Settings = { Mode:f.Mode.value, VLANs:f.VLANs.value.trim() };
+        else {
+          if (!f.Delta.disabled && f.Delta.value.trim()) throw Error(tr("请先将增删项加入或移出列表。","Apply the list edit first."));
+          body.Settings = { Mode:f.Mode.value, VLANs:f.VLANs.value.trim() };
+          if (f.PVID && !f.PVID.disabled && f.PVID.value) body.Settings.PVID = Number(f.PVID.value);
+        }
         policy = await request(endpoint, "PUT", body);
         if (form.isConnected) modal.close();
         boxes.forEach((box,i) => box.checked = ports.includes(names[i]));

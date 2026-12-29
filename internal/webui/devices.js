@@ -803,7 +803,7 @@ function mountDevices(initial, signal, groups) {
         ...(configure
           ? [`<input type="checkbox" data-pick-port aria-label="${tr("选择", "Select")} ${esc(i.Name)}">`]
           : []),
-        portHTML(i.Name),
+        portHTML(i.Name) + (i.Description ? `<small class="interfaceDescription">${esc(i.Description)}</small>` : ""),
         esc(i.State || tr("未知", "Unknown")),
         ...(hasSpeed ? [esc(i.Speed || "—")] : []),
         ...(isServer ? [networkCell(i)] : []),
@@ -944,7 +944,7 @@ function mountDevices(initial, signal, groups) {
       capacity.observed(s, isServer),
       isServer,
       specs(s),
-      { simulated: s?.LLDP === "simulated", peer: portNeighbors(d) },
+      { name: d.Name, simulated: s?.LLDP === "simulated", peer: portNeighbors(d) },
     );
   }
   function details(d) {
@@ -1511,7 +1511,7 @@ function mountDevices(initial, signal, groups) {
                   count,
                   isServer,
                   capacity.plannedHardware(spec),
-                  { planned: true },
+                  { planned: true, name },
                 ) +
                 "</div>");
         if (performance) {

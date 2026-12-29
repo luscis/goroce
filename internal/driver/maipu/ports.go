@@ -3,7 +3,6 @@ package maipu
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
@@ -45,14 +44,18 @@ func portSettings(feature string, lines []string) (model.PortSettings, error) {
 }
 
 func portChanges(from, to model.PortSettings) ([]string, error) {
-	if to.LLDP != "" {
+	if to.LACP != "" {
+		return portcfg.ChannelGroup(from, to), nil
+	}
+	if to.LLDP == "off" {
+		return []string{"no lldp enable"}, nil
+	}
+	if to.LLDP == "on" {
 		return []string{"lldp enable"}, nil
 	}
-	if from.PVID != 0 {
-		missing, _, err := portcfg.Difference(to.VLANs, strconv.Itoa(from.PVID))
-		if to.Mode != "trunk" || err != nil || missing != "" {
-			return nil, errors.New("请保留当前 Trunk 模式和自定义 PVID")
-		}
+	pvid, err := portcfg.PVIDCommands(from, to, "switchport trunk pvid vlan ", "no switchport trunk pvid vlan")
+	if err != nil {
+		return nil, err
 	}
 	if to.Mode == "access" {
 		return portcfg.Switchport(from, to, "")
@@ -70,6 +73,7 @@ func portChanges(from, to model.PortSettings) ([]string, error) {
 	if add != "" {
 		lines = append(lines, "switchport trunk allowed vlan add "+add)
 	}
+	lines = append(lines, pvid...)
 	if remove != "" {
 		lines = append(lines, "switchport trunk allowed vlan remove "+remove)
 	}
@@ -77,7 +81,7 @@ func portChanges(from, to model.PortSettings) ([]string, error) {
 }
 
 func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.PortPlan, error) {
-	profile := portcfg.SSHProfile{ReadVLANs: readVLANs, EnableLLDP: "lldp run", Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Parse: portSettings, Changes: portChanges,
+	profile := portcfg.SSHProfile{ReadPorts: readPorts, EnableLLDP: "lldp run", Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Changes: portChanges,
 		Interface: func(name string) string { return strings.Replace(name, "te0/", "tengigabitethernet0/", 1) },
 		Prompt:    func(name string) string { return "(config-if-" + name + ")#" }}
 	return profile.Run(ctx, d.address, d.config, req)

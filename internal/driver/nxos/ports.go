@@ -3,6 +3,7 @@ package nxos
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/internal/ethernet"
@@ -10,6 +11,20 @@ import (
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 )
+
+func nxInterfaceBlocks(raw string) map[string][]string {
+	blocks, err := portcfg.InterfaceBlocks(raw)
+	if err != nil {
+		return nil
+	}
+	ports := map[string][]string{}
+	for name, lines := range blocks {
+		if ethernet.Valid(name) {
+			ports[ethernet.Short(name)] = lines
+		}
+	}
+	return ports
+}
 
 func globalLLDP(cli *transport.CLI) (bool, error) {
 	raw, err := cli.Run("show feature | include lldp")
@@ -29,7 +44,24 @@ func portSettings(feature string, lines []string) (model.PortSettings, error) {
 		return portcfg.Aggregation(lines)
 	}
 	if feature == "vlan" {
-		return portcfg.ParseSwitchport(lines, "all")
+		v, err := portcfg.ParseSwitchport(lines, "all")
+		if err != nil {
+			return v, err
+		}
+		if v.Mode == "trunk" {
+			for _, line := range lines {
+				if id, ok := strings.CutPrefix(line, "switchport trunk native vlan "); ok {
+					if _, e := portcfg.VLAN("access", id); e != nil {
+						return v, e
+					}
+					v.PVID, _ = strconv.Atoi(id)
+					if v.PVID == 1 {
+						v.PVID = 0
+					}
+				}
+			}
+		}
+		return v, nil
 	}
 	// NX-OS enables both directions by default with feature lldp.
 	rx, tx := true, true
@@ -62,10 +94,31 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 		Interface: func(name string) string { return "Ethernet" + strings.TrimPrefix(ethernet.Short(name), "Eth") },
 		Prompt:    func(string) string { return "(config-if)#" },
 		Changes: func(from, to model.PortSettings) ([]string, error) {
-			if to.LLDP != "" {
-				return portcfg.LLDPDirections(from.LLDP)
+			if to.LACP != "" {
+				return portcfg.ChannelGroup(from, to), nil
 			}
-			return portcfg.Switchport(from, to, "switchport trunk allowed vlan ")
+			if to.LLDP != "" {
+				return portcfg.LLDPDirections(from.LLDP, to.LLDP)
+			}
+			pvid, err := portcfg.PVIDCommands(from, to, "switchport trunk native vlan ", "no switchport trunk native vlan")
+			if err != nil {
+				return nil, err
+			}
+			lines, err := portcfg.Switchport(from, to, "switchport trunk allowed vlan ")
+			if err != nil {
+				return nil, err
+			}
+			if len(pvid) > 0 && from.Mode == "trunk" {
+				add, _, err := portcfg.Difference(from.VLANs, to.VLANs)
+				if err != nil {
+					return nil, err
+				}
+				if add != "" {
+					pvid = append([]string{"switchport trunk allowed vlan add " + add}, pvid...)
+				}
+				return append(pvid, lines...), nil
+			}
+			return append(lines, pvid...), nil
 		}}
 	return profile.Run(ctx, d.address, d.config, req)
 }

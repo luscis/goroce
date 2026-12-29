@@ -12,6 +12,7 @@ type portTraffic struct {
 	Port, Peer, Remote    string
 	LinkGbps              float64 `json:",omitempty"`
 	Valid, Matched, Drops bool
+	Reconstructed         bool `json:",omitempty"`
 	RXBytes, TXBytes      uint64
 	Buckets               []trafficBucket `json:",omitempty"`
 }

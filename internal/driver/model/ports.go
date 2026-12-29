@@ -28,10 +28,32 @@ type PortRequest struct {
 }
 
 type PortPlan struct {
-	Global   bool
-	Ports    map[string]PortSettings
-	Commands []string `json:",omitempty"`
-	Digest   string   `json:",omitempty"`
+	DeviceRevision int64 `json:",omitempty"`
+	Global         bool
+	Ports          map[string]PortSettings
+	Commands       []string `json:",omitempty"`
+	Digest         string   `json:",omitempty"`
+}
+
+// Zero preserves the observed PVID. An explicit 1 resets the default.
+func ValidatePVID(mode, tags string, id int) error {
+	if id == 0 {
+		return nil
+	}
+	if mode == "trunk" && id >= 1 && id <= 4094 {
+		for _, part := range strings.Split(tags, ",") {
+			a, b, ranged := strings.Cut(part, "-")
+			lo, _ := strconv.Atoi(a)
+			hi := lo
+			if ranged {
+				hi, _ = strconv.Atoi(b)
+			}
+			if lo <= id && id <= hi {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("Trunk PVID 必须为允许列表内的 VLAN（1–4094）")
 }
 
 func NormalizeVLANs(mode, raw string) (string, error) {

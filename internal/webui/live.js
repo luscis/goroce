@@ -259,7 +259,6 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       <span class="pathHops">→ ${esc(hops.slice(1, -1).map(hopLabel).join(" → "))} →</span>
       ${endpoint(hops.at(-1), p.DestinationNIC)}</a>`;
   }
-  const overLimit = (rate, speed) => speed > 0 && rate > speed * (1 + 1e-12);
   function checkedRate(rate, speed, flagged = false) {
     const value = snapshotRate(rate);
     return rate != null && (flagged || overLimit(rate, speed)) ? markRate(value) : value;
@@ -434,7 +433,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           endpointHTML(p.Peer, p.Remote),
           series(p, "RX"), series(p, "TX"),
           ...(paired ? [change(p, "RX"), change(p, "TX")] : []),
-          !p.Valid && p.Port === output && invalidExit ? tr("单周期超限", "Interval above line rate")
+          p.Reconstructed ? tr("按归档周期重算", "Recomputed from archived intervals")
+          : !p.Valid && p.Port === output && invalidExit ? tr("单周期超限", "Interval above line rate")
           : !p.Valid ? tr("窗口不完整", "Incomplete") : !p.Matched ? tr("接线待核对", "Check peer") : p.Drops ? tr("有丢包", "Drops") : tr("完整", "Complete"),
         ]),
       );
@@ -446,6 +446,18 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         <small>${timing}</small><div class="portTraffic">${traffic}</div></details>`;
       if (!x.IsSwitch)
         return `<p>${tr("服务器网卡独立收发，无法仅凭网卡计数推断转发路径。", "NIC counters alone cannot identify the forwarding path.")}</p>` + counters;
+      if (ports.get(output)?.Reconstructed) {
+        const inputs = options.map(o => {
+          const p = ports.get(o.Port);
+          return `<div class="ingressOption"><strong>${portHTML(o.Port)}</strong> · ${endpointHTML(p.Peer, p.Remote)}
+            · ${tr("入口平均 RX", "Mean input RX")} ${rate(p.RXBytes)}
+            · ${tr("收发重叠", "Overlap")} ${+o.Overlap.toFixed(3)} s</div>`;
+        });
+        return `<div class="windowTitle"><strong>${tr("同期候选入口", "Concurrent candidate inputs")} · ${inputs.length}</strong></div>
+          <p>${tr("旧快照按 5% 容差和共同窗口重算出口速率。仅列出告警前有重叠、收发变化方向吻合的候选入口，按平均 RX 排序。归档缺少完整接线证据，无法确认转发路径和贡献比例。",
+            "Exit rates were recomputed over the common window with 5% tolerance. Inputs with pre-alert overlap and matching rate changes are sorted by mean RX. Archived links cannot establish the paths or traffic shares.")}</p>
+          ${inputs.join("")}` + counters;
+      }
       const count = prefix ? options.length : s.CandidateCount || options.length;
       let content = `<div class="windowTitle"><strong>${tr("可能的上游路径", "Possible upstream paths")} · ${count}</strong>
         ${count > 1 ? `<small>${tr("编号不代表概率", "Numbers do not indicate probability")}</small>` : ""}</div>`;
@@ -460,7 +472,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       if (!options.length) {
         const exit = ports.get(output);
         const reason = !exit?.Valid && invalidExit
-          ? tr("出口单周期速率超限，无法可靠对齐入口与出口流量。", "An exit interval exceeded line rate. Ingress and egress traffic cannot be aligned reliably.")
+          ? tr("出口单周期速率超限（超过线速的 105%），无法可靠对齐入口与出口流量。", "An exit interval exceeded 105% of line rate. Ingress and egress traffic cannot be aligned reliably.")
           : !exit?.Valid ? tr("出口计数未覆盖分析窗口。", "Exit counters do not cover the analysis window.")
           : !exit.Peer || !exit.Remote ? tr("快照缺少出口对端信息。", "The snapshot lacks exit peer details.")
           : !exit.Matched ? tr("采样期间未能确认出口接线与监控拓扑一致。", "The exit link could not be verified against the monitoring topology throughout the window.")
@@ -552,7 +564,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     dialog.addEventListener("toggle", dialog.branchToggle, true);
     const note = tr("→ 表示流量方向，⇢ 表示推测转发。最多追溯三级交换机，到物理网卡停止。条件范围假设单播、无丢包且缓存总量不变，各分支不可相加。", "→ shows traffic direction and ⇢ indicates inferred forwarding. Trace up to three switches, stopping at a NIC. Bounds assume unicast, no loss and unchanged buffering. Do not add branch ranges.");
     const flow = device(x.Name, x.Port, s.Ports, s.Options || [], "");
-    return flow + (x.IsSwitch && s.Options?.length
+    return flow + (x.IsSwitch && s.Options?.length && !s.Ports.some(p => p.Reconstructed)
       ? `<details class="modelNotes"><summary>${tr("推断方法与限制", "Inference assumptions")}</summary><p>${intro}</p><p>${note}</p></details>` : "");
   }
   const volume = (n) => n >= 1e9 ? num(n / 1e9) + " GB" : num(n / 1e6) + " MB";
@@ -616,8 +628,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       return `${key} ${tr("全窗口均值", "window mean")} ${overLimit(rate,s.LinkGbps) ? "—" : snapshotRate(rate)}`;
     }).join(" · ") : "";
     const warning = invalid.length ? `<div class="snapshotMeta">${tr(
-      `标注异常的折算值超过 ${s.LinkGbps} Gbps 物理上限，不能代表实际线速。`,
-      `Flagged rates exceed the ${s.LinkGbps} Gbps link speed and do not reflect actual throughput.`
+      `标注异常的折算值超过 ${s.LinkGbps} Gbps 线速的 105%，不能代表实际线速。`,
+      `Flagged rates exceed 105% of the ${s.LinkGbps} Gbps link speed and do not reflect actual throughput.`
     )} ${mean}</div>` : "";
     const measured = recent && s.Observation;
     const cell = (b, key) => {
@@ -649,8 +661,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     const plot = `<div class="buckets${measured || s.ByCycle ? " measured" : ""}">${chart}</div>`;
     const trend = grouped ? `<div class="buckets measured grouped">${grouped.html}</div>
       <div class="snapshotMeta">${mean}<span>${tr(
-        `部分单周期折算值超过 ${s.LinkGbps} Gbps。${grouped.combined ? "合并区间按总字节增量和实际时长计算。" : ""}无法核实的速率显示为「—」。`,
-        `Some interval rates exceed ${s.LinkGbps} Gbps. ${grouped.combined ? "Combined rates use total bytes and elapsed time. " : ""}A dash indicates an unverified rate.`
+        `部分单周期折算值超过 ${s.LinkGbps} Gbps 线速的 105%。${grouped.combined ? "合并区间按总字节增量和实际时长计算。" : ""}无法核实的速率显示为「—」。`,
+        `Some interval rates exceed 105% of the ${s.LinkGbps} Gbps link speed. ${grouped.combined ? "Combined rates use total bytes and elapsed time. " : ""}A dash indicates an unverified rate.`
       )}</span></div>
       <details class="rawTraffic"><summary>${tr("查看逐周期原始折算值", "View original interval rates")}</summary>${plot}</details>` : plot + warning;
     return `<summary>${title}${issue}</summary>

@@ -209,7 +209,7 @@ SSH 交换机只能选择已有凭据，或使用控制器已配置的 SSH 证�
 
 完整扫描会尝试读取本端物理接口 MAC。H3C、NetworkOS、Huawei 和 Cisco 使用已有的接口输出。Onyx 另读 `show interfaces ethernet`，迈普另读 `show interface switchport`，SONiC 另读 `ip -j link show`。这些附加查询不用于周期采样。设备不支持、命令权限不足或无法识别时，MAC 留空。迈普的地址字段仍需按实际固件输出核对。
 
-H3C 的三款交换机以及 Huawei、迈普、Onyx 和 Cisco 支持[端口 LLDP 开启和 VLAN 配置](usage.md#交换机端口)。采集使用只读权限即可，下发时账号需要对应的配置权限。端口下发已用模拟会话验证，尚待各机型实机验收。命令核对资料包括 [Huawei LLDP](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_s/en/content/s/38_edesk_lldp_neighbors_failing/edesk_lldp_neighbors_failing_edesk002.html)、[Cisco NX-OS LLDP](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/system-management/cisco-nexus-9000-series-nx-os-system-management-configuration-guide-103x/m-configuring-lldp.pdf#page=7)、[NVIDIA Onyx 手册](https://docs.nvidia.com/networking/display/nvidia-onyx-user-manual-v3-10-4706-lts-2022-lts-u7.4706%20LTS%20%282022%20LTS%20U7%29.pdf#page=890) 和迈普的第三方 [LLDP](https://cnttshop.vn/docs/configure-lldp-basic-functions-example)、[VLAN](https://cnttshop.vn/blogs/chuyen-muc-ve-maipu/cau-hinh-vlan-trunking-dhcp-server-tren-switch-maipu-bang-cli) 示例。
+H3C 的三款交换机以及 Huawei、迈普、Onyx 和 Cisco 支持[端口 LLDP、LACP 和 VLAN 配置](usage.md#交换机端口)。采集使用只读权限即可，下发时账号需要对应的配置权限。已在 S7503E-M 的一个空闲 DOWN 端口回读验证 Access 与 Trunk 切换、允许列表增删、PVID 修改与恢复、LLDP 关闭与开启、动态聚合组加入与移出以及 Active 和 Passive 切换。测试完成后已恢复端口配置并移除临时组。未验证物理链路协商和其他机型的真实下发。命令核对资料包括 [Huawei LLDP](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_s/en/content/s/38_edesk_lldp_neighbors_failing/edesk_lldp_neighbors_failing_edesk002.html)、[Cisco NX-OS LLDP](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/system-management/cisco-nexus-9000-series-nx-os-system-management-configuration-guide-103x/m-configuring-lldp.pdf#page=7)、[NVIDIA Onyx 手册](https://docs.nvidia.com/networking/display/nvidia-onyx-user-manual-v3-10-4706-lts-2022-lts-u7.4706%20LTS%20%282022%20LTS%20U7%29.pdf#page=890) 和迈普的第三方 [LLDP](https://cnttshop.vn/docs/configure-lldp-basic-functions-example)、[VLAN](https://cnttshop.vn/blogs/chuyen-muc-ve-maipu/cau-hinh-vlan-trunking-dhcp-server-tren-switch-maipu-bang-cli) 示例。
 
 **端口聚合只读核对**
 
@@ -228,7 +228,7 @@ H3C 的三款交换机以及 Huawei、迈普、Onyx 和 Cisco 支持[端口 LLDP
 
 | 型号 | 版本 | 物理口 | 端口功能 |
 | --- | --- | ---: | --- |
-| S6520-24S-SI | 7.1.070 R1110P01 | 24 | LLDP、VLAN、LACP 回读，LLDP 和 VLAN 可预览下发 |
+| S6520-24S-SI | 7.1.070 R1110P01 | 24 | LLDP、VLAN、LACP 回读和预览下发 |
 | S7503E-M | 7.1.070 R7596P07 | 28 | 同上，按槽位区分端口 |
 | S5560X-54C-EI | 7.1.070 R1119P11 | 52 | 同上，Hybrid VLAN 只读。全端口采样耗时可能超过 2 秒 |
 | MSR36-40 | 7.1.064 R0809P34 | 3 | 路由器，物理口和 LLDP 只读 |

@@ -3,6 +3,7 @@ package maipu
 import (
 	"testing"
 
+	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
@@ -29,11 +30,11 @@ exit
 
 func TestVLANInventory(t *testing.T) {
 	ports := []model.Interface{{Name: "te0/1"}, {Name: "te0/20"}, {Name: "te0/48"}, {Name: "40ge0/49"}, {Name: "100ge0/51"}, {Name: "te0/9"}}
-	addVLANs(ports, briefTable, switchportTable)
+	portcfg.Record(ports, inventorySettings(ports, briefTable, switchportTable, nil), nil)
 	for i, want := range map[int]model.PortSettings{
 		0: {Mode: "trunk", VLANs: "1-4094"}, 1: {Mode: "access", VLANs: "1"}, 2: {Mode: "trunk", VLANs: "1,500", PVID: 500}, 4: {Mode: "access", VLANs: "1"},
 	} {
-		if v := ports[i].Switch; v == nil || *v != want {
+		if v := ports[i].Switch; v == nil || v.LACP != "off" || v.Mode != want.Mode || v.VLANs != want.VLANs || v.PVID != want.PVID {
 			t.Fatal(ports[i].Name, v)
 		}
 	}
@@ -50,7 +51,7 @@ func TestVLANInventory(t *testing.T) {
 func TestVLANRejectUnconfirmedDefaults(t *testing.T) {
 	for _, cfg := range []string{"", "Building Configuration...", "You may not be authorized to perform this operation", switchportTable + "% Invalid input", switchportTable + "interface tengigabitethernet0/1\nexit", switchportTable + "interface te0/2\n switchport mode trunk"} {
 		ports := []model.Interface{{Name: "te0/20"}}
-		addVLANs(ports, briefTable, cfg)
+		portcfg.Record(ports, inventorySettings(ports, briefTable, cfg, nil), nil)
 		if ports[0].Switch != nil {
 			t.Fatal("invalid table became Access 1", cfg)
 		}
@@ -58,6 +59,25 @@ func TestVLANRejectUnconfirmedDefaults(t *testing.T) {
 	for _, lines := range [][]string{nil, {"switchport access vlan 20"}, {"switchport mode trunk", "switchport trunk pvid vlan 11"}} {
 		if _, err := portVLAN(lines, 30); err == nil {
 			t.Fatal("accepted inconsistent PVID", lines)
+		}
+	}
+}
+
+func TestReadDefaultSwitchport(t *testing.T) {
+	for _, feature := range []string{"lldp", "lacp", "vlan"} {
+		const name = "100ge0/51"
+		got, err := selectedPorts(feature, []string{name}, briefTable, switchportTable)
+		want := map[string]model.PortSettings{
+			"lldp": {LLDP: "off"}, "lacp": {LACP: "off"}, "vlan": {Mode: "access", VLANs: "1"},
+		}
+		if err != nil || got[name] != want[feature] {
+			t.Fatal(feature, got, err)
+		}
+		if _, err := selectedPorts(feature, []string{name}, "", switchportTable); err == nil {
+			t.Fatal(feature, "accepted unknown port")
+		}
+		if _, err := selectedPorts(feature, []string{name}, briefTable, ""); err == nil {
+			t.Fatal(feature, "accepted missing config")
 		}
 	}
 }

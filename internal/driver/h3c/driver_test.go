@@ -34,6 +34,7 @@ while IFS= read -r cmd; do
  'display interface'*)
   echo "$PORT"
   echo 'Current state: UP'
+  echo 'Description: Test lab <rack-1>'
   echo 'IP packet frame type: Ethernet II, hardware address: 0200-0000-0011'
   echo '1000Mbps-speed mode, full-duplex mode'
   echo ' Input (total):  11 packets, 13333333333333 bytes'
@@ -65,7 +66,7 @@ while IFS= read -r cmd; do
  'display current-configuration interface Bridge-Aggregation 3')
   echo 'interface Bridge-Aggregation3'
   echo ' link-aggregation mode dynamic';;
- 'display current-configuration interface GigabitEthernet')
+ 'display current-configuration interface GigabitEthernet'|'display current-configuration interface Ten-GigabitEthernet')
   echo "interface $PORT"
   echo " port access vlan $vlan"
   if [ -n "$MEMBER" ]; then echo ' port link-aggregation group 3'; echo ' lacp mode passive'; fi
@@ -105,7 +106,10 @@ func TestChassis(t *testing.T) {
 			t.Fatal(tc, s, err)
 		}
 		p := s.Interfaces[0]
-		if p.Name != tc.port || p.MAC != "02:00:00:00:00:11" || p.State != "up" || p.Speed != "1000M" {
+		if p.Switch == nil || p.Switch.LLDP != "off" || (tc.model == MSR3640 && p.Switch.Mode != "") || (tc.model == S5560 && p.Switch.VLANs != "11") {
+			t.Fatal(tc, p.Switch)
+		}
+		if p.Description != "Test lab <rack-1>" || p.Name != tc.port || p.MAC != "02:00:00:00:00:11" || p.State != "up" || p.Speed != "1000M" {
 			t.Fatal(p)
 		}
 		for k, want := range map[string]uint64{"rx_bytes": 13333333333333, "tx_bytes": 543, "rx_pause_packets": 9, "tx_pause_packets": 3, "rx_crc_errors": 1, "rx_errors": 2} {
@@ -178,5 +182,26 @@ func TestVLANProtection(t *testing.T) {
 	cmd, err := changes("port", v, model.PortSettings{Mode: "trunk", VLANs: "1-11"})
 	if err != nil || strings.Join(cmd, "\n") != "interface port\nport trunk permit vlan 1\nundo port trunk permit vlan 12 to 4094\nquit" {
 		t.Fatal(cmd, err)
+	}
+}
+
+func TestTrunkPVIDAndPortRemoval(t *testing.T) {
+	name := "GigabitEthernet1/0/1"
+	for _, tc := range []struct {
+		from, to model.PortSettings
+		want     string
+	}{
+		{model.PortSettings{Mode: "trunk", VLANs: "1,10", PVID: 10}, model.PortSettings{Mode: "trunk", VLANs: "1,11", PVID: 11}, "port trunk permit vlan 11|port trunk pvid vlan 11|undo port trunk permit vlan 10"},
+		{model.PortSettings{Mode: "trunk", VLANs: "1,11", PVID: 11}, model.PortSettings{Mode: "trunk", VLANs: "1", PVID: 1}, "port trunk pvid vlan 1|undo port trunk permit vlan 11"},
+		{model.PortSettings{Mode: "access", VLANs: "10"}, model.PortSettings{Mode: "access", VLANs: "1"}, "undo port access vlan"},
+		{model.PortSettings{LLDP: "on"}, model.PortSettings{LLDP: "off"}, "undo lldp enable"},
+		{model.PortSettings{LACP: "off"}, model.PortSettings{LACP: "active", Group: 9}, "port link-aggregation group 9"},
+		{model.PortSettings{LACP: "active", Group: 9}, model.PortSettings{LACP: "passive", Group: 9}, "lacp mode passive"},
+		{model.PortSettings{LACP: "active", Group: 9}, model.PortSettings{LACP: "off"}, "undo port link-aggregation group"},
+	} {
+		lines, err := changes(name, tc.from, tc.to)
+		if err != nil || strings.Join(lines, "|") != "interface "+name+"|"+tc.want+"|quit" {
+			t.Fatal(tc, lines, err)
+		}
 	}
 }

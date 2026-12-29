@@ -71,6 +71,9 @@ done
 	if err != nil || s.ProductVersion != "7.2.5.r1" || s.LLDP != "disabled" || len(s.Interfaces) != 40 {
 		t.Fatal(s.ProductVersion, s.LLDP, err)
 	}
+	if v := s.Interfaces[0].Switch; v == nil || v.LLDP != "off" || v.PVID != 1200 {
+		t.Fatal(v)
+	}
 	p := s.Interfaces[39]
 	if p.Name != "eth-0-40" || p.MAC != "02:00:00:00:00:ff" || p.State != "up" || p.Speed != "1000M" {
 		t.Fatal(p)

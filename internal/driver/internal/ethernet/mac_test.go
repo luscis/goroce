@@ -28,7 +28,7 @@ Mgmt0:
    MAC address: 00:11:22:33:44:66
 Ethernet1/2:
    MAC address: 00:11:22:33:44:77`, regexp.MustCompile(`^(\S+):$`), Short)
-	if ports[0].MAC != "" || ports[1].MAC != "00:11:22:33:44:77" {
+	if ports[0].Description != "MAC address: 00:11:22:33:44:55" || ports[0].MAC != "" || ports[1].MAC != "00:11:22:33:44:77" {
 		t.Fatal(ports)
 	}
 }

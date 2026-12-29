@@ -17,6 +17,10 @@ type Session struct {
 	Address, Host, Platform string
 	Enter, Leave            string
 	EnableLLDP              string
+	PVID                    bool
+	LACP                    bool
+	Aggregate               string
+	PrepareGroup            func(group int, mode string) ([]string, error)
 	Valid                   func(string) bool
 	Read                    func(feature string, ports []string) (model.PortPlan, error)
 	Changes                 func(name string, from, to model.PortSettings) ([]string, error)
@@ -28,8 +32,8 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	switch req.Feature {
 	case "lldp", "vlan":
 	case "lacp":
-		if req.Targets != nil || req.Digest != "" {
-			return zero, errors.New("LACP 仅支持回读")
+		if req.Targets != nil && !s.LACP {
+			return zero, errors.New("当前驱动不支持下发 LACP")
 		}
 	default:
 		return zero, errors.New("未知端口配置项")
@@ -47,14 +51,37 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 			continue
 		}
 		goal := req.Targets[name]
-		if req.Feature == "lldp" {
-			if goal != (model.PortSettings{LLDP: "on"}) {
-				return zero, errors.New("仅支持开启 LLDP 收发")
+		switch req.Feature {
+		case "lldp":
+			if (goal.LLDP != "on" && goal.LLDP != "off") || goal != (model.PortSettings{LLDP: goal.LLDP}) {
+				return zero, errors.New("无效 LLDP 目标")
 			}
-		} else {
+		case "lacp":
+			if goal != (model.PortSettings{LACP: goal.LACP, Group: goal.Group}) {
+				return zero, errors.New("无效聚合目标")
+			}
+			switch goal.LACP {
+			case "off":
+				if goal.Group != 0 {
+					return zero, errors.New("移除聚合时不能指定组")
+				}
+			case "active", "passive", "lacp-static", "lacp-dynamic":
+				if goal.Group < 1 || goal.Group > 4096 || strings.HasPrefix(goal.LACP, "lacp-") != (s.Aggregate == "Eth-Trunk") {
+					return zero, errors.New("请核对聚合组和模式")
+				}
+			default:
+				return zero, errors.New("无效 LACP 模式")
+			}
+		case "vlan":
 			v, err := model.NormalizeVLANs(goal.Mode, goal.VLANs)
-			if err != nil || v == "" || goal != (model.PortSettings{Mode: goal.Mode, VLANs: v}) {
+			if err != nil || v == "" || goal != (model.PortSettings{Mode: goal.Mode, VLANs: v, PVID: goal.PVID}) {
 				return zero, errors.New("无效 VLAN 目标")
+			}
+			if goal.PVID != 0 && !s.PVID {
+				return zero, errors.New("当前设备不支持设置 PVID")
+			}
+			if err = model.ValidatePVID(goal.Mode, v, goal.PVID); err != nil {
+				return zero, err
 			}
 		}
 	}
@@ -75,7 +102,26 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	before := map[string]model.PortSettings{}
 	expected := map[string]model.PortSettings{}
 	var changes []string
-	enableGlobal := req.Feature == "lldp" && !plan.Global
+	enableGlobal := false
+	if req.Feature == "lldp" && !plan.Global {
+		for _, goal := range req.Targets {
+			if goal.LLDP == "on" {
+				enableGlobal = true
+			}
+		}
+		if !enableGlobal {
+			if req.Digest != "" {
+				return zero, errors.New("全局 LLDP 已关闭，请重新预览")
+			}
+			return plan, nil
+		}
+		for _, goal := range req.Targets {
+			if goal.LLDP != "on" {
+				return zero, errors.New("开启全局 LLDP 时请单独选择需要开启的端口")
+			}
+		}
+	}
+	prepared := map[int]string{}
 	if enableGlobal {
 		if s.EnableLLDP == "" {
 			return zero, errors.New("当前驱动不支持开启全局 LLDP")
@@ -91,14 +137,50 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 		} else if !ok {
 			return zero, fmt.Errorf("%s 无有效回读，请重新核对", name)
 		}
+		if from.ReadOnly {
+			return zero, fmt.Errorf("%s 的当前配置仅支持读取", name)
+		}
 		before[name] = from
 		target := req.Targets[name]
-		// PVID is observed separately from the editable trunk allow list.
 		if target.Mode == "trunk" {
-			target.PVID = from.PVID
+			if target.PVID == 0 {
+				target.PVID = from.PVID
+			}
+			if err := model.ValidatePVID("trunk", target.VLANs, target.PVID); err != nil {
+				return zero, err
+			}
+
 		}
-		expected[name] = target
-		if from == target {
+		if req.Feature == "lacp" {
+			if from.LACP == "static" || from.LACP == "manual" || from.Aggregate == "Route-Aggregation" || from.LACP == "" {
+				return zero, fmt.Errorf("%s 非动态二层聚合端口，不能自动变更", name)
+			}
+			if target.Group != 0 {
+				if s.Aggregate == "Bridge-Aggregation" {
+					target.Aggregate = s.Aggregate
+				}
+				if s.PrepareGroup != nil && from != target {
+					if mode, ok := prepared[target.Group]; ok {
+						if mode != target.LACP {
+							return zero, errors.New("同组 LACP 模式不一致")
+						}
+					} else {
+						setup, err := s.PrepareGroup(target.Group, target.LACP)
+						if err != nil {
+							return zero, err
+						}
+						changes = append(changes, setup...)
+						prepared[target.Group] = target.LACP
+					}
+				}
+			}
+		}
+		observed := target
+		if observed.PVID == 1 {
+			observed.PVID = 0
+		}
+		expected[name] = observed
+		if from == observed {
 			continue
 		}
 		lines, err := s.Changes(name, from, target)
@@ -139,7 +221,17 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	return after, nil
 }
 
-func LLDPDirections(state string) ([]string, error) {
+func LLDPDirections(state, target string) ([]string, error) {
+	if target == "off" {
+		switch state {
+		case "on":
+			return []string{"no lldp receive", "no lldp transmit"}, nil
+		case "rx":
+			return []string{"no lldp receive"}, nil
+		case "tx":
+			return []string{"no lldp transmit"}, nil
+		}
+	}
 	switch state {
 	case "off":
 		return []string{"lldp receive", "lldp transmit"}, nil
@@ -149,6 +241,42 @@ func LLDPDirections(state string) ([]string, error) {
 		return []string{"lldp receive"}, nil
 	}
 	return nil, errors.New("LLDP 收发状态未知")
+}
+
+// Add the new PVID to the allowed set before changing the native VLAN.
+// Remove the old VLAN only after the switch has accepted the new PVID.
+func PVIDCommands(from, to model.PortSettings, prefix, reset string) ([]string, error) {
+	if to.Mode != "trunk" {
+		if from.PVID != 0 {
+			return nil, errors.New("请先将 Trunk PVID 恢复为 1，再切换模式")
+		}
+		return nil, nil
+	}
+	id := to.PVID
+	if id == 0 {
+		id = from.PVID
+	}
+	if err := model.ValidatePVID(to.Mode, to.VLANs, id); err != nil {
+		return nil, err
+	}
+	if id == from.PVID || id == 1 && from.PVID == 0 {
+		return nil, nil
+	}
+	if id == 1 {
+		return []string{reset}, nil
+	}
+	return []string{fmt.Sprintf("%s%d", prefix, id)}, nil
+}
+
+func ChannelGroup(from, to model.PortSettings) []string {
+	var lines []string
+	if from.Group != 0 {
+		lines = append(lines, "no channel-group")
+	}
+	if to.Group != 0 {
+		lines = append(lines, fmt.Sprintf("channel-group %d mode %s", to.Group, to.LACP))
+	}
+	return lines
 }
 
 func VLAN(mode, raw string) (model.PortSettings, error) {

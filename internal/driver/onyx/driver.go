@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/luscis/goroce/internal/driver/internal/ethernet"
+	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -108,7 +109,7 @@ func (o device) Snapshot(ctx context.Context) (model.Snapshot, error) {
 }
 
 func (o device) snapshot(ctx context.Context, readMode transport.ReadMode) (model.Snapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, model.ReadTimeout(readMode == transport.Full))
 	defer cancel()
 	cli, closeCLI, err := transport.ConnectSwitch(ctx, o.address, o.config)
 	if err != nil {
@@ -236,6 +237,30 @@ func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (m
 	}
 	if raw, err := cli.Run("show interfaces ethernet"); err == nil {
 		ethernet.AddMACs(s.Interfaces, raw, onyxMACHeader, ethernet.Short)
+	}
+	vlans, _ := readVLANPorts(cli)
+	lldp, err := readLLDPPorts(cli)
+	if err == nil {
+		portcfg.Record(s.Interfaces, vlans.Ports, &lldp)
+	} else {
+		portcfg.Record(s.Interfaces, vlans.Ports, nil)
+	}
+	names := make([]string, len(s.Interfaces))
+	for i, p := range s.Interfaces {
+		names[i] = p.Name
+	}
+	if groups, e := readAggregation(cli, names); e == nil {
+		for i := range s.Interfaces {
+			p := &s.Interfaces[i]
+			ag, ok := groups.Ports[p.Name]
+			if !ok {
+				continue
+			}
+			if p.Switch == nil {
+				p.Switch = &model.PortSettings{}
+			}
+			p.Switch.LACP, p.Switch.Group = ag.LACP, ag.Group
+		}
 	}
 	return s, nil
 }

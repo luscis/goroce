@@ -111,7 +111,7 @@ func portVLAN(lines []string, pvid int) (model.PortSettings, error) {
 	return v, nil
 }
 
-func readVLANs(cli *transport.CLI, names []string) (map[string]model.PortSettings, error) {
+func readPorts(cli *transport.CLI, feature string, names []string) (map[string]model.PortSettings, error) {
 	brief, err := cli.Run("show interface switchport brief")
 	if err != nil {
 		return nil, err
@@ -120,6 +120,10 @@ func readVLANs(cli *transport.CLI, names []string) (map[string]model.PortSetting
 	if err != nil {
 		return nil, err
 	}
+	return selectedPorts(feature, names, brief, raw)
+}
+
+func selectedPorts(feature string, names []string, brief, raw string) (map[string]model.PortSettings, error) {
 	blocks, err := switchportBlocks(raw)
 	if err != nil {
 		return nil, err
@@ -127,7 +131,15 @@ func readVLANs(cli *transport.CLI, names []string) (map[string]model.PortSetting
 	pvids := briefPVIDs(brief)
 	out := make(map[string]model.PortSettings, len(names))
 	for _, name := range names {
-		v, err := portVLAN(blocks[name], pvids[name])
+		if pvids[name] == 0 {
+			return nil, fmt.Errorf("%s 未在二层接口表中确认端口和 PVID", name)
+		}
+		var v model.PortSettings
+		if feature == "vlan" {
+			v, err = portVLAN(blocks[name], pvids[name])
+		} else {
+			v, err = portSettings(feature, blocks[name])
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -136,16 +148,29 @@ func readVLANs(cli *transport.CLI, names []string) (map[string]model.PortSetting
 	return out, nil
 }
 
-func addVLANs(ports []model.Interface, brief, raw string) {
+func inventorySettings(ports []model.Interface, brief, raw string, lldp *model.PortPlan) map[string]model.PortSettings {
 	blocks, err := switchportBlocks(raw)
 	if err != nil {
-		return
+		return nil
 	}
 	pvids := briefPVIDs(brief)
-	for i := range ports {
-		p := &ports[i]
+	vlans := map[string]model.PortSettings{}
+	for _, p := range ports {
 		if v, err := portVLAN(blocks[p.Name], pvids[p.Name]); err == nil {
-			p.Switch = &v
+			vlans[p.Name] = v
+		}
+		if pvids[p.Name] > 0 {
+			if ag, err := portSettings("lacp", blocks[p.Name]); err == nil {
+				v := vlans[p.Name]
+				v.LACP, v.Group = ag.LACP, ag.Group
+				vlans[p.Name] = v
+			}
+		}
+		if lldp != nil && lldp.Global && pvids[p.Name] > 0 {
+			if v, err := portSettings("lldp", blocks[p.Name]); err == nil {
+				lldp.Ports[p.Name] = v
+			}
 		}
 	}
+	return vlans
 }

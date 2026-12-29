@@ -112,7 +112,7 @@ func (m *monitor) planPorts(ctx context.Context, c *change, names []string) erro
 		}
 		peers[v.Group] = peer
 	}
-	if err := row.allPorts.checkGroups(); err != nil {
+	if err := row.allPorts.checkGroups(true); err != nil {
 		return err
 	}
 	if maps.Equal(c.SwitchBefore, c.SwitchAfter) {

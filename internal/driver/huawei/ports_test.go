@@ -10,7 +10,7 @@ import (
 
 func TestVRPPortSession(t *testing.T) {
 	const port = "GigabitEthernet0/0/11"
-	const global = "display current-configuration | include lldp enable"
+	const global = "display lldp local"
 	const show = "display current-configuration interface " + port
 	const enter = "interface " + port
 	for _, tc := range []struct {
@@ -36,7 +36,7 @@ func TestVRPPortSession(t *testing.T) {
 				case "screen-length 0 temporary":
 					return "<leaf>"
 				case global:
-					return "lldp enable\r\n undo lldp enable\r\n<leaf>"
+					return "LLDP Status    :enabled (default is enabled)\r\n<leaf>"
 				case show:
 					return "#\r\n" + enter + "\r\n" + current + "\r\n#\r\nreturn\r\n<leaf>"
 				case "system-view":
@@ -99,7 +99,7 @@ func TestReadEthTrunk(t *testing.T) {
 
 func TestVRPEnableGlobalLLDP(t *testing.T) {
 	const port = "GigabitEthernet0/0/11"
-	const global = "display current-configuration | include lldp enable"
+	const global = "display lldp local"
 	const show = "display current-configuration interface " + port
 	const enter = "interface " + port
 	plan := []string{"system-view", "lldp enable", enter, "lldp enable", "lldp admin-status txrx", "quit", "return"}
@@ -111,9 +111,9 @@ func TestVRPEnableGlobalLLDP(t *testing.T) {
 			return "<leaf>"
 		case global:
 			if !enabled {
-				return " lldp enable\r\n<leaf>"
+				return "LLDP Status :disabled\r\nLLDP Enable Status :enabled\r\n<leaf>"
 			}
-			return "lldp enable\r\n<leaf>"
+			return "LLDP Status :enabled\r\n<leaf>"
 		case show:
 			return "#\r\n" + enter + "\r\n lldp admin-status txrx\r\n#\r\nreturn\r\n<leaf>"
 		case "system-view", "quit":
@@ -140,5 +140,30 @@ func TestVRPEnableGlobalLLDP(t *testing.T) {
 	after, err := d.portSession(s).Run(req)
 	if err != nil || !after.Global || after.Ports[port].LLDP != "on" {
 		t.Fatal(after, err)
+	}
+}
+
+func TestVRPCustomPVIDProtectModeChange(t *testing.T) {
+	const port = "GigabitEthernet0/0/11"
+	const show = "display current-configuration interface " + port
+	d := scriptedTerminal(t, chassis, func(cmd string) string {
+		if cmd == show {
+			return "interface " + port + "\r\n port link-type trunk\r\n port trunk pvid vlan 1015\r\n port trunk allow-pass vlan 99 1015 1030\r\n#\r\n<leaf>"
+		}
+		return "<leaf>"
+	}, "screen-length 0 temporary", show, show)
+	s, err := d.connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	req := model.PortRequest{Feature: "vlan", Ports: []string{port}}
+	plan, err := d.portSession(s).Run(req)
+	if v := plan.Ports[port]; err != nil || v.PVID != 1015 || v.ReadOnly || v.VLANs != "1,99,1015,1030" {
+		t.Fatal(v, err)
+	}
+	req.Targets = map[string]model.PortSettings{port: {Mode: "access", VLANs: "99"}}
+	if preview, err := d.portSession(s).Run(req); err == nil || len(preview.Commands) != 0 {
+		t.Fatal("preview accepted on read-only port", preview)
 	}
 }

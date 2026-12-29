@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -133,23 +135,46 @@ func (s *session) collect(address string, full bool) (model.Snapshot, error) {
 		return snap, err
 	}
 	snap.Neighbors, snap.LLDP = neighbors(raw, s.chassis)
-	if snap.LLDP == "unavailable" {
-		status, e := s.read("display lldp status | include Global")
-		if e != nil {
-			return snap, e
-		}
-		if on, ok := globalLLDP(status); ok {
-			snap.LLDP = "disabled"
-			if on {
+	var lldp *model.PortPlan
+	if raw, err := s.read("display lldp status"); err == nil {
+		if plan, err := lldpPorts(raw, s.chassis); err == nil {
+			lldp = &plan
+			if !plan.Global {
+				snap.LLDP = "disabled"
+			} else if snap.LLDP == "unavailable" {
 				snap.LLDP = "h3c"
 			}
 		}
 	}
+	states := map[string]model.PortSettings{}
+	if s.chassis != MSR3640 {
+		names := make([]string, len(snap.Interfaces))
+		for i, p := range snap.Interfaces {
+			names[i] = p.Name
+		}
+		blocks, _ := s.interfaceConfigs(names)
+		groups := map[string]bool{}
+		for _, name := range names {
+			lines, ok := blocks[name]
+			if !ok {
+				continue
+			}
+			v, _ := vlan(lines)
+			if ag, err := s.aggregation(lines, groups); err == nil {
+				v.LACP, v.Group, v.Aggregate = ag.LACP, ag.Group, ag.Aggregate
+			}
+			states[name] = v
+			if lldp != nil && lldp.Global && slices.Contains(lines, "undo lldp enable") {
+				lldp.Ports[name] = model.PortSettings{LLDP: "off"}
+			}
+		}
+	}
+	portcfg.Record(snap.Interfaces, states, lldp)
 	return snap, nil
 }
 
 func (d device) snapshot(ctx context.Context, full bool) (model.Snapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, model.ReadTimeout(full))
 	defer cancel()
 	s, err := d.connect(ctx)
 	if err != nil {

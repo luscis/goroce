@@ -21,6 +21,25 @@ func MAC(raw string) string {
 	return addr.String()
 }
 
+// Interface descriptions are local configuration, independent of the
+// remote LLDP port description. Suppress common factory placeholders.
+func Description(name, value string) string {
+	value = strings.TrimSpace(value)
+	if value == "-" || strings.EqualFold(value, "N/A") || strings.EqualFold(value, name+" Interface") || strings.EqualFold(value, name) {
+		return ""
+	}
+	return value
+}
+
+func ReadDescription(p *model.Interface, line string) bool {
+	key, v, ok := strings.Cut(line, ":")
+	if !ok || !strings.EqualFold(strings.TrimSpace(key), "Description") {
+		return false
+	}
+	p.Description = Description(p.Name, v)
+	return true
+}
+
 var localAddress = regexp.MustCompile(`(?i)^(?:(?:mac|hardware) address\s*(?:is\s+|:\s*)|hardware is [^,]+,\s*address is\s+)(\S+)`)
 
 // Read address fields only within a recognized local interface block.
@@ -36,9 +55,11 @@ func AddMACs(ports []model.Interface, raw string, header *regexp.Regexp, short f
 		if m := header.FindStringSubmatch(line); m != nil {
 			port = byName[short(strings.ReplaceAll(m[1], " ", ""))]
 		} else if port != nil {
-			if m := localAddress.FindStringSubmatch(line); m != nil {
+			if ReadDescription(port, line) {
+				continue
+			}
+			if m := localAddress.FindStringSubmatch(line); m != nil && port.MAC == "" {
 				port.MAC = MAC(m[1])
-				port = nil
 			}
 		}
 	}

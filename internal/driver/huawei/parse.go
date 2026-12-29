@@ -54,6 +54,9 @@ func ports(raw string) ([]model.Interface, error) {
 		if port == nil {
 			continue
 		}
+		if ethernet.ReadDescription(port, line) {
+			continue
+		}
 		if m := hardwareAddress.FindStringSubmatch(line); m != nil {
 			port.MAC = ethernet.MAC(m[1])
 		} else if m := speed.FindStringSubmatch(line); m != nil {

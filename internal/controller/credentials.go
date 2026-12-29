@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/luscis/goroce/internal/driver"
 	"golang.org/x/crypto/ssh"
@@ -513,7 +512,7 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), driver.SnapshotTimeout(mode))
 	defer cancel()
 	snap, err := d.Snapshot(ctx)
 	if driver.IsSwitch(mode) {

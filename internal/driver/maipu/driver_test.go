@@ -87,7 +87,7 @@ done
 		t.Fatal(s, err)
 	}
 	p := s.Interfaces[0]
-	if p.Switch == nil || p.Switch.Mode != "trunk" || p.Switch.VLANs != "1,500" || s.Interfaces[1].Switch == nil || s.Interfaces[1].Switch.Mode != "access" || s.Interfaces[1].Switch.VLANs != "1" {
+	if p.Switch == nil || p.Switch.LLDP != "off" || p.Switch.Mode != "trunk" || p.Switch.VLANs != "1,500" || s.Interfaces[1].Switch == nil || s.Interfaces[1].Switch.Mode != "access" || s.Interfaces[1].Switch.VLANs != "1" {
 		t.Fatal("incorrect scanned VLANs", p.Switch, s.Interfaces[1].Switch)
 	}
 	if p.Name != "te0/1" || p.MAC != "00:11:22:33:44:55" || p.Speed != "10G" || p.State != "up" || p.QoS == nil || p.QoS.PFC != nil || p.QoS.Marking == nil || *p.QoS.Marking || s.Interfaces[1].Speed != "" {

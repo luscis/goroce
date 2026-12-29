@@ -70,7 +70,7 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 | `sonic-ssh` | SONiC | No | State and counters. With access to QoS tables, reads priority 3 PFC and the green WRED curve for queue 3 |
 | `fakenos` | FakeNOS `cisco_nxos` simulator | Yes | Check port state and cabling and rehearse changes in the [integration lab](tests/lab/README.md) |
 
-Onyx, Cisco, Maipu, Huawei and the three H3C switches support separate previews and confirmed changes for [port LLDP enablement and VLAN settings](docs/usage.en.md#switch-ports).
+Onyx, Cisco, Maipu, Huawei and the three H3C switches support separate previews and confirmed changes for [port LLDP, LACP and VLAN settings](docs/usage.en.md#switch-ports).
 
 ### Inspect one device
 

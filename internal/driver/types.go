@@ -1,10 +1,16 @@
 package driver
 
 import (
+	"time"
+
 	"github.com/luscis/goroce/internal/driver/fakenos"
 	"github.com/luscis/goroce/internal/driver/linux"
 	"github.com/luscis/goroce/internal/driver/model"
 )
+
+func SnapshotTimeout(mode string) time.Duration {
+	return model.ReadTimeout(IsSwitch(mode))
+}
 
 // The driver API shares one wire format across all platform packages.
 type (

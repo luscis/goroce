@@ -101,11 +101,16 @@ func TestNXOSSession(t *testing.T) {
 				} else {
 					cmds = append(cmds, "show interface priority-flow-control detail | json", "show running-config ipqos")
 				}
+				if mode == transport.Full {
+					cmds = append(cmds, "show feature | include lldp", "show running-config interface")
+				}
 				for _, cmd := range cmds {
 					if !input.Scan() || input.Text() != cmd {
 						return fmt.Errorf("expected %s got %s", cmd, input.Text())
 					}
 					raw := map[string]string{
+						"show feature | include lldp":                        "lldp 1 enabled",
+						"show running-config interface":                      "interface Ethernet1/1\n switchport mode trunk\n switchport trunk allowed vlan 5-7\n no lldp transmit\n",
 						"show version | json":                                `{"chassis_id":"Nexus9000 C93180YC-FX3 chassis","kickstart_ver_str":"10.3(4a)"}`,
 						"show interface | json":                              nxTestInterfaces,
 						"show lldp neighbors detail | json":                  `{"TABLE_nbor_detail":{"ROW_nbor_detail":{"l_port_id":"Ethernet1/1","port_id":"aaaa.bbbb.cccc","port_desc":"enp1s0f0","sys_name":"node-1"}},"neigh_count":1}`,
@@ -131,6 +136,9 @@ func TestNXOSSession(t *testing.T) {
 	}
 	if scan.Hostname != "leaf-a0" || !strings.Contains(scan.ProductModel, "93180YC") || scan.ProductVersion != "10.3(4a)" || len(scan.Neighbors) != 1 || scan.Neighbors[0].Port != "enp1s0f0" {
 		t.Fatal(scan)
+	}
+	if v := scan.Interfaces[0].Switch; v == nil || v.LLDP != "rx" || v.VLANs != "5-7" {
+		t.Fatal(v)
 	}
 	live, err := d.(device).ReadQoS(ctx)
 	if err != nil {

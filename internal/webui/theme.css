@@ -307,6 +307,9 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .specs .used { --lamp:var(--good);--lamp-bg:#102820 }
 .specs .unknown { --lamp:var(--warning);--lamp-bg:#332719 }
 .specs .free { --lamp:#939dad;--lamp-bg:#171b22 }
+.portLayout { display:inline-flex;border:1px solid var(--edge);border-radius:7px;padding:2px;gap:2px;background:var(--inset) }
+.portLayout button { font-size:12px;min-height:28px;padding:3px 12px;border:0;border-radius:4px;background:transparent;color:var(--secondary) }
+.portLayout button[aria-pressed=true] { background:var(--selected);color:var(--blue) }
 .hcaSlot {
   background:var(--raised);
   border:1px solid var(--edge);
@@ -329,6 +332,7 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 #topologyLegend span { display:inline-flex;align-items:center;gap:8px }
 #topologyLegend small { margin-left:auto;color:var(--muted) }
 .isolatedKey::before { content:"";width:24px;height:12px;border:1px dashed var(--muted);border-radius:3px;background:var(--panel) }
+.interfaceDescription { display:block;max-width:28ch;white-space:normal;overflow-wrap:anywhere;line-height:1.4;margin-top:3px }
 #pendingNodes .isolatedNodes { margin-top:10px }
 #canvas:is(:fullscreen,.expanded):has(#topologyLegend:not(:empty)) #viewport { height:calc(100dvh - 146px) }
 .isolatedNodes { padding:12px 16px;background:var(--inset);border-radius:8px }
@@ -668,7 +672,7 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .switchPorts .buttons { flex-wrap:wrap }
 .switchPorts + gr-pages td:has([data-pick-port]) { width:48px; text-align:center }
 .switchPorts + gr-pages tr:has([data-pick-port]:checked) td { background:var(--inset) }
-[data-port-value] { line-height:1.6; max-width:220px; white-space:normal; overflow-wrap:anywhere }
+[data-port-value] { line-height:1.6; width:max-content; max-width:220px; white-space:pre-line; overflow-wrap:anywhere }
 [data-port-value] small { display:block }
 .portTarget { color:var(--accent) }
 .portMatch { color:#70d7ab }

@@ -43,6 +43,14 @@ func ModelDriver(mode string) string {
 	return mode
 }
 
+func SupportsPVID(mode string) bool {
+	switch ModelDriver(mode) {
+	case H3CComware, HuaweiS5720S, MaipuNSS5820, Cisco93180:
+		return true
+	}
+	return false
+}
+
 func IsSwitch(mode string) bool {
 	switch ModelDriver(mode) {
 	case NetworkOSE550, H3CComware, HuaweiS5720S, MaipuNSS5820, Cisco93180, NvidiaSN2010, "sonic-ssh", "fakenos":

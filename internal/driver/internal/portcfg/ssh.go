@@ -14,7 +14,7 @@ import (
 // SSHProfile describes the two platforms with a running-config interface view.
 type SSHProfile struct {
 	EnableLLDP string
-	ReadVLANs  func(*transport.CLI, []string) (map[string]model.PortSettings, error)
+	ReadPorts  func(*transport.CLI, string, []string) (map[string]model.PortSettings, error)
 	Start      func(*transport.CLI) error
 	Valid      func(string) bool
 	Interface  func(string) string
@@ -33,18 +33,18 @@ func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientC
 	if err := p.Start(cli); err != nil {
 		return model.PortPlan{}, errors.New("无法核实交换机型号或命令权限")
 	}
-	s := Session{EnableLLDP: p.EnableLLDP, Address: address, Host: cli.Hostname, Platform: cli.ProductModel, Valid: p.Valid, Enter: "configure terminal", Leave: "exit"}
+	s := Session{PVID: true, LACP: true, EnableLLDP: p.EnableLLDP, Address: address, Host: cli.Hostname, Platform: cli.ProductModel, Valid: p.Valid, Enter: "configure terminal", Leave: "exit"}
 	s.Read = func(feature string, ports []string) (model.PortPlan, error) {
 		plan := model.PortPlan{Global: true, Ports: map[string]model.PortSettings{}}
-		if feature == "vlan" && p.ReadVLANs != nil {
-			plan.Ports, err = p.ReadVLANs(cli, ports)
-			return plan, err
-		}
 		if feature == "lldp" {
 			plan.Global, err = p.Global(cli)
 			if err != nil || !plan.Global {
 				return plan, err
 			}
+		}
+		if p.ReadPorts != nil {
+			plan.Ports, err = p.ReadPorts(cli, feature, ports)
+			return plan, err
 		}
 		for _, name := range ports {
 			port := p.Interface(name)

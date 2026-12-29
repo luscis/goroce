@@ -166,6 +166,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 
 	mux.HandleFunc("GET /api/v1/devices/{id}/ports", acl.require("", inv.switchPorts))
 	mux.HandleFunc("PUT /api/v1/devices/{id}/ports", record(db, "config.ports", acl.require("network", inv.switchPorts)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lacp/apply", record(db, "config.lacpApply", acl.require("apply", inv.switchPortCommand)))
 	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lacp/read", record(db, "device.lacpRead", acl.require("scan", inv.switchPortCommand)))
 	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lldp/read", record(db, "device.lldpRead", acl.require("scan", inv.switchPortCommand)))
 	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lldp/apply", record(db, "config.lldpApply", acl.require("apply", inv.switchPortCommand)))
@@ -230,7 +231,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 			w.Header().Set("Content-Type", "application/json")
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && (strings.HasPrefix(r.URL.Path, "/api/v1/devices") || strings.HasPrefix(r.URL.Path, "/api/v1/credentials") || strings.HasPrefix(r.URL.Path, "/api/v1/qos") || strings.HasPrefix(r.URL.Path, "/api/v1/network")) {
-			portApply := strings.HasSuffix(r.URL.Path, "/ports/lldp/apply") || strings.HasSuffix(r.URL.Path, "/ports/vlan/apply")
+			portApply := strings.HasSuffix(r.URL.Path, "/ports/lacp/apply") || strings.HasSuffix(r.URL.Path, "/ports/lldp/apply") || strings.HasSuffix(r.URL.Path, "/ports/vlan/apply")
 			if portApply || strings.HasSuffix(r.URL.Path, "/qos/apply") || r.URL.Path == "/api/v1/network/bond" {
 				if !applyLock.TryLock() {
 					http.Error(w, "设备正在变更，请稍后重试", 409)
@@ -609,12 +610,17 @@ func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, err
 }
 
 func (i inventory) collectSnapshot(parent context.Context, a asset, background, independent bool) ([]byte, int, error) {
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, driver.SnapshotTimeout(a.Driver))
 	defer cancel()
 	d, e := i.scanDriver(a)
 	var s driver.Snapshot
 	if e == nil {
 		s, e = d.Snapshot(ctx)
+		// Optional tables can time out after counters have already arrived.
+		// Do not replace the last complete inventory with a timed-out scan.
+		if e == nil && driver.IsSwitch(a.Driver) {
+			e = ctx.Err()
+		}
 	}
 	if e != nil {
 		if parent.Err() == nil {

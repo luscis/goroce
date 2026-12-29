@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/luscis/goroce/internal/driver/internal/ethernet"
+	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -46,7 +47,7 @@ func (d device) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapsho
 }
 
 func (d device) snapshot(ctx context.Context, mode transport.ReadMode) (model.Snapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, model.ReadTimeout(mode == transport.Full))
 	defer cancel()
 	cli, closeCLI, err := transport.ConnectSwitch(ctx, d.address, d.config)
 	if err != nil {
@@ -117,6 +118,7 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 	if mode == transport.Sample {
 		return s, nil
 	}
+	var lldp *model.PortPlan
 	if mode == transport.Full {
 		raw, err := cli.Run("show lldp")
 		if err != nil {
@@ -125,7 +127,9 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 		switch strings.ToLower(field(raw, "Global status of LLDP")) {
 		case "disable", "disabled":
 			s.LLDP = "disabled"
+			lldp = &model.PortPlan{}
 		case "enable", "enabled":
+			lldp = &model.PortPlan{Global: true, Ports: map[string]model.PortSettings{}}
 			raw, err = cli.Run("show lldp neighbors")
 			if err != nil {
 				return s, err
@@ -148,9 +152,9 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 		if raw, err := cli.RunMyPowerTable("show interface switchport"); err == nil {
 			ethernet.AddMACs(s.Interfaces, raw, myPowerMACHeader, short)
 		}
-		if cfg, err := cli.Run(vlanCommand); err == nil {
-			addVLANs(s.Interfaces, brief, cfg)
-		}
+		cfg, _ := cli.Run(vlanCommand)
+		vlans := inventorySettings(s.Interfaces, brief, cfg, lldp)
+		portcfg.Record(s.Interfaces, vlans, lldp)
 	}
 	return s, nil
 }
@@ -164,11 +168,16 @@ func short(name string) string {
 }
 
 func ports(raw string) ([]model.Interface, error) {
+	desc := -1
 	var out []model.Interface
 	seen := map[string]bool{}
 	for _, line := range strings.Split(raw, "\n") {
 		f := strings.Fields(line)
 		if len(f) == 0 {
+			continue
+		}
+		if f[0] == "Interface" {
+			desc = strings.Index(line, "Desc")
 			continue
 		}
 		name := short(f[0])
@@ -180,6 +189,9 @@ func ports(raw string) ([]model.Interface, error) {
 		}
 		seen[name] = true
 		p := model.Interface{Name: name, State: strings.ToLower(f[2])}
+		if desc > 0 && desc < len(line) {
+			p.Description = ethernet.Description(name, line[desc:])
+		}
 		if mbps, err := strconv.Atoi(f[3]); err == nil && mbps > 0 {
 			p.Speed = fmt.Sprintf("%dM", mbps)
 			if mbps%1000 == 0 {

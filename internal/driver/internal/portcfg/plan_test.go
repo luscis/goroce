@@ -21,7 +21,7 @@ func TestValidateBeforeRead(t *testing.T) {
 		{Feature: "lldp", Ports: []string{"p1\nexit"}},
 		{Feature: "lldp", Ports: []string{"p1", "p1"}},
 		{Feature: "lldp", Ports: []string{"p1"}, Digest: "confirm"},
-		{Feature: "lldp", Ports: []string{"p1"}, Targets: map[string]model.PortSettings{"p1": {LLDP: "off"}}},
+		{Feature: "lldp", Ports: []string{"p1"}, Targets: map[string]model.PortSettings{"p1": {LLDP: "invalid"}}},
 		{Feature: "lldp", Ports: []string{"p1"}, Targets: map[string]model.PortSettings{"p2": {LLDP: "on"}}},
 		{Feature: "vlan", Ports: []string{"p1"}, Targets: map[string]model.PortSettings{"p1": {Mode: "trunk", VLANs: "10\nexit"}}},
 		{Feature: "vlan", Ports: []string{"p1"}, Targets: map[string]model.PortSettings{"p1": {Mode: "access", VLANs: "20", LLDP: "on"}}},
@@ -105,5 +105,70 @@ func TestAggregation(t *testing.T) {
 		if _, err := Aggregation(lines); err == nil {
 			t.Fatal(lines)
 		}
+	}
+}
+
+func TestPortTargetsAndReadback(t *testing.T) {
+	const port = "p1"
+	var commands []string
+	set := model.PortSettings{Mode: "trunk", VLANs: "1,10", PVID: 10}
+	s := Session{PVID: true, LACP: true, Valid: func(n string) bool { return n == port },
+		Read: func(string, []string) (model.PortPlan, error) {
+			return model.PortPlan{Global: true, Ports: map[string]model.PortSettings{port: set}}, nil
+		},
+		Changes: func(_ string, from, to model.PortSettings) ([]string, error) {
+			return PVIDCommands(from, to, "pvid ", "reset")
+		},
+		Apply: func(c []string) error { commands = c; set.PVID = 0; return nil }}
+	req := model.PortRequest{Feature: "vlan", Ports: []string{port}, Targets: map[string]model.PortSettings{}}
+	for _, bad := range []model.PortSettings{
+		{Mode: "trunk", VLANs: "1"}, {Mode: "trunk", VLANs: "1,10", PVID: 3},
+		{Mode: "access", VLANs: "1", PVID: 1}, {Mode: "trunk", VLANs: "1,10", PVID: 4095},
+	} {
+		req.Targets[port] = bad
+		if _, err := s.Run(req); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	req.Targets[port] = model.PortSettings{Mode: "trunk", VLANs: "1,10", PVID: 1}
+	plan, err := s.Run(req)
+	if err != nil || len(commands) != 0 || len(plan.Commands) != 3 || plan.Commands[1] != "reset" {
+		t.Fatal(plan, err)
+	}
+	req.Digest = plan.Digest
+	set.PVID = 0
+	if _, err = s.Run(req); err == nil || len(commands) > 0 {
+		t.Fatal("stale preview applied")
+	}
+	set.PVID = 10
+	if _, err = s.Run(req); err != nil || len(commands) != 1 || set.PVID != 0 {
+		t.Fatal(commands, err)
+	}
+}
+
+func TestGroupCreationOnceAndVerification(t *testing.T) {
+	ports := []string{"p1", "p2"}
+	before := map[string]model.PortSettings{"p1": {LACP: "off"}, "p2": {LACP: "off"}}
+	targets := map[string]model.PortSettings{"p1": {LACP: "active", Group: 9}, "p2": {LACP: "active", Group: 9}}
+	req := model.PortRequest{Feature: "lacp", Ports: ports, Targets: targets}
+	s := Session{LACP: true, Aggregate: "Bridge-Aggregation", Valid: func(n string) bool { return true },
+		PrepareGroup: func(int, string) ([]string, error) { return []string{"create group"}, nil },
+		Read:         func(string, []string) (model.PortPlan, error) { return model.PortPlan{Ports: before}, nil },
+		Changes:      func(name string, from, to model.PortSettings) ([]string, error) { return []string{"join " + name}, nil },
+		Apply: func(c []string) error {
+			for _, p := range ports {
+				v := targets[p]
+				v.Aggregate = "Bridge-Aggregation"
+				before[p] = v
+			}
+			return nil
+		}}
+	plan, err := s.Run(req)
+	if err != nil || len(plan.Commands) != 5 || plan.Commands[1] != "create group" {
+		t.Fatal(plan, err)
+	}
+	req.Digest = plan.Digest
+	if _, err = s.Run(req); err != nil {
+		t.Fatal(err)
 	}
 }

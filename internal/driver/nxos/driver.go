@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/luscis/goroce/internal/driver/internal/ethernet"
+	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -46,7 +47,7 @@ func (n device) ReadQoS(ctx context.Context) (model.Snapshot, error) {
 }
 
 func (n device) snapshot(ctx context.Context, mode transport.ReadMode) (model.Snapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, model.ReadTimeout(mode == transport.Full))
 	defer cancel()
 	cli, closeCLI, err := transport.ConnectSwitch(ctx, n.address, n.config)
 	if err != nil {
@@ -130,6 +131,29 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 		return s, err
 	}
 	addNXQoS(s.Interfaces, pfc, policies)
+	if mode == transport.Full {
+		var lldp *model.PortPlan
+		if on, err := globalLLDP(cli); err == nil {
+			lldp = &model.PortPlan{Global: on, Ports: map[string]model.PortSettings{}}
+		}
+		vlans := map[string]model.PortSettings{}
+		if raw, err := cli.Run("show running-config interface"); err == nil {
+			for name, lines := range nxInterfaceBlocks(raw) {
+				if v, err := portSettings("vlan", lines); err == nil {
+					vlans[name] = v
+				}
+				if ag, err := portSettings("lacp", lines); err == nil {
+					v := vlans[name]
+					v.LACP, v.Group = ag.LACP, ag.Group
+					vlans[name] = v
+				}
+				if lldp != nil && lldp.Global {
+					lldp.Ports[name], _ = portSettings("lldp", lines)
+				}
+			}
+		}
+		portcfg.Record(s.Interfaces, vlans, lldp)
+	}
 	return s, nil
 }
 
@@ -206,7 +230,7 @@ func nxPorts(raw string) ([]model.Interface, error) {
 			return nil, errors.New("invalid or duplicate NX-OS interface")
 		}
 		seen[name] = true
-		p := model.Interface{Name: name, State: state, Speed: nxValue(r, "eth_speed"), MAC: ethernet.MAC(nxValue(r, "eth_hw_addr"))}
+		p := model.Interface{Name: name, State: state, Description: ethernet.Description(name, nxValue(r, "desc", "description", "eth_desc")), Speed: nxValue(r, "eth_speed"), MAC: ethernet.MAC(nxValue(r, "eth_hw_addr"))}
 		for key, label := range nxCounters {
 			v, err := strconv.ParseUint(nxValue(r, key), 10, 64)
 			if err != nil {

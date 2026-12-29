@@ -53,7 +53,9 @@ System name :mgmt
 func terminal(t *testing.T, modelName string, commands ...string) device {
 	t.Helper()
 	return scriptedTerminal(t, modelName, func(cmd string) string {
-		return map[string]string{"display interface": counters, "display lldp neighbor": lldp}[cmd] + "<leaf>"
+		return map[string]string{"display interface": counters, "display lldp neighbor": lldp,
+			"display lldp local": "LLDP Status   :enabled  (default is enabled)\r\n",
+			"display current-configuration interface GigabitEthernet": "interface GigabitEthernet0/0/11\r\n port link-type trunk\r\n port trunk pvid vlan 1015\r\n port trunk allow-pass vlan 99 1015 1030\r\n#\r\ninterface GigabitEthernet0/0/28\r\n undo lldp enable\r\n#\r\n"}[cmd] + "<leaf>"
 	}, commands...)
 }
 
@@ -106,12 +108,18 @@ func scriptedTerminal(t *testing.T, modelName string, reply func(string) string,
 }
 
 func TestSnapshot(t *testing.T) {
-	d := terminal(t, chassis, "screen-length 0 temporary", "display interface", "display lldp neighbor")
+	d := terminal(t, chassis, "screen-length 0 temporary", "display interface", "display lldp neighbor", "display lldp local", "display current-configuration interface GigabitEthernet")
 	s, err := d.Snapshot(context.Background())
 	if err != nil || len(s.Interfaces) != 2 || s.ProductModel != chassis || s.Hostname != "leaf" || s.ProductVersion != "5.170 (S5720 V200R011C10SPC600)" || s.CounterTime.IsZero() || s.CounterEnd.Before(s.CounterTime) {
 		t.Fatal(s, err)
 	}
 	p := s.Interfaces[0]
+	if v := p.Switch; v == nil || v.Mode != "trunk" || v.PVID != 1015 || v.ReadOnly || v.VLANs != "1,99,1015,1030" || v.LLDP != "on" {
+		t.Fatal(v)
+	}
+	if v := s.Interfaces[1].Switch; v == nil || v.LLDP != "off" || v.Mode != "hybrid" {
+		t.Fatal(v)
+	}
 	if p.Name != "GigabitEthernet0/0/11" || p.MAC != "00:25:9e:03:cb:a1" || s.Interfaces[1].MAC != "" || p.State != "up" || p.Speed != "1000M" || s.Interfaces[1].State != "down" || *s.Interfaces[1].Counters["rx_bytes"] != 0 || p.QoS != nil {
 		t.Fatal(p)
 	}

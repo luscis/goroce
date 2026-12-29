@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
@@ -31,7 +30,7 @@ func inspect(fs *flag.FlagSet, args []string) error {
 	if e != nil {
 		return e
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), driver.SnapshotTimeout(*mode))
 	defer cancel()
 	snap, e := d.Snapshot(ctx)
 	if e != nil {

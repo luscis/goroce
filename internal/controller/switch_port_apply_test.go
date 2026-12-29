@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -72,14 +73,18 @@ func TestSwitchPortCommands(t *testing.T) {
 		t.Fatal(d.requests)
 	}
 	d.requests = nil
-	for feature, expected := range map[string]driver.PortSettings{"lldp": {LLDP: "on"}, "vlan": {Mode: "trunk", VLANs: "10-12,20"}} {
+	for feature, expected := range map[string]driver.PortSettings{"lldp": {LLDP: "on"}, "lacp": {LACP: "active", Group: 4}, "vlan": {Mode: "trunk", VLANs: "10-12,20"}} {
 		url := path + "/" + feature
-		qosCall(t, h, "POST", url+"/read", scenarioToken, portCommandRequest{DeviceRevision: 5, Ports: ports}, 200, nil)
+		qosCall(t, h, "POST", url+"/read", scenarioToken, portCommandRequest{DeviceRevision: req.DeviceRevision, Ports: ports}, 200, nil)
 		var plan driver.PortPlan
 		qosCall(t, h, "POST", url+"/apply", scenarioToken, req, 200, &plan)
 		confirm := req
 		confirm.Confirm, confirm.Digest = true, plan.Digest
-		qosCall(t, h, "POST", url+"/apply", scenarioToken, confirm, 200, nil)
+		qosCall(t, h, "POST", url+"/apply", scenarioToken, confirm, 200, &plan)
+		if plan.DeviceRevision != req.DeviceRevision+1 {
+			t.Fatal(plan)
+		}
+		req.DeviceRevision = plan.DeviceRevision
 		if len(d.requests) != 3 || d.requests[0].Targets != nil || d.requests[0].Feature != feature || d.requests[1].Digest != "" || d.requests[2].Digest == "" {
 			t.Fatal(d.requests)
 		}
@@ -89,6 +94,16 @@ func TestSwitchPortCommands(t *testing.T) {
 			}
 		}
 		d.requests = nil
+	}
+	var raw []byte
+	var fresh driver.Snapshot
+	if err := db.QueryRow("SELECT snapshot FROM devices WHERE id=1").Scan(&raw); err != nil || json.Unmarshal(raw, &fresh) != nil {
+		t.Fatal(err)
+	}
+	for _, p := range fresh.Interfaces {
+		if p.Switch == nil || p.Switch.LLDP != "on" || p.Switch.Group != 4 || p.Switch.VLANs != "10-12,20" {
+			t.Fatal(p)
+		}
 	}
 	var saved portTargets
 	qosCall(t, h, "PUT", policy, scenarioToken, map[string]any{"Revision": 1, "Ports": ports, "Feature": "vlan", "Clear": true}, 200, &saved)

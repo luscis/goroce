@@ -118,18 +118,25 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		goal := policy.Ports[name]
-		if feature == "lldp" {
-			if goal.LLDP != "on" {
-				http.Error(w, "所选端口须先保存 LLDP 开启收发目标", 409)
+		switch feature {
+		case "lldp":
+			if goal.LLDP != "on" && goal.LLDP != "off" {
+				http.Error(w, "所选端口须先保存 LLDP 目标", 409)
 				return
 			}
-			request.Targets[name] = driver.PortSettings{LLDP: "on"}
-		} else {
+			request.Targets[name] = driver.PortSettings{LLDP: goal.LLDP}
+		case "lacp":
+			if goal.LACP == "" {
+				http.Error(w, "所选端口须先保存 LACP 目标", 409)
+				return
+			}
+			request.Targets[name] = driver.PortSettings{LACP: goal.LACP, Group: goal.Group}
+		case "vlan":
 			if goal.Mode == "" || goal.VLANs == "" {
 				http.Error(w, "所选端口须先保存 VLAN 目标", 409)
 				return
 			}
-			request.Targets[name] = driver.PortSettings{Mode: goal.Mode, VLANs: goal.VLANs}
+			request.Targets[name] = driver.PortSettings{Mode: goal.Mode, VLANs: goal.VLANs, PVID: goal.PVID}
 		}
 	}
 	if tx.Commit() != nil {
@@ -153,6 +160,51 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), 502)
 		return
+	}
+	if req.Confirm {
+		// Preserve unrelated observations. Only store verified values from
+		// this write, never the requested target or a stale preview.
+		for idx := range dev.nics {
+			nic := &dev.nics[idx]
+			if !seen[nic.Name] {
+				continue
+			}
+			v, ok := plan.Ports[nic.Name]
+			if !ok {
+				http.Error(w, "命令已发送，但回读不完整，请重新扫描", 502)
+				return
+			}
+			if nic.Switch == nil {
+				nic.Switch = &driver.PortSettings{}
+			}
+			old := nic.Switch
+			switch feature {
+			case "lldp":
+				old.LLDP = v.LLDP
+			case "lacp":
+				old.LACP, old.Group, old.Aggregate = v.LACP, v.Group, v.Aggregate
+				if old.Mode == "member" && v.LACP == "off" {
+					old.Mode = ""
+					old.ReadOnly = false
+				}
+			case "vlan":
+				v.LLDP, v.LACP, v.Group, v.Aggregate = old.LLDP, old.LACP, old.Group, old.Aggregate
+				nic.Switch = &v
+			}
+		}
+		raw, err := json.Marshal(dev.nics)
+		var updated int64
+		if err == nil {
+			result, e := i.db.ExecContext(ctx, `UPDATE devices SET snapshot=json_set(snapshot,'$.Interfaces',json(?)),revision=revision+1 WHERE id=? AND revision=?`, string(raw), a.ID, a.Revision)
+			if e == nil {
+				updated, _ = result.RowsAffected()
+			}
+		}
+		if updated != 1 {
+			http.Error(w, "设备已回读确认，快照更新失败，请重新扫描后再操作", 409)
+			return
+		}
+		plan.DeviceRevision = a.Revision + 1
 	}
 	json.NewEncoder(w).Encode(plan)
 }

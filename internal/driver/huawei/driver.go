@@ -97,7 +97,7 @@ func (s *session) run(cmd string) (string, error) {
 
 func (s *session) collect(address string, full bool) (model.Snapshot, error) {
 	snap := model.Snapshot{Target: address, Time: time.Now().UTC(), Hostname: strings.Trim(s.prompt, "<>"), ProductModel: chassis, ProductVersion: s.version, LLDP: "unavailable"}
-	if err := s.SetDeadline(time.Now().Add(12 * time.Second)); err != nil {
+	if err := s.SetDeadline(time.Now().Add(model.ReadTimeout(full))); err != nil {
 		return snap, err
 	}
 	snap.CounterTime = time.Now().UTC()
@@ -115,11 +115,12 @@ func (s *session) collect(address string, full bool) (model.Snapshot, error) {
 		return snap, err
 	}
 	snap.Neighbors, snap.LLDP = neighbors(raw)
+	s.inventoryPorts(snap.Interfaces)
 	return snap, nil
 }
 
 func (d device) snapshot(ctx context.Context, full bool) (model.Snapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, model.ReadTimeout(full))
 	defer cancel()
 	s, err := d.connect(ctx)
 	if err != nil {
