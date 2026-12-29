@@ -170,7 +170,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       root.innerHTML = `<form id="credentialForm">
       <label>${tr("认证方式", "Authentication")}<select name="Kind">${options}</select></label>
       <div class="credentialFields"></div>
-      <small>${old.Uses ? tr("更新将影响以下数量的设备", "Devices affected by this change") + " · " + old.Uses : tr("密码和私钥加密保存，保存后无法查看。", "Passwords and private keys are encrypted and cannot be viewed after saving.")}</small>
+      <small>${old.Uses ? tr("更新将影响以下数量的设备", "Devices affected by this change") + " · " + old.Uses : tr("密码和私钥加密保存，页面不会回显。", "Passwords and private keys are stored encrypted and are never shown on this page.")}</small>
       <div role="alert"></div><div class="actions"><button type="button">${tr("取消", "Cancel")}</button><button type="submit" class="add">${tr("保存凭据", "Save credential")}</button></div></form>`;
       const form = root.querySelector("form"),
         f = form.elements;
@@ -205,6 +205,63 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         });
       };
     }
+    function exportForm(items) {
+      root.innerHTML = `<form id="credentialExport" method="post" autocomplete="off">
+        <strong>${tr("批量导出凭据 · CSV","Export credentials · CSV")}</strong>
+        <small>${tr("密码和独立 SSH 私钥会写入 CSV。控制器密钥只导出账号信息。请用支持 AES-256 的工具解压 ZIP，妥善保管解压后的明文文件。","The CSV includes passwords and individual SSH private keys. Controller key profiles include only account information. Use an AES-256 compatible ZIP tool and protect the extracted plaintext file.")}</small>
+        <fieldset><legend>${tr("选择凭据","Select credentials")}</legend>
+          <div class="row"><label><input type="checkbox" name="All">${tr("全选","Select all")}</label><small role="status"></small></div>
+          <div class="exportProfiles">${items.map(c => `<label><input type="checkbox" name="ID" value="${c.ID}"><span>${esc(c.Name)} <small>${esc(c.User)} · ${kinds[c.Kind]}</small></span></label>`).join("")}</div>
+        </fieldset>
+        <label>${tr("重新输入管理员登录令牌","Re-enter your administrator token")}<input type="password" name="Token" required autocomplete="off" spellcheck="false"></label>
+        <label>${tr("文件口令（至少 6 个字符，不能使用登录令牌）","Archive passphrase (at least 6 characters, different from your token)")}<input type="password" name="Passphrase" autocomplete="new-password" required minlength="6"></label>
+        <label>${tr("确认文件口令","Confirm passphrase")}<input type="password" name="Confirm" autocomplete="new-password" required minlength="6"></label>
+        <div role="alert"></div><div class="actions"><button type="button">${tr("取消","Cancel")}</button><button type="submit" class="add" disabled>${tr("验证并下载加密 ZIP","Verify and download encrypted ZIP")}</button></div>
+      </form>`;
+      const form = root.querySelector("form"), f = form.elements;
+      const boxes = [...form.querySelectorAll('[name=ID]')];
+      const selected = () => boxes.filter(b => b.checked).map(b => Number(b.value));
+      function update() {
+        const count = selected().length;
+        f.All.checked = count === boxes.length;
+        f.All.indeterminate = count > 0 && count < boxes.length;
+        form.querySelector("[role=status]").textContent = tr("已选 ","Selected ") + count + " / " + boxes.length;
+        form.querySelector("[type=submit]").disabled = !count;
+      }
+      form.onchange = e => {
+        if (e.target === f.All) for (const b of boxes) b.checked = f.All.checked;
+        update();
+      };
+      update();
+      form.querySelector("[type=button]").onclick = () => {
+        form.reset();
+        run(list);
+      };
+      form.onsubmit = e => {
+        e.preventDefault();
+        run(async () => {
+          form.querySelector("[role=alert]").textContent = "";
+          if (f.Passphrase.value !== f.Confirm.value) {
+            f.Token.value = "";
+            throw Error(tr("两次文件口令不一致，请核对后重新验证。","Passphrases do not match. Check them and re-enter your token."));
+          }
+          const body = JSON.stringify({IDs:selected(), Token:f.Token.value.trim(), Passphrase:f.Passphrase.value});
+          f.Token.value = f.Passphrase.value = f.Confirm.value = "";
+          const response = await account.request(path + "/export", {
+            method:"POST", headers:{"Content-Type":"application/json"}, body,
+          });
+          if (!response.ok) throw Error(await account.errorText(response));
+          const file = await response.blob();
+          if (!form.isConnected || !$("#preferences").open) return;
+          const download = document.createElement("a");
+          download.href = URL.createObjectURL(file);
+          download.download = "goroce-credentials.zip";
+          download.click();
+          setTimeout(() => URL.revokeObjectURL(download.href), 30000);
+          await list();
+        });
+      };
+    }
     async function list(active) {
       const { Items, Managed, PublicKey, Fingerprint } = await api();
       if (!root.isConnected) return;
@@ -229,7 +286,9 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         <td>${esc([n.Distro, n.Version].filter(Boolean).join(" ") || "—")}<br><small>${esc(n.Arch || "")}</small></td>
         <td><code>${esc(n.Fingerprint || "—")}</code></td></tr>`).join("");
       root.innerHTML = `<div class="credentialList">
-        <div class="row"><strong>SSH / Telnet · ${Items.length}</strong><button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div>
+        <div class="row"><strong>SSH / Telnet · ${Items.length}</strong><div class="actions">
+          ${currentUser.Permissions.includes("admin") ? `<button id="exportCredentials" ${Items.length ? "" : "disabled"}>${tr("导出 CSV","Export CSV")}</button>` : ""}
+          <button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div></div>
         <div role="alert"></div>
         <gr-pages grouped><div class="tableScroll"><table aria-label="${title}">
           <thead><tr>${columns.map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
@@ -260,6 +319,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
           row.scrollIntoView({ block: "nearest" });
         }
       }
+      root.querySelector("#exportCredentials")?.addEventListener("click", () => exportForm(Items));
       root.querySelector("#newCredential").onclick = () => edit();
       for (const b of root.querySelectorAll("[data-change]"))
         b.onclick = () => edit(Items[b.dataset.change]);

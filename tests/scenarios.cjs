@@ -1154,6 +1154,36 @@ const cards = Number(n),
         await link.waitFor();
       }
       assert.equal(publicKeys.size, 3);
+      await page.click("#exportCredentials");
+      const backup = loc("#credentialExport");
+      const submitBackup = backup.locator("[type=submit]");
+      assert(await submitBackup.isDisabled());
+      await backup.locator("[name=All]").check();
+      const choices = backup.locator("[name=ID]");
+      assert(await choices.count() >= 4);
+      assert.equal(await backup.locator("[name=ID]:checked").count(), await choices.count());
+      await choices.first().uncheck();
+      assert(await backup.locator("[name=All]").evaluate(el => el.indeterminate));
+      const backupToken = backup.locator("[name=Token]");
+      await backupToken.fill(process.env.SCENARIO_TOKEN);
+      await backup.locator("[name=Passphrase]").fill("825193");
+      await backup.locator("[name=Confirm]").fill("825194");
+      await submitBackup.click();
+      await backup.locator("[role=alert]").filter({hasText:"两次文件口令不一致"}).waitFor();
+      assert.equal(await backupToken.inputValue(), "");
+      await backupToken.fill(process.env.SCENARIO_TOKEN);
+      await backup.locator("[name=Confirm]").fill("825193");
+      const pendingBackup = page.waitForEvent("download");
+      await submitBackup.click();
+      const savedBackup = await pendingBackup;
+      assert.equal(savedBackup.suggestedFilename(), "goroce-credentials.zip");
+      const backupChunks = [];
+      for await (const chunk of await savedBackup.createReadStream()) backupChunks.push(chunk);
+      const archive = Buffer.concat(backupChunks);
+      assert.equal(archive.subarray(0,2).toString(), "PK");
+      assert(archive.includes("credentials.csv"));
+      assert(!archive.includes("test-only-password") && !archive.includes(process.env.SCENARIO_TOKEN));
+      await loc("#newCredential").waitFor();
       await page.click("#dismiss");
       await page.route("**/api/v1/credentials", async route => {
         const json = await (await route.fetch()).json();

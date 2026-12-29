@@ -85,7 +85,11 @@ For a live network, run `./goroce serve -discover -db direct.db -https-addr 10.2
 
 When adding a server with **Direct SSH**, select a saved credential by its name, username and authentication method. You do not need to re-enter the password. Choose a **New credential** option under **Authentication** to create one. The form opens automatically if no credentials exist.
 
-In **Settings → Credentials → Add credential**, choose **SSH private key**. Generate a dedicated Ed25519 key pair, upload an unencrypted OpenSSH or PEM private key (up to 64 KiB), or paste the key. After saving, download the public key or copy the Linux install command. Authorize the target account, then select **Saved credential** on the server or switch. Stored private keys cannot be exported.
+In **Settings → Credentials → Add credential**, choose **SSH private key**. Generate a dedicated Ed25519 key pair, upload an unencrypted OpenSSH or PEM private key (up to 64 KiB), or paste the key. After saving, download the public key or copy the Linux install command. Authorize the target account, then select **Saved credential** on the server or switch.
+
+Administrators can select one or more entries under **Settings → Credentials → Export CSV**. Each download requires the current administrator login token and a separate archive passphrase of at least 6 characters. Five consecutive failed checks block exports for that session for one minute.
+
+Use a ZIP tool with AES-256 support to extract `credentials.csv` from `goroce-credentials.zip`. The UTF-8 CSV contains credential names, usernames, types and plaintext passwords or individual SSH private keys. Controller key references have an empty `Secret`. To prevent spreadsheet formulas from running, the exporter prefixes certain values with an apostrophe. Remove the first apostrophe only for the fields listed in `EscapedFields` to recover the original values. Protect the extracted plaintext file.
 
 All Linux servers use `Driver: "linux-ssh"`. Set `AccessMethod` to `join` for registration or `ssh` for direct access. The controller migrates existing devices and their connection methods on upgrade. Legacy probe-only nodes require Python 3.
 

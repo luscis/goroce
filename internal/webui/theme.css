@@ -631,6 +631,10 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .keyStatus.expired { color:var(--warning) }
 #keyEmpty { padding:14px;text-align:center }
 #preferences:has(.credentialList) { width:min(880px,95vw) }
+#credentialExport fieldset { min-width:0 }
+#credentialExport .exportProfiles { max-height:22vh;overflow:auto;border-top:1px solid var(--edge) }
+#credentialExport .exportProfiles small { display:block }
+#credentialExport .row { margin:0 }
 .credentialList { display:grid;grid-template-columns:minmax(0,1fr);gap:12px }
 .credentialList>.row,.credentialList .actions { margin:0 }
 .credentialList .tableScroll { max-height:44vh;margin-bottom:6px }

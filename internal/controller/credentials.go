@@ -81,6 +81,7 @@ func (i inventory) credentialRoutes(mux *http.ServeMux, acl accessControl) {
 		mux.HandleFunc(route, record(i.db, action, acl.require("credentials", i.credentials)))
 	}
 	mux.HandleFunc("GET /api/v1/credentials/{id}/public-key", record(i.db, "credential.public", acl.require("credentials", i.credentialPublicKey)))
+	mux.HandleFunc("POST /api/v1/credentials/export", record(i.db, "credential.export", acl.require("admin", i.exportCredentials(acl.sessions))))
 	mux.HandleFunc("POST /api/v1/credentials/trust-host", record(i.db, "credential.trust", acl.require("admin", i.trustHost)))
 	mux.HandleFunc("POST /api/v1/devices/test", record(i.db, "device.test", acl.require("scan", i.testDevice)))
 }

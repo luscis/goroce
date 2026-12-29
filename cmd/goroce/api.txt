@@ -11,6 +11,7 @@ create-credential       POST   /credentials                json
 update-credential       PUT    /credentials/{id}           json
 delete-credential       DELETE /credentials/{id}
 get-public-key          GET    /credentials/{id}/public-key
+export-credentials      POST   /credentials/export         json binary
 trust-host              POST   /credentials/trust-host     json
 get-topology            GET    /topology
 get-navigation          GET    /navigation

@@ -54,6 +54,10 @@ class Operations:
         """GET /api/v1/credentials/{id}/public-key"""
         return self._request('GET', '/credentials/{id}/public-key'.format(id=self._segment(id, "id")), query=query)
 
+    def export_credentials(self, body, *, query=None):
+        """POST /api/v1/credentials/export"""
+        return self._request('POST', '/credentials/export', query=query, body=body, binary=True)
+
     def trust_host(self, body, *, query=None):
         """POST /api/v1/credentials/trust-host"""
         return self._request('POST', '/credentials/trust-host', query=query, body=body)

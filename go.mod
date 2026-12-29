@@ -3,6 +3,7 @@ module github.com/luscis/goroce
 go 1.23.0
 
 require (
+	github.com/yeka/zip v0.0.0-20231116150916-03d6312748a9
 	golang.org/x/crypto v0.41.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.34.5

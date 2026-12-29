@@ -29,6 +29,7 @@
 | `PUT /credentials/{id}` | `update-credential ID -file FILE` | `update_credential(id, body)` | credentials | 按 ID 更新凭据，字段同创建 |
 | `DELETE /credentials/{id}` | `delete-credential ID` | `delete_credential(id)` | credentials | 删除未使用的凭据 |
 | `GET /credentials/{id}/public-key` | `get-public-key ID` | `get_public_key(id)` | credentials | 读取 PublicKey 和 Fingerprint |
+| `POST /credentials/export` | `export-credentials -session -file - -out backup.zip` | `export_credentials(body)` | admin 会话 | 每次提交选中的 IDs、原登录令牌 Token 和独立文件口令 Passphrase（至少 6 个字符）。返回包含 credentials.csv 的 AES-256 加密 ZIP。 |
 | `POST /credentials/trust-host` | `trust-host -file FILE` | `trust_host(body)` | admin | 只提交 Target、Fingerprint、Challenge，先独立核验指纹 |
 
 ## 拓扑、环境与设备

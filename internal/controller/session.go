@@ -22,8 +22,10 @@ type sessions struct {
 	active map[[32]byte]loginSession
 }
 type loginSession struct {
-	digest  [32]byte
-	expires int64
+	digest             [32]byte
+	expires            int64
+	exportFailures     int
+	exportBlockedUntil int64
 }
 type identity struct {
 	Name        string
