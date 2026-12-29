@@ -683,6 +683,19 @@ const cards = Number(n),
         await page.click(".qos .refresh");
         await loc(".ecnWarning").waitFor();
         assert.match(await page.innerText(".ecnWarning"), /\S+ \(NP\/RP\).*enable\/3.*PFC/);
+        await loc(".ecnWarning").evaluate(warning => {
+          const form = warning.closest("form");
+          const scope = form.querySelector(".coverage").getBoundingClientRect().left;
+          const field = form.querySelector("[name=RDMAPriority]").getBoundingClientRect().left;
+          const range = document.createRange();
+          range.selectNodeContents(warning);
+          const aligned = () => [...range.getClientRects()].every(line =>
+            Math.abs(line.left - scope) < 1 && Math.abs(line.left - field) < 1);
+          if (!aligned()) throw Error("ECN warning is not aligned with scope and RDMA fields");
+          warning.style.maxWidth = "320px";
+          if (range.getClientRects().length < 2 || !aligned()) throw Error("Wrapped ECN warning is misaligned");
+          warning.style.removeProperty("max-width");
+        });
         await page.click(".qos .refresh");
         await loc(".nodeCurrent").filter({ hasText: "各卡不一致" }).waitFor();
         assert(await loc(".ecnWarning").isHidden());
