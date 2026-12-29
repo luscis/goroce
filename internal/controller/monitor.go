@@ -60,6 +60,7 @@ type metric struct {
 	evidence                      congestionEvidence
 }
 type monitor struct {
+	mailer     *mailNotifier
 	partitions *monitorPartitions
 	paths      *pathIndex
 	db         *sql.DB
@@ -274,6 +275,7 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 				}
 			}
 		}
+		m.mailer.portChanges(&p, x)
 		if !x.Congested {
 			x.Impact, x.Snapshot, x.EventID = nil, nil, 0
 		} else if x.Impact == nil && m.paths != nil {

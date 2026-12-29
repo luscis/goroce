@@ -22,6 +22,14 @@ const account = (() => {
   trigger.setAttribute("aria-label", settings);
   menu.innerHTML = `<button id="openLogin"></button><button id="language">${globe}${tr("语言", "Language")}<strong>${tr("English", "Simplified Chinese")}</strong></button>
  <button id="openAccess">${glyph("key")}${title}</button><button id="openCredentials">${glyph("key")}${credentials.title}</button><button id="openAudit">${glyph("history")}${auditTitle}</button><button id="about">${info}${about}</button>`;
+  if (admin) {
+    const notify = tr("邮件通知", "Email notifications");
+    $("#openAudit").insertAdjacentHTML("beforebegin", `<button id="openMail">${glyph("mail")}${notify}</button>`);
+    $("#openMail").onclick = () => {
+      open("mail", notify, '<div id="mailPanel"></div>');
+      mountMail($("#mailPanel"), request);
+    };
+  }
   $("#language").onclick = async () => {
     menu.hidePopover();
     const dirty = [...document.querySelectorAll(".network,.qos")].some(
@@ -467,6 +475,8 @@ const account = (() => {
     "device.scan": tr("扫描设备", "Scan device"),
     "device.invite": tr("签发节点脚本", "Issue node scripts"),
     "device.join": tr("节点注册", "Register node"),
+    "config.mail": tr("保存邮件通知", "Save email notifications"),
+    "config.mailTest": tr("发送测试邮件", "Send test email"),
     "config.ports": tr("配置交换机端口", "Configure switch ports"),
     "config.bond": tr("保存 Bond 配置","Save bond settings"),
     "config.bondApply": tr("下发 Bond","Apply bond"),

@@ -89,6 +89,40 @@ footer { border-color:var(--edge) }
 #navUser bdi { display:block;overflow:hidden;text-overflow:ellipsis;color:var(--heading);font-weight:600 }
 #navUser small { color:var(--muted);line-height:1.45 }
 #settings .caret { flex:none;color:var(--secondary) }
+#preferences:has(#mailPanel) { width:min(810px,95vw) }
+#mailForm { margin:0;min-width:0;font-size:13px }
+#mailForm [hidden] { display:none }
+#mailForm :is(section,fieldset,.mailEvents,label,input,select) { min-width:0 }
+#mailForm .row { margin:0;gap:10px }
+#mailForm .mailTabs [aria-pressed=true] { border-color:var(--blue);background:var(--selected);color:var(--blue) }
+#mailForm .mailCheck { display:inline-flex;align-items:center;gap:7px }
+#mailForm input[type=checkbox] { accent-color:var(--blue);margin:0;min-height:0;width:15px;height:15px;flex:none }
+#mailForm :is(.smtpFields,.smtpLogin,.recipientHead,.mailEvents) { display:grid;align-items:center;gap:12px }
+#mailForm :is(.smtpFields,.smtpLogin) label { display:grid;gap:6px }
+#mailForm .smtpFields { grid-template-columns:2fr 0.7fr 1fr }
+#mailForm .smtpLogin { grid-template-columns:repeat(2,minmax(0,1fr)) }
+#mailForm select { height:38px }
+#mailForm small { color:var(--secondary);font-size:12px;line-height:1.6 }
+#mailForm section { display:grid;gap:14px;padding-top:15px;border-top:1px solid var(--edge) }
+#mailForm .mailHint { margin-top:-5px }
+#mailForm .recipientHead { grid-template-columns:1fr auto auto auto }
+#mailForm .mailEvents { grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px;border-top:1px solid var(--edge);margin-top:12px;padding-top:12px }
+#mailForm .mailEvents label { margin:0;cursor:pointer }
+#recipientList { display:grid;gap:12px }
+#mailForm fieldset { background:var(--inset);margin:0 }
+#mailForm [data-remove] { color:var(--danger) }
+#mailForm #receivers small { flex:1 1 280px }
+#mailForm .mailFooter { position:sticky;bottom:0;margin:0 -20px -20px;padding:12px 20px;border-top:1px solid var(--edge);background:var(--panel) }
+#mailForm .mailFooter>div { flex:1 1 175px }
+#mailForm [role=status] { color:var(--secondary) }
+#mailCount { color:var(--blue) }
+@media(max-width:650px) {
+  #mailForm .smtpFields,#mailForm .mailEvents { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #mailForm .smtpLogin { grid-template-columns:minmax(0,1fr) }
+  #mailForm .recipientHead { grid-template-columns:1fr auto auto;gap:8px }
+  #mailForm .smtpFields label:first-child,#mailForm [type=email] { grid-column:1/-1 }
+  #mailForm .mailEvents { font-size:12px }
+}
 #settingsMenu { max-height:calc(100dvh - 100px);overflow:auto }
 main { border:0;background:transparent;border-radius:0;overflow:visible }
 .top { border:0;background:none;padding:0 0 22px }

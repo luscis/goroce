@@ -39,6 +39,7 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
+	mailer          *mailNotifier
 	performance     *monitor
 	syncer          *deviceSync
 	planned         *fabric.Plan
@@ -109,7 +110,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS move_policy AFTER UPDATE OF name,driver,target ON devices BEGIN
  DELETE FROM port_policy WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND (NEW.driver<>OLD.driver OR NEW.target<>OLD.target);
  UPDATE port_policy SET device=NEW.name WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND device=OLD.name;
- END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema)
+ END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema + mailSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +144,13 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.Handle("GET /goroce-mark.svg", next)
 	mux.HandleFunc("POST /api/v1/lab/preview", record(db, "lab.plan", acl.require("qos", next.ServeHTTP)))
 	mux.HandleFunc("POST /api/v1/lab", record(db, "lab.control", next.ServeHTTP))
+	if inv.mailer == nil {
+		inv.mailer = newMailNotifier()
+	}
+	if err := inv.loadMail(); err != nil {
+		return nil, err
+	}
+	inv.mailRoutes(mux, acl)
 	inv.credentialRoutes(mux, acl)
 	mux.HandleFunc("GET /api/v1/topology/labels", acl.require("", inv.environmentLabels))
 	mux.HandleFunc("POST /api/v1/topology/labels", record(db, "device.environment", acl.require("devices", inv.environmentLabels)))
@@ -537,10 +545,14 @@ func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
 }
 func (i inventory) scanAsset(id string) (asset, int, error) {
 	var a asset
-	var registered bool
-	if i.db.QueryRow(`SELECT id,driver,target,revision,coalesce(credential,0),access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=devices.id)
- FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?`, id).Scan(&a.ID, &a.Driver, &a.Target, &a.Revision, &a.CredentialID, &a.AccessMethod, &registered) != nil {
+	var registered, failed bool
+	if i.db.QueryRow(`SELECT id,driver,target,revision,coalesce(credential,0),access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=devices.id),
+ name,EXISTS(SELECT 1 FROM device_sync WHERE device=devices.id AND failed=1)
+ FROM devices LEFT JOIN device_credentials ON device=id WHERE id=?`, id).Scan(&a.ID, &a.Driver, &a.Target, &a.Revision, &a.CredentialID, &a.AccessMethod, &registered, &a.Name, &failed) != nil {
 		return a, 404, fmt.Errorf("找不到设备")
+	}
+	if failed {
+		a.Sync = &syncStatus{Failed: true}
 	}
 	if a.AccessMethod == accessJoin && !registered {
 		return a, 409, fmt.Errorf("请先在节点执行 Join 脚本，完成托管后自动扫描")
@@ -581,11 +593,14 @@ func (i inventory) collectSnapshot(parent context.Context, a asset, background b
 	}
 	if e != nil {
 		if parent.Err() == nil {
-			_, err := i.db.Exec(`INSERT INTO device_sync(device,attempted,failed)
+			result, err := i.db.Exec(`INSERT INTO device_sync(device,attempted,failed)
  SELECT id,?,1 FROM devices WHERE id=? AND revision=?
  ON CONFLICT(device) DO UPDATE SET attempted=excluded.attempted,failed=1,enabled=1`, time.Now().UnixMilli(), a.ID, a.Revision)
 			if err != nil {
 				return nil, 500, fmt.Errorf("save sync status failed")
+			}
+			if n, _ := result.RowsAffected(); n == 1 && (a.Sync == nil || !a.Sync.Failed) {
+				i.mailer.enqueue(mailEvent{Topic: "scan", Device: a.Name, At: time.Now()})
 			}
 		}
 		if d == nil {
@@ -631,6 +646,9 @@ func (i inventory) collectSnapshot(parent context.Context, a asset, background b
 	_, e = tx.Exec("INSERT OR REPLACE INTO device_sync(device,attempted) VALUES(?,?)", a.ID, time.Now().UnixMilli())
 	if e != nil || tx.Commit() != nil {
 		return nil, 500, fmt.Errorf("save sync status failed")
+	}
+	if a.Sync != nil && a.Sync.Failed {
+		i.mailer.enqueue(mailEvent{Topic: "scan.clear", Device: a.Name, At: time.Now()})
 	}
 	if i.syncer != nil {
 		s.Time = time.Now().UTC()

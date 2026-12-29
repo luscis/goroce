@@ -172,6 +172,7 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 	groups := map[string]*monitor{}
 	for id, plan := range plans {
 		group := newMonitor(m.db)
+		group.mailer = m.mailer
 		group.configure(*plan)
 		groups[id] = group
 	}

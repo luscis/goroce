@@ -131,6 +131,19 @@ Run `./goroce serve -inventory examples/multirail.yaml -db rails.db -port 8081`,
 
 Open the settings menu at the lower left (upper right on narrow screens) to switch between Simplified Chinese and English. The browser remembers your choice for each instance. The menu stays accessible when the sidebar is collapsed. **About GoRoCE** shows the instance address, data source, server and switch counts, rails and planes, build environment, and license.
 
+### Email notifications
+
+Administrators can open **Settings → Email notifications**. Automatic delivery starts disabled.
+
+1. Under **Sender**, enter the SMTP host, port and sender address. Choose STARTTLS or implicit TLS for authentication. Unencrypted delivery only supports anonymous relays. The optional console URL is included in messages.
+2. Under **Recipients**, add up to 100 distinct addresses. Choose **Receive** and select events separately for each address. Messages are delivered individually.
+3. **Save and test** saves both tabs and sends a test message only to the selected address, even with automatic delivery off. Confirm delivery in the recipient's inbox.
+4. Turn on **Enable notifications** and save. Choose sustained congestion, PFC events, lossless queue drops, shared NIC alerts and device scan failures. Each category except PFC has a separate recovery subscription. Notifications follow state transitions across all environments.
+
+The controller encrypts settings using its controller key. Leave the password blank to retain it. Changing host, port, security mode or username requires a new password or explicit removal. The API returns only whether a password is set. Saves and tests appear in the audit log.
+
+A background queue holds up to 256 events in memory. Failed deliveries are retried after 2 and 10 seconds for up to three attempts. Restarts, settings changes or a full queue can discard pending notices. Consult event history and controller logs when troubleshooting.
+
 ### Device management tokens
 
 On first start, `serve` generates a random 32-byte administrator token and saves it in a file with permissions `0600`. By default, `serve` and `enroll` share a file for each port. For port 8080, the paths are as follows.

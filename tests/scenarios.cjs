@@ -131,6 +131,39 @@ const cards = Number(n),
     await go("/performance");
     await signIn();
     if (scenario === "monitor") {
+      const openMail = async () => {
+        await page.click("#settings");
+        await page.click("#openMail");
+        await loc("#mailForm").waitFor();
+      };
+      await openMail();
+      const mail = loc("#mailForm");
+      assert.equal(await mail.locator("[name=Enabled]").isChecked(), false);
+      await mail.locator("[name=Host]").fill("smtp.example.org");
+      await mail.locator("[name=Username]").fill("alerts");
+      await mail.locator("[name=Password]").fill("test-only-secret");
+      await mail.locator("[name=From]").fill("sender@example.org");
+      await mail.locator("[data-panel=receivers]").click();
+      for (const [address, event] of [["first@example.org","pfc"],["second@example.org","scan"]]) {
+        await mail.locator("#addRecipient").click();
+        const item = mail.locator("fieldset").last();
+        await item.locator("[type=email]").fill(address);
+        await item.locator('[value="'+event+'"]').check();
+      }
+      await mail.locator("[type=submit]").click();
+      await mail.getByText("设置已保存").waitFor();
+      await page.click("#dismiss");
+      await openMail();
+      assert.equal(await mail.locator("[name=Password]").inputValue(), "");
+      assert.match(await mail.locator("[name=Password]").getAttribute("placeholder"), /已设置/);
+      await mail.locator("[data-panel=receivers]").click();
+      assert.deepEqual(await mail.locator("[data-event]:checked").evaluateAll(nodes=>nodes.map(n=>n.value)), ["pfc","scan"]);
+      await page.setViewportSize({width:390, height:840});
+      assert(await loc("#preferences").evaluate(el => el.scrollWidth <= el.clientWidth));
+      await mail.locator("[data-remove]").last().click();
+      assert.equal(await mail.locator("fieldset").count(),1);
+      await page.click("#dismiss");
+      await page.setViewportSize({width:1366, height:900});
       const check = async (env, count, name) => {
         await loc("#congestionCount.hot").filter({hasText: new RegExp("^" + count + "$")}).waitFor();
         await loc("#metrics tbody tr").filter({hasText: name}).first().waitFor();

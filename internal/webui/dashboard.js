@@ -7,6 +7,7 @@ const iconPaths = {
   ports: "M2 5h20v14H2zM6 9h4v5H6zM14 9h4v5h-4z",
   link: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
   alert: "M12 3 2 21h20L12 3zM12 9v5m0 3v.2",
+  mail: "M3 5h18v14H3z M3 6l9 7 9-7",
   bell: "M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0",
   chart: "M3 3v18h18M7 16v-5m6 5V5m6 11V8",
   list: "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4",

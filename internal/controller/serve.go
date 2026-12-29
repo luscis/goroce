@@ -96,7 +96,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	}
 	pool := newDiagnosticPool()
 	defer pool.close()
-	inv := inventory{diagnosticsPool: pool, db: store, open: driver.Open, legacy: *legacy, bins: bins,
+	inv := inventory{mailer: newMailNotifier(), diagnosticsPool: pool, db: store, open: driver.Open, legacy: *legacy, bins: bins,
 		login: login}
 	if *syncInterval > 0 {
 		inv.syncer = &deviceSync{interval: *syncInterval, diagnosticInterval: *diagnosticInterval, parallel: *syncParallel}
@@ -117,6 +117,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	}
 	if *lab != "" || inv.syncer != nil {
 		inv.performance = newMonitor(store)
+		inv.performance.mailer = inv.mailer
 		inv.performance.partitions = &monitorPartitions{}
 		if *lab != "" {
 			ui, err = startLab(*lab, inv, p, ui)
@@ -131,6 +132,8 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
+	stopMail := inv.mailer.start()
+	defer stopMail()
 	if inv.performance != nil {
 		stop, err := inv.performance.startPartitions(inv)
 		if err != nil {
