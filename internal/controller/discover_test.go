@@ -92,3 +92,30 @@ func TestMaipuUplink(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverComwareSlots(t *testing.T) {
+	const ge = "GigabitEthernet1/0/1"
+	const xge = "Ten-GigabitEthernet2/0/1"
+	leaf := asset{Name: "leaf-1", Driver: driver.H3CComware, Snapshot: &driver.Snapshot{ProductModel: "S7503E-M", Interfaces: []driver.Interface{{Name: ge}, {Name: xge}},
+		Neighbors: []driver.Neighbor{{Local: ge, Remote: "node-1", Port: "eth0"}, {Local: xge, Remote: "spine-1", Port: "eth-0-40"}}}}
+	spine := asset{Name: "spine-1", Driver: driver.NetworkOSE550, Snapshot: &driver.Snapshot{Interfaces: []driver.Interface{{Name: "eth-0-40"}},
+		Neighbors: []driver.Neighbor{{Local: "eth-0-40", Remote: "leaf-1", Port: xge}}}}
+	host := asset{Name: "node-1", Driver: driver.LinuxSSH, Snapshot: &driver.Snapshot{Interfaces: []driver.Interface{{Name: "eth0", Bond: "bond1", Card: "nic1"}},
+		Neighbors: []driver.Neighbor{{Local: "eth0", Remote: "leaf-1", Port: ge}}}}
+	p := infer([]asset{host, leaf, spine})
+	if len(p.Uplinks) != 1 || p.Uplinks[0].LeafPort != 2 || p.Uplinks[0].SpinePort != 40 || len(p.Hosts) != 1 || len(p.Switches) != 2 {
+		t.Fatal(p)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if p.Switches[0].PortName(1) != ge || p.Switches[0].PortName(2) != xge || p.Switches[1].PortName(40) != "eth-0-40" {
+		t.Fatal(p)
+	}
+	for _, m := range []string{"MSR36-40", "WX2510H"} {
+		leaf.Snapshot.ProductModel = m
+		if p = infer([]asset{host, leaf, spine}); len(p.Uplinks) != 0 || len(p.Switches) != 0 {
+			t.Fatal("non-fabric device promoted to leaf", p)
+		}
+	}
+}

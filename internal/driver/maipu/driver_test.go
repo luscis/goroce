@@ -33,9 +33,9 @@ prompt
 [ "$MODEL" = 'NSS5820-54XQFP(V1)' ] || exit 1
 for n in 1 2; do
  expect 'show interface switchport brief'
- printf 'Interface Status Link ActSpeed ActDuplex\r\nte0/1 Enabled Up 10000 Full\r\n---MORE---'
+ printf 'Interface Status  Link ActSpeed ActDuplex Type Pvid Desc\r\nte0/1     Enabled Up   10000    Full      Nni  1\r\n---MORE---'
  [ "$(dd bs=1 count=1 2>/dev/null)" = " " ] || exit 1
- printf '\r             100ge0/54 Enabled Down Unknown Unknown'
+ printf '\r             100ge0/54 Enabled Down Unknown  Unknown   Nni  1'
  prompt
  expect 'show interface switchport statistics'
  printf '100ge0/54 statistics information:\r\nRxOctets : 0\r\nTxOctets : 5\r\n---MORE---'
@@ -52,6 +52,12 @@ for n in 1 2; do
   expect 'show ecn'
   printf ' ecn disenable'
   prompt
+  expect 'show interface switchport'
+  printf 'tengigabitethernet0/1 is UP\r\n Hardware is Ethernet, address is 0011.2233.4455'
+  prompt
+  expect 'show running-config interface switchport'
+  printf 'Building Configuration...\r\ninterface tengigabitethernet0/1\r\n switchport mode trunk\r\n switchport trunk allowed vlan add 1,500\r\n switchport trunk pvid vlan 1\r\nexit'
+  prompt
   exit
  fi
 done
@@ -64,8 +70,9 @@ done
 	defer cancel()
 	t.Setenv("MODEL", "NSS5820-54XQFP(V2)")
 	var wrong model.UnsupportedModel
-	if _, err := d.Snapshot(ctx); !errors.As(err, &wrong) {
-		t.Fatal("accepted a different chassis", err)
+	var actual *model.ModelMismatch
+	if _, err := d.Snapshot(ctx); !errors.As(err, &wrong) || !errors.As(err, &actual) || actual.ProductModel != "NSS5820-54XQFP(V2)" || actual.ProductVersion != "9.7.1.11(integrity)" {
+		t.Fatal("incorrect MyPower hardware mismatch", err)
 	}
 	if _, err := d.ReadQoS(ctx); !errors.As(err, &wrong) {
 		t.Fatal("unchecked QoS read", err)
@@ -80,7 +87,10 @@ done
 		t.Fatal(s, err)
 	}
 	p := s.Interfaces[0]
-	if p.Name != "te0/1" || p.Speed != "10G" || p.State != "up" || p.QoS == nil || p.QoS.PFC != nil || p.QoS.Marking == nil || *p.QoS.Marking || s.Interfaces[1].Speed != "" {
+	if p.Switch == nil || p.Switch.Mode != "trunk" || p.Switch.VLANs != "1,500" || s.Interfaces[1].Switch == nil || s.Interfaces[1].Switch.Mode != "access" || s.Interfaces[1].Switch.VLANs != "1" {
+		t.Fatal("incorrect scanned VLANs", p.Switch, s.Interfaces[1].Switch)
+	}
+	if p.Name != "te0/1" || p.MAC != "00:11:22:33:44:55" || p.Speed != "10G" || p.State != "up" || p.QoS == nil || p.QoS.PFC != nil || p.QoS.Marking == nil || *p.QoS.Marking || s.Interfaces[1].Speed != "" {
 		t.Fatal(p)
 	}
 	for k, want := range map[string]uint64{"rx_bytes": 9007199254740993, "tx_bytes": 1, "rx_packets": 83, "rx_dropped": 0, "tx_errors": 2, "rx_crc_errors": 1} {
@@ -98,7 +108,7 @@ done
 	}
 	for n := 1; n <= 2; n++ {
 		s, err = sample()
-		if err != nil || s.CounterTime.IsZero() || s.CounterEnd.Before(s.CounterTime) || len(s.Interfaces) != 2 || *s.Interfaces[0].Counters["tx_bytes"] != uint64(n) || s.Interfaces[0].QoS != nil {
+		if err != nil || s.CounterTime.IsZero() || s.CounterEnd.Before(s.CounterTime) || len(s.Interfaces) != 2 || *s.Interfaces[0].Counters["tx_bytes"] != uint64(n) || s.Interfaces[0].QoS != nil || s.Interfaces[0].Switch != nil {
 			t.Fatal(s, err)
 		}
 	}

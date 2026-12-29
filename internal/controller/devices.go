@@ -166,6 +166,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 
 	mux.HandleFunc("GET /api/v1/devices/{id}/ports", acl.require("", inv.switchPorts))
 	mux.HandleFunc("PUT /api/v1/devices/{id}/ports", record(db, "config.ports", acl.require("network", inv.switchPorts)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lacp/read", record(db, "device.lacpRead", acl.require("scan", inv.switchPortCommand)))
 	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lldp/read", record(db, "device.lldpRead", acl.require("scan", inv.switchPortCommand)))
 	mux.HandleFunc("POST /api/v1/devices/{id}/ports/lldp/apply", record(db, "config.lldpApply", acl.require("apply", inv.switchPortCommand)))
 	mux.HandleFunc("POST /api/v1/devices/{id}/ports/vlan/read", record(db, "device.vlanRead", acl.require("scan", inv.switchPortCommand)))

@@ -21,7 +21,7 @@ import (
 
 const nxTestInterfaces = `{"TABLE_interface":{"ROW_interface":[
  {"interface":"mgmt0","state":"up"},
- {"interface":"Ethernet1/1","state":"up","eth_speed":"25 Gb/s","eth_inbytes":9007199254740993,"eth_outbytes":"60","eth_indiscard":"12","eth_inerr":"--"},
+ {"interface":"Ethernet1/1","eth_hw_addr":"0011.2233.4455","state":"up","eth_speed":"25 Gb/s","eth_inbytes":9007199254740993,"eth_outbytes":"60","eth_indiscard":"12","eth_inerr":"--"},
  {"interface":"Eth1/2","state":"down","eth_inbytes":"0"},
  {"interface":"Ethernet1/49/2","state":"up","eth_speed":"25 Gb/s"}
 ]}}`
@@ -141,7 +141,7 @@ func TestNXOSSession(t *testing.T) {
 			t.Fatal(s)
 		}
 		a, b, c := s.Interfaces[0], s.Interfaces[1], s.Interfaces[2]
-		if a.Name != "Eth1/1" || a.Speed != "25 Gb/s" || *a.Counters["rx_bytes"] != 9007199254740993 || a.Counters["rx_errors"] != nil || *a.Counters["rx_dropped"] != 12 {
+		if a.Name != "Eth1/1" || a.MAC != "00:11:22:33:44:55" || a.Speed != "25 Gb/s" || *a.Counters["rx_bytes"] != 9007199254740993 || a.Counters["rx_errors"] != nil || *a.Counters["rx_dropped"] != 12 {
 			t.Fatal(a)
 		}
 		if !*a.QoS.Marking || a.QoS.MinKiB != 100 || a.QoS.MaxKiB != 2048 || a.QoS.Probability != 7 || !*a.QoS.PFC || a.NXQoS.Policy != "ROCE" || !a.NXQoS.System {

@@ -1,66 +1,128 @@
 package controller
 
-import "strings"
+import (
+	"strings"
 
-// LLDP system names identify devices. Inventory labels are used only for
-// devices without a reported hostname (including older lab snapshots).
-func lldpNames(list []asset) func(string) (name, match string) {
-	full, short, labels := map[string]string{}, map[string]string{}, map[string]string{}
+	"github.com/luscis/goroce/internal/driver"
+)
+
+// Keep all candidates until the reporting port is known. The same system
+// name can identify different servers on different switch ports.
+type lldpLookup func(string) ([]*asset, string)
+
+func lldpCandidates(list []asset) lldpLookup {
+	full, short, labels := map[string][]*asset{}, map[string][]*asset{}, map[string][]*asset{}
 	normalize := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) }
-	add := func(index map[string]string, key, label string) {
-		if other, ok := index[key]; ok && other != label {
-			index[key] = ""
-		} else {
-			index[key] = label
-		}
-	}
-	for _, a := range list {
+	for i := range list {
+		a := &list[i]
 		host := normalize(snapshotHostname(a.Snapshot))
 		if host == "" {
 			host = normalize(a.Hostname)
 		}
 		if host == "" {
-			add(labels, normalize(a.Name), a.Name)
+			key := normalize(a.Name)
+			labels[key] = append(labels[key], a)
 			continue
 		}
-		add(full, host, a.Name)
+		full[host] = append(full[host], a)
 		first, _, _ := strings.Cut(host, ".")
-		add(short, first, a.Name)
+		short[first] = append(short[first], a)
 	}
-	result := func(name, method string) (string, string) {
-		if name == "" {
-			return "", "ambiguous"
-		}
-		return name, method
-	}
-	return func(raw string) (string, string) {
+	return func(raw string) ([]*asset, string) {
 		host := normalize(raw)
 		if host == "" {
-			return "", "missing"
+			return nil, "missing"
 		}
 		first, _, qualified := strings.Cut(host, ".")
 		if !qualified {
-			if name, ok := short[first]; ok {
-				if name != "" && full[host] == name {
-					return name, "hostname"
+			if matches := short[first]; len(matches) > 0 {
+				if len(matches) == 1 && len(full[host]) == 1 {
+					return matches, "hostname"
 				}
-				return result(name, "short")
+				return matches, "short"
 			}
 		} else {
-			if name, ok := full[host]; ok {
-				return result(name, "hostname")
+			if matches := full[host]; len(matches) > 0 {
+				return matches, "hostname"
 			}
-			// A short-only hostname may expand to an FQDN. Never merge two
-			// different fully qualified names based on their first label.
-			if _, ok := full[first]; ok {
-				return result(short[first], "short")
+			// Never merge different FQDNs solely on their first label.
+			if len(full[first]) > 0 {
+				if len(full[first]) != len(short[first]) {
+					return nil, "ambiguous"
+				}
+				return full[first], "short"
 			}
 		}
-		if name, ok := labels[host]; ok {
-			return result(name, "label")
+		if matches := labels[host]; len(matches) > 0 {
+			return matches, "label"
 		}
-		return "", "unknown"
+		return nil, "unknown"
 	}
+}
+
+func (lookup lldpLookup) unique(raw string) (string, string) {
+	matches, method := lookup(raw)
+	if len(matches) > 1 {
+		return "", "ambiguous"
+	}
+	if len(matches) == 0 {
+		return "", method
+	}
+	return matches[0].Name, method
+}
+
+// A reverse report must independently identify the reporting device. Never
+// let two ambiguous lookups confirm one another.
+func (lookup lldpLookup) resolve(local endpoint, raw, port string) (string, string) {
+	candidates, method := lookup(raw)
+	if len(candidates) == 0 {
+		return "", method
+	}
+	if len(candidates) == 1 {
+		return candidates[0].Name, method
+	}
+	if method == "label" || port == "" || local.port == "" {
+		return "", "ambiguous"
+	}
+
+	var owner, reverse string
+	var owners int
+	for _, d := range candidates {
+		s := d.Snapshot
+		// A missing inventory is not evidence that a NIC belongs to another host.
+		if d.Driver != driver.LinuxSSH || s == nil || s.BeforeJoin || len(s.Interfaces) == 0 || d.Sync != nil && d.Sync.Failed {
+			return "", "ambiguous"
+		}
+		hasPort := false
+		for _, nic := range s.Interfaces {
+			if nic.Name == port {
+				hasPort = true
+				owner = d.Name
+				owners++
+				break
+			}
+		}
+		for _, n := range s.Neighbors {
+			if n.Local != port || n.Port != local.port {
+				continue
+			}
+			peer, _ := lookup.unique(n.Remote)
+			if peer != local.name {
+				continue
+			}
+			if !hasPort || reverse != "" && reverse != d.Name {
+				return "", "conflict"
+			}
+			reverse = d.Name
+		}
+	}
+	if owners == 1 {
+		return owner, "interface"
+	}
+	if reverse != "" {
+		return reverse, "reverse"
+	}
+	return "", "ambiguous"
 }
 
 type lldpPeer struct {
@@ -74,14 +136,14 @@ type lldpGraph struct {
 	neighbors map[endpoint]endpoint
 	incoming  map[endpoint]endpoint
 	conflict  map[endpoint]bool
-	match     map[string]string // Lookup method for each advertised name.
+	match     map[endpoint]string // Evidence belongs to the reporting port.
 }
 
 func indexLLDP(list []asset) lldpGraph {
-	resolve := lldpNames(list)
+	lookup := lldpCandidates(list)
 	g := lldpGraph{
 		neighbors: map[endpoint]endpoint{}, incoming: map[endpoint]endpoint{},
-		conflict: map[endpoint]bool{}, match: map[string]string{},
+		conflict: map[endpoint]bool{}, match: map[endpoint]string{},
 	}
 	for _, a := range list {
 		if a.Snapshot == nil {
@@ -89,8 +151,8 @@ func indexLLDP(list []asset) lldpGraph {
 		}
 		for _, n := range a.Snapshot.Neighbors {
 			local := endpoint{a.Name, n.Local}
-			name, method := resolve(n.Remote)
-			g.match[n.Remote] = method
+			name, method := lookup.resolve(local, n.Remote, n.Port)
+			g.match[local] = method
 			remote := endpoint{name, n.Port}
 			if prev, ok := g.neighbors[local]; ok && prev != remote {
 				g.conflict[local] = true
@@ -130,7 +192,7 @@ func annotateLLDP(list []asset) {
 			local := endpoint{a.Name, n.Local}
 			remote := g.neighbors[local]
 			reverse, seen := g.neighbors[remote]
-			peer := lldpPeer{Name: remote.name, Match: g.match[n.Remote]}
+			peer := lldpPeer{Name: remote.name, Match: g.match[local]}
 			if g.conflict[local] {
 				peer.Name = ""
 				if remote.name != "" {

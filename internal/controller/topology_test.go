@@ -87,7 +87,7 @@ func TestTopologyFromExamples(t *testing.T) {
 				return cmp.Or(cmp.Compare(a.Leaf, b.Leaf), cmp.Compare(a.LeafPort, b.LeafPort))
 			})
 			for i, sw := range got.Switches {
-				if sw != want.Switches[i] {
+				if !reflect.DeepEqual(sw, want.Switches[i]) {
 					t.Errorf("switch: got %+v, want %+v", sw, want.Switches[i])
 				}
 			}

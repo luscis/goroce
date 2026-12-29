@@ -108,7 +108,7 @@ func (d device) SwitchQoS(ctx context.Context, targets map[string]model.QoS, con
 // Plans contain only locally generated interface commands.
 func applyPortCommands(cli *transport.CLI, plan []string) error {
 	if err := cli.ConfigureStep("configure terminal", "(config)#"); err != nil {
-		return errors.New("无法进入交换机配置模式")
+		return err
 	}
 	mode := "(config)#"
 	for _, line := range plan {
@@ -119,11 +119,8 @@ func applyPortCommands(cli *transport.CLI, plan []string) error {
 			mode = "(config)#"
 		}
 		if err := cli.ConfigureStep(line, mode); err != nil {
-			return fmt.Errorf("已停止于 %s，部分配置可能已生效，请重新回读", line)
+			return err
 		}
 	}
-	if err := cli.ConfigureStep("exit", "#"); err != nil {
-		return errors.New("未能确认退出配置模式，请重新回读")
-	}
-	return nil
+	return cli.ConfigureStep("exit", "#")
 }

@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -127,5 +129,64 @@ func TestLegacyTelnetPassword(t *testing.T) {
 	got, err := inv.readCredential(inv.db, 17)
 	if err != nil || got.Kind != "password" || got.Secret != old.Secret || got.Name != edit.Name {
 		t.Fatal("legacy edit failed", err)
+	}
+}
+
+func TestReadOnlyNetworkModels(t *testing.T) {
+	inv, h := testController(t)
+	for i, tc := range []struct{ mode, chassis string }{{driver.H3CComware, "MSR36-40"}, {driver.H3CComware, "WX2510H"}, {driver.NetworkOSE550, "E550 24T16X"}} {
+		name := fmt.Sprintf("edge-%d", i)
+		a := deviceInput{Name: name, Driver: tc.mode, Target: name}
+		if err := a.validateDirect(); err != nil || a.Target != name+":22" {
+			t.Fatal(a, err)
+		}
+		snap := fmt.Sprintf(`{"ProductModel":%q,"Interfaces":[{"Name":"port1"}]}`, tc.chassis)
+		if _, err := inv.db.Exec("INSERT INTO devices(id,name,driver,target,snapshot) VALUES(?,?,?,?,?)", i+1, name, tc.mode, a.Target, snap); err != nil {
+			t.Fatal(err)
+		}
+		path := fmt.Sprintf("devices/%d/ports?name=%s", i+1, name)
+		qosCall(t, h, "GET", path, scenarioToken, nil, 200, nil)
+		qosCall(t, h, "PUT", path, scenarioToken, map[string]any{"Ports": []string{"port1"}, "Settings": switchPort{LLDP: "on"}}, 400, nil)
+	}
+}
+
+func TestSwitchConnectionIdentity(t *testing.T) {
+	const expected = driver.UnsupportedModel("H3C Comware 7")
+	for _, tc := range []struct {
+		name, mode, product, version, match string
+		err                                 error
+		code                                int
+	}{
+		{"supported", driver.H3CComware, "S7503E-M", "7.1.070, Release 7596P07", "matched", nil, 200},
+		{"wrong model", driver.H3CComware, "MSR-other", "7.1.064", "mismatch", expected.Detected("MSR-other", "7.1.064"), 502},
+		{"missing model", driver.H3CComware, "", "7.1.064", "unknown", expected.Detected("", "7.1.064"), 502},
+		{"unrecognized", driver.H3CComware, "", "", "unknown", expected, 502},
+		{"partial read", driver.NetworkOSE550, "E550 24T16X", "7.2.5.r1", "matched", errors.New("sensitive output"), 502},
+		{"simulator", "fakenos", "", "", "generic", nil, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inv, h := syncController(t, ":memory:", func(context.Context) (driver.Snapshot, error) {
+				var unsupported driver.UnsupportedModel
+				if errors.As(tc.err, &unsupported) {
+					return driver.Snapshot{}, tc.err
+				}
+				return driver.Snapshot{Hostname: "leaf1", ProductModel: tc.product, ProductVersion: tc.version, Interfaces: []driver.Interface{{Name: "port1"}}}, tc.err
+			})
+			var result connectionTestResult
+			qosCall(t, h, "POST", "devices/test", scenarioToken, deviceInput{Driver: tc.mode, Target: "lab"}, tc.code, &result)
+			if result.ProductModel != tc.product || result.ProductVersion != tc.version || result.DriverMatch != tc.match {
+				t.Fatal(result)
+			}
+			if tc.err == nil && (result.Interfaces != 1 || result.Hostname != "leaf1" || result.Error != "") {
+				t.Fatal(result)
+			}
+			if tc.err != nil && (result.Error == "" || result.Error == "sensitive output" || result.Interfaces != 0) {
+				t.Fatal(result)
+			}
+			var n int
+			if err := inv.db.QueryRow("SELECT count(*) FROM devices").Scan(&n); err != nil || n != 0 {
+				t.Fatal(err, n)
+			}
+		})
 	}
 }

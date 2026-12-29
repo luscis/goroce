@@ -13,13 +13,15 @@ import (
 
 // SSHProfile describes the two platforms with a running-config interface view.
 type SSHProfile struct {
-	Start     func(*transport.CLI) error
-	Valid     func(string) bool
-	Interface func(string) string
-	Prompt    func(string) string
-	Global    func(*transport.CLI) (bool, error)
-	Parse     func(string, []string) (model.PortSettings, error)
-	Changes   func(model.PortSettings, model.PortSettings) ([]string, error)
+	EnableLLDP string
+	ReadVLANs  func(*transport.CLI, []string) (map[string]model.PortSettings, error)
+	Start      func(*transport.CLI) error
+	Valid      func(string) bool
+	Interface  func(string) string
+	Prompt     func(string) string
+	Global     func(*transport.CLI) (bool, error)
+	Parse      func(string, []string) (model.PortSettings, error)
+	Changes    func(model.PortSettings, model.PortSettings) ([]string, error)
 }
 
 func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientConfig, req model.PortRequest) (model.PortPlan, error) {
@@ -31,9 +33,13 @@ func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientC
 	if err := p.Start(cli); err != nil {
 		return model.PortPlan{}, errors.New("无法核实交换机型号或命令权限")
 	}
-	s := Session{Address: address, Host: cli.Hostname, Platform: cli.ProductModel, Valid: p.Valid, Enter: "configure terminal", Leave: "exit"}
+	s := Session{EnableLLDP: p.EnableLLDP, Address: address, Host: cli.Hostname, Platform: cli.ProductModel, Valid: p.Valid, Enter: "configure terminal", Leave: "exit"}
 	s.Read = func(feature string, ports []string) (model.PortPlan, error) {
 		plan := model.PortPlan{Global: true, Ports: map[string]model.PortSettings{}}
+		if feature == "vlan" && p.ReadVLANs != nil {
+			plan.Ports, err = p.ReadVLANs(cli, ports)
+			return plan, err
+		}
 		if feature == "lldp" {
 			plan.Global, err = p.Global(cli)
 			if err != nil || !plan.Global {
@@ -68,7 +74,7 @@ func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientC
 	s.Apply = func(commands []string) error {
 		mode := "(config)#"
 		if err := cli.ConfigureStep(s.Enter, mode); err != nil {
-			return errors.New("无法进入配置模式")
+			return err
 		}
 		for _, line := range commands {
 			if name, ok := strings.CutPrefix(line, "interface "); ok {
@@ -78,13 +84,10 @@ func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientC
 				mode = "(config)#"
 			}
 			if err := cli.ConfigureStep(line, mode); err != nil {
-				return fmt.Errorf("已停止于 %s，部分配置可能已生效，请重新回读", line)
+				return err
 			}
 		}
-		if err := cli.ConfigureStep(s.Leave, "#"); err != nil {
-			return errors.New("无法确认退出配置模式，请重新回读")
-		}
-		return nil
+		return cli.ConfigureStep(s.Leave, "#")
 	}
 	return s.Run(req)
 }

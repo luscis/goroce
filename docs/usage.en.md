@@ -80,8 +80,10 @@ In the plan, set `netdev` to the host interface name, such as `enp65s0f0`, and `
 For a live network, run `./goroce serve -discover -db direct.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key` with the controller's management IP in place of `10.20.0.10`. See the [onboarding guide](device-onboarding.md).
 
 1. **Add a server.** Under **Servers → Add server**, select **Join (recommended)** to save the address and download a Join script, or **Direct SSH** to select a credential, test the connection and scan. To issue a Join script from the CLI, run `./goroce invite -name node-001 -target 10.20.0.21` on the controller, securely transfer the file and run `python3 ./node-001.py` as the collection user on the node. Use `./goroce invite -file nodes.json` for a batch.
-2. **Register a switch.** Under **Switches → Add switch**, enter the name, driver and target. Select an existing credential or use the controller’s SSH certificate or key. For Huawei Telnet, select a saved **Username and password (SSH / Telnet)** profile. Password changes affect all devices using that profile. Create credentials under **Settings → Credentials**. To enroll a batch, run `./goroce enroll -file switches.json -scan` on the controller.
+2. **Register a switch.** Under **Switches → Add switch**, enter the name, driver and target. Select an existing credential or use the controller’s SSH certificate or key. For Huawei Telnet, select a saved **Username and password (SSH / Telnet)** profile. Password changes affect all devices using that profile. Create credentials under **Settings → Credentials**. Choose **Test connection** to review the reported model, software version and driver match. If the model does not match, check the target and the selected driver. To enroll a batch, run `./goroce enroll -file switches.json -scan` on the controller.
 3. **Verify cabling.** Check the interfaces and LLDP neighbors on each device's details page. After a cabling change, rescan both ends and select **Topology → Recompute**.
+
+When adding a server with **Direct SSH**, select a saved credential by its name, username and authentication method. You do not need to re-enter the password. Choose a **New credential** option under **Authentication** to create one. The form opens automatically if no credentials exist.
 
 In **Settings → Credentials → Add credential**, choose **SSH private key**. Generate a dedicated Ed25519 key pair, upload an unencrypted OpenSSH or PEM private key (up to 64 KiB), or paste the key. After saving, download the public key or copy the Linux install command. Authorize the target account, then select **Saved credential** on the server or switch. Stored private keys cannot be exported.
 
@@ -233,7 +235,7 @@ Open **Diagnostics** on a server or switch to see every reported interface, its 
 
 Choose **Neighbor** beside a server or switch interface in **Interfaces** or **Diagnostics**. The same action is available in the HCA layout and after selecting a switch socket. Inspect the reported system name, port and verification status. Matched peers include inventory data, link state, collection time and a link to the remote port. A silent standby interface may show **Reported by peer only**.
 
-**Matching evidence** shows the system name, port and lookup method for each direction. Hostnames are case-insensitive and a trailing dot is ignored. Fully qualified names must match, and a short hostname must be unique. The inventory name is used only for devices without a hostname. **Verified** requires both devices and both ports to agree in reverse without conflicts. Management addresses and interface MAC addresses are shown for reference only.
+**Matching evidence** shows the system name, port and lookup method for each direction. Hostnames are case-insensitive and a trailing dot is ignored. When several servers match a hostname and all have interface inventories, a unique NIC name identifies the server. If the NIC name is also shared, exactly one of those NICs must report the original device and port in reverse. Otherwise the match remains ambiguous. The inventory name is used only for devices without a hostname. **Verified** requires both devices and both ports to agree in reverse without conflicts. Management addresses and interface MAC addresses are shown for reference only.
 
 On a server’s **Overview** tab, **HCA layout** shows each physical port’s traffic rates over the last 5 minutes for users with `scan` permission. Solid blue lines show receive rates (RX) and dashed green lines show transmit rates (TX). Ports on the same card share a vertical scale. Hover for timestamps and rates. Multiport cards also show totals for each direction. A dash replaces the total if any port lacks a valid rate in that direction.
 
@@ -281,6 +283,8 @@ With device management permission, select **Add environment** in the dropdown, e
 
 Assign the same environment label to servers and switches before cabling, either in the device form or by selecting multiple devices and choosing **Environment label**. Unwired members appear under **Awaiting wiring**. A blank label enables automatic grouping. Unlabelled devices inherit a single neighboring environment. Multiple neighboring labels require review.
 
+The diagram for verified LLDP links outside the plan places servers (NODE) in a separate layer to the right of the switches in vertical view and below them in horizontal view. Each switch shows its uplinks and downlinks on one card. Select a port to see its neighbor or a device to see all its links.
+
 The physical link table counts each connection once. Expand **Raw LLDP reports** to see reports by direction. A link advertised by both ends has two reports. **LLDP check** compares hostnames and both port names in each direction. **Fabric links** shows whether that link belongs to the active topology. A verified link can be outside the plan. Search by device label, hostname, address, port or match status. The **Needs review** table supports searches by device, address, port, card or reason. Each search covers all pages and requires every space-separated term to match.
 
 Administrators and users with `audit` permission can open **Settings → Audit** and filter by time range, operation category, success or failure, token name, and device name. Select a row to view its ID, local and UTC timestamps, actor, source IP, channel, action code, target and HTTP result. Search by IP or channel (web, cli, api, node). The controller records the direct peer IP, usually 127.0.0.1 through an SSH tunnel. Channel labels are informational. Older entries show “Not recorded”. Closing the details preserves the filters and current page.
@@ -321,13 +325,23 @@ The [automated test scenarios and instructions](../tests/README.md) cover dual-H
 
 ## Switch ports
 
-Open **Switches → Interfaces** and select LLDP, LACP or VLAN on a port, or select several physical ports and use the corresponding toolbar button. Each setting opens in its own dialog. **Save target** requires `network`. Clearing a target removes just that setting from the controller and leaves the device unchanged.
+Search across all server or switch interface pages by name, MAC, LLDP peer, or a displayed VLAN or IP address. Space-separated terms must all match. Matching collapsed NICs expand automatically. Filtering deselects excluded switch ports. **Select page** selects matches on the current page only.
 
-Onyx MSN2010, Cisco Nexus 93180YC-FX3, Maipu NSS5820 and Huawei S5720S support live LLDP and VLAN reads with `scan` permission. The dialog shows current settings alongside any saved target. **Save and preview** also requires `network`, `apply` and switch configuration privileges. Review the differences and exact commands before confirming. Cancelling leaves the target saved. The controller checks for changes again before writing and verifies each selected port afterward.
+The MAC column shows the local interface address from a full scan. A dash means the device did not provide an address. Learned addresses and LLDP peer addresses are excluded.
 
-- **LLDP** can enable both directions when global LLDP is already enabled. Off saves a target only.
+Under **Switches → Interfaces**, open **…** on a port to select LLDP, LACP or VLAN. Select the star to pin one action to all port rows in this browser. Select it again to unpin. For multiple ports, select the rows and use the toolbar. Each setting opens in its own dialog. **Save target** requires `network`. Clearing a target removes just that setting from the controller and leaves the device unchanged.
+
+Onyx MSN2010, Cisco Nexus 93180YC-FX3, Maipu NSS5820, Huawei S5720S and H3C Comware 7 switches support live VLAN, LLDP and LACP reads with `scan` permission. Each dialog reads the selected ports before enabling edits. Use **Retry read** after a failure. Matching, editable values prefill the form. When the ports differ, the form stays blank and shows each port’s settings. Saved targets appear separately. Choose **Use target** to reuse a shared target. Users with only local editing permission see a notice that live reads are unavailable.
+
+On H3C switches, the Trunk allowed list must retain a custom PVID. Hybrid ports show tagged VLANs, untagged VLANs and the PVID. VLAN settings are read-only on Hybrid ports, routed ports and aggregation members.
+
+The MSR36-40 router, WX2510H wireless controller and NetworkOS E550 are read-only. The router offers only the LLDP port dialog. E550 Access ports also show additional allowed VLANs when present.
+
+On writable switches, **Save and preview** for LLDP and VLAN also requires `network`, `apply` and switch configuration privileges. Review the differences and exact commands before confirming. Cancelling leaves the target saved. The controller checks for changes again before writing and verifies each selected port afterward.
+
+- **LLDP** can enable both directions. If global LLDP is off, the preview includes the command to enable it. Other ports may start sending or receiving LLDP according to their existing configuration. Confirmation enables global LLDP first, configures the selected ports and verifies both levels. Scan again to refresh neighbors. Off saves a target only.
 - **VLAN** accepts a single Access VLAN or a Trunk list such as `120,130-135`, from 1 to 4094. Create the VLANs first. The list replaces the entire trunk allow list. Drain traffic and keep independent management access. Huawei supports converting default Hybrid ports to Access or Trunk. Custom Hybrid settings require manual review.
-- **LACP** supports Active, Passive and Off targets. Groups 1–4096 require at least two members with matching LACP and VLAN settings. Hardware LACP changes are unavailable.
+- **LACP** shows the current mode and group ID, distinguishing static aggregation, LACP and ungrouped ports. Huawei shows the Eth-Trunk mode. The editor supports Active, Passive and Off targets. Groups 1–4096 require at least two members with matching LACP and VLAN settings. Hardware LACP changes are unavailable.
 
 Commands affect the running configuration. If interrupted, some changes may have taken effect. Read the ports again before retrying. Persist verified changes separately on the device.
 

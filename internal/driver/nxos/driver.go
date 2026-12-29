@@ -76,11 +76,11 @@ func startCLI(cli *transport.CLI) error {
 		}
 		v := nxObject(raw)
 		chassis := nxValue(v, "chassis_id", "chassis_id_str")
+		version := nxValue(v, "kickstart_ver_str", "sys_ver_str")
 		if !nexus93180.MatchString(chassis) {
-			return model.UnsupportedModel("Cisco Nexus 93180YC-FX3")
+			return model.UnsupportedModel("Cisco Nexus 93180YC-FX3").Detected(chassis, version)
 		}
-		cli.ProductModel = chassis
-		cli.ProductVersion = nxValue(v, "kickstart_ver_str", "sys_ver_str")
+		cli.ProductModel, cli.ProductVersion = chassis, version
 		if host := nxValue(v, "host_name"); host != "" {
 			cli.ReportedHostname = host
 		}
@@ -206,7 +206,7 @@ func nxPorts(raw string) ([]model.Interface, error) {
 			return nil, errors.New("invalid or duplicate NX-OS interface")
 		}
 		seen[name] = true
-		p := model.Interface{Name: name, State: state, Speed: nxValue(r, "eth_speed"), MAC: nxValue(r, "eth_hw_addr")}
+		p := model.Interface{Name: name, State: state, Speed: nxValue(r, "eth_speed"), MAC: ethernet.MAC(nxValue(r, "eth_hw_addr"))}
 		for key, label := range nxCounters {
 			v, err := strconv.ParseUint(nxValue(r, key), 10, 64)
 			if err != nil {

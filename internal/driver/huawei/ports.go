@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,6 +79,7 @@ func (s *session) readPorts(feature string, ports []string) (model.PortPlan, err
 			return plan, nil
 		}
 	}
+	trunks := map[int]string{}
 	for _, name := range ports {
 		raw, err := s.run("display current-configuration interface " + name)
 		if err != nil {
@@ -87,7 +89,12 @@ func (s *session) readPorts(feature string, ports []string) (model.PortPlan, err
 		if err != nil {
 			return plan, err
 		}
-		v, err := portSettings(feature, lines)
+		var v model.PortSettings
+		if feature == "lacp" {
+			v, err = s.readAggregation(lines, trunks)
+		} else {
+			v, err = portSettings(feature, lines)
+		}
 		if err != nil {
 			return plan, fmt.Errorf("%s: %w", name, err)
 		}
@@ -206,5 +213,53 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 }
 
 func (d device) portSession(s *session) portcfg.Session {
-	return portcfg.Session{Address: d.address, Host: s.prompt, Platform: chassis, Enter: "system-view", Leave: "return", Valid: physical.MatchString, Read: s.readPorts, Changes: portChanges, Apply: s.configure}
+	return portcfg.Session{EnableLLDP: "lldp enable", Address: d.address, Host: s.prompt, Platform: chassis, Enter: "system-view", Leave: "return", Valid: physical.MatchString, Read: s.readPorts, Changes: portChanges, Apply: s.configure}
+}
+
+// VRP stores membership on the physical port and the protocol on Eth-Trunk.
+// Read each distinct trunk once per request, including Eth-Trunk0.
+func (s *session) readAggregation(lines []string, cache map[int]string) (model.PortSettings, error) {
+	var zero model.PortSettings
+	group := -1
+	for _, line := range lines {
+		if line != "eth-trunk" && !strings.HasPrefix(line, "eth-trunk ") {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(line, "eth-trunk "))
+		if err != nil || n < 0 || n > 4096 || group != -1 {
+			return zero, errors.New("无法核实 Eth-Trunk 编号")
+		}
+		group = n
+	}
+	if group < 0 {
+		return model.PortSettings{LACP: "off"}, nil
+	}
+	mode, ok := cache[group]
+	if !ok {
+		name := "Eth-Trunk" + strconv.Itoa(group)
+		raw, err := s.run("display current-configuration interface " + name)
+		if err != nil {
+			return zero, errors.New("无法读取 Eth-Trunk 配置")
+		}
+		config, err := portcfg.InterfaceLines(raw, name)
+		if err != nil {
+			return zero, err
+		}
+		mode = "manual"
+		for _, line := range config {
+			if !strings.HasPrefix(line, "mode ") {
+				continue
+			}
+			switch line {
+			case "mode lacp-static", "mode lacp-dynamic":
+				mode = strings.TrimPrefix(line, "mode ")
+			case "mode manual", "mode manual load-balance":
+				mode = "manual"
+			default:
+				return zero, errors.New("无法核实 Eth-Trunk 聚合模式")
+			}
+		}
+		cache[group] = mode
+	}
+	return model.PortSettings{LACP: mode, Group: group}, nil
 }

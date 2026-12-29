@@ -7,9 +7,17 @@ import (
 )
 
 type PortSettings struct {
-	LLDP  string `json:",omitempty"`
-	Mode  string `json:",omitempty"`
-	VLANs string `json:",omitempty"`
+	Allowed   string `json:",omitempty"`
+	Tagged    string `json:",omitempty"`
+	Untagged  string `json:",omitempty"`
+	ReadOnly  bool   `json:",omitempty"`
+	Aggregate string `json:",omitempty"`
+	PVID      int    `json:",omitempty"`
+	LACP      string `json:",omitempty"`
+	Group     int    `json:",omitempty"`
+	LLDP      string `json:",omitempty"`
+	Mode      string `json:",omitempty"`
+	VLANs     string `json:",omitempty"`
 }
 
 type PortRequest struct {

@@ -14,6 +14,22 @@ func (m UnsupportedModel) Error() string {
 	return "无法确认交换机型号，当前驱动仅支持 " + string(m)
 }
 
+// ModelMismatch retains only parsed identity fields for the connection
+// test. Logs and other callers still see the original driver-defined error.
+type ModelMismatch struct {
+	UnsupportedModel
+	ProductModel, ProductVersion string
+}
+
+func (m *ModelMismatch) Unwrap() error { return m.UnsupportedModel }
+
+func (m UnsupportedModel) Detected(product, version string) error {
+	if product == "" && version == "" {
+		return m
+	}
+	return &ModelMismatch{UnsupportedModel: m, ProductModel: product, ProductVersion: version}
+}
+
 type Driver interface {
 	Capabilities() Capabilities
 	Snapshot(context.Context) (Snapshot, error)
@@ -80,10 +96,11 @@ type Snapshot struct {
 	Interfaces     []Interface
 }
 type Interface struct {
-	NXQoS                             *NXQoS   `json:",omitempty"`
-	OnyxQoS                           *OnyxQoS `json:",omitempty"`
-	Speed                             string   `json:",omitempty"`
-	QoS                               *QoS     `json:",omitempty"`
+	Switch                            *PortSettings `json:",omitempty"`
+	NXQoS                             *NXQoS        `json:",omitempty"`
+	OnyxQoS                           *OnyxQoS      `json:",omitempty"`
+	Speed                             string        `json:",omitempty"`
+	QoS                               *QoS          `json:",omitempty"`
 	Name, State                       string
 	MAC, PCI, PCIID                   string
 	Card, Bond, BondMode, MemberState string

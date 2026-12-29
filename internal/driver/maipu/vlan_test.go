@@ -1,0 +1,63 @@
+package maipu
+
+import (
+	"testing"
+
+	"github.com/luscis/goroce/internal/driver/model"
+)
+
+const briefTable = `Interface            Status     Link                 ActSpeed   ActDuplex  VSL      Type     Pvid  Desc
+te0/1                Enabled    Up                   10000      Full                Nni      1
+te0/20               Enabled    Down                 Unknown    Unknown             Nni      1     500
+te0/48               Enabled    Up                   10000      Full                Nni      500
+40ge0/49             Enabled    Down                 Unknown    Unknown             Nni            1
+100ge0/51            Enabled    Down                 Unknown    Unknown             Nni      1`
+
+const switchportTable = `show running-config interface switchport
+Building Configuration...
+interface tengigabitethernet0/1
+ switchport mode trunk
+ switchport trunk allowed vlan all
+ switchport trunk pvid vlan 1
+exit
+interface tengigabitethernet0/48
+ switchport mode trunk
+ switchport trunk allowed vlan add 1,500
+ switchport trunk pvid vlan 500
+exit
+`
+
+func TestVLANInventory(t *testing.T) {
+	ports := []model.Interface{{Name: "te0/1"}, {Name: "te0/20"}, {Name: "te0/48"}, {Name: "40ge0/49"}, {Name: "100ge0/51"}, {Name: "te0/9"}}
+	addVLANs(ports, briefTable, switchportTable)
+	for i, want := range map[int]model.PortSettings{
+		0: {Mode: "trunk", VLANs: "1-4094"}, 1: {Mode: "access", VLANs: "1"}, 2: {Mode: "trunk", VLANs: "1,500", PVID: 500}, 4: {Mode: "access", VLANs: "1"},
+	} {
+		if v := ports[i].Switch; v == nil || *v != want {
+			t.Fatal(ports[i].Name, v)
+		}
+	}
+	if ports[3].Switch != nil || ports[5].Switch != nil {
+		t.Fatal("missing PVID or absent port inferred as default")
+	}
+	for _, target := range []model.PortSettings{{Mode: "access", VLANs: "1"}, {Mode: "trunk", VLANs: "1-20"}} {
+		if _, err := portChanges(*ports[2].Switch, target); err == nil {
+			t.Fatal("would discard PVID", target)
+		}
+	}
+}
+
+func TestVLANRejectUnconfirmedDefaults(t *testing.T) {
+	for _, cfg := range []string{"", "Building Configuration...", "You may not be authorized to perform this operation", switchportTable + "% Invalid input", switchportTable + "interface tengigabitethernet0/1\nexit", switchportTable + "interface te0/2\n switchport mode trunk"} {
+		ports := []model.Interface{{Name: "te0/20"}}
+		addVLANs(ports, briefTable, cfg)
+		if ports[0].Switch != nil {
+			t.Fatal("invalid table became Access 1", cfg)
+		}
+	}
+	for _, lines := range [][]string{nil, {"switchport access vlan 20"}, {"switchport mode trunk", "switchport trunk pvid vlan 11"}} {
+		if _, err := portVLAN(lines, 30); err == nil {
+			t.Fatal("accepted inconsistent PVID", lines)
+		}
+	}
+}

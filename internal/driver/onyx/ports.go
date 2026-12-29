@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
@@ -143,9 +144,12 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 	if err := startCLI(cli); err != nil {
 		return model.PortPlan{}, errors.New("无法核实 Onyx 型号或命令权限")
 	}
-	return (portcfg.Session{Platform: cli.ProductModel, Address: d.address, Host: cli.Hostname, Valid: onyxPort.MatchString,
+	return (portcfg.Session{EnableLLDP: "lldp", Platform: cli.ProductModel, Address: d.address, Host: cli.Hostname, Valid: onyxPort.MatchString,
 		Enter: "configure terminal", Leave: "exit", Changes: onyxChanges,
-		Read: func(feature string, _ []string) (model.PortPlan, error) {
+		Read: func(feature string, ports []string) (model.PortPlan, error) {
+			if feature == "lacp" {
+				return readAggregation(cli, ports)
+			}
 			if feature == "lldp" {
 				return readLLDPPorts(cli)
 			}
@@ -153,4 +157,99 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 		},
 		Apply: func(lines []string) error { return applyPortCommands(cli, lines) },
 	}).Run(req)
+}
+
+// The summary's Group column is a row number. The configured ID comes
+// from Po<N>. Suspended and down members still belong to the channel.
+func channelSummary(raw string) (map[string]model.PortSettings, error) {
+	members := map[string]model.PortSettings{}
+	header := false
+	var current model.PortSettings
+	bad := errors.New("无法核实 Onyx 端口聚合表")
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(strings.ToLower(strings.ReplaceAll(line, "|", " ")))
+		if len(f) == 0 || strings.Trim(strings.Join(f, ""), "-+") == "" {
+			continue
+		}
+		if strings.Join(f, " ") == "group port-channel type member ports" {
+			header = true
+			continue
+		}
+		if !header {
+			continue
+		}
+		if len(f) >= 3 && strings.HasPrefix(f[1], "po") {
+			name, _, _ := strings.Cut(f[1], "(")
+			group, err := strconv.Atoi(strings.TrimPrefix(name, "po"))
+			if err != nil || group < 1 || group > 4096 {
+				return nil, bad
+			}
+			current = model.PortSettings{Group: group}
+			switch f[2] {
+			case "lacp":
+				current.LACP = "lacp"
+			case "static", "on":
+				current.LACP = "static"
+			default:
+				return nil, bad
+			}
+			f = f[3:]
+		}
+		for _, field := range f {
+			if current.Group == 0 {
+				return nil, bad
+			}
+			if field == "-" {
+				continue
+			}
+			port, _, _ := strings.Cut(field, "(")
+			port = "Eth" + strings.TrimPrefix(port, "eth")
+			if !onyxPort.MatchString(port) || members[port].Group != 0 {
+				return nil, bad
+			}
+			members[port] = current
+		}
+	}
+	if !header {
+		return nil, bad
+	}
+	return members, nil
+}
+
+func readAggregation(cli *transport.CLI, ports []string) (model.PortPlan, error) {
+	plan := model.PortPlan{Ports: map[string]model.PortSettings{}}
+	raw, err := cli.Run("show interfaces port-channel summary")
+	if err != nil {
+		return plan, errors.New("无法读取 Onyx 端口聚合表")
+	}
+	members, err := channelSummary(raw)
+	if err != nil {
+		return plan, err
+	}
+	for _, port := range ports {
+		v, ok := members[port]
+		if !ok {
+			v.LACP = "off"
+		}
+		if v.LACP == "lacp" {
+			id := strings.TrimPrefix(port, "Eth")
+			detail, err := cli.Run("show lacp interfaces ethernet " + id)
+			if err != nil {
+				return plan, fmt.Errorf("%s 无法读取 LACP 模式", port)
+			}
+			fields := map[string]string{}
+			for _, line := range strings.Split(detail, "\n") {
+				key, value, ok := strings.Cut(strings.ToLower(line), ":")
+				if ok {
+					fields[strings.TrimSpace(key)] = strings.TrimSpace(value)
+				}
+			}
+			v.LACP = fields["lacp activity"]
+			if fields["port"] != id || fields["channel group"] != strconv.Itoa(v.Group) || (v.LACP != "active" && v.LACP != "passive") {
+				return plan, fmt.Errorf("%s 的 LACP 配置与端口聚合表不一致", port)
+			}
+		}
+		plan.Ports[port] = v
+	}
+	return plan, nil
 }

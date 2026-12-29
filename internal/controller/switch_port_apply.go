@@ -22,10 +22,8 @@ type portCommandRequest struct {
 // never pass a target or confirmation to the driver.
 func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 	readOnly := strings.HasSuffix(r.Pattern, "/read")
-	feature := "lldp"
-	if strings.Contains(r.Pattern, "/ports/vlan/") {
-		feature = "vlan"
-	}
+	_, action, _ := strings.Cut(r.Pattern, "/ports/")
+	feature, _, _ := strings.Cut(action, "/")
 	var req portCommandRequest
 	if !readInput(w, r, &req) {
 		return
@@ -54,7 +52,7 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch driver.ModelDriver(a.Driver) {
-	case driver.NvidiaSN2010, driver.Cisco93180, driver.MaipuNSS5820, driver.HuaweiS5720S:
+	case driver.NvidiaSN2010, driver.Cisco93180, driver.MaipuNSS5820, driver.HuaweiS5720S, driver.H3CComware, driver.NetworkOSE550:
 	default:
 		http.Error(w, "当前驱动不支持端口下发", 400)
 		return
@@ -89,6 +87,10 @@ func (i inventory) switchPortCommand(w http.ResponseWriter, r *http.Request) {
 	dev, err := resolvePolicy(tx, a.ID, "", a.Name)
 	if err != nil || !dev.sw {
 		http.Error(w, "请先扫描交换机端口", 409)
+		return
+	}
+	if dev.readOnlyPorts && !readOnly {
+		http.Error(w, "该设备端口仅支持读取", 400)
 		return
 	}
 	request := driver.PortRequest{Feature: feature, Ports: req.Ports, Digest: req.Digest}

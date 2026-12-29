@@ -53,7 +53,7 @@ func TestOnyxLLDPSession(t *testing.T) {
 	defer l.Close()
 	d := device{address: l.Addr().String(), config: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}
 	var digest string
-	for _, phase := range []string{"read", "preview", "disabled", "stale", "apply", "failed-verification", "already-on"} {
+	for _, phase := range []string{"read", "preview", "disabled", "stale", "apply", "failed-verification", "already-on", "global-read", "global-preview", "global-apply", "global-failed"} {
 		t.Run(phase, func(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
@@ -74,8 +74,9 @@ func TestOnyxLLDPSession(t *testing.T) {
 					if err := step("show inventory", "CHASSIS MSN2010-CB2F TEST", "#"); err != nil {
 						return err
 					}
+					disabled := phase == "disabled" || strings.HasPrefix(phase, "global-")
 					read := func(state string) error {
-						if phase == "disabled" {
+						if disabled {
 							return step("show lldp local", "LLDP is Disabled", "#")
 						}
 						if err := step("show lldp local", "LLDP is Enabled\r\nLocal global configuration", "#"); err != nil {
@@ -92,6 +93,24 @@ func TestOnyxLLDPSession(t *testing.T) {
 					}
 					if err := read(state); err != nil {
 						return err
+					}
+					if phase == "global-apply" || phase == "global-failed" {
+						for _, line := range [][2]string{
+							{"configure terminal", "(config)#"},
+							{"lldp", "(config)#"},
+							{"interface ethernet 1/1", "(config interface ethernet 1/1)#"},
+							{"lldp receive", "(config interface ethernet 1/1)#"},
+							{"lldp transmit", "(config interface ethernet 1/1)#"},
+							{"exit", "(config)#"}, {"exit", "#"},
+						} {
+							if err := step(line[0], "", line[1]); err != nil {
+								return err
+							}
+						}
+						disabled = phase == "global-failed"
+						if err := read("Enabled Enabled"); err != nil {
+							return err
+						}
 					}
 					if phase == "apply" || phase == "failed-verification" {
 						for _, line := range [][2]string{{"configure terminal", "(config)#"}, {"interface ethernet 1/1", "(config interface ethernet 1/1)#"}, {"lldp transmit", "(config interface ethernet 1/1)#"}, {"exit", "(config)#"}, {"exit", "#"}} {
@@ -116,10 +135,11 @@ func TestOnyxLLDPSession(t *testing.T) {
 			defer cancel()
 			ports := []string{"Eth1/1"}
 			confirm := digest
-			if phase == "read" {
+			if phase == "read" || phase == "global-read" {
+				confirm = ""
 				ports = nil
 			}
-			if phase == "already-on" {
+			if phase == "already-on" || phase == "global-preview" {
 				confirm = ""
 			}
 			req := model.PortRequest{Feature: "lldp", Ports: []string{"Eth1/1"}, Digest: confirm}
@@ -140,12 +160,25 @@ func TestOnyxLLDPSession(t *testing.T) {
 					t.Fatal(plan, err)
 				}
 				digest = plan.Digest
-			case "apply", "already-on":
+			case "global-read":
+				if err != nil || plan.Global || len(plan.Ports) > 0 || plan.Digest != "" || len(plan.Commands) > 0 {
+					t.Fatal(plan, err)
+				}
+			case "global-preview":
+				want := []string{"configure terminal", "lldp", "interface ethernet 1/1", "lldp receive", "lldp transmit", "exit", "exit"}
+				if err != nil || plan.Global || len(plan.Ports) > 0 || !slices.Equal(plan.Commands, want) || len(plan.Digest) != 64 {
+					t.Fatal(plan, err)
+				}
+				digest = plan.Digest
+			case "apply", "already-on", "global-apply":
+				if !plan.Global {
+					t.Fatal(plan, err)
+				}
 				if err != nil || plan.Ports["Eth1/1"].LLDP != "on" || plan.Ports["Eth1/2"].LLDP != "off" || len(plan.Commands) > 0 {
 					t.Fatal(plan, err)
 				}
 			default:
-				if err == nil || phase == "failed-verification" && !strings.Contains(err.Error(), "回读未通过") {
+				if err == nil || (phase == "failed-verification" || phase == "global-failed") && !strings.Contains(err.Error(), "回读未通过") {
 					t.Fatal(phase, err)
 				}
 			}
@@ -167,5 +200,58 @@ func TestOnyxSwitchports(t *testing.T) {
 		if _, err := parseSwitchports(header + row); err == nil {
 			t.Fatal(row)
 		}
+	}
+}
+
+func TestReadOnyxLACP(t *testing.T) {
+	const header = "Group Port-Channel Type Member Ports\r\n----- ----- ----- -----\r\n"
+	const summary = header + "1 Po10(U) LACP Eth1/1(D)\r\n                    Eth1/2(S)\r\n2 Po11(D) Static Eth1/3(P)"
+	for _, invalid := range []string{"% unknown command", header + "1 Po1(U) LACP Eth1/1(U) Eth1/1(D)", header + "1 Po2(U) unknown Eth1/3(P)"} {
+		if _, err := channelSummary(invalid); err == nil {
+			t.Fatal(invalid)
+		}
+	}
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(key)
+	cfg := &ssh.ServerConfig{NoClientAuth: true}
+	cfg.AddHostKey(signer)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	d := device{address: l.Addr().String(), config: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}
+	done := make(chan error, 1)
+	go func() {
+		done <- serveOnyx(l, cfg, func(ch ssh.Channel) error {
+			fmt.Fprint(ch, "leaf# ")
+			in := bufio.NewReader(ch)
+			for _, step := range [][2]string{
+				{"no cli session paging enable", ""},
+				{"show inventory", "CHASSIS MSN2010-CB2F TEST"},
+				{"show interfaces port-channel summary", summary},
+				{"show lacp interfaces ethernet 1/1", "Port: 1/1\r\nChannel Group: 10\r\nLACP Activity: Active"},
+				{"show lacp interfaces ethernet 1/2", "Port: 1/2\r\nChannel Group: 10\r\nLACP Activity: Passive"},
+			} {
+				line, err := in.ReadString('\n')
+				if err != nil || line != step[0]+"\n" {
+					return fmt.Errorf("read command %q: %v", line, err)
+				}
+				fmt.Fprintf(ch, "%s\r\n%s\r\nleaf# ", step[0], step[1])
+			}
+			if b, e := in.ReadByte(); e == nil {
+				return fmt.Errorf("unexpected extra command %q", b)
+			}
+			return nil
+		})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	plan, err := d.SwitchPorts(ctx, model.PortRequest{Feature: "lacp", Ports: []string{"Eth1/1", "Eth1/2", "Eth1/3", "Eth1/4"}})
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+	if err != nil || plan.Ports["Eth1/1"] != (model.PortSettings{LACP: "active", Group: 10}) || plan.Ports["Eth1/2"].LACP != "passive" || plan.Ports["Eth1/3"] != (model.PortSettings{LACP: "static", Group: 11}) || plan.Ports["Eth1/4"].LACP != "off" {
+		t.Fatal(plan, err)
 	}
 }

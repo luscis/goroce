@@ -64,6 +64,14 @@ func TestSwitchPortCommands(t *testing.T) {
 	if len(d.requests) != 0 {
 		t.Fatal(d.requests)
 	}
+	var reader accessKey
+	qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "lacp-read", "Days": 1, "Permissions": []string{"scan"}}, 201, &reader)
+	qosCall(t, h, "POST", path+"/lacp/read", reader.Token, req, 400, nil)
+	qosCall(t, h, "POST", path+"/lacp/read", reader.Token, portCommandRequest{DeviceRevision: 5, Ports: ports}, 200, nil)
+	if len(d.requests) != 1 || d.requests[0].Feature != "lacp" || d.requests[0].Targets != nil || d.requests[0].Digest != "" {
+		t.Fatal(d.requests)
+	}
+	d.requests = nil
 	for feature, expected := range map[string]driver.PortSettings{"lldp": {LLDP: "on"}, "vlan": {Mode: "trunk", VLANs: "10-12,20"}} {
 		url := path + "/" + feature
 		qosCall(t, h, "POST", url+"/read", scenarioToken, portCommandRequest{DeviceRevision: 5, Ports: ports}, 200, nil)

@@ -70,12 +70,15 @@ func (s *session) login(d device) error {
 	if err != nil {
 		return err
 	}
-	m := product.FindStringSubmatch(raw)
-	if m == nil || m[1] != chassis {
-		return model.UnsupportedModel(chassis)
-	}
 	if v := release.FindStringSubmatch(raw); v != nil {
 		s.version = strings.TrimSpace(v[1])
+	}
+	var name string
+	if m := product.FindStringSubmatch(raw); m != nil {
+		name = m[1]
+	}
+	if name != chassis {
+		return model.UnsupportedModel(chassis).Detected(name, s.version)
 	}
 	raw, err = s.run("screen-length 0 temporary")
 	if err == nil && strings.Contains(raw, "Error:") {

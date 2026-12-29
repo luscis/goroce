@@ -61,6 +61,8 @@ go build -o ./goroce ./cmd/goroce
 
 | 驱动 | 适配平台 | LLDP | 端口与无损参数 |
 | --- | --- | --- | --- |
+| `h3c-comware7` | H3C S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40、WX2510H | 需开启 | SSH 自动识别型号，采集物理口、速率、MAC、收发、错误和暂停帧。路由器和无线控制器只读 |
+| `networkos-e550-24t16x` | NetworkOS E550 24T16X · 7.2.5.r1 | 需开启 | SSH 只读采集 40 个物理口、MAC、收发、错误、暂停帧、VLAN 和聚合状态 |
 | `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | 支持 | Telnet 采集 28 个千兆端口的状态、速率、收发、丢弃、错误和暂停帧。明文传输，仅限隔离管理网 |
 | `maipu-nss5820-54xqfp` | 迈普 NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | 需开启 | 状态、速率、累计收发、丢弃和错误。只读核对 CoS 3 的 PFC 和全局 ECN |
 | `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | 支持 | 状态、速率、收发计数器（含设备上报的 ECN 标记包数）、优先级 3 的 PFC 和对应流量类别的 ECN 配置。账号需能执行 `enable` 和 `show inventory` |
@@ -68,7 +70,7 @@ go build -o ./goroce ./cmd/goroce
 | `sonic-ssh` | SONiC | 暂不支持 | 状态和计数器。有权读取 QoS 表时，可采集优先级 3 的 PFC 和队列 3 的 WRED 绿色曲线 |
 | `fakenos` | FakeNOS `cisco_nxos` 仿真器 | 支持 | 验证端口状态和接线，可配合[集成实验环境](tests/lab/README.md)演练变更 |
 
-Onyx、Cisco、迈普和 Huawei 可在[交换机端口](docs/usage.md#交换机端口)分别预览并下发 LLDP 开启和 VLAN 配置。
+Onyx、Cisco、迈普、Huawei 和上述三款 H3C 交换机可在[交换机端口](docs/usage.md#交换机端口)分别预览并下发 LLDP 开启和 VLAN 配置。
 
 ### 单台设备检查
 

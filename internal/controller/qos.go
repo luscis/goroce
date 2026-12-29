@@ -140,13 +140,14 @@ type policy struct {
 }
 
 type policyDevice struct {
-	nics        []driver.Interface
-	name, scope string
-	sw          bool
-	ports       map[string]bool
-	network     map[string]bool
-	parents     map[string]bool
-	observed    []driver.Network
+	nics          []driver.Interface
+	name, scope   string
+	sw            bool
+	readOnlyPorts bool
+	ports         map[string]bool
+	network       map[string]bool
+	parents       map[string]bool
+	observed      []driver.Network
 }
 
 func assetPolicyScope(id int64, mode, target string) string {
@@ -165,6 +166,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 		}
 		d.scope = assetPolicyScope(id, mode, target)
 		d.sw = !strings.HasPrefix(mode, "linux")
+		d.readOnlyPorts = driver.ReadOnlyPorts(mode, snap.ProductModel)
 		d.observed = snap.Networks
 		d.nics = snap.Interfaces
 		for _, nic := range snap.Interfaces {

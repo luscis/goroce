@@ -136,7 +136,7 @@ func ParseSwitchport(lines []string, defaultAllowed string) (model.PortSettings,
 	mode, access := "access", "1"
 	for _, line := range lines {
 		switch {
-		case line == "no switchport", strings.HasPrefix(line, "channel-group "), strings.HasPrefix(line, "port-group "), strings.HasPrefix(line, "switchport private-vlan "), strings.HasPrefix(line, "ip address "):
+		case line == "no switchport", strings.HasPrefix(line, "channel-group "), strings.HasPrefix(line, "port-group "), strings.HasPrefix(line, "link-aggregation "), strings.HasPrefix(line, "switchport private-vlan "), strings.HasPrefix(line, "ip address "):
 			return model.PortSettings{}, errors.New("请先核对三层、聚合成员或特殊 VLAN 端口")
 		case strings.HasPrefix(line, "switchport mode "):
 			mode = strings.TrimPrefix(line, "switchport mode ")
@@ -152,4 +152,49 @@ func ParseSwitchport(lines []string, defaultAllowed string) (model.PortSettings,
 		return VLAN(mode, allowed)
 	}
 	return VLAN(mode, access)
+}
+
+// Aggregation interprets the local mode, including non-LACP static groups.
+// The caller has already verified that the block belongs to this interface.
+func Aggregation(lines []string) (model.PortSettings, error) {
+	var result model.PortSettings
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "channel-group", "port-group", "link-aggregation":
+		default:
+			continue
+		}
+		bad := errors.New("无法核实端口聚合组或 LACP 模式")
+		if len(fields) < 2 || result.LACP != "" {
+			return model.PortSettings{}, bad
+		}
+		group, err := strconv.Atoi(fields[1])
+		if err != nil || group < 1 || group > 4096 {
+			return model.PortSettings{}, bad
+		}
+		mode := strings.Join(fields[2:], " ")
+		if fields[0] == "channel-group" {
+			mode = strings.TrimSpace(strings.TrimPrefix(mode, "force"))
+			if mode == "" {
+				mode = "on"
+			}
+		}
+		switch strings.TrimPrefix(mode, "mode ") {
+		case "active", "passive":
+			result.LACP = strings.TrimPrefix(mode, "mode ")
+		case "manual", "on", "static":
+			result.LACP = "static"
+		default:
+			return model.PortSettings{}, bad
+		}
+		result.Group = group
+	}
+	if result.LACP == "" {
+		result.LACP = "off"
+	}
+	return result, nil
 }

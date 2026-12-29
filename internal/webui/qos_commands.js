@@ -6,6 +6,7 @@ function createSwitchCommandDialog(title, subject) {
   dialog.innerHTML = `<div class="row"><h2>${icon("tune")}${esc(title)}</h2><small>${esc(subject)}</small></div>
     <div class="commandBody">
       <div role="status"></div>
+      <div class="commandError failure" role="alert" hidden></div>
       <pre tabindex="0" class="checkOutput" aria-label="${esc(title)}"></pre>
       <p class="actionWarning" hidden></p>
     </div>
@@ -22,6 +23,15 @@ function createSwitchCommandDialog(title, subject) {
   function fitHeight() {
     dialog.style.height = "fit-content";
     dialog.style.height = Math.ceil(dialog.getBoundingClientRect().height) + "px";
+  }
+  function failure(message) {
+    const error = dialog.querySelector(".commandError");
+    error.textContent = message || tr("未收到错误详情，请重新回读配置。", "No error details received. Read the settings again.");
+    error.hidden = false;
+    progress(output.textContent
+      ? tr("下发失败 · 下方为命令预览，部分命令可能已生效", "Apply failed · The preview follows. Some commands may have taken effect.")
+      : tr("请求失败", "Request failed"), true);
+    dialog.querySelector(".commandBody").scrollTop = 0;
   }
   function progress(text, failed = false) {
     status.textContent = text;
@@ -55,7 +65,7 @@ function createSwitchCommandDialog(title, subject) {
       };
     });
   }
-  return { output, progress, confirm };
+  return { output, progress, confirm, failure };
 }
 
 // Only the verification tab can request a driver-defined readback.
@@ -96,7 +106,7 @@ function mountQoSCommands(root, device, request, snapshot) {
     const run = seq;
     check.disabled = true;
     status.textContent = tr("正在读取交换机配置…", "Reading switch settings…");
-    const { output, progress } = createSwitchCommandDialog(
+    const { output, progress, failure } = createSwitchCommandDialog(
       tr("交换机回读结果", "Switch verification results"),
       deviceLabel(device.Name) + " · " + port.selectedOptions[0].textContent,
     );
@@ -119,7 +129,7 @@ function mountQoSCommands(root, device, request, snapshot) {
       }
       progress(tr(`回读结果 · ${results.length} 条，失败 ${failures} 条`, `Results · ${results.length} commands, ${failures} failed`), failures > 0);
     } catch (err) {
-      if (run === seq && panel.isConnected) progress(err.message, true);
+      if (run === seq && panel.isConnected) failure(err.message);
     } finally {
       if (run === seq) {
         check.disabled = false;

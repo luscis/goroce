@@ -42,7 +42,7 @@
 | `PUT /topology/labels` | `update-environment -file FILE` | `update_environment(body)` | devices | Label 配合 ID 或 Devices，二者择一 |
 | `GET /devices` | `list-devices` | `list_devices()` | 已认证 | 获取设备、快照和设备 Revision |
 | `POST /devices/auth` | `verify-access` | `verify_access()` | 已认证 | 验证当前凭据，成功返回 204 |
-| `POST /devices/test` | `test-device -file FILE` | `test_device(body)` | scan + devices | 测试连接，使用凭据另需 credentials |
+| `POST /devices/test` | `test-device -file FILE` | `test_device(body)` | scan + devices | 测试连接，使用凭据另需 credentials。交换机返回 Interfaces 及可用的 Hostname、ProductModel、ProductVersion，DriverMatch 为 matched、mismatch、unknown 或 generic。型号校验失败保留 HTTP 502，返回 Error 和 ExpectedModel |
 | `POST /devices` | `create-device -file FILE` | `create_device(body)` | devices | Name、Driver、Target、AccessMethod，按接入方式提供凭据或规划 |
 | `PUT /devices/{id}` | `update-device ID -file FILE` | `update_device(id, body)` | devices | 提交完整设备参数。使用或更换凭据需 credentials |
 | `DELETE /devices/{id}` | `delete-device ID` | `delete_device(id)` | devices | 按设备 ID 删除资产 |
@@ -56,8 +56,9 @@
 |---|---|---|---|---|
 | `GET /devices/{id}/ports` | `get-ports ID` | `get_ports(id)` | 已认证 | 读取交换机端口目标和版本 |
 | `PUT /devices/{id}/ports` | `update-ports ID -file FILE` | `update_ports(id, body)` | network | Revision、Ports，加 Settings 或 Clear=true |
+| `POST /devices/{id}/ports/lacp/read` | `read-port-lacp ID -file FILE` | `read_port_lacp(id, body)` | scan | 回读 LACP 模式和聚合组，提交 DeviceRevision 和可选的 Ports。仅支持读取 |
 | `POST /devices/{id}/ports/lldp/read` | `read-port-lldp ID -file FILE` | `read_port_lldp(id, body)` | scan | 回读 LLDP，提交 DeviceRevision 和可选的 Ports |
-| `POST /devices/{id}/ports/lldp/apply` | `apply-port-lldp ID -file FILE` | `apply_port_lldp(id, body)` | scan + network + apply | 预览 LLDP，提交 DeviceRevision、端口目标 Revision 和 Ports。确认时另加 Confirm=true 和 Digest |
+| `POST /devices/{id}/ports/lldp/apply` | `apply-port-lldp ID -file FILE` | `apply_port_lldp(id, body)` | scan + network + apply | 预览 LLDP，提交 DeviceRevision、端口目标 Revision 和 Ports。Global=false 时预览包含全局开启命令，可能影响其他端口。确认时另加 Confirm=true 和 Digest |
 | `POST /devices/{id}/ports/vlan/read` | `read-port-vlan ID -file FILE` | `read_port_vlan(id, body)` | scan | 回读 VLAN，提交 DeviceRevision 和可选的 Ports |
 | `POST /devices/{id}/ports/vlan/apply` | `apply-port-vlan ID -file FILE` | `apply_port_vlan(id, body)` | scan + network + apply | 预览 VLAN，提交 DeviceRevision、端口目标 Revision 和 Ports。确认时另加 Confirm=true 和 Digest |
 | `GET /devices/{id}/qos` | `read-device-qos ID` | `read_device_qos(id)` | scan | 查询 refresh=1 强制回读，默认允许使用缓存 |

@@ -717,7 +717,7 @@ function mountQoS(
       await load(true);
       report(tr("已回读核验端口变更，标记概率未下发。", "Port changes verified. Probability was omitted."));
     } catch (err) {
-      if (form.isConnected) review.progress(err.message, true);
+      if (form.isConnected) review.failure(err.message);
       if (submitted) await load(true);
       status(err.message);
     } finally {

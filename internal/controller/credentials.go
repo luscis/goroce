@@ -431,6 +431,45 @@ func connectionError(err error) error {
 	return errors.New("连接或采集失败，请检查地址、登录凭据和只读命令权限")
 }
 
+// Keep connection tests independent of inventory persistence. Only the
+// parsed identity, never command output or the full snapshot, is returned.
+type connectionTestResult struct {
+	Interfaces     int
+	Hostname       string `json:",omitempty"`
+	ProductModel   string `json:",omitempty"`
+	ProductVersion string `json:",omitempty"`
+	DriverMatch    string `json:",omitempty"`
+	ExpectedModel  string `json:",omitempty"`
+	Error          string `json:",omitempty"`
+}
+
+func switchTestResult(mode string, snap driver.Snapshot, err error) connectionTestResult {
+	result := connectionTestResult{Hostname: snap.Hostname, ProductModel: snap.ProductModel, ProductVersion: snap.ProductVersion, DriverMatch: "unknown"}
+	var expected driver.UnsupportedModel
+	var mismatch *driver.ModelMismatch
+	switch {
+	case errors.As(err, &expected):
+		result.ExpectedModel = string(expected)
+		if errors.As(err, &mismatch) {
+			result.ProductModel, result.ProductVersion = mismatch.ProductModel, mismatch.ProductVersion
+			if result.ProductModel != "" {
+				result.DriverMatch = "mismatch"
+			}
+		}
+	case mode == "fakenos" || mode == "sonic-ssh":
+		result.DriverMatch = "generic"
+	case snap.ProductModel != "":
+		// Model-specific drivers populate ProductModel only after validation.
+		result.DriverMatch = "matched"
+	}
+	if err != nil {
+		result.Error = connectionError(err).Error()
+	} else {
+		result.Interfaces = len(snap.Interfaces)
+	}
+	return result
+}
+
 func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 	var a deviceInput
 	if !readInput(w, r, &a) {
@@ -476,6 +515,17 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	snap, err := d.Snapshot(ctx)
+	if driver.IsSwitch(mode) {
+		result := switchTestResult(mode, snap, err)
+		if err == nil || result.ExpectedModel != "" || result.ProductModel != "" || result.ProductVersion != "" {
+			w.Header().Set("Content-Type", "application/json")
+			if err != nil {
+				w.WriteHeader(http.StatusBadGateway)
+			}
+			json.NewEncoder(w).Encode(result)
+			return
+		}
+	}
 	if err != nil {
 		i.offerHostKey(w, r, err)
 		http.Error(w, connectionError(err).Error(), 502)

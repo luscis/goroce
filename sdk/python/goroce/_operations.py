@@ -122,6 +122,10 @@ class Operations:
         """PUT /api/v1/devices/{id}/ports"""
         return self._request('PUT', '/devices/{id}/ports'.format(id=self._segment(id, "id")), query=query, body=body)
 
+    def read_port_lacp(self, id, body, *, query=None):
+        """POST /api/v1/devices/{id}/ports/lacp/read"""
+        return self._request('POST', '/devices/{id}/ports/lacp/read'.format(id=self._segment(id, "id")), query=query, body=body)
+
     def read_port_lldp(self, id, body, *, query=None):
         """POST /api/v1/devices/{id}/ports/lldp/read"""
         return self._request('POST', '/devices/{id}/ports/lldp/read'.format(id=self._segment(id, "id")), query=query, body=body)

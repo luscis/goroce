@@ -28,6 +28,7 @@ get-diagnostics         GET    /devices/{id}/diagnostics
 update-plan             PUT    /devices/{id}/plan          json
 get-ports               GET    /devices/{id}/ports
 update-ports            PUT    /devices/{id}/ports         json
+read-port-lacp          POST   /devices/{id}/ports/lacp/read json
 read-port-lldp          POST   /devices/{id}/ports/lldp/read json
 apply-port-lldp         POST   /devices/{id}/ports/lldp/apply json
 read-port-vlan          POST   /devices/{id}/ports/vlan/read json

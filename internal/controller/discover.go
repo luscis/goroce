@@ -13,8 +13,9 @@ import (
 )
 
 func discover(db *sql.DB) (fabric.Plan, error) {
-	rows, e := db.Query(`SELECT d.name,d.driver,d.snapshot,coalesce(n.hostname,'') FROM devices d
- LEFT JOIN node_installs n ON n.id=d.id ORDER BY d.name`)
+	rows, e := db.Query(`SELECT d.name,d.driver,d.snapshot,coalesce(n.hostname,''),coalesce(s.failed,0) FROM devices d
+ LEFT JOIN node_installs n ON n.id=d.id
+ LEFT JOIN device_sync s ON s.device=d.id AND s.attempted>0 ORDER BY d.name`)
 	if e != nil {
 		return fabric.Plan{}, e
 	}
@@ -23,8 +24,13 @@ func discover(db *sql.DB) (fabric.Plan, error) {
 	for rows.Next() {
 		var a asset
 		var raw []byte
-		if e = rows.Scan(&a.Name, &a.Driver, &raw, &a.Hostname); e != nil {
+		var failed bool
+		if e = rows.Scan(&a.Name, &a.Driver, &raw, &a.Hostname, &failed); e != nil {
 			return fabric.Plan{}, e
+		}
+		// Duplicate hostnames require the same scan status as the navigation view.
+		if failed {
+			a.Sync = &syncStatus{Failed: true}
 		}
 		if len(raw) > 0 {
 			if e = json.Unmarshal(raw, &a.Snapshot); e != nil {
@@ -39,8 +45,15 @@ func discover(db *sql.DB) (fabric.Plan, error) {
 type endpoint struct{ name, port string }
 
 func portNumber(s string) int {
+	if suffix, ok := strings.CutPrefix(s, "eth-0-"); ok {
+		n, err := strconv.Atoi(suffix)
+		if err == nil && n >= 1 && n <= 40 && strconv.Itoa(n) == suffix {
+			return n
+		}
+		return 0
+	}
 	prefix, num, ok := strings.Cut(s, "/")
-	if prefix == "GigabitEthernet0" {
+	if prefix == "GigabitEthernet0" || prefix == "Ten-GigabitEthernet1" {
 		num, ok = strings.CutPrefix(num, "0/")
 	}
 	if !ok {
@@ -51,6 +64,10 @@ func portNumber(s string) int {
 		return 0
 	}
 	switch prefix {
+	case "Ten-GigabitEthernet1":
+		if n <= 24 {
+			return n
+		}
 	case "GigabitEthernet0":
 		if n <= 28 {
 			return n
@@ -91,31 +108,47 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 	p := fabric.Plan{Name: "LLDP", Switches: []fabric.Switch{}, Hosts: []fabric.Host{}, Uplinks: []fabric.Uplink{}}
 	sw := map[string]int{}
 	profiles := map[string]string{}
+	// A modular chassis can have the same port number in multiple slots.
+	portNames := map[string][]string{}
+	indices := map[endpoint]int{}
+	number := func(e endpoint) int {
+		if profiles[e.name] == driver.H3CComware {
+			return indices[e]
+		}
+		return portNumber(e.port)
+	}
 	neighbors, conflict := g.neighbors, g.conflict
 	for _, a := range list {
 		if a.Snapshot == nil {
 			p.Issues = append(p.Issues, a.Name+" 未扫描")
 			continue
 		}
+		if driver.NonFabricDevice(a.Driver, a.Snapshot.ProductModel) {
+			continue
+		}
 		if driver.IsSwitch(a.Driver) {
 			profiles[a.Name] = "nexus-nxos"
 			switch driver.ModelDriver(a.Driver) {
-			case driver.MaipuNSS5820, driver.HuaweiS5720S:
+			case driver.NetworkOSE550, driver.MaipuNSS5820, driver.HuaweiS5720S, driver.H3CComware:
 				profiles[a.Name] = a.Driver
 			case driver.NvidiaSN2010:
 				profiles[a.Name] = "nvidia-onyx"
 			}
 			for _, nic := range a.Snapshot.Interfaces {
-				sw[a.Name] = max(sw[a.Name], portNumber(nic.Name))
+				if a.Driver == driver.H3CComware {
+					portNames[a.Name] = append(portNames[a.Name], nic.Name)
+					indices[endpoint{a.Name, nic.Name}] = len(portNames[a.Name])
+				}
+				sw[a.Name] = max(sw[a.Name], number(endpoint{a.Name, nic.Name}))
 			}
 		}
 	}
 	adj := map[string][]string{}
 	for a, b := range neighbors {
-		if conflict[a] || conflict[b] || neighbors[b] != a || sw[a.name] == 0 || portNumber(a.port) < 1 {
+		if conflict[a] || conflict[b] || neighbors[b] != a || sw[a.name] == 0 || number(a) < 1 {
 			continue
 		}
-		if sw[b.name] == 0 || portNumber(b.port) < 1 {
+		if sw[b.name] == 0 || number(b) < 1 {
 			// A standalone Leaf can forward between local NICs. Never
 			// join two switch components through their shared host.
 			if allowStandalone && sw[b.name] == 0 && adj[a.name] == nil {
@@ -151,7 +184,7 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 	}
 	leaf := map[string]bool{}
 	for _, a := range list {
-		if a.Snapshot == nil || sw[a.Name] > 0 {
+		if a.Snapshot == nil || driver.IsSwitch(a.Driver) {
 			continue
 		}
 		h := fabric.Host{Name: a.Name}
@@ -172,7 +205,7 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 			}
 			plane := planes[peer.name]
 			reverse, seen := neighbors[peer]
-			port := portNumber(peer.port)
+			port := number(peer)
 			if !ok || conflict[local] || conflict[peer] || seen && reverse != local || plane == "" || port < 1 || port > sw[peer.name] {
 				p.Issues = append(p.Issues, a.Name+" / "+nic.Name+" 缺少可确认的 LLDP 接线")
 				continue
@@ -264,17 +297,20 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 		} else if core[name] {
 			role = "core"
 		}
-		prefix, _ := driver.PortPrefix(profiles[name])
-		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: profiles[name], Role: role, Ports: sw[name], PortPrefix: prefix})
+		var prefix string
+		if len(portNames[name]) == 0 {
+			prefix, _ = driver.PortPrefix(profiles[name])
+		}
+		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: profiles[name], Role: role, Ports: sw[name], PortPrefix: prefix, PortNames: portNames[name]})
 	}
 	for a, b := range neighbors {
-		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || portNumber(a.port) < 1 || portNumber(b.port) < 1 {
+		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || number(a) < 1 || number(b) < 1 {
 			continue
 		}
 		if !(leaf[a.name] && spine[b.name] || spine[a.name] && core[b.name]) {
 			continue
 		}
-		p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: a.name, LeafPort: portNumber(a.port), Spine: b.name, SpinePort: portNumber(b.port)})
+		p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: a.name, LeafPort: number(a), Spine: b.name, SpinePort: number(b)})
 	}
 	sort.Slice(p.Uplinks, func(i, j int) bool {
 		a, b := p.Uplinks[i], p.Uplinks[j]

@@ -16,6 +16,7 @@ import (
 type Session struct {
 	Address, Host, Platform string
 	Enter, Leave            string
+	EnableLLDP              string
 	Valid                   func(string) bool
 	Read                    func(feature string, ports []string) (model.PortPlan, error)
 	Changes                 func(name string, from, to model.PortSettings) ([]string, error)
@@ -24,7 +25,16 @@ type Session struct {
 
 func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	var zero model.PortPlan
-	if req.Feature != "lldp" && req.Feature != "vlan" || len(req.Ports) == 0 || req.Targets == nil && req.Digest != "" || req.Targets != nil && len(req.Targets) != len(req.Ports) {
+	switch req.Feature {
+	case "lldp", "vlan":
+	case "lacp":
+		if req.Targets != nil || req.Digest != "" {
+			return zero, errors.New("LACP 仅支持回读")
+		}
+	default:
+		return zero, errors.New("未知端口配置项")
+	}
+	if len(req.Ports) == 0 || req.Targets == nil && req.Digest != "" || req.Targets != nil && len(req.Targets) != len(req.Ports) {
 		return zero, errors.New("无效的端口请求")
 	}
 	ports := slices.Clone(req.Ports)
@@ -43,7 +53,7 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 			}
 		} else {
 			v, err := model.NormalizeVLANs(goal.Mode, goal.VLANs)
-			if err != nil || v == "" || v != goal.VLANs || goal.LLDP != "" {
+			if err != nil || v == "" || goal != (model.PortSettings{Mode: goal.Mode, VLANs: v}) {
 				return zero, errors.New("无效 VLAN 目标")
 			}
 		}
@@ -53,20 +63,41 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 		return zero, err
 	}
 	if req.Targets == nil {
+		if req.Feature != "lldp" || plan.Global {
+			for _, name := range ports {
+				if _, ok := plan.Ports[name]; !ok {
+					return zero, fmt.Errorf("%s 未返回有效的端口配置", name)
+				}
+			}
+		}
 		return plan, nil
 	}
-	if req.Feature == "lldp" && !plan.Global {
-		return zero, errors.New("交换机全局 LLDP 未开启，请先核对全局配置")
-	}
 	before := map[string]model.PortSettings{}
+	expected := map[string]model.PortSettings{}
 	var changes []string
+	enableGlobal := req.Feature == "lldp" && !plan.Global
+	if enableGlobal {
+		if s.EnableLLDP == "" {
+			return zero, errors.New("当前驱动不支持开启全局 LLDP")
+		}
+		changes = append(changes, s.EnableLLDP)
+	}
 	for _, name := range ports {
 		from, ok := plan.Ports[name]
-		if !ok {
+		if enableGlobal && !ok {
+			// With LLDP disabled, some switches suppress the interface table.
+			// Request both directions explicitly without fabricating readback.
+			from.LLDP = "off"
+		} else if !ok {
 			return zero, fmt.Errorf("%s 无有效回读，请重新核对", name)
 		}
 		before[name] = from
 		target := req.Targets[name]
+		// PVID is observed separately from the editable trunk allow list.
+		if target.Mode == "trunk" {
+			target.PVID = from.PVID
+		}
+		expected[name] = target
 		if from == target {
 			continue
 		}
@@ -82,7 +113,7 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	if len(changes) > 0 {
 		plan.Commands = append(append([]string{s.Enter}, changes...), s.Leave)
 	}
-	raw, err := json.Marshal([]any{s.Platform, s.Address, s.Host, req.Feature, before, req.Targets, plan.Commands})
+	raw, err := json.Marshal([]any{s.Platform, s.Address, s.Host, req.Feature, plan.Global, before, req.Targets, plan.Commands})
 	if err != nil {
 		return zero, err
 	}
@@ -100,7 +131,7 @@ func (s Session) Run(req model.PortRequest) (model.PortPlan, error) {
 	if err != nil || req.Feature == "lldp" && !after.Global {
 		return zero, errors.New("命令已发送，回读未通过，请重新核对所选端口")
 	}
-	for name, target := range req.Targets {
+	for name, target := range expected {
 		if after.Ports[name] != target {
 			return zero, fmt.Errorf("%s 回读未通过，部分配置可能已生效", name)
 		}

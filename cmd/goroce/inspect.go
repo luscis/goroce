@@ -13,7 +13,7 @@ import (
 )
 
 func inspect(fs *flag.FlagSet, args []string) error {
-	mode := fs.String("driver", "", "linux-ssh, fakenos, nvidia-msn2010-cb2f, cisco-93180yc-fx3, maipu-nss5820-54xqfp, huawei-s5720s-28p-si-ac or sonic-ssh")
+	mode := fs.String("driver", "", "linux-ssh, fakenos, nvidia-msn2010-cb2f, cisco-93180yc-fx3, maipu-nss5820-54xqfp, huawei-s5720s-28p-si-ac, h3c-comware7, networkos-e550-24t16x or sonic-ssh")
 	target := fs.String("target", "", "SSH host or alias, host:port for FakeNOS, or Telnet host[:port]")
 	if e := fs.Parse(args); e != nil {
 		return e

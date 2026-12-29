@@ -292,8 +292,10 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       : simulated ? tr("已有仿真凭据（控制器）", "Configured simulator credentials")
         : tr("SSH 证书 / 密钥免密", "SSH certificate / public key");
     const local = `<option value="local">${localLabel}</option>`;
+    const create = Object.entries(kinds).map(([kind, label]) =>
+      `<option value="${kind}">${tr("新建凭据", "New credential")} · ${label}</option>`).join("");
     const saved = `<option value="saved">${tr("已有凭据", "Saved credential")}</option>`;
-    root.innerHTML = `<label>${tr("认证方式", "Authentication")}<select name="Kind">${!telnet && (!server || (d.ID && !d.CredentialID)) ? local : ""}${allowed ? saved + (server ? options : "") : ""}</select></label>
+    root.innerHTML = `<label>${tr("认证方式", "Authentication")}<select name="Kind">${!telnet && (!server || (d.ID && !d.CredentialID)) ? local : ""}${allowed ? saved + (server ? create : "") : ""}</select></label>
       <div class="credentialFields"></div><small class="authHint"></small>`;
     const area = root.querySelector(".credentialFields");
     let items = [],
@@ -377,21 +379,26 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       );
       fill();
     }
-    if (d.CredentialID) f.Kind.value = "saved";
-    else if (telnet && allowed) f.Kind.value = "saved";
-    else if (server && !d.ID) f.Kind.value = "controller";
+    if (allowed && (d.CredentialID || telnet || (server && !d.ID)))
+      f.Kind.value = "saved";
     f.Kind.onchange = update;
     update();
     if (allowed)
       api()
         .then((data) => {
+          if (!area.isConnected) return;
           // Keep a credential generated while the initial list was loading.
           items = data.Items.concat(
             items.filter((c) => !data.Items.some((item) => item.ID === c.ID)),
           );
-          fill();
+          if (server && !d.ID && !items.length && f.Kind.value === "saved") {
+            f.Kind.value = "controller";
+            update();
+          } else fill();
         })
-        .catch((e) => (form.querySelector(".failure").textContent = e.message));
+        .catch((e) => {
+          if (area.isConnected) form.querySelector(".failure").textContent = e.message;
+        });
     return async (Name) => {
       if (telnet && !allowed) throw Error(tr("需要凭据管理权限", "Credentials permission required"));
       const data = {

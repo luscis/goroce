@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/ethernet"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -70,11 +71,11 @@ func startCLI(cli *transport.CLI) error {
 	if err != nil {
 		return err
 	}
-	if field(raw, "Hardware Model") != chassis {
-		return model.UnsupportedModel(chassis)
+	product, version := field(raw, "Hardware Model"), field(raw, "Software Version")
+	if product != chassis {
+		return model.UnsupportedModel(chassis).Detected(product, version)
 	}
-	cli.ProductModel = chassis
-	cli.ProductVersion = field(raw, "Software Version")
+	cli.ProductModel, cli.ProductVersion = product, version
 	return nil
 }
 
@@ -94,17 +95,17 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 		return s, err
 	}
 	s.Hostname, s.ProductModel, s.ProductVersion = cli.Hostname, cli.ProductModel, cli.ProductVersion
-	raw, err := cli.Run("show interface switchport brief")
+	brief, err := cli.Run("show interface switchport brief")
 	if err != nil {
 		return s, err
 	}
-	s.Interfaces, err = ports(raw)
+	s.Interfaces, err = ports(brief)
 	if err != nil {
 		return s, err
 	}
 	if mode != transport.ReadQoS {
 		s.CounterTime = time.Now().UTC()
-		raw, err = cli.RunMyPowerTable("show interface switchport statistics")
+		raw, err := cli.RunMyPowerTable("show interface switchport statistics")
 		s.CounterEnd = time.Now().UTC()
 		if err != nil {
 			return s, err
@@ -117,7 +118,7 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 		return s, nil
 	}
 	if mode == transport.Full {
-		raw, err = cli.Run("show lldp")
+		raw, err := cli.Run("show lldp")
 		if err != nil {
 			return s, err
 		}
@@ -143,8 +144,18 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 		return s, err
 	}
 	addQoS(s.Interfaces, pfc, ecn)
+	if mode == transport.Full {
+		if raw, err := cli.RunMyPowerTable("show interface switchport"); err == nil {
+			ethernet.AddMACs(s.Interfaces, raw, myPowerMACHeader, short)
+		}
+		if cfg, err := cli.Run(vlanCommand); err == nil {
+			addVLANs(s.Interfaces, brief, cfg)
+		}
+	}
 	return s, nil
 }
+
+var myPowerMACHeader = regexp.MustCompile(`(?i)^(?:interface\s*:?\s*)?([a-z0-9-]+ *\d+(?:/\d+)*)(?:\s+is\s|(?:\s+.*information)?\s*:?$)`)
 
 var physical = regexp.MustCompile(`^(?:te|40ge|100ge)0/[1-9][0-9]?(?:/[1-9][0-9]?)?$`)
 

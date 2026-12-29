@@ -130,6 +130,43 @@ const cards = Number(n),
     }
     await go("/performance");
     await signIn();
+    if (scenario === "same-hostname") {
+      // The fixture uses real inventory scans. n is the switch ID and p the first server ID.
+      await go("/topology");
+      const wires = loc(".observedMap .cable");
+      await wires.first().waitFor({state:"attached"});
+      assert.equal(await wires.count(), 2);
+      assert.equal(await loc(".observedMap .oneWay").getAttribute("stroke"), "#facc15");
+      assert.equal(await loc(".observedMap .cable:not(.oneWay)").getAttribute("stroke"), "#49daba");
+      assert.match(await loc(".observedMap .oneWay").locator("..").textContent(), /Eth1\/4.*NODE-2.*eno1/);
+      assert.equal(await loc(".observedMap a[href*='port=eth']").count(), 0);
+
+      await go("/switches?id=" + n + "&tab=ports");
+      const dialog = loc("dialog.lldpDialog");
+      for (const [port, status, method, target] of [
+        [1, "双向确认", "反向 LLDP 唯一", "NODE-1"],
+        [2, "双向确认", "反向 LLDP 唯一", "NODE-2"],
+        [4, "单向上报", "同名服务器中网卡名唯一", "NODE-2"],
+        [5, "未匹配", "名称不唯一", null],
+        [6, "邻接冲突", "端口记录冲突", null],
+        [3, "双向确认", "同名服务器中网卡名唯一", "NODE-1"],
+      ]) {
+        await loc(`.detailCard .lldpDetails[data-iface="Eth1/${port}"]`).click();
+        assert.equal(await dialog.locator(".lldpProof .row b").innerText(), status);
+        assert((await dialog.locator(".lldpReport").first().innerText()).includes(method));
+        const peer = dialog.locator(".peerLink");
+        if (target) assert((await peer.innerText()).includes("[" + target + "]"));
+        else assert.equal(await peer.count(), 0);
+        if (port === 3) await peer.click();
+        else await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"detached"});
+      }
+      const current = loc('.detailCard tr[aria-current="true"] .portName').first();
+      assert.equal(await current.innerText(), "enp129s0f1");
+      assert.equal(new URL(page.url()).searchParams.get("id"), p);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (scenario === "monitor") {
       const lengths = await page.evaluate(() => [1, 2].map(seconds => {
         const {update, trend} = diagnosticCharts(seconds === 1);
@@ -486,15 +523,21 @@ const cards = Number(n),
       assert.match(await loc("#portFocus").innerText(), /可能性 1\.1\.1/);
       await page.click("#orientation");
       assert.equal(await loc("#detail .inferredLink").count(), 3);
-      await page.click("#portFocus a");
+      await page.click("#portFocus > a");
       await dialog.locator('[data-branch="1"]').waitFor();
       // A device outside a saved plan must not acquire a plane or an edge.
       await mockView(view => {
-        view.Devices = [{ ID: 901, Name: "extra-host", Driver: "linux-ssh", AccessMethod: "join", ConnectionStatus: "pending", Snapshot: null }];
+        view.Devices = [
+          { ID: 901, Name: "extra-host", Driver: "linux-ssh", AccessMethod: "join", ConnectionStatus: "pending", Snapshot: null },
+          { ID: 902, Name: "extra-switch", Driver: "fakenos", Snapshot: null },
+        ];
       }, {times: 1});
       await go("/topology?device=extra-host");
       await loc(".isolatedNodes a[aria-current]").waitFor();
       assert.match(await loc(".isolatedNodes").innerText(), /\[EXTRA-HOST\]\s+服务器 · 无规划接线/);
+      const hostBox = await loc('.isolatedNodes a[href$="extra-host"]').boundingBox();
+      const switchBox = await loc('.isolatedNodes a[href$="extra-switch"]').boundingBox();
+      assert.ok(switchBox.y + switchBox.height < hostBox.y);
       assert.equal(await loc("#wires tbody tr").count(), 0);
       assert.deepEqual(errors, []);
       console.log("Core, Spine, Leaf and terminal NIC passed");
@@ -1137,7 +1180,10 @@ const cards = Number(n),
       assert.equal(await method.inputValue(), "join");
       assert(await loc("#popup .authFields").isHidden());
       assert.match(await page.innerText("#hint"), /Join 脚本/);
+      await page.route("**/api/v1/credentials", route => route.fulfill({json: {Items:[]}}), {times:1});
       await method.selectOption({label:"SSH 直连"});
+      await loc("#popup [name=Profile]").waitFor();
+      assert.equal(await page.inputValue("#popup [name=Kind]"), "controller");
       assert.equal(await method.inputValue(), "ssh");
       assert(await loc("#testConnection").isVisible());
       assert.match(await page.innerText("#hint"), /无需安装 GoRoCE/);
@@ -1145,10 +1191,16 @@ const cards = Number(n),
       assert.equal(await loc("#popup [name=Kind]").count(), 0);
       assert(await loc("#testConnection").isHidden());
       await method.selectOption("ssh");
-      await page.selectOption("#popup [name=Kind]", "saved");
-      await loc("#popup [name=CredentialID] option")
-        .filter({ hasText: "lab-controller" })
-        .waitFor({ state: "attached" });
+      assert.equal(await page.inputValue("#popup [name=Kind]"), "saved");
+      assert.equal(await loc("#popup [name=Profile]").count(), 0);
+      assert.equal(await loc("#popup [name=User]").count(), 0);
+      const serverCredential = loc("#popup [name=CredentialID]");
+      const savedAccount = serverCredential.locator("option").filter({hasText:"lab-password"});
+      await savedAccount.waitFor({state:"attached"});
+      const accountID = await savedAccount.getAttribute("value");
+      await serverCredential.selectOption(accountID);
+      assert.match(await serverCredential.locator("option:checked").innerText(), /lab-password.*collector/);
+      assert.equal(await loc("#popup [name=Secret]").count(), 0);
       await page.selectOption("#popup [name=Kind]", "password");
       await checkPasswordToggle(loc("#popup"));
       await page.selectOption("#popup [name=Kind]", "key");
@@ -1261,16 +1313,20 @@ const cards = Number(n),
       await loc('nav a[href="/switches"][aria-current]').waitFor();
       assert.equal(await loc("#assets [data-select]").count(), 0);
       await page.click('nav a[href="/topology"]');
-      await loc("#detail .isolatedNodes").waitFor();
+      await loc("#pendingNodes .isolatedNodes").waitFor();
       assert.equal(await loc(".brand #environment").getAttribute("value"), "label:Stage");
       assert.equal(await loc("#canvas [data-env-edit],#canvas #environment").count(),0);
-      assert.equal(await loc("#detail .isolatedNodes a").count(),2);
+      assert.equal(await loc("#pendingNodes .isolatedNodes a").count(),2);
+      assert(await loc("#viewport").isHidden());
+      assert.match(await loc("#pendingNodes h2").innerText(), /Stage.*待接线/);
       assert.equal(await loc("#detail .cable").count(),0);
       await page.click("#full");
       await loc("#canvas #environment").waitFor();
       const owner = await loc("#canvas").elementHandle();
       await selectEnvironment("");
       assert.equal(await loc("#detail .cable").count(), 5);
+      assert(await loc("#viewport").isVisible());
+      assert((await loc("#pendingNodes").boundingBox()).y >= (await loc("#viewport").boundingBox()).y + (await loc("#viewport").boundingBox()).height - 1);
       await selectEnvironment("label:Stage");
       assert(await owner.evaluate(el => el.isConnected &&
         (document.fullscreenElement === el || el.classList.contains("expanded"))));
@@ -1286,16 +1342,94 @@ const cards = Number(n),
       await page.click("#environment");
       assert.equal(await loc('[data-env-id="label:Stage"]').count(), 0);
       await go("/servers");
-      // Even without inferred planes, reciprocal LLDP cables are visible.
+      // The reporting switch sorts after the peer. A duplicate and a conflict add no wires.
+      const huawei = view => {
+        const sw = view.Devices.find(d => d.Name === "spine-a0");
+        Object.assign(sw, {Hostname:"HUAWEI", Driver:"huawei-s5720s-28p-si-ac", Target:"10.10.100.103:23"});
+        return sw;
+      };
+      await mockView(huawei, {times: 1});
+      await page.click('nav a[href="/switches"]');
+      const hostname = loc("#assets tbody td").filter({hasText:/^HUAWEI$/});
+      await hostname.waitFor();
+      assert.equal(await hostname.locator("+ td").innerText(), "huawei-s5720s-28p-si-ac");
       await mockView(view => {
         view.Fabric = { Hosts: [], Switches: [], Uplinks: [] };
+        const sw = huawei(view);
+        view.Devices.find(d => d.Name === "leaf-a0").Target = "[2001:db8::7]:22";
+        view.Devices.find(d => d.Name === "node-1").Target = "192.0.2.8";
+        view.Devices.find(d => d.Name === "node-2").Target = "compute.example.test:22";
+        for (const Local of ["GE1", "GE1", "GE2"]) {
+          sw.Snapshot.Neighbors.push({Local, Remote:"leaf-a0", Port:"GE3"});
+          sw.LLDPPeers[Local] = {Name:"leaf-a0", Reciprocal:false, Conflict:Local === "GE2"};
+        }
       }, {times: 1});
       await page.click('nav a[href="/topology"]');
-      const isolated = loc("#detail .isolatedNodes");
+      const isolated = loc("#pendingNodes .isolatedNodes");
       await isolated.waitFor();
       assert.equal(await isolated.locator("a").count(), 2);
-      assert.equal(await loc("#detail .cable.observed").count(), 5);
+      assert.equal(await loc("#detail .cable.observed").count(), 6);
+      const yellow = loc("#detail .cable.observed.oneWay");
+      assert.equal(await yellow.count(), 1);
+      assert.equal(await yellow.getAttribute("stroke"), "#facc15");
+      for (const [label, selector] of [["单向 LLDP", ".oneWay"], ["双向确认", ":not(.oneWay)"]]) {
+        const color = await loc(".cable.observed"+selector).first().getAttribute("stroke");
+        const samples = loc(".linkLegend").filter({hasText:label}).locator("line");
+        assert.equal(await samples.count(), 1);
+        assert(await samples.evaluateAll((list,c) => list.every(l => l.getAttribute("stroke") === c),color));
+      }
+      assert.match(await yellow.locator("..").textContent(), /单向 LLDP.*SPINE-A0.*GE1.*→.*LEAF-A0.*GE3/);
+      assert.equal(await loc(".observedMap a[data-kind=switch] text").filter({hasText:"HUAWEI · huawei-s5720s-28p-si-ac"}).count(), 1);
       assert.equal(await loc(".observedMap text").filter({ hasText: /LLDP 实测接线|Observed LLDP links/ }).count(), 0);
+      for (const axis of ["x", "y"]) {
+        for (const ip of ["10.10.100.103", "2001:db8::7", "192.0.2.8"]) {
+          const text = loc(".observedMap a[data-kind] text").filter({hasText:ip});
+          assert.equal(await text.textContent(), ip);
+          assert(await text.evaluate(t => {
+            const r = t.getBBox(), box = t.parentNode.querySelector("rect").getBBox();
+            return r.x >= box.x && r.x+r.width <= box.x+box.width && r.y+r.height <= box.y+box.height;
+          }));
+        }
+        const drawing = await loc("#viewport").boundingBox();
+        const key = await loc("#topologyLegend").boundingBox();
+        const cards = await isolated.boundingBox();
+        assert(key.y >= drawing.y + drawing.height - 1 && cards.y >= key.y + key.height - 1);
+        assert.equal(await loc("#topologyLegend .isolatedKey").innerText(), "游离节点");
+        const boxes = await loc(".observedMap a[data-kind]").evaluateAll((links, axis) =>
+          links.map(link => {
+            const rect = link.querySelector("rect").getBBox();
+            return {
+              name: new URL(link.href.baseVal, location.href).searchParams.get("device"),
+              kind: link.dataset.kind,
+              start: rect[axis],
+              end: rect[axis] + (axis === "x" ? rect.width : rect.height),
+            };
+          }), axis);
+        assert.equal(new Set(boxes.map(box => box.name)).size, boxes.length);
+        const spine = boxes.find(box => box.name === "spine-a0");
+        const leaf = boxes.find(box => box.name === "leaf-a0");
+        const servers = boxes.filter(box => box.kind === "server");
+        assert.ok(spine.end < leaf.start);
+        assert.deepEqual(servers.map(box => box.name).sort(), ["node-1", "node-2"]);
+        assert.ok(servers.every(box => box.start > leaf.end));
+        assert.equal(await loc(".observedMap a[href*='port='] rect").count(), 12);
+        await page.click("#orientation");
+      }
+      assert.doesNotMatch(await loc("#detail").textContent(), /compute\.example\.test|10\.10\.100\.103:23|\[2001:db8::7\]:22/);
+      await page.fill("#wires input[type=search]", "192.0.2.8");
+      const matches = await loc("#wires tbody tr").allInnerTexts();
+      assert(matches.length > 0 && matches.every(row => row.includes("192.0.2.8")));
+      await loc(".observedMap a[data-kind][href$='device=spine-a0'] rect").click();
+      assert.match(await loc("#wires h2").first().innerText(), /SPINE-A0.*10\.10\.100\.103/);
+      assert.match(await loc("#portFocus").innerText(), /SPINE-A0.*10\.10\.100\.103/);
+      await loc(".observedMap a[href*='port=GE3'] rect").click();
+      assert.match(await loc("#portFocus").innerText(), /GE3.*2001:db8::7.*←.*GE1.*10\.10\.100\.103/);
+      assert.deepEqual(await loc("#wires tbody td small").allTextContents(), ["10.10.100.103", "2001:db8::7"]);
+      assert.match(await loc("#portFocus").innerText(), /单向 LLDP.*GE3.*←.*GE1/);
+      assert.equal(await yellow.getAttribute("stroke-opacity"), "1");
+      assert.equal(await loc("#wires tbody tr").count(), 1);
+      assert.match(await loc("#wires tbody tr").innerText(), /单向 LLDP/);
+      await page.click("#reset");
       await page.click("#recompute");
       await loc("#detail .cable.access").first().waitFor({ state: "attached" });
       assert.equal(await isolated.locator("a").count(), 2);
@@ -1306,16 +1440,26 @@ const cards = Number(n),
       await page.selectOption("#plane", "A");
       assert.equal(await isolated.count(), 0);
       assert.equal(await loc("#detail .cable.observed").count(),0);
+      assert.equal(await loc("#topologyLegend").innerText(),"");
       await page.selectOption("#device", "leaf-b0");
       assert.equal(await page.inputValue("#plane"), "");
       assert.match(await loc("#portFocus a").getAttribute("href"), /^\/switches\?id=/);
       assert.equal(await loc("#wires tbody tr").count(), 2);
       await loc(".observedMap a[href*='port=Eth1%2F1'] rect").first().click();
       assert.equal(await loc("#wires tbody tr").count(), 1);
+      const inventory = async () => (await page.request.get("/api/v1/devices")).json();
+      const serverID = (await inventory()).find(d => d.Name === "node-1").ID;
+      const nicURL = "/servers?id=" + serverID + "&tab=network&port=enp2s0f0";
+      assert.equal(await loc("#wires tbody .nicLink").getAttribute("href"), nicURL);
+      await loc(`.observedMap a[href="${nicURL}"] rect`).click();
+      await loc(".detailCard tr[aria-current=true]").waitFor();
+      assert.equal(await loc(".detailCard tr[aria-current=true] .portName").first().innerText(), "enp2s0f0");
+      assert.equal(new URL(page.url()).searchParams.get("id"), String(serverID));
+      await page.goBack();
       await isolated.locator('a[href$="device=node-15-3"]').click();
       assert.equal(await page.inputValue("#device"), "node-15-3");
       assert.equal(await loc("#portFocus a").getAttribute("href"), "/servers?id=" + prepared[0]);
-      await page.click("#portFocus a");
+      await page.click("#portFocus > a");
       await loc(".detailNav [data-join]").waitFor();
       assert.equal(await loc(".detailNav [data-scan]").count(), 0);
       await page.click('.tabs a[href$="tab=planning"]');
@@ -1335,7 +1479,6 @@ const cards = Number(n),
       await page.fill("#planPortForm [name=Port]", "Eth1/8");
       await page.click("#planPortForm [type=submit]");
       await loc(".nodePlan tbody").filter({ hasText: "待采集" }).waitFor();
-      const inventory = async () => (await page.request.get("/api/v1/devices")).json();
       const current = async () => (await inventory()).find(d => d.ID === Number(prepared[0]));
       const pendingNode = await current();
       assert.equal(pendingNode.Snapshot, null);
@@ -1444,6 +1587,12 @@ const cards = Number(n),
       assert.match(await page.innerText(".detailCard tbody"), /storage.*RoCE <A>/);
       assert(await loc(".detailCard .unusedNICs tbody tr").isHidden());
       assert.match(await page.innerText(".detailCard .unusedNICs summary"), /1/);
+      await page.fill("#interfaceSearch", "IDLE0");
+      assert(await loc(".detailCard .unusedNICs tbody tr").isVisible());
+      await page.fill("#interfaceSearch", "852 9.9.9.13");
+      assert.match(await loc(".detailCard tbody tr:visible").first().innerText(), /bond1-roce/);
+      await page.fill("#interfaceSearch", "");
+      assert(await loc(".detailCard .unusedNICs tbody tr").isHidden());
       assert(await loc(".netActual .unusedNICs tbody tr").isHidden());
       const folded = loc(".netRows .unusedNICs");
       assert.match(await folded.locator("summary").innerText(), /2.*UP 1/);
@@ -1582,6 +1731,14 @@ const cards = Number(n),
       await page.click("#add");
       const driverChoices = await loc("#popup [name=Driver] option").allTextContents();
       assert(!driverChoices.some(label => /[\u4e00-\u9fff]/.test(label)));
+      await page.selectOption("#popup [name=Driver]", "networkos-e550-24t16x");
+      assert.match(await page.innerText("#popup #hint"), /E550 24T16X.*SSH.*只读.*40/);
+      await page.selectOption("#popup [name=Driver]", "h3c-comware7");
+      assert.match(await page.innerText("#popup #hint"), /SSH.*S6520.*S7503.*S5560X.*MSR36-40.*WX2510H/);
+      assert.deepEqual(await loc("#popup [name=Kind] option").evaluateAll(opts => opts.map(o => o.value)), ["local", "saved"]);
+      await page.selectOption("#popup [name=Kind]", "saved");
+      assert.equal(await loc("#popup [name=Port]").inputValue(), "22");
+      assert.equal(await loc("#popup [name=Secret]").count(), 0);
       await page.selectOption("#popup [name=Driver]", "huawei-s5720s-28p-si-ac");
       assert.match(await page.innerText("#popup #hint"), /Telnet.*明文/);
       assert.equal(await loc("#popup [name=Port]").inputValue(), "23");
@@ -1629,7 +1786,7 @@ const cards = Number(n),
         assert.equal(Name, "core-15-3");
         assert.equal(Credential, undefined);
         assert.equal(CredentialID, Number(savedSwitchKey));
-        await route.fulfill({ json: { Interfaces: 12 } });
+        await route.fulfill({ json: { Interfaces: 12, ProductModel:"N9K-C93180YC-FX3", ProductVersion:"10.3(4a)", Hostname:"switch-test", DriverMatch:"matched" } });
       }, { times: 1 });
       const sshReview = { Target: "switch-test:22", Algorithm: "ssh-ed25519",
         Fingerprint: "SHA256:" + "a".repeat(43), Changed: false, Challenge: "sshReview-once" };
@@ -1655,6 +1812,30 @@ const cards = Number(n),
       await accept.click();
       await loc("#popup [role=status]").filter({ hasText: "连接成功" }).waitFor();
       assert.deepEqual(approved, { Target: sshReview.Target, Fingerprint: sshReview.Fingerprint, Challenge: sshReview.Challenge });
+      assert.equal(await loc("#popup .switchSetupCard").count(), 2);
+      const connection = loc("#popup .connectionResult");
+      assert.match(await connection.innerText(), /驱动匹配/);
+      assert.match(await connection.innerText(), /N9K-C93180YC-FX3/);
+      assert.match(await connection.innerText(), /10\.3\(4a\)/);
+      await page.fill("#popup [name=Target]", "another-switch");
+      assert.equal(await connection.textContent(), "");
+      await page.route("**/api/v1/devices/test", route => route.fulfill({ status:502, json:{
+        DriverMatch:"mismatch", ProductModel:"N9K-C9336C-FX2", ProductVersion:"10.2(2)", ExpectedModel:"Cisco Nexus 93180YC-FX3", Error:"Unsupported model",
+      }}), {times:1});
+      await page.click("#testConnection");
+      await connection.locator('[data-match="mismatch"]').waitFor();
+      assert.match(errors.pop(), /devices\/test 502$/);
+      assert.match(await connection.innerText(), /驱动不匹配/);
+      assert.match(await connection.innerText(), /N9K-C9336C-FX2/);
+      assert.match(await connection.innerText(), /10\.2\(2\)/);
+      assert.match(await connection.innerText(), /Cisco Nexus 93180YC-FX3/);
+      const setupSize = page.viewportSize();
+      await page.setViewportSize({ width:390, height:844 });
+      assert(await loc("#popup #body").evaluate(el => el.scrollWidth <= el.clientWidth));
+      await connection.scrollIntoViewIfNeeded();
+      await page.setViewportSize(setupSize);
+      await page.selectOption("#popup [name=Driver]", "h3c-comware7");
+      assert.equal(await connection.textContent(), "");
       await page.click("#cancel");
     }
     if (scenario === "eight") {
@@ -1670,7 +1851,7 @@ const cards = Number(n),
     }
     await go("/topology");
     await loc("#detail svg").first().waitFor();
-    assert.equal(await loc("#detail .isolatedNodes").count(), 0);
+    assert.equal(await loc("#pendingNodes .isolatedNodes").count(), 0);
     assert.equal(
       await loc("#neighborReports").evaluate((el) => el.open),
       false,
@@ -1830,6 +2011,15 @@ const cards = Number(n),
         );
       }
     }
+    if (scenario === "dual" || scenario === "eight") {
+      const name = scenario === "dual" ? "enp1s0f0" : "enp8s0f0";
+      const nic = loc(`#detail a.nicLink[href$="port=${name}"]`);
+      assert.equal(await nic.count(), 1);
+      await nic.locator("text").last().click();
+      await loc(".tabs a[aria-current][href$='tab=network']").waitFor();
+      assert.match(await page.innerText("h1"), /NODE-1/);
+      assert.equal(await loc(".detailCard tr[aria-current=true] .portName").first().innerText(), name);
+    }
     await page.click('nav a[href="/performance"]');
     await loc(
       '#navigation a[href="/performance"][aria-current=page]',
@@ -1982,7 +2172,7 @@ const cards = Number(n),
       assert.equal(await loc("#detail .congestedLink").count(), 1);
       assert.equal(await loc("#detail .contributorLink").count(), 1);
       assert.equal(await loc("#wires tbody tr").count(), 2);
-      await page.click("#portFocus a");
+      await page.click("#portFocus > a");
       await impact.locator(".simPaths summary").click();
       await impact.locator(".txPath").click();
       await loc("#rankFocus").waitFor();
@@ -2203,13 +2393,15 @@ const cards = Number(n),
       await editor.waitFor({ state: "hidden" });
       await loc(".detailCard tbody tr").first().locator(".portTarget").first().waitFor();
       await go(oldSwitch.pathname + oldSwitch.search);
-      await loc("[data-edit-port]:enabled").first().waitFor();
+      await loc("[data-port-more]:enabled").first().waitFor();
       for (const i of [0, 1]) {
         const row = loc(".detailCard tbody tr").nth(i);
         assert.match(await row.innerText(), /开启.*Active · Po10.*Trunk · 120,130-132/s);
       }
       assert.equal(await loc(".detailCard tbody tr").nth(2).locator(".portTarget").count(), 0);
+      await selectedNeighbor.locator("[data-port-more]").click();
       await selectedNeighbor.locator("[data-edit-port=lacp]").click();
+      await editor.locator("[data-use-target]").click();
       await editor.locator("[data-remove]").click();
       await decision.waitFor();
       await page.keyboard.press("Escape");
@@ -2348,8 +2540,10 @@ const cards = Number(n),
     assert.equal(await loc("#assets tbody tr:visible").count(), 1);
     await page.fill("#deviceSearch", "");
     const used = 2 * ports + 1;
+    const switchCells = await leaf.locator("td").allInnerTexts();
+    assert.equal(switchCells[3], "fakenos");
     assert.deepEqual(
-      (await leaf.locator("td").allInnerTexts()).slice(3, 6).map(Number),
+      switchCells.slice(4, 7).map(Number),
       [16, used, 16 - used],
     );
     await leaf.locator("a").first().click();
@@ -2377,10 +2571,18 @@ const cards = Number(n),
       const sw = devices.find((d) => d.Name === "leaf-a0");
       sw.Driver = "onyx-ssh";
       sw.CredentialID = 1;
+      sw.Snapshot.Interfaces.at(-1).MAC = "02:11:22:33:44:ff";
       sw.QoSAlerts = {"Eth1/2": [{Field:"Kmax", Observed:"3000", Target:"4000"}]};
       await mockView(view => { view.Devices = devices; });
+      const checkProtocol = async (protocol) => {
+        await go(`/switches?id=${sw.ID}`);
+        const field = loc('.detailCard dt:text-is("管理方式") + dd');
+        assert.equal(await field.innerText(), protocol);
+        assert((await page.innerText("#pageDesc")).includes(`${protocol} · ${sw.Target}`));
+      };
+      await checkProtocol("SSH");
       const lldpURL = `**/api/v1/devices/${sw.ID}/ports/lldp/`;
-      const lldpBefore = { Global: true, Ports: { "Eth1/1": {LLDP:"rx"} } };
+      let lldpBefore = { Global: true, Ports: { "Eth1/1": {LLDP:"rx"} } };
       let lldpCommits = 0;
       await page.route(lldpURL + "read", route => route.fulfill({ json: lldpBefore }));
       await page.route(lldpURL + "apply", route => {
@@ -2389,12 +2591,26 @@ const cards = Number(n),
         assert.equal(req.DeviceRevision, sw.Revision);
         if (req.Confirm) {
           assert.equal(req.Digest, "b".repeat(64));
-          lldpCommits++;
+          if (++lldpCommits === 1) return route.fulfill({status:502,
+            body:"交换机拒绝执行「lldp」，请核对登录账号的角色和命令授权。已停止下发，请重新回读\nYou may not be authorized to perform this operation, please check it."});
           return route.fulfill({json:{Global:true, Ports:{"Eth1/1":{LLDP:"on"}}}});
         }
-        return route.fulfill({json:{...lldpBefore, Commands:["interface ethernet 1/1","lldp transmit","exit"], Digest:"b".repeat(64)}});
+        return route.fulfill({json:{...lldpBefore, Commands:[...(lldpBefore.Global ? [] : ["lldp"]),"interface ethernet 1/1","lldp transmit","exit"], Digest:"b".repeat(64)}});
       });
       await go(`/switches?id=${sw.ID}&tab=ports`);
+      const search = loc("#interfaceSearch");
+      await search.fill("0211-2233-44FF");
+      assert((await page.innerText("#pageDesc")).includes(`SSH · ${sw.Target}`));
+      const matched = loc(".detailCard tbody tr:visible");
+      assert.equal(await matched.count(), 1);
+      assert.equal(await matched.locator(".portName").first().textContent(), sw.Snapshot.Interfaces.at(-1).Name);
+      await page.click("[data-page-pick]");
+      assert.equal(await loc("[data-pick-port]:checked").count(), 1);
+      await search.fill("no-such-port");
+      assert.equal(await matched.count(), 0);
+      assert.equal(await loc("[data-pick-port]:checked").count(), 0);
+      await search.fill("");
+      assert.equal(await matched.count(), Math.min(10, sw.Snapshot.Interfaces.length));
       const lldpCell = loc("[data-port-value]").first();
       await loc("[data-pick-port]").first().check();
       await page.click("[data-configure=lldp]");
@@ -2407,21 +2623,48 @@ const cards = Number(n),
       assert.match(await lldpReview.innerText(), /interface ethernet 1\/1.*lldp transmit/s);
       await lldpReview.locator("[data-cancel]").click();
       assert.equal(lldpCommits, 0);
+      lldpBefore = { Global:false, Ports:null };
       await page.click("[data-configure=lldp]");
+      await loc("#portEditor .portReading").filter({hasText:"全局 LLDP 未开启"}).waitFor();
+      assert.equal(await loc("#portEditor [name=LLDP]").inputValue(), "");
+      assert(await loc("[data-apply-lldp]").isDisabled());
+      await loc("[data-use-target]").click();
+      await page.click("[data-apply-lldp]");
+      await lldpReview.waitFor();
+      assert.match(await lldpReview.innerText(), /全局 LLDP.*关闭 → 开启.*其他端口/s);
+      assert.equal(lldpCommits, 0);
+      await lldpReview.locator("[data-accept]").click();
+      const denial = lldpReview.locator("[role=alert]");
+      await denial.waitFor();
+      assert.match(await denial.innerText(), /「lldp」.*命令授权.*You may not be authorized/s);
+      assert.match(await lldpReview.locator("pre").innerText(), /interface ethernet 1\/1/);
+      assert.match(errors.pop(), /ports\/lldp\/apply 502$/);
+      assert(await lldpReview.locator("[data-accept]").isHidden());
+      await lldpReview.locator("[data-cancel]").click();
+      await page.click("[data-configure=lldp]");
+      await loc("#portEditor .portReading").filter({hasText:"全局 LLDP 未开启"}).waitFor();
+      await loc("[data-use-target]").click();
       await page.click("[data-apply-lldp]");
       await lldpReview.locator("[data-accept]").click();
       await lldpReview.filter({hasText:"已回读确认"}).waitFor();
-      assert.equal(lldpCommits, 1);
+      assert.equal(lldpCommits, 2);
       assert(await lldpCell.locator(".portMatch").isVisible());
       await lldpReview.locator("[data-cancel]").click();
       const vlanURL = `**/api/v1/devices/${sw.ID}/ports/vlan/`;
       const vlanBefore = { Ports:{"Eth1/1":{Mode:"access", VLANs:"1"}} };
-      await page.route(vlanURL+"read", route => route.fulfill({json:vlanBefore}));
+      await page.route(vlanURL+"read", route => {
+        const { Ports } = route.request().postDataJSON();
+        return route.fulfill({json: Ports.length === 1 ? vlanBefore :
+          {Ports:{[Ports[0]]:{Mode:"access",VLANs:"5"}, [Ports[1]]:{Mode:"access",VLANs:"7"}}}});
+      });
       await page.route(vlanURL+"apply", route => route.fulfill({json:route.request().postDataJSON().Confirm ?
         {Ports:{"Eth1/1":{Mode:"trunk", VLANs:"20-21"}}} :
         {...vlanBefore, Commands:["switchport mode trunk","switchport trunk allowed-vlan 20-21"],Digest:"d".repeat(64)}}));
-      await loc("[data-edit-port=vlan]").first().click();
+      await loc("[data-port-more]:enabled").first().click();
+      await loc("[data-edit-port=vlan]:visible").click();
       await loc(".portReading").filter({hasText:"Access"}).waitFor();
+      assert.equal(await loc("#portEditor [name=Mode]").inputValue(), "access");
+      assert.equal(await loc("#portEditor [name=VLANs]").inputValue(), "1");
       await page.selectOption("#portEditor [name=Mode]", "trunk");
       await page.fill("#portEditor [name=VLANs]", "20-21");
       await page.click("[data-apply-vlan]");
@@ -2430,6 +2673,41 @@ const cards = Number(n),
       await lldpReview.filter({hasText:"已回读确认"}).waitFor();
       await lldpReview.locator("[data-cancel]").click();
       assert(await lldpCell.locator(".portMatch").isVisible());
+      await loc("[data-pick-port]").nth(1).check();
+      await page.click("[data-configure=vlan]");
+      await loc("#portEditor .portReading").filter({hasText:"端口配置不一致"}).waitFor();
+      assert.equal(await loc("#portEditor [name=Mode]").inputValue(), "");
+      assert.match(await loc("#portEditor .portSaved").innerText(), /20-21/);
+      await loc("#portEditor [data-cancel]").click();
+      let reads = 0, release;
+      const waiting = new Promise(resolve => { release = resolve; });
+      await page.route(`**/api/v1/devices/${sw.ID}/ports/lacp/read`, async route => {
+        const req = route.request().postDataJSON();
+        assert.equal(req.DeviceRevision, sw.Revision);
+        assert.deepEqual(req.Ports, ["Eth1/1"]);
+        if (++reads === 1) {
+          await waiting;
+          return route.fulfill({status:502,body:"unavailable"});
+        }
+        return route.fulfill({json:{Ports:{"Eth1/1":{LACP:"passive",Group:14}}}});
+      });
+      await loc("[data-port-more]:enabled").first().click();
+      await loc("[data-edit-port=lacp]:visible").click();
+      const portEditor = loc("#portEditor");
+      assert(await portEditor.locator("[name=LACP]").isDisabled());
+      assert(await portEditor.locator("[type=submit]").isDisabled());
+      release();
+      await portEditor.locator("[data-retry]").waitFor();
+      assert.match(errors.pop(), /ports\/lacp\/read 502$/);
+      assert(await portEditor.locator("[type=submit]").isDisabled());
+      await portEditor.locator("[data-retry]").click();
+      await portEditor.locator(".portReading").filter({hasText:"Passive · Po14"}).waitFor();
+      assert.equal(await portEditor.locator("[name=LACP]").inputValue(), "passive");
+      assert.equal(await portEditor.locator("[name=Group]").inputValue(), "14");
+      assert.equal(await portEditor.locator("[data-apply-lacp]").count(), 0);
+      await portEditor.locator("[data-cancel]").click();
+      assert(await lldpCell.locator(".portMatch").isVisible());
+      assert.match(await loc("[data-port-value]").nth(2).innerText(), /Access.*5.*Trunk.*20-21/s);
       const Ports = Object.fromEntries(sw.Snapshot.Interfaces.map((p) =>
         [p.Name, { Marking: false, PFC: false }]));
       Ports["Eth1/2"] = { Marking: true, MinKiB: 3000, MaxKiB: 3000, PFC: true };
@@ -2608,6 +2886,56 @@ const cards = Number(n),
       assert.equal(await loc(".qosCommands [data-source] option").count(), 1);
       await page.selectOption(".qosCommands [data-port]", "te0/1");
       assert.equal(await preview.innerText(), "show priority-flow-control interface tengigabitethernet 0/1\nshow ecn");
+      sw.Snapshot.Interfaces = [
+        {Name:"te0/20",State:"down",Switch:{Mode:"access",VLANs:"1"}},
+        {Name:"te0/48",State:"up",Switch:{Mode:"trunk",VLANs:"1,500"}},
+      ];
+      await go(`/switches?id=${sw.ID}&tab=ports`);
+      await loc("[data-port-value]").filter({hasText:"Trunk · 1,500"}).waitFor();
+      await loc("[data-port-value]").filter({hasText:"Access · 1"}).waitFor();
+      assert.equal(await loc("[data-edit-port]:visible,[data-port-shortcut]:visible").count(), 0);
+      await loc("[data-port-more]").last().click();
+      await loc("[data-pin-port=vlan]:visible").click();
+      assert.deepEqual(await loc("[data-port-shortcut]:visible").allTextContents(), ["VLAN","VLAN"]);
+      await page.reload({waitUntil:"domcontentloaded"});
+      await loc("[data-port-shortcut]").last().waitFor();
+      await page.route(vlanURL+"read", route => {
+        assert.deepEqual(route.request().postDataJSON().Ports,["te0/48"]);
+        return route.fulfill({json:{Ports:{"te0/48":{Mode:"trunk",VLANs:"1,501"}}}});
+      },{times:1});
+      await loc("[data-port-shortcut]").last().click();
+      await loc("#portEditor .portReading").filter({hasText:"1,501"}).waitFor();
+      await loc("#portEditor [data-cancel]").click();
+      await loc("[data-port-more]").first().click();
+      await loc("[data-pin-port=vlan][aria-pressed=true]:visible").click();
+      assert.equal(await loc("[data-port-shortcut]:visible").count(),0);
+      sw.Driver = "networkos-e550-24t16x";
+      sw.Snapshot.ProductModel = "E550 24T16X";
+      sw.Snapshot.Interfaces = [{Name:"eth-0-1", State:"up", Speed:"1000M"}];
+      lldpBefore = {Global:false, Ports:{}};
+      await go(`/switches?id=${sw.ID}&tab=ports`);
+      await loc("[data-port-more]:enabled").first().click();
+      await loc("[data-edit-port=lldp]:visible").click();
+      await loc("#portEditor .portReading").filter({hasText:"全局 LLDP 未开启"}).waitFor();
+      assert.equal(await loc("#portEditor [type=submit]").count(), 0);
+      sw.Driver = "h3c-comware7";
+      for (const model of ["MSR36-40", "WX2510H"]) {
+        sw.Snapshot.ProductModel = model;
+        const name = model === "MSR36-40" ? "GigabitEthernet0/0" : "GigabitEthernet1/0/1";
+        sw.Snapshot.Interfaces = [{Name:name, State:"up", Speed:"1000M"}];
+        lldpBefore = {Global:true, Ports:{[name]:{LLDP:"on"}}};
+        await go(`/switches?id=${sw.ID}&tab=ports`);
+        await loc("[data-port-more]:enabled").first().click();
+        await loc("[data-edit-port=lldp]:visible").click();
+        await loc("#portEditor .portReading").filter({hasText:name + " 开启"}).waitFor();
+        assert.equal(await loc("#portEditor [type=submit]").count(), 0);
+        assert.equal(await loc("[data-edit-port=vlan]").count(), model === "MSR36-40" ? 0 : 1);
+      }
+      // Protocol comes from the driver even before the first scan on a custom port.
+      sw.Driver = "huawei-s5720s-28p-si-ac";
+      sw.Target = "192.0.2.10:2323";
+      sw.Snapshot = null;
+      await checkProtocol("Telnet");
     }
     assert.deepEqual(errors, []);
     console.log(

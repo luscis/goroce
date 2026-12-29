@@ -25,6 +25,9 @@ func globalLLDP(cli *transport.CLI) (bool, error) {
 }
 
 func portSettings(feature string, lines []string) (model.PortSettings, error) {
+	if feature == "lacp" {
+		return portcfg.Aggregation(lines)
+	}
 	if feature == "vlan" {
 		return portcfg.ParseSwitchport(lines, "all")
 	}
@@ -55,7 +58,7 @@ func portSettings(feature string, lines []string) (model.PortSettings, error) {
 }
 
 func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.PortPlan, error) {
-	profile := portcfg.SSHProfile{Start: startCLI, Valid: ethernet.Valid, Global: globalLLDP, Parse: portSettings,
+	profile := portcfg.SSHProfile{EnableLLDP: "feature lldp", Start: startCLI, Valid: ethernet.Valid, Global: globalLLDP, Parse: portSettings,
 		Interface: func(name string) string { return "Ethernet" + strings.TrimPrefix(ethernet.Short(name), "Eth") },
 		Prompt:    func(string) string { return "(config-if)#" },
 		Changes: func(from, to model.PortSettings) ([]string, error) {

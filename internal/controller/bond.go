@@ -297,7 +297,7 @@ func checkBondPeers(tx *sql.Tx, name string, snap driver.Snapshot, goal driver.B
 		}
 		var id int64
 		var raw []byte
-		if tx.QueryRow(`SELECT min(id),min(snapshot) FROM devices WHERE driver IN ('sonic-ssh','nxos-ssh','onyx-ssh','nvidia-msn2010-cb2f','cisco-93180yc-fx3','maipu-nss5820-54xqfp','huawei-s5720s-28p-si-ac','fakenos')
+		if tx.QueryRow(`SELECT min(id),min(snapshot) FROM devices WHERE driver IN ('sonic-ssh','nxos-ssh','onyx-ssh','nvidia-msn2010-cb2f','cisco-93180yc-fx3','maipu-nss5820-54xqfp','huawei-s5720s-28p-si-ac','h3c-comware7','networkos-e550-24t16x','fakenos')
  AND (name=? OR json_extract(snapshot,'$.Hostname')=?) HAVING count(*)=1`, match.Remote, match.Remote).Scan(&id, &raw) != nil {
 			if goal.Bond.Mode == "802.3ad" {
 				return fmt.Errorf("请先接入对端交换机 %s", match.Remote)

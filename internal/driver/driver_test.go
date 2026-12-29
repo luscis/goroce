@@ -10,6 +10,8 @@ import (
 func TestDrivers(t *testing.T) {
 	for mode, kind := range map[string]string{
 		LinuxSSH:          "server",
+		NetworkOSE550:     "switch",
+		H3CComware:        "switch",
 		MaipuNSS5820:      "switch",
 		Cisco93180:        "switch",
 		NvidiaSN2010:      "switch",
@@ -33,12 +35,15 @@ func TestDrivers(t *testing.T) {
 
 // Check the authenticated factory without needing a network connection.
 func TestSSHDrivers(t *testing.T) {
+	if _, err := WithTelnet(H3CComware, "leaf:23", "reader", "test"); err == nil {
+		t.Fatal("H3C must use SSH")
+	}
 	known := filepath.Join(t.TempDir(), "known_hosts")
 	if err := os.WriteFile(known, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GOROCE_SSH_KNOWN_HOSTS", known)
-	for _, mode := range []string{LinuxSSH, MaipuNSS5820, Cisco93180, NvidiaSN2010, "sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"} {
+	for _, mode := range []string{LinuxSSH, NetworkOSE550, H3CComware, MaipuNSS5820, Cisco93180, NvidiaSN2010, "sonic-ssh", "nxos-ssh", "onyx-ssh", "fakenos"} {
 		t.Run(mode, func(t *testing.T) {
 			d, err := WithSSH(mode, "device-01:22", "reader")
 			if err != nil {

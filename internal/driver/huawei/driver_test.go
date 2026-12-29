@@ -15,6 +15,7 @@ import (
 
 const counters = `GigabitEthernet0/0/11 current state : UP
 Line protocol current state : UP
+IP Sending Frames' Format is PKTFMT_ETHNT_2, Hardware address is 0025-9e03-cba1
 Speed : 1000,   Loopback: NONE
 Input:  4475973081 packets, 9007199254740993 bytes
   Discard: 0,  Pause: 1
@@ -111,7 +112,7 @@ func TestSnapshot(t *testing.T) {
 		t.Fatal(s, err)
 	}
 	p := s.Interfaces[0]
-	if p.Name != "GigabitEthernet0/0/11" || p.State != "up" || p.Speed != "1000M" || s.Interfaces[1].State != "down" || *s.Interfaces[1].Counters["rx_bytes"] != 0 || p.QoS != nil {
+	if p.Name != "GigabitEthernet0/0/11" || p.MAC != "00:25:9e:03:cb:a1" || s.Interfaces[1].MAC != "" || p.State != "up" || p.Speed != "1000M" || s.Interfaces[1].State != "down" || *s.Interfaces[1].Counters["rx_bytes"] != 0 || p.QoS != nil {
 		t.Fatal(p)
 	}
 	for key, want := range map[string]uint64{"rx_bytes": 9007199254740993, "rx_packets": 4475973081, "tx_bytes": 2244315741763, "rx_crc_errors": 1, "rx_errors": 2, "tx_errors": 4, "tx_pause_packets": 3, "rx_dropped": 0, "tx_dropped": 3510} {

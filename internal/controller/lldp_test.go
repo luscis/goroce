@@ -13,7 +13,7 @@ func TestLLDPHostnames(t *testing.T) {
 		{Name: "node-2.domain.tld", Hostname: "other.domain.tld"},
 		{Name: "leaf-a0"},
 	}
-	resolve := lldpNames(list)
+	resolve := lldpCandidates(list).unique
 	for raw, want := range map[string][2]string{
 		" NODE-2.DOMAIN.TLD. ": {"NODE-15-2", "hostname"},
 		"node-2":               {"NODE-15-2", "short"},
@@ -31,14 +31,14 @@ func TestLLDPHostnames(t *testing.T) {
 		}
 	}
 	list = append(list, asset{Name: "NODE-16-2", Hostname: "node-2.other.tld"})
-	resolve = lldpNames(list)
+	resolve = lldpCandidates(list).unique
 	short, match := resolve("node-2")
 	full, _ := resolve("node-2.domain.tld")
 	if short != "" || match != "ambiguous" || full != "NODE-15-2" {
 		t.Fatal("ambiguous short name or lost FQDN")
 	}
 	list = append(list, asset{Name: "NODE-17-2", Hostname: "NODE-2.DOMAIN.TLD."})
-	if name, match := lldpNames(list)("node-2.domain.tld"); name != "" || match != "ambiguous" {
+	if name, match := lldpCandidates(list).unique("node-2.domain.tld"); name != "" || match != "ambiguous" {
 		t.Fatal("duplicate host resolved via inventory label")
 	}
 }
@@ -104,5 +104,86 @@ func TestLLDPOutsidePlan(t *testing.T) {
 		if got := list[0].LLDPPeers[p]; !got.Conflict || got.Reciprocal {
 			t.Fatal("two switch ports claim one NIC", got)
 		}
+	}
+}
+
+func TestLLDPDuplicateServers(t *testing.T) {
+	server := func(name, nic, uplink string) asset {
+		return asset{Name: name, Driver: driver.LinuxSSH, Snapshot: &driver.Snapshot{
+			Hostname:   "node-1.example",
+			Interfaces: []driver.Interface{{Name: nic}, {Name: "eth0"}},
+			Neighbors:  []driver.Neighbor{{Local: "eth0", Remote: "switch", Port: uplink}},
+		}}
+	}
+	list := []asset{
+		{Name: "leaf", Driver: "onyx-ssh", Snapshot: &driver.Snapshot{Hostname: "switch", Neighbors: []driver.Neighbor{
+			{Local: "Eth1/1", Remote: "NODE-1.EXAMPLE.", Port: "enp129s0f1"},
+			{Local: "Eth1/2", Remote: "node-1.example", Port: "eno1"},
+			{Local: "Eth1/3", Remote: "node-1.example", Port: "eth0"},
+			{Local: "Eth1/4", Remote: "node-1", Port: "eth0"},
+		}}},
+		server("node-15-1", "enp129s0f1", "Eth1/3"),
+		server("node-3-21", "eno1", "Eth1/4"),
+	}
+	list[1].Snapshot.Neighbors = append(list[1].Snapshot.Neighbors, driver.Neighbor{
+		Local: "enp129s0f1", Remote: "switch", Port: "Eth1/1",
+	})
+	for range 2 {
+		annotateLLDP(list)
+		for port, want := range map[string]lldpPeer{
+			"Eth1/1": {Name: "node-15-1", Match: "interface", Reciprocal: true},
+			"Eth1/2": {Name: "node-3-21", Match: "interface"},
+			"Eth1/3": {Name: "node-15-1", Match: "reverse", Reciprocal: true},
+			"Eth1/4": {Name: "node-3-21", Match: "reverse", Reciprocal: true},
+		} {
+			if got := list[0].LLDPPeers[port]; got != want {
+				t.Errorf("%s: got %+v, want %+v", port, got, want)
+			}
+		}
+		for _, host := range list[1:] {
+			for _, n := range host.Snapshot.Neighbors {
+				if peer := host.LLDPPeers[n.Local]; peer.Name != "leaf" || !peer.Reciprocal || peer.Conflict {
+					t.Errorf("%s %s: %+v", host.Name, n.Local, peer)
+				}
+			}
+		}
+		list[1], list[2] = list[2], list[1]
+	}
+}
+
+func TestLLDPDuplicateServerConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		firstNIC, otherNIC   string
+		firstBack, otherBack string
+		want                 string
+	}{
+		{"shared NIC without reverse", "eth0", "eth0", "", "", "ambiguous"},
+		{"wrong reverse port", "eth0", "eth0", "p2", "", "ambiguous"},
+		{"both claim the same switch port", "eth0", "eth0", "p1", "p1", "conflict"},
+		{"reverse contradicts inventory", "eth0", "eth1", "", "p1", "conflict"},
+		{"missing inventory", "eth0", "", "", "", "ambiguous"},
+		{"missing NIC on both", "eth2", "eth1", "", "", "ambiguous"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := func(name, nic, back string) asset {
+				s := &driver.Snapshot{Hostname: "worker"}
+				if nic != "" {
+					s.Interfaces = []driver.Interface{{Name: nic}}
+				}
+				if back != "" {
+					s.Neighbors = []driver.Neighbor{{Local: "eth0", Remote: "leaf", Port: back}}
+				}
+				return asset{Name: name, Driver: driver.LinuxSSH, Snapshot: s}
+			}
+			list := []asset{
+				{Name: "leaf", Snapshot: &driver.Snapshot{Neighbors: []driver.Neighbor{{Local: "p1", Remote: "worker", Port: "eth0"}}}},
+				host("one", tc.firstNIC, tc.firstBack), host("two", tc.otherNIC, tc.otherBack),
+			}
+			annotateLLDP(list)
+			if peer := list[0].LLDPPeers["p1"]; peer.Name != "" || peer.Reciprocal || !peer.Conflict || peer.Match != tc.want {
+				t.Fatal(peer)
+			}
+		})
 	}
 }

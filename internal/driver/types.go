@@ -10,6 +10,7 @@ import (
 type (
 	Driver           = model.Driver
 	UnsupportedModel = model.UnsupportedModel
+	ModelMismatch    = model.ModelMismatch
 	CommandResult    = model.CommandResult
 	PortPlan         = model.PortPlan
 	PortRequest      = model.PortRequest

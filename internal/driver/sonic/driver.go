@@ -2,12 +2,14 @@ package sonic
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/ethernet"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 )
@@ -28,6 +30,35 @@ func (d device) Snapshot(ctx context.Context) (model.Snapshot, error) {
 	s, err := d.SampleInterfaces(ctx)
 	if err == nil {
 		d.sonicQoS(ctx, &s)
+		if raw, err := d.shell.Run(ctx, d.shell.Target, "ip -j link show"); err == nil {
+			var links []struct {
+				Name    string `json:"ifname"`
+				Address string `json:"address"`
+			}
+			if json.Unmarshal(raw, &links) == nil {
+				addresses := make(map[string]string, len(links))
+				for _, link := range links {
+					addresses[link.Name] = ethernet.MAC(link.Address)
+				}
+				for i := range s.Interfaces {
+					s.Interfaces[i].MAC = addresses[s.Interfaces[i].Name]
+				}
+			}
+		}
+		if raw, e := d.shell.Run(ctx, d.shell.Target, "show version"); e == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				k, v, ok := strings.Cut(line, ":")
+				if !ok {
+					continue
+				}
+				switch strings.TrimSpace(k) {
+				case "SONiC Software Version":
+					s.ProductVersion = strings.TrimSpace(v)
+				case "HwSKU":
+					s.ProductModel = strings.TrimSpace(v)
+				}
+			}
+		}
 		if host, err := d.shell.Run(ctx, d.shell.Target, "hostname"); err == nil {
 			s.Hostname = strings.TrimSpace(string(host))
 		}

@@ -6,17 +6,19 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luscis/goroce/internal/driver/internal/ethernet"
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
 var (
-	physical      = regexp.MustCompile(`^GigabitEthernet0/0/([1-9]|1[0-9]|2[0-8])$`)
-	state         = regexp.MustCompile(`^(\S+) current state\s*:\s*(.+)$`)
-	speed         = regexp.MustCompile(`^Speed\s*:\s*([0-9]+),`)
-	totals        = regexp.MustCompile(`^(Input|Output):\s+([0-9]+) packets,\s+([0-9]+) bytes$`)
-	detail        = regexp.MustCompile(`(Discard|Pause|Total Error|CRC):\s+([0-9]+)`)
-	peerHeader    = regexp.MustCompile(`^(\S+) has [0-9]+ neighbor\(s\):$`)
-	interfaceName = regexp.MustCompile(`^[a-zA-Z0-9_./:-]{1,64}$`)
+	physical        = regexp.MustCompile(`^GigabitEthernet0/0/([1-9]|1[0-9]|2[0-8])$`)
+	state           = regexp.MustCompile(`^(\S+) current state\s*:\s*(.+)$`)
+	hardwareAddress = regexp.MustCompile(`(?i)^(?:IP Sending Frames[^,]*,\s*)?Hardware address is\s+(\S+)`)
+	speed           = regexp.MustCompile(`^Speed\s*:\s*([0-9]+),`)
+	totals          = regexp.MustCompile(`^(Input|Output):\s+([0-9]+) packets,\s+([0-9]+) bytes$`)
+	detail          = regexp.MustCompile(`(Discard|Pause|Total Error|CRC):\s+([0-9]+)`)
+	peerHeader      = regexp.MustCompile(`^(\S+) has [0-9]+ neighbor\(s\):$`)
+	interfaceName   = regexp.MustCompile(`^[a-zA-Z0-9_./:-]{1,64}$`)
 )
 
 func ports(raw string) ([]model.Interface, error) {
@@ -52,7 +54,9 @@ func ports(raw string) ([]model.Interface, error) {
 		if port == nil {
 			continue
 		}
-		if m := speed.FindStringSubmatch(line); m != nil {
+		if m := hardwareAddress.FindStringSubmatch(line); m != nil {
+			port.MAC = ethernet.MAC(m[1])
+		} else if m := speed.FindStringSubmatch(line); m != nil {
 			port.Speed = m[1] + "M"
 		} else if m := totals.FindStringSubmatch(line); m != nil {
 			direction = "rx_"

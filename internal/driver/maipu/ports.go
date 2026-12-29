@@ -3,6 +3,7 @@ package maipu
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
@@ -24,8 +25,8 @@ func globalLLDP(cli *transport.CLI) (bool, error) {
 }
 
 func portSettings(feature string, lines []string) (model.PortSettings, error) {
-	if feature == "vlan" {
-		return portcfg.ParseSwitchport(lines, "1")
+	if feature == "lacp" {
+		return portcfg.Aggregation(lines)
 	}
 	state := "off"
 	for _, line := range lines {
@@ -46,6 +47,12 @@ func portSettings(feature string, lines []string) (model.PortSettings, error) {
 func portChanges(from, to model.PortSettings) ([]string, error) {
 	if to.LLDP != "" {
 		return []string{"lldp enable"}, nil
+	}
+	if from.PVID != 0 {
+		missing, _, err := portcfg.Difference(to.VLANs, strconv.Itoa(from.PVID))
+		if to.Mode != "trunk" || err != nil || missing != "" {
+			return nil, errors.New("请保留当前 Trunk 模式和自定义 PVID")
+		}
 	}
 	if to.Mode == "access" {
 		return portcfg.Switchport(from, to, "")
@@ -70,7 +77,7 @@ func portChanges(from, to model.PortSettings) ([]string, error) {
 }
 
 func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.PortPlan, error) {
-	profile := portcfg.SSHProfile{Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Parse: portSettings, Changes: portChanges,
+	profile := portcfg.SSHProfile{ReadVLANs: readVLANs, EnableLLDP: "lldp run", Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Parse: portSettings, Changes: portChanges,
 		Interface: func(name string) string { return strings.Replace(name, "te0/", "tengigabitethernet0/", 1) },
 		Prompt:    func(name string) string { return "(config-if-" + name + ")#" }}
 	return profile.Run(ctx, d.address, d.config, req)

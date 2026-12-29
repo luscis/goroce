@@ -14,13 +14,17 @@ import (
 
 type Switch struct {
 	Name, Role, Plane, Naming string
-	Rail                      string `yaml:"rail,omitempty" json:",omitempty"` // Legacy switch-based inventory only.
-	PortPrefix                string `yaml:"-"`
+	Rail                      string   `yaml:"rail,omitempty" json:",omitempty"` // Legacy switch-based inventory only.
+	PortNames                 []string `yaml:"-" json:",omitempty"`              // Discovered modular chassis retain the full slot and port name.
+	PortPrefix                string   `yaml:"-"`
 	Ports                     int
 }
 
 // PortName expands a numbered, unsplit port into its native CLI name.
 func (s Switch) PortName(n int) string {
+	if n > 0 && n <= len(s.PortNames) {
+		return s.PortNames[n-1]
+	}
 	prefix := s.PortPrefix
 	if s.Naming == driver.MaipuNSS5820 {
 		if n >= 51 {
@@ -100,6 +104,23 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("%s: %w", s.Name, err)
 		}
 		p.Switches[i].PortPrefix = prefix
+		if s.Naming == driver.H3CComware {
+			if len(s.PortNames) != s.Ports {
+				return fmt.Errorf("%s: h3c-comware7 requires discovered port names", s.Name)
+			}
+			seen := map[string]bool{}
+			for _, name := range s.PortNames {
+				if strings.TrimSpace(name) == "" || seen[name] {
+					return fmt.Errorf("%s: invalid or duplicate physical port name", s.Name)
+				}
+				seen[name] = true
+			}
+		} else if len(s.PortNames) > 0 {
+			return fmt.Errorf("%s: unexpected physical port names for %s", s.Name, s.Naming)
+		}
+		if s.Naming == driver.NetworkOSE550 && s.Ports > 40 {
+			return fmt.Errorf("%s: E550 24T16X has 40 physical ports", s.Name)
+		}
 		if s.Naming == driver.HuaweiS5720S && s.Ports > 28 {
 			return fmt.Errorf("%s: S5720S-28P-SI-AC has 28 physical ports", s.Name)
 		}

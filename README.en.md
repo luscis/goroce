@@ -61,6 +61,8 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 
 | Driver | Platform | LLDP | Ports and lossless settings |
 | --- | --- | --- | --- |
+| `h3c-comware7` | H3C S6520-24S-SI, S7503E-M, S5560X-54C-EI, MSR36-40 and WX2510H | When enabled | SSH model detection, physical ports, speed, MAC, RX/TX, errors and pause frames. Router and wireless controller access is read-only |
+| `networkos-e550-24t16x` | NetworkOS E550 24T16X · 7.2.5.r1 | When enabled | Read-only SSH access to 40 ports, MAC, RX/TX, errors, pause frames, VLANs and aggregation |
 | `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | Yes | Telnet for 28 GE ports, speed, RX/TX totals, drops, errors and pause frames. Use only on an isolated management network due to plaintext credentials |
 | `maipu-nss5820-54xqfp` | Maipu NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | When enabled | State, speed, RX/TX totals, drops and errors. Read-only checks for CoS 3 PFC and global ECN |
 | `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | Yes | State, speed, RX and TX counters including ECN marked packets when available, priority 3 PFC and ECN settings for the mapped traffic class. Requires `enable` and `show inventory` |
@@ -68,7 +70,7 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 | `sonic-ssh` | SONiC | No | State and counters. With access to QoS tables, reads priority 3 PFC and the green WRED curve for queue 3 |
 | `fakenos` | FakeNOS `cisco_nxos` simulator | Yes | Check port state and cabling and rehearse changes in the [integration lab](tests/lab/README.md) |
 
-Onyx, Cisco, Maipu and Huawei support separate previews and confirmed changes for [port LLDP enablement and VLAN settings](docs/usage.en.md#switch-ports).
+Onyx, Cisco, Maipu, Huawei and the three H3C switches support separate previews and confirmed changes for [port LLDP enablement and VLAN settings](docs/usage.en.md#switch-ports).
 
 ### Inspect one device
 

@@ -76,3 +76,69 @@ func TestVRPSpecialPort(t *testing.T) {
 		}
 	}
 }
+
+func TestReadEthTrunk(t *testing.T) {
+	const prefix = "display current-configuration interface "
+	const a, b, c = "GigabitEthernet0/0/1", "GigabitEthernet0/0/2", "GigabitEthernet0/0/3"
+	d := scriptedTerminal(t, chassis, func(cmd string) string {
+		switch cmd {
+		case prefix + a, prefix + b:
+			return "#\r\ninterface " + cmd[len(prefix):] + "\r\n eth-trunk 0\r\n#\r\n<leaf>"
+		case prefix + "Eth-Trunk0":
+			return "#\r\ninterface Eth-Trunk0\r\n mode lacp-static\r\n#\r\n<leaf>"
+		case prefix + c:
+			return "#\r\ninterface " + c + "\r\n#\r\n<leaf>"
+		}
+		return "<leaf>"
+	}, "screen-length 0 temporary", prefix+a, prefix+"Eth-Trunk0", prefix+b, prefix+c)
+	plan, err := d.SwitchPorts(context.Background(), model.PortRequest{Feature: "lacp", Ports: []string{c, a, b}})
+	if err != nil || plan.Ports[a] != (model.PortSettings{LACP: "lacp-static", Group: 0}) || plan.Ports[b] != plan.Ports[a] || plan.Ports[c].LACP != "off" || len(plan.Commands) > 0 {
+		t.Fatal(plan, err)
+	}
+}
+
+func TestVRPEnableGlobalLLDP(t *testing.T) {
+	const port = "GigabitEthernet0/0/11"
+	const global = "display current-configuration | include lldp enable"
+	const show = "display current-configuration interface " + port
+	const enter = "interface " + port
+	plan := []string{"system-view", "lldp enable", enter, "lldp enable", "lldp admin-status txrx", "quit", "return"}
+	sequence := slices.Concat([]string{"screen-length 0 temporary", global, global}, plan, []string{global, show})
+	enabled := false
+	d := scriptedTerminal(t, chassis, func(cmd string) string {
+		switch cmd {
+		case "screen-length 0 temporary", "return":
+			return "<leaf>"
+		case global:
+			if !enabled {
+				return " lldp enable\r\n<leaf>"
+			}
+			return "lldp enable\r\n<leaf>"
+		case show:
+			return "#\r\n" + enter + "\r\n lldp admin-status txrx\r\n#\r\nreturn\r\n<leaf>"
+		case "system-view", "quit":
+			return "[leaf]"
+		case "lldp enable":
+			if !enabled {
+				enabled = true
+				return "[leaf]"
+			}
+		}
+		return "[leaf-GE0/0/11]"
+	}, sequence...)
+	s, err := d.connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	req := model.PortRequest{Feature: "lldp", Ports: []string{port}, Targets: map[string]model.PortSettings{port: {LLDP: "on"}}}
+	preview, err := d.portSession(s).Run(req)
+	if err != nil || preview.Global || !slices.Equal(preview.Commands, plan) {
+		t.Fatal(preview, err)
+	}
+	req.Digest = preview.Digest
+	after, err := d.portSession(s).Run(req)
+	if err != nil || !after.Global || after.Ports[port].LLDP != "on" {
+		t.Fatal(after, err)
+	}
+}

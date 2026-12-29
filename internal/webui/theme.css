@@ -324,13 +324,20 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .roleKey span { white-space:nowrap }
 .roleKey b { display:inline-block;min-width:20px;text-align:center;border-radius:4px;background:var(--selected);color:var(--blue);font:600 12px/20px var(--mono) }
 #detail svg:not(.icon) { background:#060709 }
-#detail small { font-size:12px }
+#detail small,.isolatedNodes small { font-size:12px }
+#topologyLegend:not(:empty) { display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;padding:10px 2px 0;color:var(--secondary);font-size:13px }
+#topologyLegend span { display:inline-flex;align-items:center;gap:8px }
+#topologyLegend small { margin-left:auto;color:var(--muted) }
+.isolatedKey::before { content:"";width:24px;height:12px;border:1px dashed var(--muted);border-radius:3px;background:var(--panel) }
+#pendingNodes .isolatedNodes { margin-top:10px }
+#canvas:is(:fullscreen,.expanded):has(#topologyLegend:not(:empty)) #viewport { height:calc(100dvh - 146px) }
 .isolatedNodes { padding:12px 16px;background:var(--inset);border-radius:8px }
 .isolatedNodes h2 { margin:0 0 10px;color:var(--warning);font-size:14px }
 .isolatedNodes>div {
   position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(206px,1fr));
   gap:8px;max-height:212px;overflow:auto;
 }
+.isolatedNodes>div+div { margin-top:8px }
 .isolatedNodes a {
   display:grid;gap:3px;padding:9px 12px;overflow-wrap:anywhere;text-decoration:none;
   background:var(--panel);border:1px dashed var(--control);border-radius:6px;
@@ -665,10 +672,17 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .portDiff { margin:12px 0 }
 .portPair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 #portEditor [hidden] { display:none }
-.portActions { display:flex;gap:4px;flex-wrap:wrap }
-.portActions button { padding:4px 7px;font-size:12px }
+.portActions { display:flex;align-items:center;gap:4px }
+.portActions > button { padding:4px 7px;font-size:12px }
+.portActions [data-port-more] { width:32px;height:32px;padding:0;background:transparent;border-color:transparent;color:var(--secondary) }
+.portActions [data-port-more] .actionIcon { width:20px;height:20px;stroke-width:2.5 }
+.portActions [data-port-more]:hover,.portActions:has(:popover-open) [data-port-more] { background:var(--raised);border-color:var(--control);color:white }
+#assets .portActions .moreMenu [data-pin-port] { width:35px;color:#e0bb68;padding:6px }
+.portActions [data-pin-port][aria-pressed=true] .actionIcon { fill:currentColor }
+.portActions [hidden] { display:none }
 #portEditor .actions { display:flex;gap:8px;flex-wrap:wrap }
-#portEditor .portReading { font-size:13px;line-height:1.6;max-height:9em;overflow:auto;overflow-wrap:anywhere }
+#portEditor .portSaved { color:var(--muted) }
+#portEditor .portReading,#portEditor .portSaved { font-size:13px;line-height:1.6;max-height:9em;overflow:auto;overflow-wrap:anywhere }
 #portEditor .danger { margin-right:auto }
 
 .bondBox { margin:0 0 16px; padding:12px 14px; border:1px solid var(--edge); border-radius:8px; background:var(--inset) }
@@ -862,7 +876,10 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 
 #portFocus:not([hidden]) { display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px }
 #portFocus .traceLegend { color:var(--warning);font-family:var(--ui) }
-#portFocus a { margin-left:auto }
+#portFocus > a { margin-left:auto }
+#detail svg a.nicLink text { pointer-events:all;cursor:pointer }
+#detail svg a.nicLink:is(:hover,:focus) text { text-decoration:underline;fill:#fff!important }
+#wires td small { display:block;color:var(--muted);font:12px/1.4 var(--mono) }
 #detail .cable.inferredLink { stroke:#f5d35d;stroke-width:3;stroke-dasharray:7 5 }
 #detail .cable.contributorLink { stroke-width:3;stroke:#54dabc }
 #detail .cable.congestedLink { stroke-width:5;stroke:#ff9e48 }
@@ -1028,6 +1045,10 @@ dialog.switchCommandDialog[open] {
   display:flex;flex:1 1 auto;flex-direction:column;gap:12px;padding:16px 20px;min-height:0;overflow:auto;
 }
 .switchCommandDialog .commandBody > :not(pre) { flex:none;overflow-wrap:anywhere }
+.switchCommandDialog .commandError {
+  white-space:pre-wrap;padding:10px 12px;border:1px solid currentColor;border-radius:6px;
+  max-height:30dvh;overflow:auto;user-select:text;
+}
 .switchCommandDialog .checkOutput {
   flex:1 1 auto;min-height:5em;max-height:none;overflow:auto;white-space:pre;word-break:normal;
   overflow-wrap:normal;overscroll-behavior:contain;
@@ -1087,4 +1108,41 @@ dialog.switchCommandDialog[open] {
 }
 @container (max-width:335px) {
   .trafficAxis span:nth-child(even) { display:none }
+}
+
+/* Switch inventory form */
+#popup:has(.switchSetup) { width:min(720px,94vw);max-height:92dvh }
+#popup[open]:has(.switchSetup) { display:flex;flex-direction:column;overflow:hidden }
+#popup:has(.switchSetup)>.row { flex:none }
+#body:has(.switchSetup) { padding:16px 18px 0;min-height:0;scroll-padding-bottom:78px }
+#body .switchSetup { gap:12px;grid-template-columns:minmax(0,1fr) }
+.switchSetupCard,.switchSetup .connectionResult {
+  display:grid;gap:12px 18px;min-width:0;padding:15px 16px;
+  background:var(--raised);border:1px solid var(--control);border-radius:9px;
+}
+.switchSetupCard { grid-template-columns:repeat(2,minmax(0,1fr));align-items:start }
+.switchSetup :is(h3,.setupDriver,#hint,.authHint,.savedKey,.setupHostname) { grid-column:1/-1 }
+.switchSetup h3 { display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;margin:0 }
+.switchSetup h3 .icon { width:17px;height:17px }
+.switchSetup label,.switchSetup input,.switchSetup select { min-width:0 }
+.switchSetup :is(.authFields,.credentialFields) { display:contents }
+.switchSetup :is(#hint,.authHint) { margin:-5px 0 0;line-height:1.55 }
+.switchSetup :is(.connectionResult,.setupHostname,.failure,.savedKey) { overflow-wrap:anywhere }
+.switchSetup .connectionResult { background:var(--inset);font-size:13px }
+.switchSetup .connectionResult .row,.switchSetup .failure { margin:0 }
+.switchSetup .driverMatch { padding:2px 9px;border:1px solid currentColor;border-radius:12px;color:var(--secondary);font-size:12px }
+.switchSetup [data-match=matched] { color:var(--good) }
+.switchSetup [data-match=mismatch] { color:var(--danger) }
+.switchSetup [data-match=unknown] { color:var(--warning) }
+.switchSetup .connectionResult dl { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;margin:0 }
+.switchSetup .connectionResult dl>div { display:flex;align-items:baseline;gap:10px }
+.switchSetup .connectionResult dt { flex:none }
+.switchSetup .connectionResult dd { margin:0;color:var(--heading);font-family:var(--mono) }
+#body .switchSetup > .actions { position:sticky;bottom:0;z-index:2;background:var(--panel);padding:13px 0 15px }
+@media(max-width:620px) {
+  #body:has(.switchSetup) { padding:12px 12px 0 }
+  .switchSetupCard,.switchSetup .connectionResult dl { grid-template-columns:minmax(0,1fr) }
+  .switchSetupCard,.switchSetup .connectionResult { padding:12px }
+  #body .switchSetup > .actions { gap:6px }
+  #body .switchSetup > .actions button { padding-inline:9px }
 }

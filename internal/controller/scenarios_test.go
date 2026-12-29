@@ -103,6 +103,31 @@ func (s scenario) fixtures() map[string]*fixtureDevice {
 			}
 		}
 	}
+	if s.name == "same-hostname" {
+		// Both servers advertise the same FQDN and share the RDMA port names.
+		// Extra ordinary NICs exercise LLDP links outside the inferred fabric.
+		const hostname = "node-1.domain.tld"
+		one, two := &devices["node-1"].snap, &devices["node-2"].snap
+		for _, host := range []*driver.Snapshot{one, two} {
+			host.Hardware.Hostname = hostname
+			host.Interfaces = append(host.Interfaces, driver.Interface{Name: "eth0"}, driver.Interface{Name: "eth1"})
+			host.Neighbors = append(host.Neighbors, driver.Neighbor{Local: "eth1", Remote: "leaf-a0", Port: "Eth1/6"})
+		}
+		for _, name := range []string{"leaf-a0", "leaf-b0"} {
+			for j, n := range devices[name].snap.Neighbors {
+				if n.Remote == "node-1" || n.Remote == "node-2" {
+					devices[name].snap.Neighbors[j].Remote = hostname
+				}
+			}
+		}
+		one.Interfaces = append(one.Interfaces, driver.Interface{Name: "enp129s0f1"})
+		one.Neighbors = append(one.Neighbors, driver.Neighbor{Local: "enp129s0f1", Remote: "leaf-a0", Port: "Eth1/3"})
+		two.Interfaces = append(two.Interfaces, driver.Interface{Name: "eno1"})
+		leaf := &devices["leaf-a0"].snap
+		for j, nic := range []string{"enp129s0f1", "eno1", "eth0", "eth1"} {
+			connect(leaf, &driver.Snapshot{Target: hostname}, j+3, nic)
+		}
+	}
 	return devices
 }
 
@@ -141,7 +166,7 @@ func scenarioPlan(t *testing.T, h http.Handler) fabric.Plan {
 }
 
 func TestFabricScenarios(t *testing.T) {
-	for _, s := range []scenario{{"dual", 2, ""}, {"eight", 8, ""}, {"pair", 2, ""}, {"lacp", 2, "802.3ad"}, {"standby", 2, "active-backup"}} {
+	for _, s := range []scenario{{"dual", 2, ""}, {"eight", 8, ""}, {"pair", 2, ""}, {"lacp", 2, "802.3ad"}, {"standby", 2, "active-backup"}, {"same-hostname", 2, ""}} {
 		t.Run(s.name, func(t *testing.T) {
 			db, err := sql.Open("sqlite", ":memory:")
 			if err != nil {
@@ -263,6 +288,32 @@ func TestFabricScenarios(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if s.name == "same-hostname" {
+				checkDuplicateServerLinks(t, ui, ids["leaf-a0"])
+				if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
+					scenarioBrowser(t, ui, s.name, fmt.Sprint(ids["leaf-a0"]), fmt.Sprint(ids["node-1"]))
+				}
+				// One server's inventory is stale. Both APIs must stop using
+				// ambiguous assignments until a successful scan restores them.
+				missing := fixtures["node-2"]
+				delete(fixtures, "node-2")
+				qosCall(t, ui, "POST", fmt.Sprintf("devices/%d/scan", ids["node-2"]), scenarioToken, nil, http.StatusBadRequest, nil)
+				fixtures["node-2"] = missing
+				var stale inventoryView
+				scenarioCall(t, ui, "GET", "navigation", nil, &stale)
+				if stale.Fabric == nil || len(stale.Fabric.Hosts) != 0 {
+					t.Fatal("failed scan retained ambiguous server links", stale.Fabric)
+				}
+				if got := scenarioPlan(t, ui); !reflect.DeepEqual(*stale.Fabric, got) {
+					t.Fatal("topology disagrees with navigation after scan failure", got)
+				}
+				scan("node-2")
+				checkDuplicateServerLinks(t, ui, ids["leaf-a0"])
+				if !reflect.DeepEqual(plan, scenarioPlan(t, ui)) {
+					t.Fatal("rescan did not restore resolved links")
+				}
+				return
+			}
 			exerciseAlerts(t, m, ui, s)
 			if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
 				if s.name == "dual" {
@@ -320,6 +371,31 @@ func TestFabricScenarios(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkDuplicateServerLinks(t *testing.T, h http.Handler, leafID int64) {
+	t.Helper()
+	var view inventoryView
+	scenarioCall(t, h, "GET", "navigation", nil, &view)
+	for _, d := range view.Devices {
+		if d.ID != leafID {
+			continue
+		}
+		for port, want := range map[string]lldpPeer{
+			"Eth1/1": {Name: "node-1", Match: "reverse", Reciprocal: true},
+			"Eth1/2": {Name: "node-2", Match: "reverse", Reciprocal: true},
+			"Eth1/3": {Name: "node-1", Match: "interface", Reciprocal: true},
+			"Eth1/4": {Name: "node-2", Match: "interface"},
+			"Eth1/5": {Match: "ambiguous", Conflict: true},
+			"Eth1/6": {Match: "conflict", Conflict: true},
+		} {
+			if got := d.LLDPPeers[port]; got != want {
+				t.Errorf("%s: got %+v, want %+v", port, got, want)
+			}
+		}
+		return
+	}
+	t.Fatal("missing leaf in navigation")
 }
 
 // Drive the same window, event persistence and SSE snapshot used by live polling.

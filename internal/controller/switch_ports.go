@@ -149,6 +149,10 @@ func (inv inventory) switchPorts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "未找到交换机，请先扫描设备", 404)
 		return
 	}
+	if d.readOnlyPorts && r.Method == "PUT" {
+		http.Error(w, "该设备端口仅支持读取", 400)
+		return
+	}
 	op := auditEntry(r)
 	op.Target = d.name
 	cur, err := readPortTargets(tx, id)

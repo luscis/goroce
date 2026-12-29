@@ -92,7 +92,7 @@ func (s diagnosticSample) expiry(period time.Duration) time.Duration {
 
 func (i inventory) diagnosticTiming(mode string) (time.Duration, time.Duration) {
 	period, timeout := 2*time.Second, 5*time.Second
-	if driver.ModelDriver(mode) == driver.NvidiaSN2010 {
+	if driver.ModelDriver(mode) == driver.NvidiaSN2010 || mode == driver.H3CComware {
 		timeout = 10 * time.Second
 	}
 	if i.syncer != nil && i.syncer.diagnosticInterval != 0 {

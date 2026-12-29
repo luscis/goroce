@@ -14,7 +14,10 @@ func TestValidateBeforeRead(t *testing.T) {
 			return model.PortPlan{}, nil
 		}}
 	for _, req := range []model.PortRequest{
-		{Feature: "lacp", Ports: []string{"p1"}},
+		{Feature: "bogus", Ports: []string{"p1"}},
+		{Feature: "lacp", Ports: []string{"p1"}, Targets: map[string]model.PortSettings{"p1": {LACP: "off"}}},
+		{Feature: "lacp", Ports: []string{"p1"}, Digest: "confirm"},
+		{Feature: "vlan", Ports: []string{"p1"}, Targets: map[string]model.PortSettings{"p1": {Mode: "access", VLANs: "10", Group: 1}}},
 		{Feature: "lldp", Ports: []string{"p1\nexit"}},
 		{Feature: "lldp", Ports: []string{"p1", "p1"}},
 		{Feature: "lldp", Ports: []string{"p1"}, Digest: "confirm"},
@@ -83,5 +86,24 @@ func TestInterfaceReadback(t *testing.T) {
 	state, err := ParseSwitchport([]string{"switchport mode trunk", "switchport trunk allowed vlan remove 2-4093"}, "all")
 	if err != nil || state.VLANs != "1,4094" {
 		t.Fatal(state, err)
+	}
+}
+
+func TestAggregation(t *testing.T) {
+	for line, want := range map[string]model.PortSettings{
+		"switchport mode trunk":              {LACP: "off"},
+		"channel-group 10 force mode active": {LACP: "active", Group: 10},
+		"channel-group 10 mode on":           {LACP: "static", Group: 10},
+		"link-aggregation 9 manual":          {LACP: "static", Group: 9},
+		"link-aggregation 14 passive":        {LACP: "passive", Group: 14},
+	} {
+		if got, err := Aggregation([]string{line}); err != nil || got != want {
+			t.Fatal(line, got, err)
+		}
+	}
+	for _, lines := range [][]string{{"channel-group x mode active"}, {"channel-group 1 mode unknown"}, {"link-aggregation 2 passive", "link-aggregation 2 active"}} {
+		if _, err := Aggregation(lines); err == nil {
+			t.Fatal(lines)
+		}
 	}
 }

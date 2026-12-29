@@ -51,3 +51,23 @@ func TestCheckOutput(t *testing.T) {
 		t.Fatal(results)
 	}
 }
+
+func TestConfigFailureDetails(t *testing.T) {
+	const denied = "You may not be authorized to perform this operation, please check it."
+	const invalid = "% Invalid input detected at '^' marker"
+	for _, tc := range []struct{ reply, want string }{
+		{denied + "\r\nleaf(config)#", denied},
+		{"% Permission denied\r\nleaf(config)#", "% Permission denied"},
+		{"        ^\r\n" + invalid + "\r\nleaf(config)#", invalid},
+		{"unknown response\r\nleaf(config)#", "设备响应或提示符与预期不符"},
+		{"", "未收到完整的设备响应"},
+	} {
+		var input bytes.Buffer
+		raw := "lldp run\r\nprivate transcript\r\n" + tc.reply
+		cli := CLI{Hostname: "leaf", in: &input, out: strings.NewReader(raw)}
+		err := cli.ConfigureStep("lldp run", "(config)#")
+		if err == nil || !strings.Contains(err.Error(), "lldp run") || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private transcript") {
+			t.Errorf("reply %q: %v", tc.reply, err)
+		}
+	}
+}

@@ -94,7 +94,7 @@ func TestOnyxSwitch(t *testing.T) {
 			}
 		} else {
 			cmds = []string{"enable", "no cli session paging enable", "show inventory", "show version", "show interfaces ethernet status", "show interfaces ethernet counters", "show interfaces ethernet counters pfc prio 3", "show lldp remote", "show lldp interfaces ethernet 1/17 remote",
-				"show dcb priority-flow-control", "show qos", "show interfaces ethernet 1/9 congestion-control", "show interfaces ethernet 1/17 congestion-control", "show interfaces ethernet 1/22 congestion-control", "show interfaces ethernet 1/23/1 congestion-control"}
+				"show dcb priority-flow-control", "show qos", "show interfaces ethernet 1/9 congestion-control", "show interfaces ethernet 1/17 congestion-control", "show interfaces ethernet 1/22 congestion-control", "show interfaces ethernet 1/23/1 congestion-control", "show interfaces ethernet"}
 		}
 		done := make(chan error, 1)
 		go func() { done <- onyxSession(l, cfg, cmds) }()
@@ -145,6 +145,9 @@ func TestOnyxSwitch(t *testing.T) {
 		if len(s.Interfaces[0].Counters) != 1 || *s.Interfaces[0].Counters["rx_bytes"] != 54 || s.Interfaces[2].Counters != nil {
 			t.Fatal(s.Interfaces)
 		}
+		if !sample && (s.Interfaces[1].MAC != "98:03:9b:94:d9:a0" || s.Interfaces[3].MAC != "98:03:9b:94:d9:a1" || s.Interfaces[0].MAC != "") {
+			t.Fatal(s.Interfaces)
+		}
 		if !sample && (s.ProductVersion != "3.10.4006" || s.LLDP != "onyx" || len(s.Neighbors) != 3 || s.Neighbors[0].Port != "enp1s0f0np0" || s.Neighbors[2].Port != "Eth1/20") {
 			t.Fatal(s)
 		}
@@ -191,7 +194,7 @@ func onyxSession(l net.Listener, cfg *ssh.ServerConfig, commands []string) error
 			if !in.Scan() || in.Text() != expected {
 				return fmt.Errorf("expected %s got %s", expected, in.Text())
 			}
-			payload := map[string]string{"show inventory": "CHASSIS MSN2010-CB2F TEST", "show version": "Product release: 3.10.4006\nProduct model: x86onie", "show interfaces ethernet status": onyxTable, "show interfaces ethernet counters": onyxCounts, "show interfaces ethernet counters pfc prio 3": `Eth1/17:
+			payload := map[string]string{"show interfaces ethernet": "Eth1/17:\n Mac address: 98:03:9b:94:d9:a0\nEth1/23/1:\n Mac address: 98:03:9b:94:d9:a1", "show inventory": "CHASSIS MSN2010-CB2F TEST", "show version": "Product release: 3.10.4006\nProduct model: x86onie", "show interfaces ethernet status": onyxTable, "show interfaces ethernet counters": onyxCounts, "show interfaces ethernet counters pfc prio 3": `Eth1/17:
     PFC 3:
         Rx:
             6 pause packets

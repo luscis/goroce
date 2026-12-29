@@ -9,10 +9,12 @@ import (
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/fakenos"
+	"github.com/luscis/goroce/internal/driver/h3c"
 	"github.com/luscis/goroce/internal/driver/huawei"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/linux"
 	"github.com/luscis/goroce/internal/driver/maipu"
+	"github.com/luscis/goroce/internal/driver/networkos"
 	"github.com/luscis/goroce/internal/driver/nxos"
 	"github.com/luscis/goroce/internal/driver/onyx"
 	"github.com/luscis/goroce/internal/driver/sonic"
@@ -20,11 +22,13 @@ import (
 )
 
 const (
-	LinuxSSH     = "linux-ssh"
-	HuaweiS5720S = "huawei-s5720s-28p-si-ac"
-	MaipuNSS5820 = "maipu-nss5820-54xqfp"
-	Cisco93180   = "cisco-93180yc-fx3"
-	NvidiaSN2010 = "nvidia-msn2010-cb2f"
+	LinuxSSH      = "linux-ssh"
+	NetworkOSE550 = "networkos-e550-24t16x"
+	H3CComware    = "h3c-comware7"
+	HuaweiS5720S  = "huawei-s5720s-28p-si-ac"
+	MaipuNSS5820  = "maipu-nss5820-54xqfp"
+	Cisco93180    = "cisco-93180yc-fx3"
+	NvidiaSN2010  = "nvidia-msn2010-cb2f"
 )
 
 // ModelDriver resolves legacy inventory names without changing stored
@@ -41,10 +45,18 @@ func ModelDriver(mode string) string {
 
 func IsSwitch(mode string) bool {
 	switch ModelDriver(mode) {
-	case HuaweiS5720S, MaipuNSS5820, Cisco93180, NvidiaSN2010, "sonic-ssh", "fakenos":
+	case NetworkOSE550, H3CComware, HuaweiS5720S, MaipuNSS5820, Cisco93180, NvidiaSN2010, "sonic-ssh", "fakenos":
 		return true
 	}
 	return false
+}
+
+func NonFabricDevice(mode, chassis string) bool {
+	return mode == H3CComware && h3c.ReadOnly(chassis)
+}
+
+func ReadOnlyPorts(mode, chassis string) bool {
+	return mode == NetworkOSE550 || NonFabricDevice(mode, chassis)
 }
 
 func HasSwitchQoS(mode string) bool {
@@ -76,6 +88,10 @@ func Open(mode, target string) (Driver, error) {
 
 func newDriver(mode, target string, config *ssh.ClientConfig) (Driver, error) {
 	switch ModelDriver(mode) {
+	case NetworkOSE550:
+		return networkos.New(target, config), nil
+	case H3CComware:
+		return h3c.New(target, config), nil
 	case MaipuNSS5820:
 		return maipu.New(target, config), nil
 	case LinuxSSH:

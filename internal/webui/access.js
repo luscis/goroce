@@ -436,10 +436,23 @@ const account = (() => {
   };
   async function errorText(response) {
     const message = (await response.text()).trim();
+    if (!message) return tr("请求失败，服务器未返回错误详情", "Request failed without error details") + " (HTTP " + response.status + ")";
     if (!english) return message;
     if (Object.hasOwn(validationErrors, message))
       return validationErrors[message];
     return message
+      .replace(
+        /^交换机拒绝执行「([^」]+)」，请核对登录账号的角色和命令授权。已停止下发，请重新回读/m,
+        'The switch denied "$1". Check the switch account role and command authorization. Execution stopped. Read the settings again.',
+      )
+      .replace(/^已停止于「([^」]+)」，请核对设备型号和命令语法，重新回读配置/m,
+        'Stopped at "$1". Check the model and syntax, then read the settings again.')
+      .replace(/^已停止于「([^」]+)」，设备响应或提示符与预期不符，请重新回读$/,
+        'Stopped at "$1". Unexpected device response or prompt. Read the settings again.')
+      .replace(/^无法发送「([^」]+)」，请检查连接并重新回读$/,
+        'Could not send "$1". Check the connection and read the settings again.')
+      .replace(/^已停止于「([^」]+)」，未收到完整的设备响应，请检查连接并重新回读$/,
+        'Stopped at "$1". Incomplete device response. Check the connection and read the settings again.')
       .replace(
         "无损网卡必须使用 VLAN 1–4094",
         "Lossless NICs require a VLAN from 1 to 4094",
@@ -535,6 +548,7 @@ const account = (() => {
     "config.mail": tr("保存邮件通知", "Save email notifications"),
     "config.mailTest": tr("发送测试邮件", "Send test email"),
     "config.ports": tr("配置交换机端口", "Configure switch ports"),
+    "device.lacpRead": tr("读取端口 LACP", "Read port LACP"),
     "device.lldpRead": tr("读取端口 LLDP", "Read port LLDP"),
     "config.lldpPreview": tr("预览端口 LLDP", "Preview port LLDP"),
     "config.lldpApply": tr("开启端口 LLDP", "Enable port LLDP"),

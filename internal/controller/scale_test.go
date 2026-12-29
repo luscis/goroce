@@ -79,7 +79,7 @@ func TestCongestionScale(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, s := range p.Switches {
-				if m.paths.switches[s.Name] != s {
+				if !reflect.DeepEqual(m.paths.switches[s.Name], s) {
 					t.Fatal("wrong switch", s.Name)
 				}
 			}

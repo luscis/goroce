@@ -1,13 +1,30 @@
 // Legacy devices share model-specific choices and keep their stored ID on save.
 const huaweiDriver = "huawei-s5720s-28p-si-ac";
-const switchDrivers = ["fakenos", "sonic-ssh", "cisco-93180yc-fx3", "nvidia-msn2010-cb2f", "maipu-nss5820-54xqfp", huaweiDriver];
+const e550Driver = "networkos-e550-24t16x";
+const comwareDriver = "h3c-comware7";
+function isComwareRouter(d) {
+  return d.Driver === comwareDriver && d.Snapshot?.ProductModel === "MSR36-40";
+}
+function nonFabricDevice(d) {
+  return isComwareRouter(d) || (d.Driver === comwareDriver && d.Snapshot?.ProductModel === "WX2510H");
+}
+function readOnlyPorts(d) {
+  return d.Driver === e550Driver || nonFabricDevice(d);
+}
+function portFeatures(d) {
+  return isComwareRouter(d) ? ["lldp"] : ["lldp","lacp","vlan"];
+}
+const switchDrivers = ["fakenos", "sonic-ssh", "cisco-93180yc-fx3", "nvidia-msn2010-cb2f", "maipu-nss5820-54xqfp", huaweiDriver, comwareDriver, e550Driver];
 function switchModel(mode) {
   if (mode === "nxos-ssh") return "cisco-93180yc-fx3";
   if (mode === "onyx-ssh") return "nvidia-msn2010-cb2f";
   return mode;
 }
+function usesTelnet(mode) {
+  return mode === huaweiDriver;
+}
 function usesScanNeighbors(mode) {
-  return ["cisco-93180yc-fx3", "nvidia-msn2010-cb2f", "maipu-nss5820-54xqfp", huaweiDriver].includes(switchModel(mode));
+  return ["cisco-93180yc-fx3", "nvidia-msn2010-cb2f", "maipu-nss5820-54xqfp", huaweiDriver, comwareDriver, e550Driver].includes(switchModel(mode));
 }
 
 function canConfigureLinux(d) {
@@ -89,6 +106,11 @@ function mountDevices(initial, signal, groups) {
         await request("/api/v1/credentials/trust-host", "POST", { Target, Fingerprint, Challenge });
         return request(url, method, data);
       }
+    }
+    // Keep model mismatches as failed HTTP tests, including after host trust.
+    if (url === api + "/test" && r.status === 502 && r.headers.get("content-type")?.includes("application/json")) {
+      const test = await r.clone().json().catch(() => null);
+      if (test?.DriverMatch && test.Error) return test;
     }
     if (!r.ok) throw new Error(await account.errorText(r));
     return r.status === 204 ? null : r.json();
@@ -181,7 +203,7 @@ function mountDevices(initial, signal, groups) {
     if (waiting(d)) return tr("已录入 · 待加入", "Enrolled · Awaiting join");
     if (d.ConnectionStatus === "offline") return tr("离线 · 最近扫描失败", "Offline · Last scan failed");
     if (d.Snapshot?.LLDP === "simulated") return tr("Linux · 仿真示例", "Linux · Simulated");
-    if (!d.AccessMethod) return methodName(d.Driver);
+    if (!d.AccessMethod) return isServer ? methodName(d.Driver) : "";
     return methodName(d.AccessMethod) + " · " + (d.ConnectionStatus === "connected"
       ? tr("已连接", "Connected")
       : joinedNode(d) ? tr("待回连", "Awaiting SSH") : tr("待扫描", "Pending scan"));
@@ -304,6 +326,33 @@ function mountDevices(initial, signal, groups) {
       }
     };
   }
+  function switchTestHTML(result) {
+    const status = {
+      matched: tr("驱动匹配", "Driver matched"),
+      mismatch: tr("驱动不匹配", "Driver mismatch"),
+      generic: tr("通用驱动", "Generic driver"),
+      unknown: tr("无法确认驱动匹配", "Driver match unknown"),
+    };
+    const state = result.DriverMatch || "unknown";
+    const title = !result.Error ? tr("连接成功", "Connected")
+      : result.ExpectedModel ? tr("型号验证未通过", "Model check failed")
+      : tr("采集未完成", "Collection incomplete");
+    const missing = tr("未获取", "Unavailable");
+    const details = [
+      [tr("设备型号", "Model"), result.ProductModel || missing],
+      [tr("系统版本", "Version"), result.ProductVersion || missing],
+      ...(result.Hostname ? [[tr("主机名", "Hostname"), result.Hostname]] : []),
+      ...(!result.Error ? [[tr("接口数", "Interfaces"), result.Interfaces]] : []),
+    ];
+    const note = result.ExpectedModel
+      ? tr("当前驱动支持 ", "Supported by the selected driver · ") + result.ExpectedModel
+      : result.Error ? tr("请检查采集命令权限后重试。", "Check read permissions and retry.") : "";
+    return `<div class="row"><h3>${icon(result.Error ? "alert" : "ok")}${title}</h3>
+      <span class="driverMatch" data-match="${esc(state)}">${status[state] || status.unknown}</span></div>
+      <dl>${details.map(([k,v]) => `<div><dt>${k}</dt><dd>${esc(String(v))}</dd></div>`).join("")}</dl>
+      ${note ? `<small>${esc(note)}</small>` : ""}`;
+  }
+
   function edit(device) {
     const d = device || {};
     const joined = joinedNode(d);
@@ -315,6 +364,8 @@ function mountDevices(initial, signal, groups) {
       if (mode === "cisco-93180yc-fx3") return "Cisco Nexus 93180YC-FX3 · NX-OS";
       if (mode === "nvidia-msn2010-cb2f") return "NVIDIA MSN2010-CB2F · Onyx";
       if (mode === "maipu-nss5820-54xqfp") return "Maipu NSS5820-54XQFP(V1) · MyPower";
+      if (mode === e550Driver) return "NetworkOS E550 24T16X · SSH";
+      if (mode === comwareDriver) return "H3C Comware 7 · SSH";
       if (mode === huaweiDriver) return "Huawei S5720S-28P-SI-AC · VRP · Telnet";
       return methodName(mode);
     };
@@ -326,7 +377,8 @@ function mountDevices(initial, signal, groups) {
         : isServer
           ? tr("新增服务器", "Add server")
           : tr("新增交换机", "Add switch"),
-      `<form>
+      `<form${isServer ? "" : ' class="switchSetup"'}>
+  ${isServer ? "" : `<section class="switchSetupCard"><h3>${icon("ports")}${tr("设备信息", "Device information")}</h3>`}
   <div class="deviceLabelField">
     <label for="deviceNumber">${tr("设备编号", "Device label")}</label>
     <div class="labelParts">
@@ -336,14 +388,18 @@ function mountDevices(initial, signal, groups) {
     </div>
     <small id="labelHint"></small>
   </div>
-  ${d.Hostname ? `<small>${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
   ${environmentField(label, groups)}
-  <label>${isServer ? accessLabel : "Driver"}<select name="${isServer ? "AccessMethod" : "Driver"}" aria-describedby="hint" ${device && isServer ? "disabled" : ""}>${modes
+  ${d.Hostname ? `<small class="setupHostname">${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
+  <label class="setupDriver">${isServer ? accessLabel : tr("驱动", "Driver")}<select name="${isServer ? "AccessMethod" : "Driver"}" aria-describedby="hint" ${device && isServer ? "disabled" : ""}>${modes
     .map((m) => `<option value="${m}" ${m === (d.AccessMethod || switchModel(d.Driver)) ? "selected" : ""}>${optionName(m)}</option>`)
     .join("")}</select></label>
+  ${isServer ? "" : `<p id="hint"></p></section>
+  <section class="switchSetupCard"><h3>${icon("key")}${tr("连接与认证", "Connection and authentication")}</h3>`}
   <label>${tr("接入目标", "Management target")}<input required name="Target" ${joined ? "readonly" : ""} value="${esc(d.Target || "")}" placeholder="${tr("SSH 别名或 user@host，FakeNOS 使用 host:port", "SSH alias or user@host, host:port for FakeNOS")}"></label>
   ${joined ? "" : '<div class="authFields"></div>'}
-  <p id="hint"></p><div role="status"></div><p class="failure"></p><div class="actions"><button type="button" id="cancel">${glyph("close")}${tr("取消", "Cancel")}</button>${joined ? "" : `<button type="button" id="testConnection">${tr("测试连接", "Test connection")}</button>`}<button class="add" type="submit">${glyph("save")}${tr("保存并扫描", "Save and scan")}</button></div></form>`,
+  ${isServer ? '<p id="hint"></p>' : '</section>'}
+  <div role="status" class="connectionResult" aria-live="polite"></div>
+  <p class="failure" role="alert"></p><div class="actions"><button type="button" id="cancel">${glyph("close")}${tr("取消", "Cancel")}</button>${joined ? "" : `<button type="button" id="testConnection">${tr("测试连接", "Test connection")}</button>`}<button class="add" type="submit">${glyph("save")}${tr("保存并扫描", "Save and scan")}</button></div></form>`,
     );
     const form = body.querySelector("form");
     const deviceName = bindDeviceLabel(form, d);
@@ -369,8 +425,8 @@ function mountDevices(initial, signal, groups) {
     }
     if (!joined) {
       const out = form.querySelector("[role=status]");
-      form.oninput = () => {
-        out.textContent = "";
+      form.oninput = (event) => {
+        if (isServer || !event.target.matches("[name=Name],[name=Environment],.labelPrefix")) out.replaceChildren();
         form.querySelector(".failure").textContent = "";
       };
       $("#testConnection").onclick = async () => {
@@ -383,9 +439,12 @@ function mountDevices(initial, signal, groups) {
         );
         try {
           const result = await request(api + "/test", "POST", await data(), true);
-          out.textContent =
-            tr("连接成功 · 接口数 ", "Connected · Interfaces ") +
-            result.Interfaces;
+          if (isServer) {
+            out.textContent = tr("连接成功 · 接口数 ", "Connected · Interfaces ") + result.Interfaces;
+          } else {
+            out.innerHTML = switchTestHTML(result);
+            out.scrollIntoView({block:"nearest"});
+          }
         } catch (e) {
           out.textContent = "";
           form.querySelector(".failure").textContent = e.message;
@@ -397,6 +456,7 @@ function mountDevices(initial, signal, groups) {
     const hint = () => {
       if (!joined) {
         const fields = form.querySelector(".authFields");
+        const nextTelnet = usesTelnet(selection.value);
         fields.hidden = preparing();
         $("#testConnection").hidden = preparing();
         form.querySelector("[type=submit]").innerHTML = glyph("save") +
@@ -405,14 +465,18 @@ function mountDevices(initial, signal, groups) {
           fields.replaceChildren();
           direct = null;
           form.elements.Target.placeholder = "10.20.0.21:22";
-        } else if (!direct || telnet !== (selection.value === huaweiDriver) || simulated !== (selection.value === "fakenos")) {
-          telnet = selection.value === huaweiDriver;
+        } else if (!direct || telnet !== nextTelnet || simulated !== (selection.value === "fakenos")) {
+          telnet = nextTelnet;
           simulated = selection.value === "fakenos";
           // Discard entered secrets and reset the port across protocol changes.
           direct = credentials.bind(form, direct ? {} : d, isServer, telnet);
         }
       }
-      $("#hint").textContent = {
+      const h3c = selection.value === comwareDriver;
+      $("#hint").textContent = h3c ? tr(
+        "SSH 自动识别 S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40 和 WX2510H。采集物理口、速率、计数器、MAC 和 LLDP 邻居。路由器和无线控制器仅支持读取。",
+        "SSH detects S6520-24S-SI, S7503E-M, S5560X-54C-EI, MSR36-40 and WX2510H. Read physical ports, speeds, counters, MAC addresses and LLDP neighbors. Routers and wireless controllers are read-only.",
+      ) : {
         join: tr(
           "适合批量部署和长期管理。保存后下载 Join 脚本，在节点执行，注册成功后自动扫描。",
           "For batch deployment and ongoing management. Save, download the Join script and run it on the node. Scanning starts after registration.",
@@ -441,6 +505,10 @@ function mountDevices(initial, signal, groups) {
           "NVIDIA MSN2010-CB2F · Onyx · 通过 SSH 采集端口状态、速率、累计计数、优先级 3 的 ECN / PFC 配置和 LLDP 邻居。账号需能执行 enable 和 show inventory。",
           "NVIDIA MSN2010-CB2F · Onyx · Read port status, speed, counters, priority 3 ECN/PFC settings and LLDP neighbors over SSH. Requires enable and show inventory.",
         ),
+        [e550Driver]: tr(
+          "NetworkOS E550 24T16X · SSH 只读采集 40 个物理口、速率、MAC、计数器、LLDP、VLAN 和聚合状态。",
+          "NetworkOS E550 24T16X · Read-only SSH access to 40 ports, speed, MAC addresses, counters, LLDP, VLANs and aggregation.",
+        ),
         "sonic-ssh": tr(
           "读取 SONiC 接口计数，暂不提供接线发现。",
           "Read SONiC interface counters. LLDP discovery is unavailable.",
@@ -450,7 +518,7 @@ function mountDevices(initial, signal, groups) {
           "FakeNOS cisco_nxos simulator. Select credentials or use the controller environment.",
         ),
       }[joined ? "registered" : switchModel(selection.value)];
-      if (!joined && supportsPortApply(selection.value)) {
+      if (!joined && !h3c && supportsPortApply(selection.value)) {
         $("#hint").textContent += tr(" 支持开启端口 LLDP 和设置 VLAN，下发需配置权限。", " Enabling port LLDP and setting VLANs require configuration access.");
       }
     };
@@ -489,13 +557,7 @@ function mountDevices(initial, signal, groups) {
       : kind === "count" ? String(peer.Snapshot.Neighbors.length) : deviceHTML(peer?.Name || name);
     if (!peer)
       return `<span title="${tr("无法唯一确认邻居", "Neighbor could not be uniquely identified")}">${label}</span>`;
-    const query = new URLSearchParams({
-      id: peer.ID,
-      tab: peer.Driver.startsWith("linux-") ? "network" : "ports",
-    });
-    if (port) query.set("port", port);
-    const path = peer.Driver.startsWith("linux-") ? "/servers" : "/switches";
-    return `<a class="peerLink" href="${path}?${esc(query.toString())}" title="${esc(endpointLabel(name, port))}">${label}</a>`;
+    return `<a class="peerLink" href="${interfaceHref(peer, port)}" title="${esc(endpointLabel(name, port))}">${label}</a>`;
   }
   // Search the complete snapshot, but only mount the current page of rows.
   function discoveryList(panel, label, placeholder, columns, buildRows) {
@@ -632,6 +694,8 @@ function mountDevices(initial, signal, groups) {
     const methods = {
       hostname: tr("主机名一致", "Exact hostname"),
       short: tr("唯一短主机名", "Unique short hostname"),
+      interface: tr("同名服务器中网卡名唯一", "Unique NIC name among servers with the same hostname"),
+      reverse: tr("同名同网卡，反向 LLDP 唯一", "Same hostname and NIC, unique reverse LLDP report"),
       label: tr("设备名称匹配（无主机名）", "Inventory name (no hostname)"),
       missing: tr("未上报系统名称", "No system name"),
       unknown: tr("未找到对应设备", "No matching device"),
@@ -681,8 +745,8 @@ function mountDevices(initial, signal, groups) {
           ${peer ? `<dl>${portInfo(peer, peer.Snapshot, port)}</dl>` : ""}</section>`;
       }).join("") || `<section>${empty}</section>`}</div></div>
       ${list.map(evidence).join("")}
-      <p class="lldpRule">${tr("按 LLDP 系统名称匹配主机名。无主机名时使用设备名称。两端上报的设备和端口互相对应才算双向确认。接口 MAC 不参与匹配。",
-        "The LLDP system name matches a hostname, or the inventory name if no hostname is available. Verification requires both devices and ports to agree in reverse. Interface MAC addresses are not used.")}</p>`;
+      <p class="lldpRule">${tr("按 LLDP 系统名称匹配主机名。无主机名时使用设备名称。同名服务器按网卡名区分，网卡也同名时核对反向 LLDP。两端上报的设备和端口互相对应才算双向确认。接口 MAC 不参与匹配。",
+        "The LLDP system name matches a hostname, or the inventory name if no hostname is available. For duplicate server hostnames, check the NIC name, then the reverse LLDP report if needed. Verification requires both devices and ports to agree in reverse. Interface MAC addresses are not used.")}</p>`;
     document.body.append(dialog);
     dialog.querySelector("button").onclick = () => dialog.close();
     dialog.onclick = e => { if (e.target.closest("a")) dialog.close(); };
@@ -714,6 +778,7 @@ function mountDevices(initial, signal, groups) {
       if (!rows) return "—";
       return (i.Bond ? `<b>${esc(i.Bond)}</b>` : "") + rows.join("");
     }
+    const features = configure ? portFeatures(d) : [];
     const hasSpeed = !isServer && s.Interfaces.some(i => i.Speed);
     const render = (ports) => table(
       [
@@ -723,7 +788,7 @@ function mountDevices(initial, signal, groups) {
         ...(hasSpeed ? [tr("速率", "Speed")] : []),
         ...(isServer ? [tr("VLAN / IP 地址", "VLAN / IP addresses")] : []),
         tr("接线发现 · 对端设备 / 端口", "LLDP neighbor / port"),
-        ...(configure ? ["LLDP", "LACP", "VLAN", "MAC", tr("操作", "Actions")] : ["MAC"]),
+        ...(configure ? [...features.map(k => k.toUpperCase()), "MAC", tr("操作", "Actions")] : ["MAC"]),
         ...(isServer
           ? [
               "PCI",
@@ -734,7 +799,7 @@ function mountDevices(initial, signal, groups) {
             ]
           : []),
       ],
-      ports.map((i) => [
+      ports.map((i, index) => [
         ...(configure
           ? [`<input type="checkbox" data-pick-port aria-label="${tr("选择", "Select")} ${esc(i.Name)}">`]
           : []),
@@ -743,11 +808,9 @@ function mountDevices(initial, signal, groups) {
         ...(hasSpeed ? [esc(i.Speed || "—")] : []),
         ...(isServer ? [networkCell(i)] : []),
         peers(i.Name),
-        ...(configure ? Array(3).fill('<div data-port-value>—</div>') : []),
+        ...(configure ? Array(features.length).fill('<div data-port-value>—</div>') : []),
         esc(i.MAC || "—"),
-        ...(configure
-          ? [`<div class="portActions">${["lldp","lacp","vlan"].map(k => `<button data-edit-port="${k}" disabled>${k.toUpperCase()}</button>`).join("")}</div>`]
-          : []),
+        ...(configure ? [portActionsHTML(i.Name, index, features)] : []),
         ...(isServer
           ? [
               esc(i.PCI || "—"),
@@ -786,6 +849,55 @@ function mountDevices(initial, signal, groups) {
     if (!unused.length) return render(ports);
     return (visible.length ? render(visible) : "") +
       `<details class="unusedNICs"><summary>${tr("未连接且未配置的网卡", "Disconnected, unconfigured NICs")} · ${unused.length}</summary>${render(unused)}</details>`;
+  }
+  function mountInterfaceSearch(root) {
+    const bar = document.createElement("div");
+    bar.className = "inventorySearch";
+    bar.innerHTML = `<input id="interfaceSearch" type="search" autocomplete="off"
+      aria-label="${tr("搜索网络接口", "Search interfaces")}"
+      placeholder="${tr("搜索接口、MAC、IP、VLAN 或 LLDP 对端", "Search interface, MAC, IP, VLAN or LLDP peer")}"><small role="status"></small>`;
+    const tables = [...root.querySelectorAll("gr-pages")];
+    (tables[0].closest(".unusedNICs") || tables[0]).before(bar);
+    const input = bar.querySelector("input");
+    const summary = bar.querySelector("small");
+    const macPattern = /\b(?:[\da-f]{2}[:-]){5}[\da-f]{2}\b|\b(?:[\da-f]{4}[.-]){2}[\da-f]{4}\b/gi;
+    const compactMAC = mac => mac.replace(/[:.\-]/g, "");
+    const indexes = new Map();
+    function indexRow(row) {
+      const name = row.querySelector(".portName").textContent.toLowerCase();
+      const text = [...row.cells].filter(c => !c.querySelector(".portActions"))
+        .map(c => c.textContent).join(" ");
+      const fields = deviceSearchText(text).toLowerCase();
+      const addresses = (fields.match(macPattern) || []).map(compactMAC);
+      return { name, fields: [fields, ...addresses].join(" ") };
+    }
+    let priorOpen;
+    function filter() {
+      const query = input.value.trim().replace(macPattern, compactMAC);
+      let count = 0;
+      for (const pages of tables) {
+        if (!indexes.has(pages)) indexes.set(pages, pages.rows.map(indexRow));
+        const index = indexes.get(pages);
+        pages.filter(query, index);
+        pages.dispatchEvent(new Event("interfacefilter"));
+        count += pages.total;
+        const group = pages.closest(".unusedNICs");
+        (group || pages).hidden = !pages.total;
+        if (group) {
+          if (query && priorOpen == null) priorOpen = group.open;
+          group.open = query ? !!pages.total : priorOpen ?? group.open;
+          if (!query) priorOpen = undefined;
+        }
+      }
+      summary.textContent = !query ? "" : count
+        ? tr(`匹配 ${count} 个接口`, `${count} matching interfaces`)
+        : tr("没有匹配的接口", "No matching interfaces");
+    }
+    input.oninput = filter;
+    root.addEventListener("portvalues", () => {
+      indexes.clear();
+      if (input.value.trim()) filter();
+    });
   }
   function highlightInterface(port) {
     if (!port) return;
@@ -934,7 +1046,7 @@ function mountDevices(initial, signal, groups) {
     const tabs = {
       overview: tr("概览", "Overview"),
       ...(isServer ? { network: networkTab, planning: tr("规划核对", "Plan review") } : { ports: networkTab }),
-      ...(d.Driver === huaweiDriver ? {} : { qos: tr("无损参数", "Lossless settings") }),
+      ...(([huaweiDriver, comwareDriver, e550Driver].includes(d.Driver)) ? {} : { qos: tr("无损参数", "Lossless settings") }),
       performance: performanceTab,
       diag: tr("诊断", "Diagnostics"),
     };
@@ -947,6 +1059,7 @@ function mountDevices(initial, signal, groups) {
     const interfaceRates = tab === "performance" &&
       (!live || (!hosts.some(h => h.Name === d.Name) && !byName.has(d.Name)));
     const url = (key) => path + "?id=" + d.ID + "&tab=" + key;
+    const protocol = isServer ? "" : usesTelnet(d.Driver) ? "Telnet" : "SSH";
     $("h1").innerHTML =
       `<a href="${path}">← ${active.title}</a> ${icon(path === "/servers" ? 2 : 1)} ${esc(deviceLabel(d.Name))}`;
     $("#pageDesc").textContent =
@@ -954,6 +1067,7 @@ function mountDevices(initial, signal, groups) {
       (d.Hostname ? tr("主机名 ", "Hostname ") + d.Hostname + " · " : "") +
       methodName(d.AccessMethod || d.Driver) +
       " · " +
+      (protocol ? protocol + " · " : "") +
       d.Target +
       " · " +
       (interfaceRates
@@ -1008,6 +1122,7 @@ function mountDevices(initial, signal, groups) {
             [tr("接入目标", "Management target"), d.Target],
             ...(!isServer
               ? [
+                  [tr("管理方式", "Management protocol"), protocol],
                   [
                     tr("接线发现", "LLDP neighbors"),
                     s?.Neighbors?.length ?? "—",
@@ -1024,7 +1139,7 @@ function mountDevices(initial, signal, groups) {
               ],
             ),
             [isServer ? accessLabel : tr("驱动", "Driver"), methodName(d.AccessMethod || d.Driver)],
-            ...(s?.ProductVersion ? [[tr("系统版本", "OS version"), ({ "cisco-93180yc-fx3": "NX-OS ", "nvidia-msn2010-cb2f": "Onyx ", "maipu-nss5820-54xqfp": "MyPower ", [huaweiDriver]: "VRP " }[switchModel(d.Driver)] || "") + s.ProductVersion]] : []),
+            ...(s?.ProductVersion ? [[tr("系统版本", "OS version"), ({ "cisco-93180yc-fx3": "NX-OS ", "nvidia-msn2010-cb2f": "Onyx ", "maipu-nss5820-54xqfp": "MyPower ", [huaweiDriver]: "VRP ", [comwareDriver]: "Comware ", [e550Driver]: "NetworkOS " }[switchModel(d.Driver)] || "") + s.ProductVersion]] : []),
             ...(s?.ProductModel ? [[tr("产品型号", "Product model"), s.ProductModel]] : []),
             ...(isServer ? [[tr("驱动", "Driver"), d.Driver], [tr("连接状态", "Connection status"), statusLabel(d)]] : []),
             ...(s?.BeforeJoin ? [[tr("快照", "Snapshot"), tr("托管前采集，请检查 SSH 并重新扫描", "Captured before join. Check SSH and rescan.")]] : []),
@@ -1061,6 +1176,7 @@ function mountDevices(initial, signal, groups) {
         tabs[tab],
         html,
         tr(ports.length + " 个接口", "Interfaces: " + ports.length),
+        readOnlyPorts(d) ? tr("查看物理端口和 LLDP 邻接。此设备只读。", "Review physical ports and LLDP neighbors. This device is read-only.") : undefined,
       );
     else if (tab === "diag" || interfaceRates)
       html = card(
@@ -1089,6 +1205,7 @@ function mountDevices(initial, signal, groups) {
     capacity.bindPorts(assets, name => lldpButton(d, name));
     if (tab === "planning")
       mountNodePlan(assets.querySelector(".detailpage"), d, devices, request, popup, modal, load);
+    if (interfacesTab && ports.length) mountInterfaceSearch(assets.querySelector(".detailCard"));
     if (tab === "ports" && !isServer && ports.length)
       mountSwitchPorts(assets.querySelector(".detailCard"), d, request, popup, modal, !!live);
     if (interfacesTab) highlightInterface(params.get("port"));
@@ -1302,8 +1419,8 @@ function mountDevices(initial, signal, groups) {
       raw.className = "panel";
       raw.id = "neighborReports";
       const note = tr(
-        `按上报方向计数。按主机名和两端接口双向核对，${matchedCount} 条已匹配。Fabric 接线指已纳入规划或平面推导的链路，其他双向确认的接线单独绘制。`,
-        `Counted by direction. ${matchedCount} reports match by hostname and both ports in reverse. Verified links outside the fabric are drawn separately.`,
+        `按上报方向计数。按主机名和两端接口双向核对，${matchedCount} 条已匹配。Fabric 接线指已纳入规划或平面推导的链路，其他接线单独绘制，黄色表示仅一端上报且无冲突。`,
+        `Counted by direction. ${matchedCount} reports match by hostname and both ports in reverse. Other links are drawn separately. Yellow indicates a one-way report without conflicts.`,
       );
       raw.innerHTML = `<summary>${icon("lldp")}${tr("接线发现 · 原始邻居记录", "Raw LLDP reports")} · ${reports.length}${panelNote(note)}</summary>`;
       discoveryList(
@@ -1362,7 +1479,7 @@ function mountDevices(initial, signal, groups) {
           ? capacity.plannedHost(device, spec)
           : capacity.plannedSwitch(device, connections.get(name));
         const url = path + "?plan=" + encodeURIComponent(name);
-        const supportsQoS = device.Naming !== huaweiDriver;
+        const supportsQoS = ![huaweiDriver, comwareDriver, e550Driver].includes(device.Naming);
         const qos = supportsQoS && params.get("tab") === "qos";
         const network =
           isServer && ["network", "ports"].includes(params.get("tab"));
@@ -1464,6 +1581,7 @@ function mountDevices(initial, signal, groups) {
               `<input type="checkbox" id="all" aria-label="${tr("全选本页设备", "Select all devices on this page")}" title="${tr("全选本页设备", "Select all devices on this page")}">`,
               tr("设备编号 / 接入目标", "Device label / target"),
               tr("主机名", "Hostname"),
+              ...(isServer ? [] : [tr("驱动", "Driver")]),
               ...capacity.titles(isServer),
               ...(isServer ? [tr("接口", "Interface")] : []),
               tr("接线发现", "LLDP neighbors"),
@@ -1472,8 +1590,9 @@ function mountDevices(initial, signal, groups) {
             ],
             list.map((d) => [
               `<input type="checkbox" data-select="${d.ID}" aria-label="${tr("选择", "Select")} ${esc(deviceLabel(d.Name))}">`,
-              `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}<small title="${esc(methodName(d.AccessMethod || d.Driver))}">${esc(statusLabel(d))}</small>${planLink(d)}`,
+              `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}${statusLabel(d) ? `<small title="${esc(methodName(d.AccessMethod || d.Driver))}">${esc(statusLabel(d))}</small>` : ""}${planLink(d)}`,
               esc(d.Hostname || "—"),
+              ...(isServer ? [] : [esc(switchModel(d.Driver))]),
               ...capacity.cells(
                 capacity.observed(d.Snapshot, isServer),
                 isServer,

@@ -4,7 +4,7 @@
 |---|---|---|
 | 主动加入（推荐） | 批量部署、长期管理、配置下发 | 在「新增服务器」保存管理地址，下载 Join 脚本并在节点执行。批量接入可勾选多台服务器下载 ZIP，或使用「签发节点脚本」 |
 | SSH 直连 | 已有服务器、快速接入、免安装 GoRoCE | 在「服务器 → 新增服务器」选择「SSH 直连」，选择或创建凭据，测试连接后保存并扫描 |
-| 交换机 | Huawei S5720S-28P-SI-AC、迈普 NSS5820-54XQFP(V1)、NVIDIA MSN2010-CB2F、Cisco Nexus 93180YC-FX3、SONiC、FakeNOS | 在「交换机 → 新增交换机」中选择驱动、凭据和端口，测试并扫描 |
+| 交换机 | H3C Comware 7、NetworkOS E550 24T16X、Huawei S5720S-28P-SI-AC、迈普 NSS5820-54XQFP(V1)、NVIDIA MSN2010-CB2F、Cisco Nexus 93180YC-FX3、SONiC、FakeNOS | 在「交换机 → 新增交换机」中选择驱动、凭据和端口，测试并扫描 |
 
 ![节点主动加入、控制器 SSH 采集与交换机接入](images/device-onboarding.svg)
 
@@ -190,10 +190,14 @@ enp129s0f0  mlx5_1/1  down  02:00:00:00:01:02  -  no neighbor
 
 ### 交换机准备
 
+在「设备信息」选择驱动，在「连接与认证」填写接入目标并选择认证方式。点击「测试连接」后，结果卡片显示设备报告的型号、系统版本、主机名和接口数。驱动匹配以各驱动的机型和版本校验为准。型号不匹配时可核对识别结果与驱动支持范围。设备未返回可识别的型号时，页面显示「无法确认驱动匹配」。SONiC 和 FakeNOS 使用通用驱动，不核对固定机型。测试不会将设备写入清单。
+
 SSH 交换机只能选择已有凭据，或使用控制器已配置的 SSH 证书或密钥免密登录。密码、私钥和控制器密钥凭据请先在「设置 → 凭据管理」中创建。选择已有凭据时填写管理 IP 和 SSH 端口，点击「测试连接」。直连主机信任要求见 2.1。下列 SSH 别名示例适用于选择「SSH 证书 / 密钥免密」的交换机。在控制器服务账户下选择对应驱动，先用 `inspect` 验证只读访问。此命令只输出快照，不写入清单。
 
 | 驱动 | 接入目标 | 当前可验收范围 |
 |---|---|---|
+| `h3c-comware7` | SSH 别名或地址，默认 22 | 自动识别 S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40 和 WX2510H。路由器和无线控制器只读 |
+| `networkos-e550-24t16x` | SSH 别名或地址，默认 22 | E550 24T16X，NetworkOS 7.2.5.r1。40 个物理口，只读 |
 | `huawei-s5720s-28p-si-ac` | 管理 IP 和 Telnet 端口（默认 23） | Huawei S5720S-28P-SI-AC，VRP 5.170。物理端口、累计计数和 LLDP |
 | `maipu-nss5820-54xqfp` | 管理 IP 和端口，或 OpenSSH 别名 | 迈普 NSS5820-54XQFP(V1)，MyPower 9.7.1.11。采集端口状态、实际速率、计数器、LLDP 和可确认的 QoS 数据 |
 | `cisco-93180yc-fx3` | 管理 IP 和端口，或 OpenSSH 别名 | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式。版本、端口、速率、累计计数、LLDP、CoS 3 的 PFC 和 QoS 组 3 的 ECN。已用模拟 SSH 会话验证，待实机验收 |
@@ -203,7 +207,35 @@ SSH 交换机只能选择已有凭据，或使用控制器已配置的 SSH 证�
 
 迈普、Cisco 和 NVIDIA 三款硬件驱动在每个 SSH 会话首次采集、核对或下发前校验型号。迈普读取 `show version` 的 Hardware Model，Cisco 读取 `show version | json` 的 chassis_id，NVIDIA 读取 `show inventory` 的 CHASSIS 料号。Onyx 的 `x86onie` 无法区分机型。旧名称 `nxos-ssh`、`onyx-ssh` 分别兼容上述 Cisco 和 NVIDIA 型号，也执行型号校验。无需重建已有设备。
 
-上述四款硬件驱动支持[端口 LLDP 开启和 VLAN 配置](usage.md#交换机端口)。采集使用只读权限即可，下发时账号需要对应的配置权限。端口下发已用模拟会话验证，尚待各机型实机验收。命令核对资料包括 [Huawei LLDP](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_s/en/content/s/38_edesk_lldp_neighbors_failing/edesk_lldp_neighbors_failing_edesk002.html)、[Cisco NX-OS LLDP](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/system-management/cisco-nexus-9000-series-nx-os-system-management-configuration-guide-103x/m-configuring-lldp.pdf#page=7)、[NVIDIA Onyx 手册](https://docs.nvidia.com/networking/display/nvidia-onyx-user-manual-v3-10-4706-lts-2022-lts-u7.4706%20LTS%20%282022%20LTS%20U7%29.pdf#page=890) 和迈普的第三方 [LLDP](https://cnttshop.vn/docs/configure-lldp-basic-functions-example)、[VLAN](https://cnttshop.vn/blogs/chuyen-muc-ve-maipu/cau-hinh-vlan-trunking-dhcp-server-tren-switch-maipu-bang-cli) 示例。
+完整扫描会尝试读取本端物理接口 MAC。H3C、NetworkOS、Huawei 和 Cisco 使用已有的接口输出。Onyx 另读 `show interfaces ethernet`，迈普另读 `show interface switchport`，SONiC 另读 `ip -j link show`。这些附加查询不用于周期采样。设备不支持、命令权限不足或无法识别时，MAC 留空。迈普的地址字段仍需按实际固件输出核对。
+
+H3C 的三款交换机以及 Huawei、迈普、Onyx 和 Cisco 支持[端口 LLDP 开启和 VLAN 配置](usage.md#交换机端口)。采集使用只读权限即可，下发时账号需要对应的配置权限。端口下发已用模拟会话验证，尚待各机型实机验收。命令核对资料包括 [Huawei LLDP](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_s/en/content/s/38_edesk_lldp_neighbors_failing/edesk_lldp_neighbors_failing_edesk002.html)、[Cisco NX-OS LLDP](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/system-management/cisco-nexus-9000-series-nx-os-system-management-configuration-guide-103x/m-configuring-lldp.pdf#page=7)、[NVIDIA Onyx 手册](https://docs.nvidia.com/networking/display/nvidia-onyx-user-manual-v3-10-4706-lts-2022-lts-u7.4706%20LTS%20%282022%20LTS%20U7%29.pdf#page=890) 和迈普的第三方 [LLDP](https://cnttshop.vn/docs/configure-lldp-basic-functions-example)、[VLAN](https://cnttshop.vn/blogs/chuyen-muc-ve-maipu/cau-hinh-vlan-trunking-dhcp-server-tren-switch-maipu-bang-cli) 示例。
+
+**端口聚合只读核对**
+
+| 驱动 | LACP 弹窗使用的查询 |
+|---|---|
+| [Onyx](https://docs.nvidia.com/networking/display/nvidia-onyx-user-manual-v3-10-4706-lts-2022-lts-u7.4706%20LTS%20%282022%20LTS%20U7%29.pdf#page=879) | `show interfaces port-channel summary` 查询成员和组号，对 LACP 成员用 `show lacp interfaces ethernet` 查询本端模式 |
+| [Cisco NX-OS](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/104x/configuration/interfaces/cisco-nexus-9000-series-nx-os-interfaces-configuration-guide-release-104x.pdf#page=234) | 用 `show running-config interface` 核对 `channel-group` 的组号和模式 |
+| [迈普 MyPower 配置示例](https://cnttshop.vn/blogs/chuyen-muc-ve-maipu/huong-dan-cau-hinh-link-aggregation-tren-switch-maipu) | 用 `show running-config interface` 核对 `link-aggregation` 成员模式 |
+| [Huawei VRP](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_ce/en/content/ce/02_edesk_dc_trunk_down/edesk_dc_trunk_down_edesk004.html) | 用 `display current-configuration interface` 查询物理口及其所属 Eth-Trunk，同组只查一次 |
+
+**H3C Comware 7 与 NetworkOS E550 接入**
+
+1. 在「交换机 → 新增交换机」选择「H3C Comware 7 · SSH」或「NetworkOS E550 24T16X · SSH」。选择已有凭据或使用服务账户的 SSH 密钥，核对主机指纹并测试连接。H3C 仅使用 SSH。
+2. 扫描后在「端口」查看物理口和 LLDP 邻接。H3C 通过 `display version` 识别机型，保留完整的槽位和端口名称。E550 通过 `show version` 同时核对平台和硬件类型，端口为 `eth-0-1` 到 `eth-0-40`。
+3. 点击相应端口的 LLDP、VLAN 或 LACP 即时回读。以下为实机只读验证范围。端口数量来自测试设备的现有板卡。
+
+| 型号 | 版本 | 物理口 | 端口功能 |
+| --- | --- | ---: | --- |
+| S6520-24S-SI | 7.1.070 R1110P01 | 24 | LLDP、VLAN、LACP 回读，LLDP 和 VLAN 可预览下发 |
+| S7503E-M | 7.1.070 R7596P07 | 28 | 同上，按槽位区分端口 |
+| S5560X-54C-EI | 7.1.070 R1119P11 | 52 | 同上，Hybrid VLAN 只读。全端口采样耗时可能超过 2 秒 |
+| MSR36-40 | 7.1.064 R0809P34 | 3 | 路由器，物理口和 LLDP 只读 |
+| WX2510H | 7.1.064 R5437P01 | 5 | 无线控制器，有线口、LLDP、VLAN、LACP 只读 |
+| E550 24T16X | 7.2.5.r1 | 40 | 物理口、LLDP、VLAN、聚合状态只读。实测全局 LLDP 关闭且没有聚合组，非空邻接和聚合组仍待实机验证 |
+
+H3C 下发命令通过模拟 SSH 会话验证，实机验证仅执行读取。命令参考 H3C 的 [VLAN](https://www.h3c.com/en/Support/Resource_Center/EN/Home/Switches/00-Public/Reference_Guides/Command_References/H3C_S6520X-HI%5BEI%5D%5BSI%5D_CR-R63xx-6W101/03/202011/1352453_294551_0.htm)、[LLDP](https://www.h3c.com/en/Support/Resource_Center/EN/Home/Switches/00-Public/Configure___Deploy/Configuration_Guides/H3C_S6520X-HI%5BEI%5D%5BSI%5D_CG-R63xx-6W101/03/202011/1352628_294551_0.htm) 和[链路聚合](https://www.h3c.com/en/Support/Resource_Center/EN/Home/Switches/00-Public/Configure___Deploy/Configuration_Guides/H3C_S6520X-HI%5BEI%5D%5BSI%5D_CG-R63xx-6W101/03/202011/1352619_294551_0.htm) 指南。首次下发前请按具体版本复核预览。
 
 **Huawei S5720S-28P-SI-AC 接入**
 
@@ -217,6 +249,13 @@ SSH 交换机只能选择已有凭据，或使用控制器已配置的 SSH 证�
 2. 驱动读取 `show interface switchport brief` 和 `show interface switchport statistics`，自动翻页，诊断间隔至少 5 秒。未拆分端口依次为 `te0/1` 至 `te0/48`、`40ge0/49` 至 `40ge0/50`、`100ge0/51` 至 `100ge0/54`。规划可设置 `naming: maipu-nss5820-54xqfp`。
 3. `show lldp` 显示关闭时标为 `disabled`。已开启时查询 `show lldp neighbors`。扫描不会修改 LLDP。实机验收时 LLDP 关闭，非空邻居表仅通过样例测试。
 4. 使用 `show priority-flow-control` 核对 CoS 3，只有表头时保留未知。仅在 `show ecn` 明确返回 `ecn disenable` 时标记全部端口关闭，其他情况无法确认逐队列状态。无损参数仅保存本地目标，不下发设备。
+5. 完整扫描将 `show interface switchport brief` 中的 PVID 与 `show running-config interface switchport` 中的模式、允许列表交叉核对。VLAN 列显示最近扫描值，打开配置弹窗后实时回读。MyPower 会省略默认端口，只有整表读取成功、该端口出现在摘要且 PVID 为 1 时，才将省略的端口显示为 Access VLAN 1。读取失败或 PVID 冲突时保留未知。
+
+**迈普 LLDP 命令授权排查**
+
+能登录 SSH、看到 `#` 或进入 `configure terminal`，只说明这些步骤已获准。如果 `lldp run` 返回 `You may not be authorized`，先退出配置模式，执行 `show lldp` 核对全局状态。若 `enable 15` 提示 `meaningless for role user`，说明当前账号使用[角色授权](https://cnttshop.vn/docs/configure-the-role)，切换级别不会改变角色权限。
+
+请管理员核对账号对[全局和端口 LLDP 命令](https://cnttshop.vn/docs/configure-lldp-basic-functions-example)的授权。也可以由管理员单独开启全局 LLDP，GoRoCE 只用具备端口配置和回读权限的账号。在「交换机 → 编辑接入设备」选择对应的已有凭据，重新读取端口并预览。下发遇到授权拒绝时立即停止，先前命令可能已生效。
 
 **Cisco Nexus 93180YC-FX3 接入**
 

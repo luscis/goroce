@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/ethernet"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
@@ -125,14 +126,26 @@ func (o device) snapshot(ctx context.Context, readMode transport.ReadMode) (mode
 	return s, err
 }
 
-func sn2010Inventory(raw string) bool {
+func inventoryChassis(raw string) string {
 	for _, line := range strings.Split(raw, "\n") {
 		f := strings.Fields(line)
 		if len(f) >= 2 && f[0] == "CHASSIS" {
-			return f[1] == "MSN2010-CB2F"
+			return f[1]
 		}
 	}
-	return false
+	return ""
+}
+
+func sn2010Inventory(raw string) bool { return inventoryChassis(raw) == "MSN2010-CB2F" }
+
+func productRelease(raw string) string {
+	for _, line := range strings.Split(raw, "\n") {
+		key, v, _ := strings.Cut(line, ":")
+		if strings.TrimSpace(key) == "Product release" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func startCLI(cli *transport.CLI) error {
@@ -156,7 +169,7 @@ func startCLI(cli *transport.CLI) error {
 			return err
 		}
 		if !sn2010Inventory(raw) {
-			return model.UnsupportedModel("NVIDIA MSN2010-CB2F")
+			return model.UnsupportedModel("NVIDIA MSN2010-CB2F").Detected(inventoryChassis(raw), "")
 		}
 		cli.ProductModel = "MSN2010-CB2F"
 	}
@@ -166,6 +179,12 @@ func startCLI(cli *transport.CLI) error {
 func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (model.Snapshot, error) {
 	s := model.Snapshot{Target: address, Time: time.Now().UTC(), LLDP: "unavailable"}
 	if err := startCLI(cli); err != nil {
+		var mismatch *model.ModelMismatch
+		if readMode == transport.Full && errors.As(err, &mismatch) {
+			if raw, e := cli.Run("show version"); e == nil {
+				mismatch.ProductVersion = productRelease(raw)
+			}
+		}
 		return s, err
 	}
 	s.Hostname, s.ProductModel = cli.Hostname, cli.ProductModel
@@ -174,12 +193,7 @@ func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (m
 		if err != nil {
 			return s, err
 		}
-		for _, line := range strings.Split(version, "\n") {
-			key, v, _ := strings.Cut(line, ":")
-			if strings.TrimSpace(key) == "Product release" {
-				s.ProductVersion = strings.TrimSpace(v)
-			}
-		}
+		s.ProductVersion = productRelease(version)
 	}
 	if readMode == transport.Sample {
 		err := readCounters(cli, &s, true)
@@ -217,8 +231,16 @@ func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (m
 		}
 		s.Neighbors[j].Port = onyxRemotePort(reply, n)
 	}
-	return s, readOnyxQoS(cli, s.Interfaces)
+	if err := readOnyxQoS(cli, s.Interfaces); err != nil {
+		return s, err
+	}
+	if raw, err := cli.Run("show interfaces ethernet"); err == nil {
+		ethernet.AddMACs(s.Interfaces, raw, onyxMACHeader, ethernet.Short)
+	}
+	return s, nil
 }
+
+var onyxMACHeader = regexp.MustCompile(`^([A-Za-z][\w/-]*\d):$`)
 
 var (
 	onyxPort   = regexp.MustCompile(`^Eth[0-9]+/[0-9]+(?:/[0-9]+)?$`)
