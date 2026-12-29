@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 )
 
+const pfcPredicate = `status = 'PFC 事件' OR json_extract(CAST(data AS TEXT), '$.PFC') = 1`
+
 // Status and Congested describe the sample. The incident state is computed
 // when reading history and must never be written back into the frozen sample.
 type archivedEvent struct {

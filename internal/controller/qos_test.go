@@ -385,7 +385,7 @@ func TestOnyxQoSReadback(t *testing.T) {
 	on, tc := true, 3
 	sw := &fixtureDevice{snap: driver.Snapshot{Interfaces: []driver.Interface{
 		{Name: "Eth1/1"},
-		{Name: "Eth1/2", QoS: &driver.QoS{Marking: &on, PFC: &on, MinKiB: 3000, MaxKiB: 3000}, OnyxQoS: &driver.OnyxQoS{TrafficClass: &tc, Trust: "L3"}},
+		{Name: "Eth1/2", QoS: &driver.QoS{Marking: &on, PFC: &on, MinKiB: 3000, MaxKiB: 3000}, OnyxQoS: &driver.OnyxQoS{TrafficClass: &tc, Trust: "L3", KmaxLimitKiB: 12111}},
 	}}}
 	inv := inventory{db: db, open: func(mode, target string) (driver.Driver, error) { return sw, nil }}
 	h, err := inv.handler(http.NotFoundHandler(), scenarioToken)

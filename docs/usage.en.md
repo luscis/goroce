@@ -177,7 +177,7 @@ Resetting the administrator token leaves the controller's SSH keys, device inven
 
 Unauthenticated page requests redirect to the login page. The API returns `401` for missing or invalid credentials and `403` for insufficient permissions. Device SSH credentials and lab change approval tokens are separate.
 
-Only administrators can list, issue, change permissions on, or revoke tokens. New tokens are valid for 1–365 days. GoRoCE displays the plaintext token once and stores only its digest and management metadata. Revocation takes effect on the next request.
+Only administrators can list, issue, change permissions on, or revoke tokens. Under **Settings → Tokens & permissions**, search by name, ID or permission and filter by active, expired or revoked status. Tables show 10 entries per page by default. New tokens are valid for 1–365 days. GoRoCE displays the plaintext token once and stores only its digest and management metadata. Revocation takes effect on the next request.
 
 | Permission | Allowed actions |
 | --- | --- |
@@ -266,7 +266,7 @@ Administrators and users with `audit` permission can open **Settings → Audit**
 The audit log covers sign-in and sign-out, token changes, device enrollment and scans, registration, network and lossless settings updates, and simulated changes. It excludes authorization headers, tokens, full request bodies, and device credentials. GoRoCE stores records in local SQLite starting when this version is enabled. Earlier lab change history remains available on the simulation page.
 
 - Sign in with a bearer token using `POST /api/v1/session`. Send the returned `Session` value as `Authorization: Session <session-credential>`. Check your identity with `GET /api/v1/session` and sign out with `DELETE /api/v1/session`.
-- `GET /api/v1/operations` returns the latest 25 records. Pass the returned `Before` value as `before` to retrieve older entries. Supported filters are `group`, `result`, `q`, and `since`. The `since` filter takes an inclusive Unix timestamp in seconds.
+- `GET /api/v1/operations` returns the latest 25 records by default. Set `limit` to a page size of 1–25. Pass the returned `Before` value as `before` to retrieve older entries. Supported filters are `group`, `result`, `q`, and `since`. The `since` filter takes an inclusive Unix timestamp in seconds.
 
 ### Search and LLDP discovery
 
@@ -332,11 +332,18 @@ RDMA user priority (UP) ranges from 0 to 7 and defaults to 3. Selecting a priori
 
 **Servers.** All RoCE interfaces on a node share notification point (NP) and reaction point (RP) settings, including RDMA ports in a bond. The Linux inventory driver attempts to read the [MLNX_EN ECN sysfs controls](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58) and the priority 3 state from [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html).
 
+
 **Cisco Nexus 93180YC-FX3.** Select `nxos-ssh` for standalone NX-OS. The console reads PFC for CoS 3 and the output queuing policy for QoS group 3. Verify ingress classification separately.
 
-**Equivalent commands.** Choose device readback, current form or verification commands, then select a port or all ports. Editing switches the preview to the current form. Onyx uses observed TC mappings. Check NX-OS policy bindings before merging commands. SONiC shows CONFIG_DB fragments. Plans and FakeNOS use NX-OS examples. Copying does not execute commands or save a target.
+**Equivalent commands.** Choose device readback, current form or verification commands, then select a port or all ports. Editing switches the preview to the current form. Onyx uses observed TC mappings. Check NX-OS policy bindings before merging commands. SONiC shows CONFIG_DB fragments. Plans and FakeNOS use NX-OS examples. Copying does not execute commands or save a target. With `scan`, select **Verification commands → Run verification commands** to see each command and its output. Selecting a port narrows per-port commands. Global queries still return full tables.
+
+**Kmax limits.** Expand **Parameter details** under ECN to check the Kmax limit. Onyx reloads request the [CLI range](https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=494) in configuration mode without submitting the partial command. The result identifies the sampled port and TC. NX-OS shows guide references for recognized models and releases. SONiC scans read total MMU capacity from STATE_DB when available. An unknown port limit is labelled explicitly. Total capacity does not guarantee space in one queue.
+
+**Onyx port changes.** Bind SSH credentials with switch configuration access. The controller requires `scan`, `qos` and `apply`. Save or load the priority 3 target, then choose **Preview and apply switch port settings**. Check every change, including ECN removal on unselected ports. Drain traffic before confirming. The controller rechecks the target and port state before applying changes, then verifies them. Changes affect running configuration only. Read the switch again after interruptions because some changes may have taken effect. PFC mode affects every priority on a port. Global PFC settings are preserved. The controller never forces interactive confirmations. Onyx omits marking probability, which remains a local target.
 
 **Onyx.** With `scan` permission, the tab shows cached priority 3 settings. Click **Reload** to read the switch. ECN and PFC have independent selections based on observed ports. The port table shows trust mode, TC, thresholds and PFC admin and operational states. Relative thresholds retain their percent units. Onyx may report equal thresholds and omit probability. Local targets still require Kmin below Kmax and an explicit probability. **Load saved target** restores the local configuration in the form.
+
+**Switch scan alerts.** Manual and background scans compare priority 3 readings against saved per-port targets on Onyx, NX-OS and SONiC. The switch list shows the affected port count. Expand **Scan alert** on a switch to see the observed and target values. Select **Lossless settings only** in the event history to review changes and clearances. Identical scans do not repeat alerts. Failed scans and missing readings retain confirmed differences. The comparison skips unmanaged PFC ports and the local-only marking probability on Onyx.
 
 **Switches.** Configure ECN marking, Kmin and Kmax in KiB, and marking probability (1–100%) for the switch. Select priorities and ports separately for RDMA/ECN and PFC. The desired configuration disables ECN marking on ports excluded from RDMA/ECN and preserves existing PFC settings on ports excluded from PFC. Copying the current RDMA port selection to PFC is a one-time action. You can edit either selection independently afterward.
 

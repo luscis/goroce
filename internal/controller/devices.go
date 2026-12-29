@@ -20,15 +20,16 @@ import (
 )
 
 type asset struct {
-	AccessMethod         string              `json:",omitempty"`
-	ConnectionStatus     string              `json:",omitempty"`
-	DiagnosticIntervalMS int64               `json:",omitempty"`
-	Sync                 *syncStatus         `json:",omitempty"`
-	Environment          string              `json:",omitempty"`
-	EnvironmentID        string              `json:",omitempty"`
-	LLDPPeers            map[string]lldpPeer `json:",omitempty"`
-	PendingHostname      bool                `json:",omitempty"`
-	LabelWarning         string              `json:",omitempty"`
+	QoSAlerts            map[string][]qosDifference `json:",omitempty"`
+	AccessMethod         string                     `json:",omitempty"`
+	ConnectionStatus     string                     `json:",omitempty"`
+	DiagnosticIntervalMS int64                      `json:",omitempty"`
+	Sync                 *syncStatus                `json:",omitempty"`
+	Environment          string                     `json:",omitempty"`
+	EnvironmentID        string                     `json:",omitempty"`
+	LLDPPeers            map[string]lldpPeer        `json:",omitempty"`
+	PendingHostname      bool                       `json:",omitempty"`
+	LabelWarning         string                     `json:",omitempty"`
 	Revision             int64
 	Plan                 *nodePlan `json:",omitempty"`
 	ID                   int64
@@ -39,6 +40,7 @@ type asset struct {
 	BondPairs            []bondPair `json:",omitempty"`
 }
 type inventory struct {
+	hostKeys        *hostApprovals
 	mailer          *mailNotifier
 	performance     *monitor
 	syncer          *deviceSync
@@ -110,7 +112,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
  CREATE TRIGGER IF NOT EXISTS move_policy AFTER UPDATE OF name,driver,target ON devices BEGIN
  DELETE FROM port_policy WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND (NEW.driver<>OLD.driver OR NEW.target<>OLD.target);
  UPDATE port_policy SET device=NEW.name WHERE scope='asset/'||OLD.id||'/'||OLD.driver||'/'||OLD.target AND device=OLD.name;
- END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema + mailSchema)
+ END;` + networkSchema + switchSchema + accessSchema + operationSchema + credentialSchema + nodePlanSchema + syncSchema + mailSchema + eventSchema + qosAlertSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +134,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 			}
 			next.ServeHTTP(w, r)
 		})
-		for _, path := range []string{"performance", "performance/stream", "performance/traffic", "performance/congestion", "events", "events/{id}"} {
+		for _, path := range []string{"performance", "performance/stream", "performance/traffic", "performance/trend", "performance/congestion", "events", "events/{id}"} {
 			mux.HandleFunc("GET /api/v1/"+path, serve)
 		}
 	}
@@ -151,6 +153,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 		return nil, err
 	}
 	inv.mailRoutes(mux, acl)
+	inv.hostKeys = &hostApprovals{}
 	inv.credentialRoutes(mux, acl)
 	mux.HandleFunc("GET /api/v1/topology/labels", acl.require("", inv.environmentLabels))
 	mux.HandleFunc("POST /api/v1/topology/labels", record(db, "device.environment", acl.require("devices", inv.environmentLabels)))
@@ -170,6 +173,8 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("PUT /api/v1/network", record(db, "config.network", acl.require("network", inv.network)))
 	mux.HandleFunc("POST /api/v1/qos/apply", record(db, "config.apply", acl.require("apply", inv.applyNIC)))
 	mux.HandleFunc("GET /api/v1/qos", acl.require("", inv.qos))
+	mux.HandleFunc("POST /api/v1/devices/{id}/qos/apply", record(db, "config.switchApply", acl.require("apply", inv.switchQoS)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/qos/check", record(db, "device.qosCheck", acl.require("scan", inv.checkSwitchQoS)))
 	mux.HandleFunc("GET /api/v1/devices/{id}/qos", acl.require("scan", inv.readDeviceQoS))
 	mux.HandleFunc("PUT /api/v1/qos", record(db, "config.qos", acl.require("qos", inv.qos)))
 	mux.HandleFunc("GET /api/v1/navigation", acl.require("", inv.list))
@@ -220,7 +225,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 			w.Header().Set("Content-Type", "application/json")
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && (strings.HasPrefix(r.URL.Path, "/api/v1/devices") || strings.HasPrefix(r.URL.Path, "/api/v1/credentials") || strings.HasPrefix(r.URL.Path, "/api/v1/qos") || strings.HasPrefix(r.URL.Path, "/api/v1/network")) {
-			if r.URL.Path == "/api/v1/qos/apply" || r.URL.Path == "/api/v1/network/bond" {
+			if strings.HasSuffix(r.URL.Path, "/qos/apply") || r.URL.Path == "/api/v1/network/bond" {
 				if !applyLock.TryLock() {
 					http.Error(w, "设备正在变更，请稍后重试", 409)
 					return
@@ -275,7 +280,8 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 
 func readAssets(db inventoryQuery) ([]asset, error) {
 	rows, e := db.Query(`SELECT d.id,d.name,d.driver,d.target,d.snapshot,coalesce(c.credential,0),d.revision,p.body,
- coalesce(n.hostname,''),coalesce(s.attempted,0),coalesce(s.failed,0),d.access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=d.id) FROM devices d
+ coalesce(n.hostname,''),coalesce(s.attempted,0),coalesce(s.failed,0),d.access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=d.id),q.body FROM devices d
+ LEFT JOIN switch_qos_alerts q ON q.device=d.id
  LEFT JOIN device_sync s ON s.device=d.id
  LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_plans p ON p.device=d.id
  LEFT JOIN node_installs n ON n.id=d.id ORDER BY d.name`)
@@ -291,10 +297,11 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 	var payloads []payload
 	for rows.Next() {
 		var a asset
-		var b, plan []byte
+		var b, plan, alerts []byte
 		var attempted int64
 		var failed, registered bool
-		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname, &attempted, &failed, &a.AccessMethod, &registered) != nil {
+		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname, &attempted, &failed, &a.AccessMethod, &registered, &alerts) != nil ||
+			len(alerts) > 0 && json.Unmarshal(alerts, &a.QoSAlerts) != nil {
 			return nil, fmt.Errorf("invalid asset")
 		}
 		if attempted > 0 {
@@ -538,6 +545,7 @@ func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
 	}
 	b, code, err := i.snapshot(r.Context(), r.PathValue("id"))
 	if err != nil {
+		i.offerHostKey(w, r, err)
 		http.Error(w, err.Error(), code)
 		return
 	}
@@ -644,6 +652,9 @@ func (i inventory) collectSnapshot(parent context.Context, a asset, background b
 		return nil, 409, fmt.Errorf("device changed during scan")
 	}
 	_, e = tx.Exec("INSERT OR REPLACE INTO device_sync(device,attempted) VALUES(?,?)", a.ID, time.Now().UnixMilli())
+	if e == nil {
+		e = i.reconcileSwitchQoS(tx, a, s)
+	}
 	if e != nil || tx.Commit() != nil {
 		return nil, 500, fmt.Errorf("save sync status failed")
 	}

@@ -37,8 +37,20 @@ const credentials = (() => {
     if (kind === "password") {
       root.insertAdjacentHTML(
         "beforeend",
-        `<label>${tr("密码", "Password")}<input type="password" name="Secret" autocomplete="new-password" ${keep ? "" : "required"}></label>${keep ? `<small>${tr("留空保留原凭据。", "Leave blank to keep the current secret.")}</small>` : ""}`,
+        `<div class="credentialPassword">
+          <label>${tr("密码", "Password")}<input type="password" name="Secret" autocomplete="new-password" spellcheck="false" autocapitalize="none" ${keep ? "" : "required"}></label>
+          <button type="button" data-toggle-password>${glyph("preview")}<span></span></button>
+        </div>${keep ? `<small>${tr("留空保留原凭据。", "Leave blank to keep the current secret.")}</small>` : ""}`,
       );
+      const input = root.querySelector("[name=Secret]");
+      const toggle = root.querySelector("[data-toggle-password]");
+      function setVisible(visible) {
+        input.type = visible ? "text" : "password";
+        toggle.querySelector("span").textContent = visible ? tr("隐藏", "Hide") : tr("显示", "Show");
+        toggle.setAttribute("aria-label", visible ? tr("隐藏密码", "Hide password") : tr("显示密码", "Show password"));
+      }
+      setVisible(false);
+      toggle.onclick = () => setVisible(input.type === "password");
       return;
     }
     root.insertAdjacentHTML(
@@ -166,7 +178,7 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       f.Kind.onchange = () =>
         editor(root.querySelector(".credentialFields"), f.Kind.value, old);
       f.Kind.onchange();
-      form.querySelector("button").onclick = () => run(list);
+      form.querySelector(".actions button[type=button]").onclick = () => run(list);
       form.onsubmit = (e) => {
         e.preventDefault();
         run(async () => {
@@ -196,21 +208,58 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
     async function list(active) {
       const { Items, Managed, PublicKey, Fingerprint } = await api();
       if (!root.isConnected) return;
-      root.innerHTML = `<div class="keyList"><div class="keyItem">
-      <strong>${kinds.controller} · Ed25519</strong><div class="publicKey"></div>
-      <details><summary>${tr("主动加入的节点 · 主机指纹", "Registered nodes · Host fingerprints")} · ${Managed.length}</summary>
-      ${Managed.map((n) => `<p>${esc(deviceLabel(n.Name))} · ${esc(n.User)}@${esc(n.Target)}<br><small>${n.Arch ? esc([tr("注册主机名 ", "Registered hostname ") + n.Hostname, n.Distro + " " + n.Version, n.Arch].join(" · ")) + "<br>" : ""}${esc(n.Fingerprint)}</small></p>`).join("")}</details></div>
-      <div class="row"><strong>SSH · ${Items.length}</strong><button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div><div role="alert"></div>
-      ${Items.map(
-        (
-          c,
-          n,
-        ) => `<div class="keyItem"><strong>#${c.ID} · ${esc(c.Name)}</strong><small>${esc(c.User)} · ${kinds[c.Kind]} · ${tr("关联设备", "Devices")} ${c.Uses}</small>
-      ${c.Kind === "key" ? keyDetails(c.ID) : ""}
-      <div class="actions"><button data-change="${n}">${tr("编辑", "Edit")}</button><button class="danger" data-remove="${n}" ${c.Uses ? "disabled" : ""}>${tr("删除", "Delete")}</button></div></div>`,
-      ).join("")}</div>`;
-      publicKey(root.querySelector(".publicKey"), { PublicKey, Fingerprint });
-      bindDetails(root, active);
+      const columns = [tr("凭据名称", "Credential"), tr("用户名", "Username"),
+        tr("认证方式", "Authentication"), tr("关联设备", "Devices"), tr("操作", "Actions")];
+      const rows = Items.map((c, n) => `<tbody data-credential="${c.ID}">
+        <tr><td>${esc(c.Name)} <small>#${c.ID}</small></td>
+          <td>${esc(c.User)}</td><td>${kinds[c.Kind]}</td><td>${c.Uses}</td>
+          <td><div class="actions">
+            ${c.Kind === "key" ? `<button data-show-key="${c.ID}" aria-expanded="false" aria-controls="public-${c.ID}">${tr("公钥", "Public key")}</button>` : ""}
+            <button data-change="${n}">${tr("编辑", "Edit")}</button>
+            <button class="danger" data-remove="${n}" ${c.Uses ? "disabled" : ""}>${tr("删除", "Delete")}</button>
+          </div></td></tr>
+        ${c.Kind === "key" ? `<tr id="public-${c.ID}" data-public="${c.ID}" hidden><td colspan="5"><div class="publicKey"></div></td></tr>` : ""}
+      </tbody>`).join("");
+      const registered = tr("主动加入的节点 · 主机指纹", "Registered nodes · Host fingerprints");
+      const headers = [tr("节点", "Node"), tr("登录地址", "SSH login"),
+        tr("注册主机名", "Registered hostname"), tr("系统 / 架构", "OS / Arch"), tr("主机指纹", "Host fingerprint")];
+      const nodes = Managed.map(n => `<tr>
+        <td>${esc(deviceLabel(n.Name))}</td><td>${esc(n.User)}@${esc(n.Target)}</td>
+        <td>${esc(n.Hostname || "—")}</td>
+        <td>${esc([n.Distro, n.Version].filter(Boolean).join(" ") || "—")}<br><small>${esc(n.Arch || "")}</small></td>
+        <td><code>${esc(n.Fingerprint || "—")}</code></td></tr>`).join("");
+      root.innerHTML = `<div class="credentialList">
+        <div class="row"><strong>SSH · ${Items.length}</strong><button class="add" id="newCredential">${glyph("add")}${tr("新增凭据", "Add credential")}</button></div>
+        <div role="alert"></div>
+        <gr-pages grouped><div class="tableScroll"><table aria-label="${title}">
+          <thead><tr>${columns.map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
+          ${rows || `<tbody><tr><td colspan="5" class="emptyCredentials">${tr("暂无凭据", "No credentials yet")}</td></tr></tbody>`}
+        </table></div></gr-pages>
+        <strong>${kinds.controller} · Ed25519</strong><div class="publicKey controllerKey"></div>
+        <details><summary>${registered} · ${Managed.length}</summary>
+          <gr-pages><div class="tableScroll"><table class="hostFingerprints" aria-label="${registered}">
+            <thead><tr>${headers.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead>
+            <tbody>${nodes || `<tr><td colspan="5" class="emptyCredentials">${tr("暂无主动加入的节点", "No registered nodes yet")}</td></tr>`}</tbody>
+          </table></div></gr-pages>
+        </details>
+      </div>`;
+      publicKey(root.querySelector(".controllerKey"), { PublicKey, Fingerprint });
+      for (const button of root.querySelectorAll("[data-show-key]")) {
+        const id = Number(button.dataset.showKey);
+        const row = root.querySelector(`[data-public="${id}"]`);
+        const toggle = () => {
+          row.hidden = !row.hidden;
+          button.setAttribute("aria-expanded", String(!row.hidden));
+          if (!row.hidden) showKey(row.querySelector(".publicKey"), id);
+        };
+        button.onclick = toggle;
+        if (id === active) {
+          const pages = row.closest("gr-pages");
+          pages.show(Math.floor(pages.rows.indexOf(row.closest("tbody")) / pageSize));
+          toggle();
+          row.scrollIntoView({ block: "nearest" });
+        }
+      }
       root.querySelector("#newCredential").onclick = () => edit();
       for (const b of root.querySelectorAll("[data-change]"))
         b.onclick = () => edit(Items[b.dataset.change]);
@@ -306,8 +355,8 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
         kind === "local"
           ? ""
           : tr(
-              "请先核验设备主机密钥并加入控制器 known_hosts。新凭据会保存到「凭据管理」。",
-              "Verify the device host key in known_hosts first. New profiles are saved in Credentials.",
+              "首次连接时，管理员可点击「测试连接」核对并信任 SSH 主机密钥。新凭据会保存到「凭据管理」。",
+              "On first use, an administrator can verify and trust the SSH host key via Test connection. New profiles are saved in Credentials.",
             );
       if (kind === "local") return;
       if (kind === "saved")

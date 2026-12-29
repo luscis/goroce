@@ -8,20 +8,22 @@ import (
 
 // The driver API shares one wire format across all platform packages.
 type (
-	Driver         = model.Driver
-	Capabilities   = model.Capabilities
-	Neighbor       = model.Neighbor
-	Disk           = model.Disk
-	Hardware       = model.Hardware
-	ConnectedRoute = model.ConnectedRoute
-	Network        = model.Network
-	Snapshot       = model.Snapshot
-	Interface      = model.Interface
-	Bond           = model.Bond
-	BondState      = model.BondState
-	QoS            = model.QoS
-	NXQoS          = model.NXQoS
-	OnyxQoS        = model.OnyxQoS
+	Driver           = model.Driver
+	UnsupportedModel = model.UnsupportedModel
+	CommandResult    = model.CommandResult
+	Capabilities     = model.Capabilities
+	Neighbor         = model.Neighbor
+	Disk             = model.Disk
+	Hardware         = model.Hardware
+	ConnectedRoute   = model.ConnectedRoute
+	Network          = model.Network
+	Snapshot         = model.Snapshot
+	Interface        = model.Interface
+	Bond             = model.Bond
+	BondState        = model.BondState
+	QoS              = model.QoS
+	NXQoS            = model.NXQoS
+	OnyxQoS          = model.OnyxQoS
 
 	NICResult   = linux.NICResult
 	BondRequest = linux.BondRequest

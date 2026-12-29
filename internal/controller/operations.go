@@ -160,7 +160,15 @@ func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 		query += " AND instr(lower(actor||' '||action||' '||target||' '||source||' '||channel),lower(?))>0"
 		args = append(args, term)
 	}
-	const pageSize = 25
+	const maxPageSize = 25
+	pageSize := maxPageSize
+	if q.Has("limit") {
+		pageSize, err = strconv.Atoi(q.Get("limit"))
+		if err != nil || pageSize < 1 || pageSize > maxPageSize {
+			http.Error(w, "审计每页条数须为 1–25", 400)
+			return
+		}
+	}
 	rows, err := a.db.QueryContext(r.Context(), query+" ORDER BY id DESC LIMIT ?", append(args, pageSize+1)...)
 	fail := func() { http.Error(w, "审计记录读取失败", 500) }
 	if err != nil {

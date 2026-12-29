@@ -1,4 +1,24 @@
-function qosText(q, server, desired = false) {
+function qosDifferenceText(differences) {
+  return differences.map(({Field, Observed, Target}) => {
+    const label = Field === "Probability" ? tr("标记概率", "Probability") : Field;
+    const unit = Field === "Probability" ? "%" : ["Kmin", "Kmax"].includes(Field) ? " KiB" : "";
+    const value = v => v === "true" ? tr("开启", "On") : v === "false" ? tr("关闭", "Off") : v + unit;
+    return label + tr(" 回读 ", " observed ") + value(Observed) + tr("，目标 ", ", target ") + value(Target);
+  }).join(" · ");
+}
+
+function switchQoSAlert(device, details = false) {
+  const ports = Object.entries(device.QoSAlerts || {});
+  if (!ports.length) return "";
+  const title = tr(`无损配置不一致 · ${ports.length} 个端口`, `Lossless settings mismatch · ${ports.length} ports`);
+  if (!details) return `<small><a class="failure" href="/switches?id=${device.ID}&tab=qos">${title} ↗</a></small>`;
+  return `<details class="qosAlert panel">
+    <summary class="failure">${icon("alert")}${tr("扫描告警", "Scan alert")} · ${title}</summary>
+    ${ports.map(([port, diff]) => `<div><strong>${esc(port)}</strong> · ${esc(qosDifferenceText(diff))}</div>`).join("")}
+  </details>`;
+}
+
+function qosText(q, server, desired = false, { localProbability = false, separator = " · " } = {}) {
   if (!q)
     return desired ? tr("尚未保存", "Not saved") : tr("无回读", "No reading");
   const flag = (v) =>
@@ -11,11 +31,11 @@ function qosText(q, server, desired = false) {
     ? `NP ${flag(q.NP)} · RP ${flag(q.RP)}`
     : `ECN ${flag(q.Marking)}` +
       (q.Marking
-        ? ` · ${q.MinKiB ?? 0}–${q.MaxKiB} KiB · ${q.Probability}%`
+        ? ` · ${q.MinKiB ?? 0}–${q.MaxKiB} KiB · ${q.Probability}%${localProbability ? tr("（仅本地）", " (local only)") : ""}`
         : "");
   return (
     ecn +
-    " · PFC " +
+    separator + "PFC " +
     (desired && q.PFC == null ? tr("保持原配置", "Unchanged") : flag(q.PFC))
   );
 }
@@ -37,10 +57,14 @@ function mountQoS(
         );
     return;
   }
-  const onyx = device?.Driver === "onyx-ssh";
-  const nxos = device?.Driver === "nxos-ssh";
+  const model = switchModel(device?.Driver);
+  const onyx = model === "nvidia-msn2010-cb2f";
+  const nxos = model === "cisco-93180yc-fx3";
   const switchRead = !server && !!id && (onyx || nxos);
   const showReadback = (server && id) || switchRead;
+  const canApplySwitch = switchRead && onyx && device.CredentialID &&
+    (currentUser.Permissions.includes("admin") ||
+      ["scan", "qos", "apply"].every(p => currentUser.Permissions.includes(p)));
   const canApply =
     writable &&
     currentUser.Permissions.some(
@@ -65,10 +89,9 @@ function mountQoS(
   root.innerHTML = `<form class="qos">
  <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(server ? tr("配置节点的 RDMA 优先级、拥塞响应和优先级流控。", "Set RDMA priority, congestion response and priority flow control.") : tr("选择交换机端口，分别设置 ECN 标记与 PFC 流控。", "Select ports and configure ECN marking and PFC independently."))}</h2><small>RoCEv2</small></div>
  <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · 优先级 3", "Node readback · priority 3")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
- <fieldset><legend>${icon("overview")}${tr("RDMA 流量分类", "RDMA traffic classification")}</legend>
+ <fieldset${server ? "" : ' class="portMask"'}><legend>${icon("overview")}${tr("RDMA 流量分类 / ECN", "RDMA traffic classification / ECN")}</legend>
  <div class="qosFields single"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<select name="RDMAPriority">${priorities}</select></label>
- <small>${tr("指定 RoCE 流量所属的优先级，不会自动开启 PFC 或修改 DSCP、队列映射。", "Set the priority for RoCE traffic. This leaves PFC, DSCP and queue mappings unchanged.")}<br><span class="priorityHint"></span></small></div></fieldset>
- <fieldset><legend>${icon("diag")}${tr("显式拥塞通知（ECN）", "Explicit congestion notification (ECN)")}</legend>
+ <small>${tr("指定 RoCE 流量所属的优先级，不会自动开启 PFC 或修改 DSCP、队列映射。", "Set the priority for RoCE traffic. This leaves PFC, DSCP and queue mappings unchanged.")}<br><span class="priorityHint"></span></small></div>
  ${
    server
      ? `<div class="qosFields"><label>${tr("NP · 接收端发送 CNP", "NP · Receiver sends CNPs")}<select name="NP" required><option value="" disabled></option>${onOff}</select></label>
@@ -77,19 +100,19 @@ function mountQoS(
      : `<div class="qosFields thresholds"><label>${tr("队列标记", "Queue marking")}<select name="Marking" required>${switchRead ? '<option value="" disabled selected></option>' : ""}${onOff}</select></label>
  <label>${tr("Kmin · 起始阈值 (KiB)", "Kmin · Start threshold (KiB)")}<input name="MinKiB" type="number" min="0" max="1073741823" required></label>
  <label>${tr("Kmax · 结束阈值 (KiB)", "Kmax · End threshold (KiB)")}<input name="MaxKiB" type="number" min="1" max="1073741824" required></label>
- <label>${tr("标记概率 (%)", "Marking probability (%)")}<input name="Probability" type="number" min="1" max="100" required></label>
- <small>${onyx ? tr("Onyx 可返回相同的起止阈值，未提供标记概率。保存本地目标时需设置 Kmin < Kmax 并填写概率。", "Onyx can report equal thresholds and omits probability. Local targets require Kmin < Kmax and a probability.") : tr("起始阈值须低于结束阈值。请按设备队列和缓冲能力填写。", "Kmin must be below Kmax. Use thresholds appropriate for the device queues and buffers.")}</small></div>`
+ <label><span>${tr("标记概率 (%)", "Marking probability (%)")}${onyx ? ` <span class="localProbability">${tr("仅本地", "Local only")}</span>` : ""}</span><input name="Probability" type="number" min="1" max="100" required></label>
+ <details class="ecnHelp">
+   <summary>${icon("info")}${tr("参数说明", "Parameter details")}</summary>
+   <small class="kmaxLimit" hidden></small>
+   ${onyx ? `<small class="probabilityNote">${tr("Onyx 不支持下发标记概率。保存目标时仍需填写，概率仅保存在本地。", "Onyx cannot apply marking probability. It is required for the saved target and stored locally only.")}</small>` : ""}
+   <small>${onyx ? tr("Onyx 可回读相同的起止阈值。保存目标时需设置 Kmin < Kmax。", "Onyx can report equal thresholds. Saving a target requires Kmin < Kmax.") : tr("起始阈值须低于结束阈值。请按设备队列和缓冲能力填写。", "Kmin must be below Kmax. Use thresholds appropriate for the device queues and buffers.")}</small>
+ </details></div>`
  }
- </fieldset>
-
- ${
-   server
-     ? ""
-     : `<fieldset class="portMask"><legend>${icon("ports")}${tr("RDMA / ECN 端口", "RDMA / ECN ports")}</legend>
+ ${server ? "" : `<h3>${icon("ports")}${tr("RDMA / ECN 端口", "RDMA / ECN ports")}</h3>
  <div class="row"><div class="buttons"><button type="button" data-pick="all">${tr("全选", "Select all")}</button><button type="button" data-pick="linked">${tr("仅已连接", "Connected only")}</button><button type="button" data-pick="none">${tr("全不选", "Clear selection")}</button></div><small class="picked"></small></div>
  ${portGrid("enabled", tr("启用 RDMA / ECN", "Enable RDMA / ECN"))}
- <small>${tr("选中端口共用 RDMA 优先级和 ECN 参数。未选端口关闭 ECN 标记，不改变 PFC。", "Selected ports share RDMA priority and ECN settings. Unselected ports disable ECN marking and retain their PFC settings.")}</small></fieldset>`
- }
+ <small>${tr("选中端口共用 RDMA 优先级和 ECN 参数。未选端口关闭 ECN 标记，不改变 PFC。", "Selected ports share RDMA priority and ECN settings. Unselected ports disable ECN marking and retain their PFC settings.")}</small>`}
+ </fieldset>
  <fieldset><legend>${icon("tune")}${tr("优先级流量控制（PFC）· 可选", "Priority flow control (PFC) · Optional")}</legend>
  <div class="qosFields${server ? " single" : ""}"><label><span class="pfcTarget"></span><select name="PFC"><option value="">${tr("保持原配置", "Keep current settings")}</option>${onOff}</select></label>
  ${server ? "" : `<label class="pfcPriority">${tr("PFC 优先级", "PFC priority")}<select name="PFCPriority">${priorities}</select></label>`}
@@ -104,6 +127,7 @@ function mountQoS(
  }</fieldset>
  <div class="row"><div class="actions"><button class="add" type="submit">${glyph("save")}${tr("保存无损参数", "Save lossless settings")}</button>
  ${canApply ? `<button type="button" class="applyNIC" disabled>${glyph("tune")}${tr("下发网卡配置", "Apply NIC settings")}</button>` : ""}
+ ${canApplySwitch ? `<button type="button" class="applySwitch" disabled>${glyph("tune")}${tr("预览并下发交换机端口配置", "Preview and apply switch port settings")}</button>` : ""}
  <button type="button" class="preview" hidden>${glyph("preview")}${tr("生成仿真变更", "Preview simulated changes")}</button>
  <button type="button" class="refresh">${glyph("reload")}${tr("重新读取", "Reload")}</button></div>
  <small role="status"></small></div>
@@ -113,6 +137,7 @@ function mountQoS(
   const form = root.querySelector("form"),
     fields = form.elements;
   const apply = form.querySelector(".applyNIC");
+  const applySwitch = form.querySelector(".applySwitch");
   const submit = form.querySelector('[type="submit"]'),
     preview = form.querySelector(".preview");
   const show = (selector, text) => {
@@ -145,6 +170,35 @@ function mountQoS(
   function switchDetails(i) {
     if (nxos) return deviceRead ? deviceRead.NXOS?.[i.Name] : i.NXQoS;
     return deviceRead ? deviceRead.Onyx?.[i.Name] : i.OnyxQoS;
+  }
+  function showKmaxLimit(fresh) {
+    const hint = form.querySelector(".kmaxLimit");
+    hint.hidden = false;
+    if (onyx) {
+      for (const i of interfaces) {
+        const d = fresh ? fresh.Onyx?.[i.Name] : i.OnyxQoS;
+        if (Number.isSafeInteger(d?.KmaxLimitKiB) && d.KmaxLimitKiB > 0) {
+          hint.textContent = "Kmax · " + tr("交换机支持上限 ", "Switch limit ") +
+            `${d.KmaxLimitKiB} KiB · ${i.Name} TC ${d.TrafficClass}`;
+          return;
+        }
+      }
+    }
+    const { ProductModel: model, ProductVersion: version, MMUBytes } = device.Snapshot || {};
+    // Cisco NX-OS 10.3–10.7 QoS guides, Configure Queuing and Scheduling.
+    // The documented byte range and the SAI buffer bound are references,
+    // never a probed or enforced per-queue hardware maximum.
+    if (nxos && /^10\.[4567]\(/.test(version) && /\bC?9332D-H2R\b/i.test(model)) {
+      hint.textContent = "Kmax · " + tr("机型文档上限 256 MB", "Model limit (guide) 256 MB");
+      return;
+    }
+    let reference = "";
+    if (nxos && /^10\.[34567]\(/.test(version) && /\bC?93180YC-FX3\b/i.test(model))
+      reference = tr(" · NX-OS 文档范围按字节折算上限 51200 KiB", " · NX-OS guide byte range up to 51200 KiB");
+    if (device.Driver === "sonic-ssh" && Number.isSafeInteger(MMUBytes) && MMUBytes >= 1024)
+      reference = tr(" · 整机 MMU 容量 ", " · Total MMU capacity ") + Math.floor(MMUBytes / 1024) + " KiB";
+    hint.textContent = "Kmax · " + tr("交换机支持上限未知", "Switch limit unknown") + reference +
+      (onyx && canRead && fresh?.Cached ? tr("，点击「重新读取」查询", ". Reload to query.") : "");
   }
   function switchText(i) {
     const q = reading(i), d = switchDetails(i);
@@ -185,7 +239,7 @@ function mountQoS(
     if (active.length) current = same ? active[0] : { Marking: true };
     else if (reads.every((q) => q?.Marking === false)) current = { Marking: false };
     fields.Marking.options[0].textContent = tr("未知，请选择", "Unknown · choose");
-    fields.Probability.placeholder = tr("未回读", "Unknown");
+    fields.Probability.placeholder = onyx ? tr("仅用于本地目标", "Local target only") : tr("未回读", "Unknown");
     fields.MinKiB.placeholder = fields.MaxKiB.placeholder = !same ? tr("各端口不一致", "Mixed") : "";
     fillSwitch(current, pfc.length ? true : null);
     useSaved.hidden = !saved;
@@ -229,7 +283,7 @@ function mountQoS(
     enabled = [],
     samples = new Map(),
     changes = [];
-  const commands = server ? null : mountQoSCommands(root, device, () => ({
+  const commands = server ? null : mountQoSCommands(root, device, request, () => ({
     priority: Number(fields.RDMAPriority.value),
     pfcPriority: Number(fields.PFCPriority.value),
     ports: interfaces.map((i, n) => ({
@@ -261,9 +315,9 @@ function mountQoS(
     show(
       ".saved",
       (saved
-        ? `${tr("RDMA 优先级", "RDMA priority")} ${savedPriority} · `
+        ? `${tr("RDMA 优先级", "RDMA priority")} ${savedPriority}\n`
         : "") +
-        qosText(saved, server, true) +
+        qosText(saved, server, true, { localProbability: onyx, separator: "\n" }) +
         (!server && saved?.PFC != null
           ? `${tr("（优先级", " (priority")} ${savedPfcPriority} · ${pfcPorts.length}${tr(" 个端口）", " ports)")}`
           : ""),
@@ -278,15 +332,16 @@ function mountQoS(
       ],
       interfaces.map((i) => {
         const sample = samples.get(i.Name);
-        const actual =
-            savedPriority === 3 && savedPfcPriority === 3 ? reading(i) : null,
-          goal = effective(i.Name);
-        const keys = Object.keys(goal || {});
+        const actual = reading(i), goal = effective(i.Name);
+        const keys = Object.keys(goal || {}).filter(k => !onyx || k !== "Probability");
         if (goal?.Marking && !goal.MinKiB) keys.push("MinKiB");
-        const read = (k) =>
-          k === "MinKiB" && actual?.Marking && (!switchRead || actual.MaxKiB != null)
-            ? (actual.MinKiB ?? 0)
-            : actual?.[k];
+        const read = (k) => {
+          const priority = !server && k === "PFC" ? savedPfcPriority : savedPriority;
+          if (priority !== 3) return null;
+          if (k === "MinKiB" && actual?.Marking && actual.MaxKiB != null)
+            return actual.MinKiB ?? 0;
+          return actual?.[k];
+        };
         const diff = keys.some(
           (k) => read(k) != null && read(k) !== (goal[k] ?? 0),
         );
@@ -324,7 +379,10 @@ function mountQoS(
       changes.length;
     show(
       ".scope",
-      switchRead ? tr(
+      canApplySwitch ? tr(
+        "载入已保存目标或保存修改后，可预览并下发优先级 3 的端口差异。Onyx 不下发标记概率。下发仅修改运行配置。",
+        "Load the saved target or save your changes to preview and apply port differences for priority 3. Onyx omits probability. Changes affect the running configuration only.",
+      ) : switchRead ? tr(
         "交换机回读优先级 3。PFC 显示运行状态，括号内为管理模式和运行状态。保存只更新本地目标。",
         "Switch readback covers priority 3. PFC shows the operational state with admin mode and operational state in parentheses. Saving updates the local target only.",
       ) : writable
@@ -428,6 +486,7 @@ function mountQoS(
           JSON.stringify(mask(pfcChecks)) !== JSON.stringify(pfcPorts))) ||
       JSON.stringify(value()) !== JSON.stringify(saved) ||
       (!server && JSON.stringify(mask()) !== JSON.stringify(enabled));
+    if (applySwitch) applySwitch.disabled = preview.disabled || !revision || !!form.dataset.dirty;
   }
   function value() {
     const q = server
@@ -444,10 +503,12 @@ function mountQoS(
   }
   async function load(refresh = false) {
     commands?.reset();
+    if (!server) form.querySelector(".kmaxLimit").hidden = true;
     const run = ++seq;
     form.inert = true;
     submit.disabled = true;
     if (apply) apply.disabled = true;
+    if (applySwitch) applySwitch.disabled = true;
     if (useSaved) {
       useSaved.hidden = true;
       show(".nodeCurrent", switchRead ? tr("正在读取交换机配置…", "Reading switch settings…") : tr("正在读取节点配置…", "Reading node settings…"));
@@ -470,6 +531,7 @@ function mountQoS(
           interfaces.some((i) => !Object.hasOwn(fresh.Ports, i.Name))))
         throw Error(tr("设备或接口已变更，请刷新并重新扫描。", "Device or ports changed. Refresh and rescan."));
       deviceRead = switchRead && fresh && !Object.values(fresh.Ports).some(Boolean) ? null : fresh;
+      if (!server && id && device?.Driver !== "fakenos") showKmaxLimit(fresh);
       samples = new Map((live?.[name] || []).map((p) => [p.Port, p]));
       if (server && !fresh && samples.size) {
         const ports = Object.fromEntries(interfaces.map((i) => [i.Name, samples.get(i.Name)?.QoS]));
@@ -609,6 +671,51 @@ function mountQoS(
       if (run === seq) status(err.message);
     } finally {
       if (run === seq) submit.disabled = false;
+    }
+  };
+  if (applySwitch) applySwitch.onclick = async () => {
+    if (applySwitch.disabled) return;
+    const url = `/api/v1/devices/${id}/qos/apply`;
+    const target = { DeviceRevision: device.Revision, Revision: revision };
+    const loading = tr("正在回读并生成端口差异…", "Reading port settings and preparing changes…");
+    const review = createSwitchCommandDialog(
+      tr("交换机端口配置下发", "Apply switch port settings"),
+      deviceLabel(name) + " · v" + revision,
+    );
+    form.inert = true;
+    status(loading);
+    function report(message, failed = false) {
+      status(message);
+      review.progress(message, failed);
+    }
+    let submitted = false;
+    try {
+      const plan = await request(url, "POST", target);
+      if (!form.isConnected) return;
+      if (!plan.Commands?.length) {
+        report(tr("可下发项已一致，Onyx 不下发标记概率。", "Applicable settings match. Onyx omits probability."));
+        return;
+      }
+      review.output.textContent = plan.Commands.join("\n");
+      const confirmed = await review.confirm(tr(
+        "请确认相关业务已排空。PFC 模式影响端口所有优先级。仅修改运行配置，中断时部分变更可能已生效。Onyx 不下发标记概率。",
+        "Drain the affected ports first. PFC mode affects every priority on a port. Changes to running configuration may partially apply on failure. Onyx omits probability.",
+      ));
+      if (!confirmed || !form.isConnected) {
+        status(tr("已取消，未下发", "Cancelled without applying"));
+        return;
+      }
+      submitted = true;
+      report(tr("正在下发并回读交换机端口…", "Applying and verifying switch ports…"));
+      await request(url, "POST", { ...target, Digest: plan.Digest, Confirm: true });
+      await load(true);
+      report(tr("已回读核验端口变更，标记概率未下发。", "Port changes verified. Probability was omitted."));
+    } catch (err) {
+      if (form.isConnected) review.progress(err.message, true);
+      if (submitted) await load(true);
+      status(err.message);
+    } finally {
+      form.inert = false;
     }
   };
   if (apply)

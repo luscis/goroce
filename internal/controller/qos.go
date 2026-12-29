@@ -51,7 +51,7 @@ func (i inventory) readDeviceQoS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), code)
 		return
 	}
-	sw := a.Driver == "onyx-ssh" || a.Driver == "nxos-ssh"
+	sw := driver.HasSwitchQoS(a.Driver)
 	if !sw && a.Driver != driver.LinuxSSH {
 		http.Error(w, "当前驱动不支持无损参数回读", http.StatusBadRequest)
 		return
@@ -149,6 +149,10 @@ type policyDevice struct {
 	observed    []driver.Network
 }
 
+func assetPolicyScope(id int64, mode, target string) string {
+	return fmt.Sprintf("asset/%d/%s/%s", id, mode, target)
+}
+
 func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, error) {
 	d := policyDevice{name: name, parents: map[string]bool{}, ports: map[string]bool{}, network: map[string]bool{}}
 	missing := fmt.Errorf("设备不存在或未发现可配置接口，请刷新后重试")
@@ -159,7 +163,7 @@ func resolvePolicy(tx *sql.Tx, id int64, planName, name string) (policyDevice, e
 		if tx.QueryRow("SELECT driver,target,snapshot FROM devices WHERE id=? AND name=?", id, name).Scan(&mode, &target, &blob) != nil || json.Unmarshal(blob, &snap) != nil {
 			return d, missing
 		}
-		d.scope = fmt.Sprintf("asset/%d/%s/%s", id, mode, target)
+		d.scope = assetPolicyScope(id, mode, target)
 		d.sw = !strings.HasPrefix(mode, "linux")
 		d.observed = snap.Networks
 		d.nics = snap.Interfaces

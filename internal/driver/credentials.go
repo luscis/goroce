@@ -8,6 +8,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+type HostKeyError = transport.HostKeyError
+
 var ErrHostTrust = transport.ErrHostTrust
 var ErrSSHSecret = errors.New("请提供有效的密码或无口令 SSH 私钥")
 

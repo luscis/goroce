@@ -21,6 +21,9 @@ type markStats struct {
 }
 
 type portObservation struct {
+	sequence uint64
+	pfcTime  time.Time
+	rateCheck
 	RXTraffic, TXTraffic                             *hcaTraffic `json:",omitempty"`
 	RXMarks, TXMarks                                 *markStats  `json:",omitempty"`
 	MarkSource                                       string      `json:",omitempty"`
@@ -31,11 +34,22 @@ type portObservation struct {
 }
 
 func observePort(old metric, nic diagnosticInterface, now time.Time, period time.Duration) metric {
+	return observeTimedPort(old, nic, now, period, time.Time{})
+}
+
+func observeTimedPort(old metric, nic diagnosticInterface, now time.Time, period time.Duration, pfcTime time.Time) metric {
 	x := old
+	x.period = period
 	o := &portObservation{Speed: old.Physical.Speed, Stale: nic.Name == ""}
+	o.pfcTime = pfcTime
 	x.Physical = o
+	x.LinkGbps = nic.LinkGbps
+	if x.LinkGbps == 0 {
+		x.LinkGbps = linkGbps(o.Speed)
+	}
 	x.Time = now
-	x.Valid, x.bytesValid, x.PFC = false, false, false
+	x.Valid, x.bytesValid = false, false
+	x.beginPFC()
 	x.RX, x.TX, x.ECN, x.Depth, x.Queue = 0, 0, 0, 0, 0
 	x.Counters = map[string]uint64{}
 	for key, value := range nic.Counters {
@@ -60,7 +74,8 @@ func observePort(old metric, nic diagnosticInterface, now time.Time, period time
 	alias("retrans", "roce_adp_retrans")
 	alias("queue_drops", "rx_prio3_discards")
 	// Ordinary Ethernet pause counters are not priority-specific PFC.
-	if _, ok := x.Counters["pfc_frames"]; !ok {
+	_, x.reportedPFC = x.Counters["pfc_frames"]
+	if !x.reportedPFC {
 		r, rx := x.Counters["rx_prio3_pause"]
 		t, tx := x.Counters["tx_prio3_pause"]
 		if rx || tx {
@@ -68,8 +83,21 @@ func observePort(old metric, nic diagnosticInterface, now time.Time, period time
 		}
 	}
 	dt := now.Sub(old.Time)
-	consecutive := !o.Stale && !old.Physical.Stale && dt >= period/2 && dt <= period*3/2
+	consecutive := (old.LinkGbps == 0 || old.LinkGbps == x.LinkGbps) && !o.Stale && !old.Physical.Stale && dt >= period/2 && dt <= period*3/2
+	// Ethernet and per-priority counters come from separate CLI commands.
+	// A late PFC command must not invalidate an otherwise good byte delta.
+	pfcGap := false
+	if !pfcTime.IsZero() || !old.Physical.pfcTime.IsZero() {
+		span := pfcTime.Sub(old.Physical.pfcTime)
+		pfcGap = span < period/2 || span > period*3/2
+	}
 	delta := func(key string) (uint64, bool) {
+		switch key {
+		case "pfc_frames", "tx_prio3_pause", "rx_prio3_pause", "tx_prio3_pause_duration", "tx_prio3_pause_duration_raw":
+			if pfcGap {
+				return 0, false
+			}
+		}
 		a, ok := old.Counters[key]
 		b, has := x.Counters[key]
 		_, wasPhysical := old.Counters[key+"_phy"]
@@ -84,6 +112,7 @@ func observePort(old metric, nic diagnosticInterface, now time.Time, period time
 	if r && t {
 		o.Bytes, x.bytesValid = true, true
 		x.RX, x.TX = float64(rx)*8e-9/dt.Seconds(), float64(tx)*8e-9/dt.Seconds()
+		o.rateCheck = checkRate(x.RX, x.TX, x.LinkGbps)
 	}
 	rp, r := delta("rx_packets")
 	tp, t := delta("tx_packets")
@@ -97,14 +126,8 @@ func observePort(old metric, nic diagnosticInterface, now time.Time, period time
 		o.TXTraffic = compareHCA(old.Physical.TXTraffic, "tx", dt.Seconds(), delta)
 	}
 	x.observeECN(old, dt, delta)
-	if _, reported := nic.Counters["pfc_frames"]; reported {
-		v, ok := delta("pfc_frames")
-		x.PFC = ok && v > 0
-	} else {
-		// A previously unavailable direction may appear with an old total.
-		r, rx := delta("rx_prio3_pause")
-		t, tx := delta("tx_prio3_pause")
-		x.PFC = rx && r > 0 || tx && t > 0
+	if consecutive {
+		x.trackPFC(old, delta)
 	}
 	if v, ok := delta("queue_drops"); ok {
 		x.clean++

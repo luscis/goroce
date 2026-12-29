@@ -1,3 +1,9 @@
+function switchModel(mode) {
+  if (mode === "nxos-ssh") return "cisco-93180yc-fx3";
+  if (mode === "onyx-ssh") return "nvidia-msn2010-cb2f";
+  return mode;
+}
+
 function canConfigureLinux(d) {
   return d.Driver === "linux-ssh" && d.Snapshot && !d.Snapshot.BeforeJoin &&
     d.Snapshot.LLDP !== "simulated" && d.ConnectionStatus !== "pending" &&
@@ -52,7 +58,7 @@ function mountDevices(initial, signal, groups) {
     { once: true },
   );
   if (path === "/performance") return;
-  async function request(url, method = "GET", data) {
+  async function request(url, method = "GET", data, reviewHost = false) {
     signal.throwIfAborted();
     const r = await account.request(url, {
       method,
@@ -60,6 +66,24 @@ function mountDevices(initial, signal, groups) {
       body: JSON.stringify(data),
     });
     signal.throwIfAborted();
+    const review = reviewHost && r.headers.get("X-GoRoCE-Host-Key");
+    if (!r.ok && review) {
+      const { Target, Algorithm, Fingerprint, Changed, Challenge } = JSON.parse(review);
+      const subject = Target + " · " + Algorithm;
+      if (Changed)
+        throw Error(tr("SSH 主机密钥已变化，已阻止连接。请通过设备控制台核对并由管理员处理 known_hosts。", "SSH host key changed. Connection blocked. Verify through the device console and have an administrator review known_hosts.") + " " + subject + " · " + Fingerprint);
+      if (Challenge && currentUser.Permissions.includes("admin")) {
+        const confirmed = await actionDialog({
+          title: tr("核对 SSH 主机密钥", "Verify SSH host key"),
+          subject, message: Fingerprint,
+          warning: tr("请通过设备控制台或可信的运维记录核对指纹。一致后再确认，控制器将保存此主机密钥并重试。", "Compare this fingerprint with the device console or a trusted record. Confirm only if it matches. The controller will save this host key and retry."),
+          action: tr("信任并重试", "Trust and retry"),
+        });
+        if (!confirmed) throw Error(tr("已取消，未添加主机密钥", "Cancelled. No host key added."));
+        await request("/api/v1/credentials/trust-host", "POST", { Target, Fingerprint, Challenge });
+        return request(url, method, data);
+      }
+    }
     if (!r.ok) throw new Error(await account.errorText(r));
     return r.status === 204 ? null : r.json();
   }
@@ -345,11 +369,11 @@ function mountDevices(initial, signal, groups) {
         form.inert = true;
         form.querySelector(".failure").textContent = "";
         out.textContent = tr(
-          "正在验证 SSH 及采集权限…",
-          "Checking SSH access and collection permissions…",
+          "正在验证连接及采集权限…",
+          "Checking access and collection permissions…",
         );
         try {
-          const result = await request(api + "/test", "POST", await data());
+          const result = await request(api + "/test", "POST", await data(), true);
           out.textContent =
             tr("连接成功 · 接口数 ", "Connected · Interfaces ") +
             result.Interfaces;
@@ -723,7 +747,7 @@ function mountDevices(initial, signal, groups) {
       btn.innerHTML = glyph("scan") + tr("扫描中…", "Scanning…");
     }
     try {
-      await request(api + "/" + id + "/scan", "POST");
+      await request(api + "/" + id + "/scan", "POST", undefined, true);
       await load();
       const d = devices.find((o) => o.ID === id);
       if (!id && d && !modal.open) details(d);
@@ -944,6 +968,7 @@ function mountDevices(initial, signal, groups) {
         url,
         `<div class="buttons">${joinButton(d)}${waiting(d) ? "" : `<button data-scan="${d.ID}">${glyph("scan")}${tr("重新扫描", "Rescan")}</button>`}<button data-edit="${d.ID}">${glyph("edit")}${tr("编辑", "Edit")}</button><button class="danger" data-delete="${d.ID}">${glyph("delete")}${tr("删除", "Delete")}</button></div>`,
       ) +
+      switchQoSAlert(d, true) +
       `<div class="detailpage ${tab === "qos" ? "panel qosCard" : ""}">${html}</div>`;
     capacity.bindPorts(assets);
     if (tab === "planning")
@@ -1352,7 +1377,7 @@ function mountDevices(initial, signal, groups) {
               (d.Snapshot
                 ? `${esc(new Date(d.Snapshot.Time).toLocaleDateString(uiLocale))}<small>${esc(new Date(d.Snapshot.Time).toLocaleTimeString(uiLocale, { hour12: false }))}</small>`
                 : waiting(d) ? tr("待加入", "Awaiting join") : tr("待扫描", "Pending scan")) +
-                (d.Sync?.Failed ? `<small class="failure">${tr("采集失败", "Scan failed")} · ${esc(new Date(d.Sync.Attempted).toLocaleString(uiLocale))}</small>` : ""),
+                (d.Sync?.Failed ? `<small class="failure">${tr("采集失败", "Scan failed")} · ${esc(new Date(d.Sync.Attempted).toLocaleString(uiLocale))}</small>` : "") + switchQoSAlert(d),
               actionsFor(d),
             ]),
           )

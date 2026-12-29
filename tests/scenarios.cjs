@@ -441,7 +441,11 @@ const cards = Number(n),
       assert.equal(await page.inputValue(".qos [name=PFC]"), "");
       assert.equal(await page.innerText('a[href$="tab=qos"]'), "无损参数");
       const priority = ".qos [name=RDMAPriority]";
+      assert.equal(await loc(".qos fieldset:has([name=RDMAPriority]) legend").innerText(), "RDMA 流量分类 / ECN");
       if (server) {
+        const rdma = loc(".qos fieldset:has([name=RDMAPriority])");
+        assert.equal(await rdma.locator("[name=NP], [name=RP]").count(), 2);
+        assert.equal(await rdma.locator("[name=PFC]").count(), 0);
         assert.match(await page.innerText(".nodeSource"), /节点缓存/);
         assert.match(await page.innerText(".nodeCurrent"), /NP 关闭.*RP 开启.*PFC 开启/);
         assert.equal(await page.inputValue(".qos [name=NP]"), "off");
@@ -451,7 +455,7 @@ const cards = Number(n),
         await page.selectOption(".qos [name=NP]", "on");
       }
       const helpLayout = await loc(".qosFields").evaluateAll((rows) => rows.map((row) => {
-        const hint = row.querySelector("small").getBoundingClientRect();
+        const hint = row.querySelector(":scope > small, .ecnHelp summary").getBoundingClientRect();
         const controls = [...row.querySelectorAll("select,input")].map(el => el.getBoundingClientRect());
         return controls.every(c => hint.left >= c.right
           ? Math.abs(hint.top + hint.height / 2 - c.top - c.height / 2) < 1
@@ -469,6 +473,9 @@ const cards = Number(n),
           new RegExp("优先级 " + up),
         );
       assert.equal(await loc(".qos [name=port]").count(), 0);
+      if (!server) {
+        assert.equal(await loc(".qosObserved tbody tr:not([hidden])").count(), 10);
+      }
       const checks = loc(".maskGrid [name=enabled]");
       const selected = () =>
         loc(".maskGrid [name=enabled]:checked").evaluateAll((xs) =>
@@ -549,15 +556,12 @@ const cards = Number(n),
       );
       await page.reload({ waitUntil: "domcontentloaded" });
       await loc(".qos [type=submit]:enabled").waitFor();
-      assert.match(
-        await page.innerText(".qos .saved"),
-        server ? /RP 关闭.*PFC 保持原配置/ : /64–256 KiB.*10%.*PFC 开启/,
-      );
+      assert.deepEqual((await page.innerText(".qos .saved")).split("\n"), [
+        "RDMA 优先级 " + up,
+        server ? "NP 开启 · RP 关闭" : "ECN 开启 · 64–256 KiB · 10%",
+        server ? "PFC 保持原配置" : "PFC 开启（优先级 2 · 1 个端口）",
+      ]);
       assert.equal(await page.inputValue(priority), up);
-      assert.match(
-        await page.innerText(".qos .saved"),
-        new RegExp("RDMA 优先级 " + up),
-      );
       assert(await loc(".qos .preview").isHidden());
       if (!server) {
         assert.deepEqual(await selected(), mask);
@@ -639,11 +643,21 @@ const cards = Number(n),
           await page.click("[data-grant]");
           await page.check("#keyEditor [value=scan]");
           await page.click("#keyEditor [type=submit]");
-          await loc(".keyItem").filter({ hasText: "扫描设备" }).waitFor();
+          const keyRow = loc("#keyRows tbody tr").filter({hasText:"test-key"});
+          await keyRow.filter({ hasText: "扫描设备" }).waitFor();
+          assert.equal(await loc("#keyRows thead th").count(), 7);
+          assert(!(await loc(".keyList").innerText()).includes(token));
+          await page.fill("#keySearch", "test-key scan");
+          assert(await keyRow.isVisible());
+          await page.selectOption("#keyState", "expired");
+          assert(await loc("#keyEmpty").isVisible());
+          await page.selectOption("#keyState", "");
           await page.click("[data-revoke]");
           assert.match(await decision.innerText(), /test-key/);
           await accept.click();
-          await loc(".keyItem").filter({ hasText: "已撤销" }).waitFor();
+          await keyRow.filter({ hasText: "已撤销" }).waitFor();
+          assert.equal(await keyRow.locator("button").count(), 0);
+          assert.equal(await page.inputValue("#keySearch"), "test-key scan");
           assert.equal(await loc("#issuedToken").count(), 0);
           const stored = await page.evaluate(() =>
             JSON.stringify([localStorage, sessionStorage]),
@@ -655,9 +669,22 @@ const cards = Number(n),
         }
         await page.click("#dismiss");
       }
+      await page.route("**/api/v1/tokens", route => route.fulfill({json:
+        Array.from({length:12}, (_, i) => ({
+          ID:i+1, Name:"example-"+(i+1), Permissions:["scan"], Created:1,
+          LastUsed:0, Expires:2, Revoked:0,
+        })),
+      }), {times:1});
       await page.click("#settings");
       await page.click("#openAccess");
       await loc("#newKey").waitFor();
+      assert.equal(await loc("#keyRows tbody tr").count(), 10);
+      await page.click('#keyRows [data-page="1"]');
+      assert.equal(await loc("#keyRows tbody tr").count(), 2);
+      assert.equal(await loc("#keyRows [data-grant], #keyRows [data-revoke]").count(), 0);
+      await page.fill("#keySearch", "#12");
+      assert.equal(await loc("#keyRows tbody tr").count(), 1);
+      assert.match(await loc("#keyRows tbody").innerText(), /example-12.*已过期/s);
       await page.click("#dismiss");
       await page.click("#toggle");
       for (const lang of ["en", "zh"]) {
@@ -742,6 +769,7 @@ const cards = Number(n),
       await page.click("#openAudit");
       await loc("#auditRows tbody tr").first().waitFor();
       assert.equal((await page.innerText("#prefTitle")).trim(), "审计");
+      assert.equal(await loc("#auditRows tbody tr").count(), 10);
       await page.selectOption("#auditFilters [name=period]", "24");
       await page.selectOption("#auditFilters [name=group]", "token");
       await page.fill("#auditFilters [name=q]", "test-key");
@@ -820,6 +848,10 @@ const cards = Number(n),
         await page.innerText("#credentialPanel"),
         /在节点以采集账号执行|known_hosts/,
       );
+      await loc(".credentialList summary").click();
+      assert.equal(await loc(".hostFingerprints thead th").count(), 5);
+      assert(await loc(".hostFingerprints tbody tr").first().isVisible());
+      await loc(".credentialList summary").click();
       assert(await loc("#copyInstall").isVisible());
       assert(await loc("#installCommand").isHidden());
       const pub = page.waitForEvent("download");
@@ -828,11 +860,36 @@ const cards = Number(n),
       for await (const chunk of await (await pub).createReadStream())
         keyText += chunk;
       assert.match(keyText, /^ssh-ed25519 /);
+      async function checkPasswordToggle(root) {
+        const field = root.locator("input[name=Secret]");
+        assert.equal(await field.getAttribute("type"), "password");
+        assert.equal(await field.inputValue(), "");
+        await field.fill("test-only-password");
+        await root.getByRole("button", {name:"显示密码"}).click();
+        assert.equal(await field.getAttribute("type"), "text");
+        assert.equal(await field.inputValue(), "test-only-password");
+        await root.getByRole("button", {name:"隐藏密码"}).press("Enter");
+        assert.equal(await field.getAttribute("type"), "password");
+        assert.equal(await field.inputValue(), "test-only-password");
+      }
+      await page.click("#newCredential");
+      await page.selectOption("#credentialForm [name=Kind]", "password");
+      await page.fill("#credentialForm [name=Profile]", "lab-password");
+      await page.fill("#credentialForm [name=User]", "collector");
+      await checkPasswordToggle(loc("#credentialForm"));
+      await page.click("#credentialForm [type=submit]");
+      const passwordRow = loc(".credentialList tbody[data-credential]").filter({hasText:"lab-password"});
+      await passwordRow.locator("[data-change]").click();
+      await checkPasswordToggle(loc("#credentialForm"));
+      await page.click("#credentialForm .actions button[type=button]");
+      await passwordRow.waitFor();
       await page.click("#newCredential");
       await page.fill("#credentialForm [name=Profile]", "lab-controller");
       await page.fill("#credentialForm [name=User]", "collector");
       await page.click("#credentialForm [type=submit]");
       await loc("[data-change]").first().waitFor();
+      assert.equal(await loc(".credentialList > gr-pages th").count(), 5);
+      assert.match(await loc(".credentialList tbody[data-credential]").filter({hasText:"lab-controller"}).innerText(), /collector.*控制器密钥/s);
       const { privateKey } = require("node:crypto").generateKeyPairSync("ed25519");
       const keyFile = {
         name: "id_ed25519",
@@ -858,8 +915,12 @@ const cards = Number(n),
           assert.equal(await loc("#credentialForm [name=Secret]").count(), 0);
         }
         await page.click("#credentialForm [type=submit]");
-        const item = loc(".keyItem").filter({ hasText: "lab-" + source });
+        const item = loc("#credentialPanel tbody[data-credential]").filter({ hasText: "lab-" + source });
         const link = item.locator("[data-public] a[download]");
+        await link.waitFor();
+        await item.locator("[data-show-key]").click();
+        assert(await link.isHidden());
+        await item.locator("[data-show-key]").click();
         await link.waitFor();
         const download = page.waitForEvent("download");
         await link.click();
@@ -874,6 +935,25 @@ const cards = Number(n),
         await link.waitFor();
       }
       assert.equal(publicKeys.size, 3);
+      await page.click("#dismiss");
+      await page.route("**/api/v1/credentials", async route => {
+        const json = await (await route.fetch()).json();
+        const example = json.Items.find(c => c.Kind === "key");
+        json.Items = [...Array.from({length:10}, (_,i) => ({...example, ID:100+i, Name:"credential-"+i})), example];
+        await route.fulfill({json});
+      }, {times:1});
+      await page.click("#settings");
+      await page.click("#openCredentials");
+      const groups = loc(".credentialList > gr-pages");
+      await groups.locator("[data-show-key]").first().waitFor();
+      assert.equal(await groups.locator("tbody:visible").count(), 10);
+      await groups.locator('[data-page="1"]').first().click();
+      assert.equal(await groups.locator("tbody:visible").count(), 1);
+      await groups.locator("tbody:visible [data-show-key]").click();
+      const publicLink = groups.locator("[data-public] a[download]");
+      await publicLink.waitFor();
+      await groups.locator('[data-page="0"]').first().click();
+      assert(await publicLink.isHidden());
       await page.click("#dismiss");
       await page.click("#add");
       const method = page.getByRole("combobox", { name: "接入方式" });
@@ -893,7 +973,10 @@ const cards = Number(n),
       await loc("#popup [name=CredentialID] option")
         .filter({ hasText: "lab-controller" })
         .waitFor({ state: "attached" });
+      await page.selectOption("#popup [name=Kind]", "password");
+      await checkPasswordToggle(loc("#popup"));
       await page.selectOption("#popup [name=Kind]", "key");
+      assert.equal(await loc("#popup [data-toggle-password]").count(), 0);
       await page.fill("#popup [name=Profile]", "inline-key");
       await page.fill("#popup [name=User]", "collector");
       await page.fill("#popup [name=Port]", "2222");
@@ -1346,8 +1429,30 @@ const cards = Number(n),
         assert(Credential.Kind === "key" && Credential.Secret === keyFile.buffer.toString());
         await route.fulfill({ json: { Interfaces: 12 } });
       }, { times: 1 });
+      const sshReview = { Target: "switch-test:22", Algorithm: "ssh-ed25519",
+        Fingerprint: "SHA256:" + "a".repeat(43), Changed: false, Challenge: "sshReview-once" };
+      const rejectSSH = (key) => page.route("**/api/v1/devices/test", route =>
+        route.fulfill({ status: 502, headers: { "X-GoRoCE-Host-Key": JSON.stringify(key) },
+          body: "SSH host key verification failed" }), { times: 1 });
+      let approved;
+      await page.route("**/api/v1/credentials/trust-host", route => {
+        approved = route.request().postDataJSON();
+        return route.fulfill({ status: 204 });
+      }, { times: 1 });
+      await rejectSSH({ ...sshReview, Changed: true, Challenge: undefined });
       await page.click("#testConnection");
+      await loc("#popup .failure").filter({ hasText: "主机密钥已变化" }).waitFor();
+      assert.match(errors.pop(), /devices\/test 502$/);
+      assert(await decision.isHidden());
+      await rejectSSH(sshReview);
+      await page.click("#testConnection");
+      await decision.waitFor();
+      assert.match(errors.pop(), /devices\/test 502$/);
+      assert((await decision.innerText()).includes(sshReview.Fingerprint));
+      assert.equal(approved, undefined);
+      await accept.click();
       await loc("#popup [role=status]").filter({ hasText: "连接成功" }).waitFor();
+      assert.deepEqual(approved, { Target: sshReview.Target, Fingerprint: sshReview.Fingerprint, Challenge: sshReview.Challenge });
       await page.click("#cancel");
     }
     if (scenario === "eight") {
@@ -1596,7 +1701,13 @@ const cards = Number(n),
     assert.match(await page.innerText("#log"), /拥塞已恢复/);
     assert.doesNotMatch(await page.innerText("#log"), /PFC 事件/);
     await page.fill("#eventSearch", "");
-    const log = await page.innerText("#log");
+    let log = await page.innerText("#log");
+    const nextEvents = loc('#log .pager [aria-label="下一页"]:enabled');
+    while (await nextEvents.isVisible()) {
+      assert.equal(await loc("#log tbody tr").count(), 10);
+      await nextEvents.click();
+      log += "\n" + await page.innerText("#log");
+    }
     for (const status of [
       "拥塞已恢复",
       "接线不符",
@@ -1835,7 +1946,7 @@ const cards = Number(n),
     assert.match(await selectedNeighbor.innerText(), /enp1s0f0/);
     await page.click('a[href$="tab=performance"]');
     await loc("#metrics tbody tr").first().waitFor();
-    assert.equal(await loc("#metrics tbody tr").count(), cards * ports);
+    assert.equal(await loc("#metrics tbody tr").count(), Math.min(10, cards * ports));
     await configureQoS(true);
     await page.click('a[href$="tab=network"]');
     await loc("form.network [type=submit]:enabled").waitFor();
@@ -1985,6 +2096,8 @@ const cards = Number(n),
       const devices = await (await page.request.get("/api/v1/devices")).json();
       const sw = devices.find((d) => d.Name === "leaf-a0");
       sw.Driver = "onyx-ssh";
+      sw.CredentialID = 1;
+      sw.QoSAlerts = {"Eth1/2": [{Field:"Kmax", Observed:"3000", Target:"4000"}]};
       await mockView(view => { view.Devices = devices; });
       const Ports = Object.fromEntries(sw.Snapshot.Interfaces.map((p) =>
         [p.Name, { Marking: false, PFC: false }]));
@@ -1995,28 +2108,132 @@ const cards = Number(n),
       await page.reload({ waitUntil: "domcontentloaded" });
       await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
       assert.match(await page.innerText(".nodeCurrent"), /ECN 1 . 16.*PFC 1 . 16/);
+      await page.click(".qosAlert summary");
+      assert.match(await page.innerText(".qosAlert"), /无损配置不一致.*1 个端口.*Eth1\/2.*Kmax 回读 3000 KiB，目标 4000 KiB/s);
       for (const key of ["enabled", "pfcEnabled"]) {
         assert.equal(await page.inputValue(`[name=${key}]:checked`), "Eth1/2");
         assert.equal(await loc(`[name=${key}]:checked`).count(), 1);
       }
       assert.equal(await page.inputValue("[name=MinKiB]"), "3000");
       assert.equal(await page.inputValue("[name=MaxKiB]"), "3000");
+      const help = loc(".ecnHelp summary");
+      assert(await loc(".kmaxLimit").isHidden());
+      assert(await loc(".probabilityNote").isHidden());
+      assert.equal(await loc(".localProbability").innerText(), "仅本地");
+      await help.click();
+      assert.match(await loc(".kmaxLimit").innerText(), /Kmax.*交换机支持上限未知/);
       assert.equal(await page.inputValue("[name=Probability]"), "");
+      assert.match(await loc(".probabilityNote").innerText(), /Onyx 不支持下发标记概率/);
+      await help.click();
+      assert(await loc(".kmaxLimit").isHidden());
+      assert.match(await loc(".qos .saved").innerText(), /\nECN 开启 · 64–256 KiB · 10%（仅本地）\nPFC 开启/);
+      const rdmaCard = loc(".qos fieldset:has([name=RDMAPriority])");
+      assert.equal(await rdmaCard.locator("[name=Marking]").count(), 1);
+      assert.equal(await rdmaCard.locator("[name=enabled]").count(), 16);
+      assert.equal(await rdmaCard.locator("[name=PFC]").count(), 0);
+      const originalViewport = page.viewportSize();
+      for (const width of [390, 1366]) {
+        await page.setViewportSize({width, height: 830});
+        const gaps = await rdmaCard.evaluate(card => {
+          const row = card.querySelector("[data-pick]").closest(".row");
+          const title = row.previousElementSibling.getBoundingClientRect();
+          const buttons = row.getBoundingClientRect();
+          const grid = row.nextElementSibling.getBoundingClientRect();
+          return [buttons.top - title.bottom, grid.top - buttons.bottom];
+        });
+        assert(gaps.every(gap => gap >= 12), `Port selection gaps at ${width}px: ${gaps}`);
+      }
+      await page.setViewportSize(originalViewport);
       assert.match(await page.innerText(".qosObserved"), /TC 3.*3000 KB/);
       await page.click(".qosCommands summary");
-      const preview = loc(".qosCommands pre");
+      const preview = loc(".qosCommands > pre");
       await page.selectOption(".qosCommands [data-port]", "Eth1/2");
       assert.match(await preview.innerText(), /interface ethernet 1\/2\s+traffic-class 3 congestion-control ecn minimum-absolute 3000 maximum-absolute 3000/);
       await page.selectOption(".qosCommands [data-source]", "check");
       assert.match(await preview.innerText(), /show interfaces ethernet 1\/2 congestion-control/);
+      const commandWindow = loc("dialog.switchCommandDialog[open]");
+      const transcript = commandWindow.locator("pre");
+      const dialogHeight = () => commandWindow.evaluate(d => d.getBoundingClientRect().height);
+      async function checkCommandLayout() {
+        const check = () => transcript.evaluate(pre => {
+          const modal = pre.closest("dialog");
+          return {
+            noWrap: getComputedStyle(pre).whiteSpace === "pre",
+            fits: modal.scrollWidth <= modal.clientWidth + 1 && modal.getBoundingClientRect().right <= innerWidth,
+            wide: modal.clientWidth > 1000,
+            scroll: pre.scrollWidth > pre.clientWidth,
+          };
+        });
+        assert.deepEqual(await check(), {noWrap:true, fits:true, wide:false, scroll:true});
+        await page.setViewportSize({width:1366,height:900});
+        const desktop = await check();
+        assert(desktop.noWrap && desktop.fits && desktop.wide);
+        await page.setViewportSize({width:390,height:830});
+      }
+      let checkRequest, extraOutput = "";
+      await page.route("**/devices/*/qos/check", route => {
+        checkRequest = route.request().postDataJSON();
+        return route.fulfill({json:[
+          {Command:"show interfaces ethernet 1/2 congestion-control", Output:"<b>TC-3</b>" + extraOutput},
+          {Command:"show dcb priority-flow-control", Output:"% Permission denied", Failed:true},
+        ]});
+      });
+      await page.click(".qosCommands [data-check]");
+      await loc(".checkOutput .failure").waitFor();
+      assert.deepEqual(checkRequest, {Revision:sw.Revision, Port:"Eth1/2"});
+      assert.match(await loc(".checkOutput").innerText(), /<b>TC-3<\/b>.*Permission denied/s);
+      const shortHeight = await dialogHeight();
+      await checkCommandLayout();
+      await page.keyboard.press("Escape");
+      await commandWindow.waitFor({state:"detached"});
+      extraOutput = "\nTC-3".repeat(160);
+      await page.click(".qosCommands [data-check]");
+      assert(await dialogHeight() > shortHeight);
+      assert(await commandWindow.evaluate(d => d.getBoundingClientRect().height <= innerHeight * 0.92 + 1));
+      assert(await transcript.evaluate(pre => pre.scrollHeight > pre.clientHeight));
+      await commandWindow.locator("[data-cancel]").click();
       await page.click(".useSaved");
+      assert(await loc(".checkOutput").isHidden());
+      assert(await loc(".qosCommands [data-check]").isHidden());
       assert.equal(await page.inputValue(".qosCommands [data-source]"), "target");
       assert.equal(await page.inputValue("[name=MinKiB]"), "64");
       assert.equal(await page.inputValue("[name=pfcEnabled]:checked"), "Eth1/1");
+      Onyx["Eth1/2"].KmaxLimitKiB = 12111;
       await page.click(".qos .refresh");
       await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
       assert.equal(await page.inputValue("[name=MinKiB]"), "3000");
+      assert.equal(await page.inputValue("[name=MaxKiB]"), "3000");
+      await help.click();
+      assert.match(await loc(".kmaxLimit").innerText(), /12111 KiB.*Eth1\/2 TC 3/);
+      const applyPort = loc(".applySwitch");
+      assert(await applyPort.isDisabled());
+      await page.click(".useSaved");
+      await page.selectOption(".qos [name=RDMAPriority]", "3");
+      await page.selectOption(".qos [name=PFCPriority]", "3");
+      await page.click(".qos [type=submit]");
+      await loc(".applySwitch:enabled").waitFor();
+      const submissions = [];
+      await page.route("**/devices/*/qos/apply", route => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ json: { Commands: ["interface ethernet 1/2","traffic-class 3 congestion-control ecn minimum-absolute 64 maximum-absolute 256","exit"], Digest:"a".repeat(64) } });
+      });
+      await applyPort.click();
+      await transcript.filter({hasText:"maximum-absolute 256"}).waitFor();
+      await checkCommandLayout();
+      await decision.locator("[data-cancel]").click();
+      assert.equal(submissions.length, 1);
+      await applyPort.click();
+      await decision.filter({hasText:"maximum-absolute 256"}).waitFor();
+      const previewHeight = await dialogHeight();
+      await accept.click();
+      await loc(".qos [role=status]").filter({hasText:"已回读核验端口变更"}).waitFor();
+      assert.match(await commandWindow.innerText(), /已回读核验端口变更/);
+      assert.equal(await dialogHeight(), previewHeight);
+      await commandWindow.locator("[data-cancel]").click();
+      assert.deepEqual(submissions[2],{ ...submissions[1], Digest:"a".repeat(64), Confirm:true });
       sw.Driver = "nxos-ssh";
+      sw.Snapshot.ProductModel = "Nexus9000 C93180YC-FX3 chassis";
+      sw.Snapshot.ProductVersion = "10.3(4a)";
       Ports["Eth1/1"] = { PFC: true };
       Ports["Eth1/2"] = { Marking: true, MinKiB: 64, MaxKiB: 256, PFC: true, Probability: 7 };
       const NXOS = { "Eth1/1": { PFCAdmin: "On", PFCOper: "On" }, "Eth1/2": { Policy: "EDGE", Class: "c-out-8q-q3", PFCAdmin: "On", PFCOper: "On",
@@ -2026,6 +2243,9 @@ const cards = Number(n),
       await page.reload({ waitUntil: "domcontentloaded" });
       await loc(".nodeSource").filter({ hasText: "交换机实时回读" }).waitFor();
       assert.equal(await page.inputValue("[name=Probability]"), "7");
+      assert.equal(await loc(".probabilityNote").count(), 0);
+      await help.click();
+      assert.match(await loc(".kmaxLimit").innerText(), /交换机支持上限未知.*51200 KiB/);
       await page.click(".qosCommands summary");
       await preview.filter({ hasText: "interface ethernet 1/1" }).waitFor();
       assert.doesNotMatch(await preview.innerText(), /undefined|NaN/);
@@ -2035,6 +2255,13 @@ const cards = Number(n),
       assert.match(await preview.innerText(), /drop-probability 20 weight 0 ecn/);
       assert.equal(await page.inputValue(".qosCommands [data-source]"), "target");
       assert(await loc(".qosCommands").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      sw.Driver = "sonic-ssh";
+      sw.Snapshot.MMUBytes = 33554432;
+      await page.reload({waitUntil:"domcontentloaded"});
+      await help.click();
+      await loc(".kmaxLimit").filter({hasText:"32768 KiB"}).waitFor();
+      assert.equal(await loc(".probabilityNote").count(), 0);
+      assert.match(await loc(".kmaxLimit").innerText(), /上限未知.*MMU/);
     }
     assert.deepEqual(errors, []);
     console.log(

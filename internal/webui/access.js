@@ -212,61 +212,113 @@ const account = (() => {
         };
         $("#doneKey").onclick = () => {
           $("#issuedToken").value = "";
-          run(list);
+          run(showAllKeys);
         };
       });
     };
   }
+  const keyStates = {
+    active: tr("有效", "Active"),
+    expired: tr("已过期", "Expired"),
+    revoked: tr("已撤销", "Revoked"),
+  };
+  const grants = {
+    devices: tr("设备管理", "Inventory"), scan: tr("扫描设备", "Scan"),
+    credentials: tr("SSH 凭据", "SSH credentials"), network: tr("网络配置", "Network"),
+    qos: tr("无损参数", "QoS"), apply: tr("下发配置", "Apply"), audit: tr("审计", "Audit"),
+  };
+  let keyView;
+  function showAllKeys() {
+    keyView = { query: "", state: "", page: 0 };
+    return list();
+  }
   async function list() {
-    const keys = await api(),
-      now = Date.now() / 1000;
-    $("#prefBody").innerHTML =
-      `<div class="row"><button class="add" id="newKey">${glyph("add")}${tr("新建令牌", "New token")}</button><button id="refreshKeys">${glyph("reload")}${tr("刷新", "Refresh")}</button></div>
-  <p>${tr("只读浏览也需登录。设备管理令牌不能执行或审批仿真变更。", "Read-only access also requires sign-in. Device tokens cannot apply or approve lab changes.")}</p><div role="alert"></div>
-  <div class="keyList">${
-    keys
-      .map((k) => {
-        const active = !k.Revoked && k.Expires > now;
-        const status = k.Revoked
-          ? tr("已撤销", "Revoked")
-          : active
-            ? tr("有效", "Active")
-            : tr("已过期", "Expired");
-        return `<div class="keyItem"><div class="row"><b>${esc(k.Name)} · #${k.ID}</b><small class="${active ? "validKey" : ""}">${status}</small></div>
-   <div>${k.Permissions.map((p) => scopes[p]).join(" · ")}</div>
-   <small>${tr("到期", "Expires")} ${when(k.Expires)}　${tr("最近使用", "Last used")} ${when(k.LastUsed)}</small>
-   ${active ? `<div class="actions"><button data-grant="${k.ID}">${tr("编辑权限", "Edit permissions")}</button><button class="danger" data-revoke="${k.ID}">${tr("撤销", "Revoke")}</button></div>` : ""}</div>`;
-      })
-      .join("") ||
-    `<small>${tr("还没有签发令牌。", "No tokens issued yet.")}</small>`
-  }</div>`;
+    const keys = await api();
+    const columns = [tr("令牌名称", "Token"), tr("状态", "Status"), tr("授权范围", "Permissions"),
+      tr("创建时间", "Created"), tr("到期时间", "Expires"), tr("最近使用", "Last used"), tr("操作", "Actions")];
+    const searchLabel = tr("搜索名称、编号或权限", "Search name, ID or permission");
+    $("#prefBody").innerHTML = `<div class="keyList">
+      <div class="row"><strong id="keyCount" role="status"></strong><div class="actions">
+        <button id="refreshKeys">${glyph("reload")}${tr("刷新", "Refresh")}</button>
+        <button class="add" id="newKey">${glyph("add")}${tr("新建令牌", "New token")}</button>
+      </div></div>
+      <div class="keyFilters">
+        <input type="search" id="keySearch" placeholder="${searchLabel}" aria-label="${searchLabel}" autocomplete="off">
+        <select id="keyState" aria-label="${tr("令牌状态", "Token status")}">
+          <option value="">${tr("全部状态", "All statuses")}</option>
+          ${Object.entries(keyStates).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
+        </select>
+      </div>
+      <div role="alert"></div><div id="keyRows"></div><small id="keyEmpty"></small>
+      <small>${tr("只读浏览也需登录。设备管理令牌不能执行或审批仿真变更。", "Read-only access also requires sign-in. Device tokens cannot apply or approve lab changes.")}</small>
+    </div>`;
+    const search = $("#keySearch"), state = $("#keyState"), rows = $("#keyRows");
+    search.value = keyView.query;
+    state.value = keyView.state;
+    const timestamp = t => t
+      ? `${new Date(t * 1000).toLocaleDateString(uiLocale)}<br><small>${new Date(t * 1000).toLocaleTimeString(uiLocale, { hour12: false })}</small>`
+      : "—";
+    function draw() {
+      const now = Date.now() / 1000;
+      const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = [];
+      for (const k of keys) {
+        const status = k.Revoked ? "revoked" : k.Expires > now ? "active" : "expired";
+        if (state.value && state.value !== status) continue;
+        const fields = [k.Name, "#" + k.ID, ...k.Permissions.flatMap(p => [p, grants[p], scopes[p]])].join(" ").toLowerCase();
+        if (!terms.every(term => fields.includes(term))) continue;
+        matches.push([
+          `${esc(k.Name)} <small>#${k.ID}</small>`,
+          `<span class="keyStatus ${status}">${keyStates[status]}</span>`,
+          k.Permissions.map(p => `<span title="${esc(scopes[p] || p)}">${esc(grants[p] || p)}</span>`).join(" · "),
+          timestamp(k.Created), timestamp(k.Expires), timestamp(k.LastUsed),
+          status === "active" ? `<div class="actions">
+            <button data-grant="${k.ID}">${tr("编辑权限", "Edit permissions")}</button>
+            <button class="danger" data-revoke="${k.ID}">${tr("撤销", "Revoke")}</button></div>` : "—",
+        ]);
+      }
+      $("#keyCount").textContent = `Token · ${matches.length} / ${keys.length}`;
+      const empty = $("#keyEmpty");
+      empty.hidden = matches.length > 0;
+      empty.textContent = keys.length ? tr("没有匹配的令牌", "No matching tokens") : tr("还没有签发令牌。", "No tokens issued yet.");
+      liveTable(rows, columns, matches, true);
+    }
+    draw();
+    const pages = rows.querySelector("gr-pages");
+    pages.querySelector("table").setAttribute("aria-label", title);
+    pages.addEventListener("pagechange", () => { keyView.page = pages.page; });
+    pages.show(keyView.page);
+    search.oninput = state.onchange = () => {
+      keyView.query = search.value;
+      keyView.state = state.value;
+      draw();
+    };
     $("#newKey").onclick = () => edit();
     $("#refreshKeys").onclick = () => run(list);
-    for (const btn of dialog.querySelectorAll("[data-grant]"))
-      btn.onclick = () =>
-        edit(keys.find((k) => k.ID === Number(btn.dataset.grant)));
-    for (const btn of dialog.querySelectorAll("[data-revoke]"))
-      btn.onclick = async () => {
-        const key = keys.find((k) => k.ID === Number(btn.dataset.revoke));
-        const confirmed = await actionDialog({
-          title: tr("撤销令牌", "Revoke token"),
-          subject: key.Name + " · #" + key.ID,
-          message: tr("撤销后此令牌立即失效。", "This token will stop working immediately."),
-          action: tr("确认撤销", "Revoke"),
-        });
-        if (!confirmed) return;
-        run(async () => {
-          await api("DELETE", "/" + key.ID);
-          await list();
-        });
-      };
+    rows.onclick = async (event) => {
+      const btn = event.target.closest("[data-grant],[data-revoke]");
+      if (!btn) return;
+      const key = keys.find(k => k.ID === Number(btn.dataset.grant || btn.dataset.revoke));
+      if (btn.dataset.grant) return edit(key);
+      const confirmed = await actionDialog({
+        title: tr("撤销令牌", "Revoke token"),
+        subject: key.Name + " · #" + key.ID,
+        message: tr("撤销后此令牌立即失效。", "This token will stop working immediately."),
+        action: tr("确认撤销", "Revoke"),
+      });
+      if (!confirmed) return;
+      run(async () => {
+        await api("DELETE", "/" + key.ID);
+        await list();
+      });
+    };
   }
   $("#openCredentials").hidden = !credentials.allowed;
   $("#openCredentials").onclick = () => credentials.manage(open);
   $("#openAccess").hidden = !admin;
   $("#openAccess").onclick = () => {
     open("key", title, '<div role="alert"></div>');
-    run(list);
+    run(showAllKeys);
   };
   const permissions = user.Permissions.map((p) => scopes[p] || p).join(" · ");
   $("#openLogin").innerHTML =
@@ -303,6 +355,9 @@ const account = (() => {
     "请选择 SSH 凭据": "Select SSH credentials.",
     "凭据不可用，请检查凭据和控制器密钥":
       "Check the credential and the controller key.",
+    "主机密钥确认已失效，请重新测试连接或扫描": "Confirmation expired. Test the connection or scan again.",
+    "主机密钥记录已变化，请核对 known_hosts": "Host key record changed. Check known_hosts.",
+    "无法更新 known_hosts，请检查文件内容和读写权限": "Cannot update known_hosts. Check the file contents and permissions.",
     "SSH 主机密钥未受信任，请核对 known_hosts":
       "Check the SSH host key in known_hosts.",
     "请提供有效的密码或无口令 SSH 私钥":
@@ -468,10 +523,12 @@ const account = (() => {
     "device.revoke": tr("撤销节点脚本", "Revoke node script"),
     "device.test": tr("测试连接", "Test connection"),
     "credential.list": tr("查看凭据列表", "List credentials"),
+    "credential.trust": tr("信任 SSH 主机密钥", "Trust SSH host key"),
     "credential.public": tr("查看 SSH 公钥", "View SSH public key"),
     "credential.create": tr("新建凭据", "Create credential"),
     "credential.update": tr("更新凭据", "Update credential"),
     "credential.delete": tr("删除凭据", "Delete credential"),
+    "device.qosCheck": tr("回读交换机无损配置", "Check switch QoS"),
     "device.scan": tr("扫描设备", "Scan device"),
     "device.invite": tr("签发节点脚本", "Issue node scripts"),
     "device.join": tr("节点注册", "Register node"),
@@ -482,6 +539,8 @@ const account = (() => {
     "config.bondApply": tr("下发 Bond","Apply bond"),
     "config.bondRollback": tr("回滚 Bond","Roll back bond"),
     "config.network": tr("保存网络配置", "Save network"),
+    "config.switchPreview": tr("预览交换机端口变更", "Preview switch port changes"),
+    "config.switchApply": tr("下发交换机端口配置", "Apply switch port settings"),
     "config.apply": tr("下发网卡 ECN / PFC", "Apply NIC ECN / PFC"),
     "config.qos": tr(
       "保存无损参数与预览仿真变更",
@@ -579,6 +638,7 @@ const account = (() => {
     function loadPage(stack, conditions) {
       run(async () => {
         const params = new URLSearchParams(conditions);
+        params.set("limit", pageSize);
         if (stack.at(-1)) params.set("before", stack.at(-1));
         const generation = epoch;
         const r = await request("/api/v1/operations?" + params, {

@@ -12,7 +12,9 @@ import (
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
-const sampleCommand = "show interfaces counters"
+// Keep one request per sample. A missing PFC command must not suppress
+// the interface counters or turn an interface failure into a success.
+const sampleCommand = `(show interfaces counters && { printf '\n__PFC__\n'; show pfc counters 2>/dev/null || :; })`
 
 type device struct{ shell transport.Shell }
 
@@ -25,7 +27,7 @@ func (d device) Capabilities() model.Capabilities {
 func (d device) Snapshot(ctx context.Context) (model.Snapshot, error) {
 	s, err := d.SampleInterfaces(ctx)
 	if err == nil {
-		d.sonicQoS(ctx, s.Interfaces)
+		d.sonicQoS(ctx, &s)
 		if host, err := d.shell.Run(ctx, d.shell.Target, "hostname"); err == nil {
 			s.Hostname = strings.TrimSpace(string(host))
 		}
@@ -54,7 +56,11 @@ func (d device) sample(ctx context.Context, read func() ([]byte, error)) (model.
 	if err != nil {
 		return s, err
 	}
-	s.Interfaces, err = parseSONiC(string(b))
+	ports, pfc, _ := strings.Cut(string(b), "__PFC__")
+	s.Interfaces, err = parseSONiC(ports)
+	if err == nil {
+		addPFCCounters(s.Interfaces, pfc)
+	}
 	return s, err
 }
 
@@ -98,4 +104,40 @@ func parseSONiC(raw string) ([]model.Interface, error) {
 		return nil, fmt.Errorf("no SONiC Ethernet interfaces")
 	}
 	return result, nil
+}
+
+// Read only the PFC3 column in the Port Rx and Port Tx tables.
+func addPFCCounters(ports []model.Interface, raw string) {
+	byName := map[string]*model.Interface{}
+	for i := range ports {
+		byName[ports[i].Name] = &ports[i]
+	}
+	var key string
+	var index, width int
+	for _, line := range strings.Split(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		if fields[0] == "Port" {
+			key = ""
+			dir := strings.ToLower(fields[1])
+			if dir == "rx" || dir == "tx" {
+				for i, label := range fields[2:] {
+					if label == "PFC3" {
+						key = dir + "_prio3_pause"
+						index = i + 1
+						width = len(fields) - 1
+					}
+				}
+			}
+			continue
+		}
+		if p := byName[fields[0]]; p != nil && key != "" && len(fields) == width {
+			n, err := strconv.ParseUint(strings.ReplaceAll(fields[index], ",", ""), 10, 64)
+			if err == nil {
+				p.Counters[key] = &n
+			}
+		}
+	}
 }

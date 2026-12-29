@@ -7,6 +7,13 @@ import (
 	"github.com/luscis/goroce/internal/probe"
 )
 
+// UnsupportedModel only carries a driver-defined expectation, never raw CLI output.
+type UnsupportedModel string
+
+func (m UnsupportedModel) Error() string {
+	return "无法确认交换机型号，当前驱动仅支持 " + string(m)
+}
+
 type Driver interface {
 	Capabilities() Capabilities
 	Snapshot(context.Context) (Snapshot, error)
@@ -51,6 +58,13 @@ type Network struct {
 }
 
 type Snapshot struct {
+	// Controller clock immediately before reading device counters, when known.
+	CounterTime time.Time `json:"-"`
+	CounterEnd  time.Time `json:"-"`
+	PFCTime     time.Time `json:"-"`
+	PFCEnd      time.Time `json:"-"`
+	// SONiC STATE_DB total MMU capacity, not a per-queue guarantee.
+	MMUBytes       uint64    `json:",omitempty"`
 	ProductVersion string    `json:",omitempty"`
 	ProductModel   string    `json:",omitempty"`
 	Hostname       string    `json:",omitempty"`

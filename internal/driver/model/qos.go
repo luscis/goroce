@@ -39,6 +39,8 @@ func (q QoS) Validate(sw bool) error {
 // OnyxQoS preserves observations which don't fit a writable QoS target.
 // Thresholds keep their units (KB or %). Onyx does not report probability.
 type OnyxQoS struct {
+	// Upper bound from CLI help for this port and TC, independent of Maximum.
+	KmaxLimitKiB int    `json:",omitempty"`
 	Mode         string `json:",omitempty"`
 	Trust        string `json:",omitempty"`
 	TrafficClass *int   `json:",omitempty"`

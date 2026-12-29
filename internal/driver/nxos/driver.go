@@ -56,39 +56,54 @@ func (n device) snapshot(ctx context.Context, mode transport.ReadMode) (model.Sn
 	return collect(cli, n.address, mode)
 }
 
-func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model.Snapshot, error) {
-	s := model.Snapshot{Time: time.Now().UTC(), Target: address, LLDP: "unavailable"}
-	if cli.Hostname == "" {
+var nexus93180 = regexp.MustCompile(`(?i)(?:^|[[:space:]])(?:N9K-)?C?93180YC-FX3(?:$|[[:space:]])`)
+
+func startCLI(cli *transport.CLI) error {
+	if cli.ProductModel == "" {
 		_, prompt, err := cli.Read()
 		if err != nil {
-			return s, err
+			return err
 		}
 		if prompt != "#" {
-			return s, errors.New("NX-OS requires a privileged read-only session")
+			return errors.New("NX-OS requires a privileged read-only session")
 		}
 		if _, err = cli.Run("terminal length 0"); err != nil {
-			return s, err
+			return err
 		}
-	}
-	s.Hostname = cli.Hostname
-	if mode == transport.Full {
 		raw, err := cli.Run("show version | json")
 		if err != nil {
-			return s, err
+			return err
 		}
 		v := nxObject(raw)
-		s.ProductVersion = nxValue(v, "kickstart_ver_str", "sys_ver_str")
-		s.ProductModel = nxValue(v, "chassis_id", "chassis_name")
+		chassis := nxValue(v, "chassis_id", "chassis_id_str")
+		if !nexus93180.MatchString(chassis) {
+			return model.UnsupportedModel("Cisco Nexus 93180YC-FX3")
+		}
+		cli.ProductModel = chassis
+		cli.ProductVersion = nxValue(v, "kickstart_ver_str", "sys_ver_str")
 		if host := nxValue(v, "host_name"); host != "" {
-			s.Hostname = host
+			cli.ReportedHostname = host
 		}
 	}
+	return nil
+}
+
+func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model.Snapshot, error) {
+	s := model.Snapshot{Time: time.Now().UTC(), Target: address, LLDP: "unavailable"}
+	if err := startCLI(cli); err != nil {
+		return s, err
+	}
+	s.Hostname = cli.Hostname
+	if cli.ReportedHostname != "" {
+		s.Hostname = cli.ReportedHostname
+	}
+	s.ProductModel, s.ProductVersion = cli.ProductModel, cli.ProductVersion
 	raw, err := cli.Run("show interface | json")
 	if err != nil {
 		return s, err
 	}
 	s.Interfaces, err = nxPorts(raw)
-	if err != nil || mode == transport.Sample {
+	if err != nil {
 		return s, err
 	}
 	if mode == transport.Full {
@@ -101,9 +116,13 @@ func collect(cli *transport.CLI, address string, mode transport.ReadMode) (model
 			s.LLDP = "nxos"
 		}
 	}
-	pfc, err := cli.Run("show interface priority-flow-control | json")
+	pfc, err := cli.Run("show interface priority-flow-control detail | json")
 	if err != nil {
 		return s, err
+	}
+	addNXPFCCounters(s.Interfaces, pfc)
+	if mode == transport.Sample {
+		return s, nil
 	}
 	// Only fetch QoS policy definitions and bindings, never the full config.
 	policies, err := cli.Run("show running-config ipqos")
@@ -204,6 +223,27 @@ func nxPorts(raw string) ([]model.Interface, error) {
 		return nil, errors.New("missing NX-OS Ethernet interfaces")
 	}
 	return ports, nil
+}
+
+func addNXPFCCounters(ports []model.Interface, raw string) {
+	byName := map[string]nxRow{}
+	for _, row := range nxRows(nxObject(raw), "pfc_interface") {
+		byName[ethernet.Short(nxValue(row, "if_name_str"))] = row
+	}
+	for i := range ports {
+		p := &ports[i]
+		for _, dir := range []string{"rx", "tx"} {
+			v := nxValue(byName[p.Name], dir+"_ppp_cos_3")
+			n, err := strconv.ParseUint(strings.ReplaceAll(v, ",", ""), 10, 64)
+			if err != nil {
+				continue
+			}
+			if p.Counters == nil {
+				p.Counters = map[string]*uint64{}
+			}
+			p.Counters[dir+"_prio3_pause"] = &n
+		}
+	}
 }
 
 var nxNetdev = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$`)

@@ -17,7 +17,7 @@ func TestSampleInterfaces(t *testing.T) {
 			shell := transport.Shell{Run: func(ctx context.Context, target, cmd string) ([]byte, error) {
 				calls++
 				if mode == "sonic-ssh" {
-					if cmd != "show interfaces counters" {
+					if !strings.Contains(cmd, "show interfaces counters") || !strings.Contains(cmd, "show pfc counters") {
 						t.Fatalf("unexpected command %q", cmd)
 					}
 					return []byte("IFACE  STATE  RX_OK  TX_OK\nEthernet0  U  200  100"), nil

@@ -1,7 +1,11 @@
 package onyx
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +17,49 @@ import (
 // ReadQoS skips counters and LLDP, which are expensive on the serial CLI.
 func (o device) ReadQoS(ctx context.Context) (model.Snapshot, error) {
 	return o.snapshot(ctx, transport.ReadQoS)
+}
+
+// Onyx shows configured thresholds in "show interfaces", but exposes the
+// allowed maximum only in contextual help. Prefer a TC already using ECN.
+// https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=494
+func readKmaxLimit(cli *transport.CLI, ports []model.Interface) {
+	var port *model.Interface
+	for i := range ports {
+		p := &ports[i]
+		if !onyxPort.MatchString(p.Name) || p.OnyxQoS == nil || p.OnyxQoS.TrafficClass == nil {
+			continue
+		}
+		port = p
+		if p.QoS != nil && p.QoS.Marking != nil && *p.QoS.Marking {
+			break
+		}
+	}
+	if port == nil {
+		return
+	}
+	tc := strconv.Itoa(*port.OnyxQoS.TrafficClass)
+	// 12 KB is the example minimum in the Onyx reference. No value is
+	// supplied for maximum-absolute and the line is never executed.
+	help, err := cli.ConfigHelp("interface ethernet " + strings.TrimPrefix(port.Name, "Eth") +
+		" traffic-class " + tc + " congestion-control ecn minimum-absolute 12 maximum-absolute")
+	if err == nil {
+		port.OnyxQoS.KmaxLimitKiB = parseKmaxLimit(help)
+	}
+}
+
+var kmaxRange = regexp.MustCompile(`(?i)^\s*<?12\s*-\s*([0-9]+)>?(?:\s+Ki?Bs?(?:\s+value)?)?\s*$`)
+
+func parseKmaxLimit(help io.Reader) int {
+	lines := bufio.NewScanner(help)
+	for lines.Scan() {
+		if m := kmaxRange.FindStringSubmatch(lines.Text()); m != nil {
+			if limit, err := strconv.Atoi(m[1]); err == nil && limit >= 12 {
+				return limit
+			}
+			return 0
+		}
+	}
+	return 0
 }
 
 func readOnyxQoS(cli *transport.CLI, ports []model.Interface) error {
@@ -192,4 +239,15 @@ func parseOnyxECN(byName map[string]*model.Interface, congestion string) {
 			}
 		}
 	}
+}
+
+func (d device) CheckQoS(ctx context.Context, ports []string) ([]model.CommandResult, error) {
+	commands := []string{"show dcb priority-flow-control", "show qos"}
+	for _, port := range ports {
+		if !onyxPort.MatchString(port) {
+			return nil, errors.New("invalid Onyx port")
+		}
+		commands = append(commands, "show interfaces ethernet "+strings.TrimPrefix(port, "Eth")+" congestion-control")
+	}
+	return transport.CheckSwitch(ctx, d.address, d.config, startCLI, commands)
 }

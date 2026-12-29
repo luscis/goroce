@@ -83,12 +83,14 @@ func TestOnyxSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := New(addr, config)
-	for _, sample := range []bool{false, true} {
-		cmds := []string{"no cli session paging enable", "show interfaces ethernet status", "show interfaces ethernet counters"}
+	for _, mode := range []string{"inventory", "sample"} {
+		sample := mode != "inventory"
+		cmds := []string{"no cli session paging enable", "show inventory", "show interfaces ethernet counters", "show interfaces ethernet status", "show interfaces ethernet counters pfc prio 3"}
 		if sample {
-			cmds = append(cmds, cmds[1:]...)
+			cmds = append(cmds, "show interfaces ethernet counters", "show interfaces ethernet counters pfc prio 3")
+
 		} else {
-			cmds = []string{"enable", "no cli session paging enable", "show version", "show interfaces ethernet status", "show interfaces ethernet counters", "show lldp remote", "show lldp interfaces ethernet 1/17 remote",
+			cmds = []string{"enable", "no cli session paging enable", "show inventory", "show version", "show interfaces ethernet status", "show interfaces ethernet counters", "show interfaces ethernet counters pfc prio 3", "show lldp remote", "show lldp interfaces ethernet 1/17 remote",
 				"show dcb priority-flow-control", "show qos", "show interfaces ethernet 1/9 congestion-control", "show interfaces ethernet 1/17 congestion-control", "show interfaces ethernet 1/22 congestion-control", "show interfaces ethernet 1/23/1 congestion-control"}
 		}
 		done := make(chan error, 1)
@@ -99,7 +101,14 @@ func TestOnyxSwitch(t *testing.T) {
 			var read func() (model.Snapshot, error)
 			read, err = d.(device).OpenInterfaceSampler(ctx)
 			for n := 0; n < 2 && err == nil; n++ {
+				before := time.Now()
 				s, err = read()
+				if err == nil && (s.CounterEnd.Before(s.CounterTime) || s.PFCTime.Before(s.CounterEnd) || s.PFCEnd.Before(s.PFCTime)) {
+					t.Fatal("out-of-order counter commands")
+				}
+				if err == nil && (s.CounterTime.Before(before) || s.CounterTime.After(time.Now())) {
+					t.Fatal("missing counter timestamp", s.CounterTime)
+				}
 			}
 		} else {
 			s, err = d.Snapshot(ctx)
@@ -111,11 +120,11 @@ func TestOnyxSwitch(t *testing.T) {
 		if err = <-done; err != nil {
 			t.Fatal(err)
 		}
-		if s.Hostname != "switch-323f82" || len(s.Interfaces) != 4 || s.Interfaces[0].Speed != "25G" || s.Interfaces[2].State != "down" || s.Interfaces[3].Speed != "100Gx4" {
+		if s.ProductModel != "MSN2010-CB2F" || s.Hostname != "switch-323f82" || len(s.Interfaces) != 4 || s.Interfaces[0].Speed != "25G" || s.Interfaces[2].State != "down" || s.Interfaces[3].Speed != "100Gx4" {
 			t.Fatal(s)
 		}
 		counters := s.Interfaces[1].Counters
-		for name, want := range map[string]uint64{"rx_bytes": 9007199254740993, "rx_packets": 30, "tx_bytes": 789, "tx_packets": 88, "rx_ecn_marks": 3, "tx_ecn_marks": 11, "tx_dropped": 5, "rx_errors": 4, "tx_pause_packets": 19} {
+		for name, want := range map[string]uint64{"rx_bytes": 9007199254740993, "rx_packets": 30, "tx_bytes": 789, "tx_packets": 88, "rx_ecn_marks": 3, "tx_ecn_marks": 11, "tx_dropped": 5, "rx_errors": 4, "tx_pause_packets": 19, "tx_prio3_pause": 17, "rx_prio3_pause": 6, "tx_prio3_pause_duration_raw": 1024} {
 			if counters[name] == nil || *counters[name] != want {
 				t.Fatal(name, counters)
 			}
@@ -129,7 +138,7 @@ func TestOnyxSwitch(t *testing.T) {
 	}
 }
 
-func onyxSession(l net.Listener, cfg *ssh.ServerConfig, commands []string) error {
+func serveOnyx(l net.Listener, cfg *ssh.ServerConfig, serve func(ssh.Channel) error) error {
 	conn, err := l.Accept()
 	if err != nil {
 		return err
@@ -153,21 +162,39 @@ func onyxSession(l net.Listener, cfg *ssh.ServerConfig, commands []string) error
 		}
 		r.Reply(true, nil)
 	}
-	const prompt = "switch-323f82 [standalone: master] "
-	mode := "#"
-	if commands[0] == "enable" {
-		mode = ">"
-	}
-	fmt.Fprint(ch, "NVIDIA Onyx Switch Management\r\n", prompt, mode, " ")
-	in := bufio.NewScanner(ch)
-	for _, expected := range commands {
-		if !in.Scan() || in.Text() != expected {
-			return fmt.Errorf("expected %s got %s", expected, in.Text())
+	return serve(ch)
+}
+
+func onyxSession(l net.Listener, cfg *ssh.ServerConfig, commands []string) error {
+	return serveOnyx(l, cfg, func(ch ssh.Channel) error {
+		const prompt = "switch-323f82 [standalone: master] "
+		mode := "#"
+		if commands[0] == "enable" {
+			mode = ">"
 		}
-		payload := map[string]string{"show version": "Product release: 3.10.4006", "show interfaces ethernet status": onyxTable, "show interfaces ethernet counters": onyxCounts, "show lldp remote": onyxPeers, "show lldp interfaces ethernet 1/17 remote": onyxDetail}[expected]
-		fmt.Fprint(ch, expected, "\r\n", payload, "\r\n", prompt, "# ")
-	}
-	return nil
+		fmt.Fprint(ch, "NVIDIA Onyx Switch Management\r\n", prompt, mode, " ")
+		in := bufio.NewScanner(ch)
+		for _, expected := range commands {
+			if !in.Scan() || in.Text() != expected {
+				return fmt.Errorf("expected %s got %s", expected, in.Text())
+			}
+			payload := map[string]string{"show inventory": "CHASSIS MSN2010-CB2F TEST", "show version": "Product release: 3.10.4006\nProduct model: x86onie", "show interfaces ethernet status": onyxTable, "show interfaces ethernet counters": onyxCounts, "show interfaces ethernet counters pfc prio 3": `Eth1/17:
+    PFC 3:
+        Rx:
+            6 pause packets
+        Tx:
+            17 pause packets
+            1,024 pause duration
+    PFC 4:
+        Tx:
+            89 pause packets
+Eth1/22:
+    Tx:
+        89 pause packets`, "show lldp remote": onyxPeers, "show lldp interfaces ethernet 1/17 remote": onyxDetail}[expected]
+			fmt.Fprint(ch, expected, "\r\n", payload, "\r\n", prompt, "# ")
+		}
+		return nil
+	})
 }
 
 func TestOnyxIncomplete(t *testing.T) {
@@ -262,5 +289,13 @@ Interface ethernet: 1/4/1:
 	addOnyxQoS(ports, "% Access denied", "", "")
 	if ports[1].QoS != nil || ports[1].OnyxQoS != nil {
 		t.Fatal("missing readback must stay unknown")
+	}
+}
+
+func TestChassisRequired(t *testing.T) {
+	for _, raw := range []string{"Product model: x86onie", "MGMT MSN2010-CB2F", "CHASSIS MSN2010-CB2F2", "CHASSIS MSN2100-CB2F\nMGMT MSN2010-CB2F"} {
+		if sn2010Inventory(raw) {
+			t.Fatal(raw)
+		}
 	}
 }

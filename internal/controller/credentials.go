@@ -59,6 +59,7 @@ func (i inventory) credentialRoutes(mux *http.ServeMux, acl accessControl) {
 		mux.HandleFunc(route, record(i.db, action, acl.require("credentials", i.credentials)))
 	}
 	mux.HandleFunc("GET /api/v1/credentials/{id}/public-key", record(i.db, "credential.public", acl.require("credentials", i.credentialPublicKey)))
+	mux.HandleFunc("POST /api/v1/credentials/trust-host", record(i.db, "credential.trust", acl.require("admin", i.trustHost)))
 	mux.HandleFunc("POST /api/v1/devices/test", record(i.db, "device.test", acl.require("scan", i.testDevice)))
 }
 
@@ -357,6 +358,14 @@ func (a *deviceInput) validateSSH() error {
 }
 
 func connectionError(err error) error {
+	var mismatch driver.UnsupportedModel
+	if errors.As(err, &mismatch) {
+		return mismatch
+	}
+	var host *driver.HostKeyError
+	if errors.As(err, &host) {
+		return host
+	}
 	if errors.Is(err, driver.ErrHostTrust) {
 		return driver.ErrHostTrust
 	}
@@ -409,6 +418,7 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	snap, err := d.Snapshot(ctx)
 	if err != nil {
+		i.offerHostKey(w, r, err)
 		http.Error(w, connectionError(err).Error(), 502)
 		return
 	}

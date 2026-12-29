@@ -165,7 +165,7 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 网页和数据 API 均要求认证。未登录的页面跳转到登录页，API 缺少有效凭据返回 401，权限不足返回 403。设备侧 SSH 凭据与实验变更审批令牌各自独立。
 
-只有管理员可列出、签发、编辑权限和撤销令牌。新令牌的有效期为 1–365 天，明文只显示一次，数据库只存摘要及管理信息。撤销对后续请求立即生效。
+只有管理员可列出、签发、编辑权限和撤销令牌。在「设置 → Token 与权限」中，可按名称、编号或权限搜索，按有效、已过期或已撤销筛选。表格列表默认每页显示 10 条。新令牌的有效期为 1–365 天，明文只显示一次，数据库只存摘要及管理信息。撤销对后续请求立即生效。
 
 - `devices` 允许录入、修改和删除设备。
 - `credentials` 管理与使用 SSH 凭据。签发、撤销脚本和绑定凭据还需 `devices`。
@@ -253,7 +253,7 @@ Linux HCA 分方向比较同一时间段的物理口总流量和 RDMA 流量。�
 管理员或持有 `audit` 权限的用户可在「设置 → 审计」按时间范围、操作分类、成功或失败、令牌名及设备名筛选。点击记录查看审计编号、本地和 UTC 时间、操作人、来源 IP、访问方式、操作标识、对象和 HTTP 结果。支持按 IP 或 web、cli、api、node 查询。来源 IP 取控制器直接连接的对端，使用 SSH 隧道时通常是 127.0.0.1。访问方式依据会话类型、GoRoCE 命令行标记或节点注册入口区分，仅供排查。升级前的记录显示「未记录」。关闭详情后保留查询条件和当前页。登录、退出、令牌变更、设备录入与扫描、注册、网络与无损参数保存及仿真变更均有记录。不记录认证请求头、令牌、完整请求正文或设备凭据。操作记录从启用该版本开始保存在本机 SQLite 中，原有仿真变更历史仍在仿真页面查看。
 
 - `POST /api/v1/session` 以 Bearer 令牌登录。使用响应的 `Session` 作为 `Authorization: Session <会话凭据>`，通过 `GET /api/v1/session` 核对身份，`DELETE /api/v1/session` 退出。
-- `GET /api/v1/operations` 返回最近 25 条记录，使用返回的 `Before` 作为 `before` 查询更早的记录。支持 `group`、`result`、`q` 和 `since`（起始时间，含该秒的 Unix 时间戳）筛选。
+- `GET /api/v1/operations` 默认返回最近 25 条记录，可用 `limit` 指定每页 1–25 条。使用返回的 `Before` 作为 `before` 查询更早的记录。支持 `group`、`result`、`q` 和 `since`（起始时间，含该秒的 Unix 时间戳）筛选。
 
 ### 搜索与接线发现
 
@@ -303,9 +303,12 @@ Linux 服务器重新扫描后显示逻辑 CPU 数量和短时占用率、系统
 
 - 有 `scan` 权限时，已托管节点或 Linux inventory 节点的「无损参数」页默认显示优先级 3 的 NP、RP 和 PFC 缓存。下发前点击「重新读取」获取节点当前值。页面分别显示当前值、读取时间和已保存目标。各卡值不一致或缺少回读时，核对下方逐口明细再选择。回读不保存目标，也不下发配置。
 - 同一节点的所有 RoCE 网卡共用 NP 通知和 RP 响应设置，包含 Bond 的各个 RDMA 成员口。Linux inventory 尝试读取 [MLNX_EN 的 ECN sysfs 开关](https://docs.nvidia.com/networking/display/mlnxenv23102131201lts/ethernet-network.pdf#page=58)和 [dcb pfc](https://man7.org/linux/man-pages/man8/dcb-pfc.8.html) 的优先级 3 状态。
+- 手动或后台扫描 Onyx、NX-OS 和 SONiC 交换机时，按端口核对已保存目标与优先级 3 的回读。交换机列表显示告警端口数，详情页可展开「扫描告警」查看差异。「告警与事件」的「仅看无损配置」可查看差异和解除记录。相同差异不重复告警，扫描失败或缺少回读时保留已确认的差异。未指定的 PFC 端口不参与 PFC 核对。Onyx 的标记概率仅保存在本地，不下发，也不参与核对。
 - 交换机统一配置 ECN 标记开关、Kmin 和 Kmax（KiB）及标记概率（1–100%）。RDMA / ECN 和 PFC 分别选择优先级和端口。未选 RDMA / ECN 的端口关闭 ECN 标记。未选 PFC 的端口保留原有 PFC 配置。复制当前 RDMA 端口选择只复制一次，之后两组选择互不影响。SONiC 驱动尝试读取 [QoS 表](https://github.com/sonic-net/sonic-buildimage/blob/master/files/build_templates/qos_config.j2) 中端口的 PFC 掩码、队列 3 对应的 WRED 绿色曲线。缺失、不支持或不能精确表示为 KiB 的参数显示为未知。
 - 使用 `nxos-ssh` 接入 [Cisco Nexus 93180YC-FX3](device-onboarding.md#交换机准备)。打开页面或重新读取时，控制器查询 CoS 3 的 PFC 和 QoS 组 3 的出口 ECN 策略。
-- 展开「等价命令」查看设备回读、当前表单或核对命令。可切换到单个端口并复制。修改表单后自动切换至表单预览。Onyx 命令依赖实际 TC 映射。NX-OS 预览需核对现有策略绑定。SONiC 显示 CONFIG_DB 片段，规划设备和 FakeNOS 显示 NX-OS 示例。复制不会保存目标或执行命令。
+- 展开「等价命令」查看设备回读、当前表单或核对命令。可切换到单个端口并复制。修改表单后自动切换至表单预览。Onyx 命令依赖实际 TC 映射。NX-OS 预览需核对现有策略绑定。SONiC 显示 CONFIG_DB 片段，规划设备和 FakeNOS 显示 NX-OS 示例。复制不会保存目标或执行命令。持有 `scan` 权限时，选择「核对命令 → 执行回读命令」可直接查看逐条输出。控制器仅执行驱动生成的查询。端口筛选只影响逐口命令，全局 QoS 表仍整表返回。切换来源或端口会清除上次输出。
+- 展开 ECN 下方的「参数说明」可查看 Kmax 上限。Onyx「重新读取」尝试在配置模式获取 [`maximum-absolute ?` 的范围](https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=494)，展示查询端口和 TC，不提交配置行。NX-OS 按型号和系统版本标注 [Cisco 文档范围](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/106x/configuration/qos/cisco-nexus-9000-series-nx-os-quality-of-service-configuration-guide-106x/m-configuring-queuing-and-scheduling.html)。SONiC 在扫描时尝试读取 [STATE_DB 的整机 MMU 容量](https://github.com/sonic-net/sonic-swss/blob/master/doc/swss-schema.md#buffer_max_param_table)。整机容量不保证单队列可用。无法确认端口上限时显示未知。
+- **Onyx 端口下发**。需绑定 SSH 凭据，具备设备配置权限以及控制器的 `scan`、`qos` 和 `apply` 权限。保存优先级 3 目标或「载入已保存目标」，点击「预览并下发交换机端口配置」。检查所有变更，特别是未选 ECN 的端口会关闭 ECN。排空业务后再确认。确认前重新核对设备、目标和端口状态，执行后回读核验。仅修改运行配置，未写入启动配置。中断时可能仅部分生效，请立即回读。PFC 模式影响端口所有优先级，控制器不修改全局 PFC 掩码，也不强制应答设备确认提示。Onyx 命令不支持指定标记概率，该值只保存在本地。
 - 对 Onyx 交换机，有 `scan` 权限时，「无损参数」默认展示优先级 3 的缓存配置，点击「重新读取」可回读当前配置。ECN 和 PFC 分别勾选运行中启用的端口，逐口表显示信任模式、TC、阈值及 PFC 管理模式和运行状态。各端口阈值不同时请查看明细。相对阈值保留百分比，标记概率未回读时留空。设备允许两个阈值相同，保存本地目标仍需 Kmin 小于 Kmax 并填写概率。可点击「载入已保存目标」切换至本地配置。
 - 其余设备的 PFC 默认保持原配置。显式选择开启或关闭才设置所选优先级的 PFC 目标。配置状态和 PFC 帧计数分别展示。
 - 使用具备 qos 权限的会话或令牌保存目标，每台设备共享一份参数和一个版本号。规划与已接入设备分别存储，不会自动修改硬件。GET 和 PUT 使用同一地址，例如 `/api/v1/qos?id=5&name=node-001`。PUT 需传入上次读取的 Revision、整机 RDMAPriority 和 QoS 对象。旧客户端省略 RDMAPriority 时保留原值。交换机还需提交 EnabledPorts 数组，空数组表示全不启用 RDMA / ECN。显式设置 `QoS.PFC` 时同时提交 `PFCPriority`（0–7）和非空的 `PFCPorts` 数组。省略 `QoS.PFC` 表示保持设备原配置。并发冲突返回 409。旧版各端口参数有差异时，需重新确认整机参数并保存。

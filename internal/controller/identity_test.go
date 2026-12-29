@@ -577,7 +577,10 @@ func TestDirectSSH(t *testing.T) {
 	known := filepath.Join(t.TempDir(), "known_hosts")
 	t.Setenv("GOROCE_SSH_KNOWN_HOSTS", known)
 	a := deviceInput{Name: "node-15-3", Driver: "linux-ssh", Target: addr, Credential: &credentialInput{Name: "test", Kind: "controller", User: "collector"}}
-	qosCall(t, h, "POST", "devices/test", scenarioToken, a, 400, nil)
+	qosCall(t, h, "POST", "devices/test", scenarioToken, a, 502, nil)
+	if _, err := os.Stat(known); !os.IsNotExist(err) {
+		t.Fatal("testing an unknown host must not trust it automatically")
+	}
 	writeHost := func(pub ssh.PublicKey) {
 		if err := os.WriteFile(known, []byte(knownhosts.Line([]string{addr}, pub)+"\n"), 0600); err != nil {
 			t.Fatal(err)

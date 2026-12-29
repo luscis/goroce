@@ -8,18 +8,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
 // Restrict the query to QoS tables. Some SONiC accounts only expose counters.
 const sonicQoSCommand = "sonic-cfggen -d --var-json PORT_QOS_MAP && sonic-cfggen -d --var-json QUEUE && sonic-cfggen -d --var-json WRED_PROFILE"
 
-func (d device) sonicQoS(ctx context.Context, interfaces []model.Interface) {
+// STATE_DB publishes total available buffer in bytes (sonic-swss BufferOrch).
+const mmuCommand = "sonic-db-cli STATE_DB HGET 'BUFFER_MAX_PARAM_TABLE|global' mmu_size"
+
+func (d device) sonicQoS(ctx context.Context, s *model.Snapshot) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	interfaces := s.Interfaces
 	raw, err := d.shell.Run(ctx, d.shell.Target, sonicQoSCommand)
 	if err != nil {
 		return
+	}
+	if size, err := d.shell.Run(ctx, d.shell.Target, mmuCommand); err == nil {
+		if n, err := strconv.ParseUint(strings.TrimSpace(string(size)), 10, 53); err == nil {
+			s.MMUBytes = n
+		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var ports map[string]struct {
@@ -77,4 +87,11 @@ func (d device) sonicQoS(ctx context.Context, interfaces []model.Interface) {
 			nic.QoS = &q
 		}
 	}
+}
+
+func (d device) CheckQoS(ctx context.Context, _ []string) ([]model.CommandResult, error) {
+	return transport.RunChecks(append(strings.Split(sonicQoSCommand, " && "), mmuCommand), func(cmd string) (string, error) {
+		raw, err := d.shell.Run(ctx, d.shell.Target, cmd)
+		return string(raw), err
+	}), nil
 }

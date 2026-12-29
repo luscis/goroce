@@ -13,12 +13,15 @@ import (
 )
 
 type CLI struct {
-	in       io.Writer
-	out      io.Reader
-	Hostname string
+	in               io.Writer
+	out              io.Reader
+	Hostname         string
+	ProductModel     string
+	ProductVersion   string
+	ReportedHostname string
 }
 
-var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*([>#])$`)
+var switchPrompt = regexp.MustCompile(`^([A-Za-z0-9_.-]+)(?:\s*\[[^\]\r\n]+\])?\s*(\(config(?: interface ethernet [0-9/]+)?\)\s*#|[>#])$`)
 var switchEscape = regexp.MustCompile("\x1b" + `\[[0-9;?]*[a-zA-Z~]`)
 
 func (cli *CLI) Read() (string, string, error) {
@@ -33,6 +36,9 @@ func (cli *CLI) Read() (string, string, error) {
 		if match := switchPrompt.FindStringSubmatch(tail); match != nil && (cli.Hostname == "" || cli.Hostname == match[1]) {
 			cli.Hostname = match[1]
 			return strings.ReplaceAll(switchEscape.ReplaceAllString(s[:last], ""), "\r", ""), match[2], nil
+		}
+		if strings.HasSuffix(strings.ToLower(tail), "[y/n]") || strings.HasSuffix(strings.ToLower(tail), "(y/n)") {
+			return "", "", errors.New("switch requires interactive confirmation")
 		}
 		if strings.HasSuffix(strings.ToLower(tail), "password:") {
 			return "", "", errors.New("switch enable requires a separate password")
@@ -62,6 +68,47 @@ func (cli *CLI) Run(command string) (string, error) {
 		return "", errors.New("switch privileged mode unavailable")
 	}
 	return raw, nil
+}
+
+// ConfigureStep requires the expected prompt and a clean response. Never
+// answer confirmations or continue sending commands after an unexpected reply.
+func (cli *CLI) ConfigureStep(command, want string) error {
+	if strings.ContainsAny(command, "\r\n?") {
+		return errors.New("invalid configuration line")
+	}
+	if _, err := io.WriteString(cli.in, command+"\n"); err != nil {
+		return err
+	}
+	raw, mode, err := cli.Read()
+	if err != nil {
+		return err
+	}
+	reply := strings.TrimSpace(raw)
+	if strings.ReplaceAll(mode, " ", "") != strings.ReplaceAll(want, " ", "") || (reply != "" && reply != command) {
+		return errors.New("unexpected reply to configuration command")
+	}
+	return nil
+}
+
+// ConfigHelp ends an interactive session with a context help request.
+// Never submit the partial command or reuse the terminal with it pending.
+func (cli *CLI) ConfigHelp(prefix string) (io.Reader, error) {
+	if strings.ContainsAny(prefix, "\r\n?") {
+		return nil, errors.New("invalid CLI help prefix")
+	}
+	if _, err := io.WriteString(cli.in, "configure terminal\n"); err != nil {
+		return nil, err
+	}
+	_, mode, err := cli.Read()
+	if err != nil || !strings.HasPrefix(mode, "(config)") {
+		return nil, errors.New("configuration help unavailable")
+	}
+	in := cli.in
+	cli.in = io.Discard
+	if _, err := io.WriteString(in, prefix+" ?"); err != nil {
+		return nil, err
+	}
+	return io.LimitReader(cli.out, 8192), nil
 }
 
 func ConnectSwitch(ctx context.Context, address string, config *ssh.ClientConfig) (*CLI, func(), error) {

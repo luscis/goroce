@@ -26,7 +26,7 @@ const nxTestInterfaces = `{"TABLE_interface":{"ROW_interface":[
  {"interface":"Ethernet1/49/2","state":"up","eth_speed":"25 Gb/s"}
 ]}}`
 const nxTestPFC = `{"TABLE_pfc_interface":{"ROW_pfc_interface":[
- {"if_name_str":"Eth1/1","admin":"On","oper":"On","cos-list":"2-4,6"},
+ {"if_name_str":"Eth1/1","admin":"On","oper":"On","cos-list":"2-4,6","tx_ppp_cos_3":"1,024","rx_ppp_cos_3":2,"tx-stats":2048},
  {"if_name_str":"Eth1/2","admin":"Auto","oper":"Off"}
 ]}}`
 const nxTestPolicy = `policy-map type queuing ROCE
@@ -91,29 +91,26 @@ func TestNXOSSession(t *testing.T) {
 				}
 				input := bufio.NewScanner(ch)
 				fmt.Fprint(ch, "leaf-a0# ")
-				cmds := []string{"terminal length 0"}
-				if mode == transport.Full {
-					cmds = append(cmds, "show version | json")
-				}
+				cmds := []string{"terminal length 0", "show version | json"}
 				cmds = append(cmds, "show interface | json")
 				if mode == transport.Full {
 					cmds = append(cmds, "show lldp neighbors detail | json")
 				}
 				if mode == transport.Sample {
-					cmds = append(cmds, "show interface | json")
+					cmds = append(cmds, "show interface priority-flow-control detail | json", "show interface | json", "show interface priority-flow-control detail | json")
 				} else {
-					cmds = append(cmds, "show interface priority-flow-control | json", "show running-config ipqos")
+					cmds = append(cmds, "show interface priority-flow-control detail | json", "show running-config ipqos")
 				}
 				for _, cmd := range cmds {
 					if !input.Scan() || input.Text() != cmd {
 						return fmt.Errorf("expected %s got %s", cmd, input.Text())
 					}
 					raw := map[string]string{
-						"show version | json":                         `{"chassis_id":"Nexus9000 C93180YC-FX3 chassis","kickstart_ver_str":"10.3(4a)"}`,
-						"show interface | json":                       nxTestInterfaces,
-						"show lldp neighbors detail | json":           `{"TABLE_nbor_detail":{"ROW_nbor_detail":{"l_port_id":"Ethernet1/1","port_id":"aaaa.bbbb.cccc","port_desc":"enp1s0f0","sys_name":"node-1"}},"neigh_count":1}`,
-						"show interface priority-flow-control | json": nxTestPFC,
-						"show running-config ipqos":                   nxTestPolicy,
+						"show version | json":                                `{"chassis_id":"Nexus9000 C93180YC-FX3 chassis","kickstart_ver_str":"10.3(4a)"}`,
+						"show interface | json":                              nxTestInterfaces,
+						"show lldp neighbors detail | json":                  `{"TABLE_nbor_detail":{"ROW_nbor_detail":{"l_port_id":"Ethernet1/1","port_id":"aaaa.bbbb.cccc","port_desc":"enp1s0f0","sys_name":"node-1"}},"neigh_count":1}`,
+						"show interface priority-flow-control detail | json": nxTestPFC,
+						"show running-config ipqos":                          nxTestPolicy,
 					}[cmd]
 					fmt.Fprint(ch, cmd, "\r\n", raw, "\r\nleaf-a0# ")
 				}
@@ -160,7 +157,7 @@ func TestNXOSSession(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		s, err := read()
-		if err != nil || len(s.Interfaces) != 3 || s.Interfaces[0].QoS != nil {
+		if err != nil || len(s.Interfaces) != 3 || s.Interfaces[0].QoS != nil || *s.Interfaces[0].Counters["tx_prio3_pause"] != 1024 || *s.Interfaces[0].Counters["rx_prio3_pause"] != 2 {
 			t.Fatal(s, err)
 		}
 	}
@@ -186,5 +183,18 @@ func TestNXOSPartial(t *testing.T) {
 	addNXQoS(p, "denied", strings.Split(nxTestPolicy, "system qos")[0])
 	if p[0].QoS != nil {
 		t.Fatal("unbound policy")
+	}
+}
+
+func TestChassisRequired(t *testing.T) {
+	for _, raw := range []string{"N9K-C93180YC-FX3", "Nexus9000 C93180YC-FX3 chassis", "93180YC-FX3"} {
+		if !nexus93180.MatchString(raw) {
+			t.Fatal(raw)
+		}
+	}
+	for _, raw := range []string{"", "Nexus9000 C93180YC-FX3S chassis", "C93180YC-FX3-EX", "N9K-C9332D-H2R"} {
+		if nexus93180.MatchString(raw) {
+			t.Fatal(raw)
+		}
 	}
 }

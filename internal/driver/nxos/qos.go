@@ -1,12 +1,15 @@
 package nxos
 
 import (
+	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/internal/ethernet"
+	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
@@ -172,4 +175,15 @@ func nxKiB(raw string) int {
 		return v * 1024
 	}
 	return -1
+}
+
+func (d device) CheckQoS(ctx context.Context, ports []string) ([]model.CommandResult, error) {
+	commands := []string{"show interface priority-flow-control", "show running-config ipqos"}
+	if len(ports) == 1 {
+		if !ethernet.Valid(ports[0]) {
+			return nil, errors.New("invalid NX-OS port")
+		}
+		commands = append(commands, "show queuing interface ethernet "+strings.TrimPrefix(ethernet.Short(ports[0]), "Eth"))
+	}
+	return transport.CheckSwitch(ctx, d.address, d.config, startCLI, commands)
 }

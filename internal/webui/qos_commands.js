@@ -1,8 +1,69 @@
-// Generate text only. The command view has no transport or write endpoint.
-function mountQoSCommands(root, device, snapshot) {
-  const driver = device?.Driver;
-  const onyx = driver === "onyx-ssh", sonic = driver === "sonic-ssh";
-  const hardware = onyx || sonic || driver === "nxos-ssh";
+// Keep the command transcript scrollable without moving the action buttons.
+function createSwitchCommandDialog(title, subject) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "actionDialog switchCommandDialog";
+  dialog.setAttribute("aria-label", title);
+  dialog.innerHTML = `<div class="row"><h2>${icon("tune")}${esc(title)}</h2><small>${esc(subject)}</small></div>
+    <div class="commandBody">
+      <div role="status"></div>
+      <pre tabindex="0" class="checkOutput" aria-label="${esc(title)}"></pre>
+      <p class="actionWarning" hidden></p>
+    </div>
+    <div class="actionButtons">
+      <button type="button" data-cancel autofocus>${tr("关闭", "Close")}</button>
+      <button type="button" data-accept class="destructive" hidden>${tr("确认下发", "Apply")}</button>
+    </div>`;
+  const output = dialog.querySelector("pre"), status = dialog.querySelector("[role=status]");
+  const close = dialog.querySelector("[data-cancel]"), accept = dialog.querySelector("[data-accept]");
+  const warning = dialog.querySelector(".actionWarning");
+  // Measure the populated dialog once, including the warning and buttons.
+  // Keep that height as the operation advances. Only viewport changes reflow it.
+  let shown = false;
+  function fitHeight() {
+    dialog.style.height = "fit-content";
+    dialog.style.height = Math.ceil(dialog.getBoundingClientRect().height) + "px";
+  }
+  function progress(text, failed = false) {
+    status.textContent = text;
+    status.classList.toggle("failure", failed);
+    if (shown) return;
+    shown = true;
+    document.body.append(dialog);
+    dialog.showModal();
+    fitHeight();
+    window.addEventListener("resize", fitHeight);
+  }
+  close.onclick = () => dialog.close();
+  dialog.onclose = () => {
+    window.removeEventListener("resize", fitHeight);
+    dialog.remove();
+  };
+  function confirm(text) {
+    warning.textContent = text;
+    warning.hidden = accept.hidden = false;
+    close.textContent = tr("取消", "Cancel");
+    progress(tr("请核对以下待下发命令", "Review the commands before applying"));
+    return new Promise(resolve => {
+      const cancel = () => resolve(false);
+      dialog.addEventListener("close", cancel, { once: true });
+      accept.onclick = () => {
+        dialog.removeEventListener("close", cancel);
+        warning.hidden = accept.hidden = true;
+        close.textContent = tr("关闭", "Close");
+        close.focus();
+        resolve(true);
+      };
+    });
+  }
+  return { output, progress, confirm };
+}
+
+// Only the verification tab can request a driver-defined readback.
+function mountQoSCommands(root, device, request, snapshot) {
+  const driver = switchModel(device?.Driver);
+  const onyx = driver === "nvidia-msn2010-cb2f", sonic = driver === "sonic-ssh";
+  const hardware = onyx || sonic || driver === "cisco-93180yc-fx3";
+  const canCheck = hardware && device.ID && currentUser.Permissions.some(p => p === "admin" || p === "scan");
   const platform = onyx ? "NVIDIA Onyx" : sonic ? "SONiC" : "Cisco NX-OS";
   const panel = document.createElement("details");
   panel.className = "panel qosCommands";
@@ -14,12 +75,57 @@ function mountQoSCommands(root, device, snapshot) {
         <option value="check">${tr("核对命令", "Verification commands")}</option>
       </select>
       <select data-port aria-label="${tr("命令端口", "Command port")}"></select>
-    </div><button type="button">${glyph("copy")}${tr("复制命令", "Copy commands")}</button></div>
+    </div><div class="buttons"><button type="button">${glyph("copy")}${tr("复制命令", "Copy commands")}</button>
+    <button type="button" data-check hidden>${glyph("reload")}${tr("执行回读命令", "Run verification commands")}</button></div></div>
     <small class="commandNote"></small><pre tabindex="0"></pre><small role="status"></small>`;
   root.querySelector(".qosObserved").before(panel);
   const source = panel.querySelector("[data-source]"), port = panel.querySelector("[data-port]");
   const copy = panel.querySelector("button"), out = panel.querySelector("pre");
   const status = panel.querySelector("[role=status]");
+  const check = panel.querySelector("[data-check]");
+  let seq = 0;
+  function clearResults() {
+    seq++;
+    status.textContent = "";
+    check.disabled = false;
+  }
+  check.onclick = async () => {
+    if (!canCheck || source.value !== "check" || check.disabled) return;
+    clearResults();
+    const run = seq;
+    check.disabled = true;
+    status.textContent = tr("正在读取交换机配置…", "Reading switch settings…");
+    const { output, progress } = createSwitchCommandDialog(
+      tr("交换机回读结果", "Switch verification results"),
+      deviceLabel(device.Name) + " · " + port.selectedOptions[0].textContent,
+    );
+    try {
+      const results = await request(`/api/v1/devices/${device.ID}/qos/check`, "POST", {
+        Revision: device.Revision, Port: port.value,
+      });
+      if (run !== seq || !panel.isConnected) return;
+      let failures = 0;
+      for (const result of results) {
+        const title = document.createElement("strong");
+        title.textContent = result.Command;
+        if (result.Failed) {
+          failures++;
+          title.className = "failure";
+          title.textContent += tr(" · 失败", " · Failed");
+        }
+        if (output.childNodes.length) output.append("\n\n");
+        output.append(title, "\n", result.Output || tr("无输出", "No output"));
+      }
+      progress(tr(`回读结果 · ${results.length} 条，失败 ${failures} 条`, `Results · ${results.length} commands, ${failures} failed`), failures > 0);
+    } catch (err) {
+      if (run === seq && panel.isConnected) progress(err.message, true);
+    } finally {
+      if (run === seq) {
+        check.disabled = false;
+        status.textContent = "";
+      }
+    }
+  };
   function render() {
     panel.hidden = false;
     if (!panel.open) return;
@@ -33,7 +139,7 @@ function mountQoSCommands(root, device, snapshot) {
     panel.querySelector(".commandNote").textContent = note;
     out.textContent = text || tr("缺少可转换的参数，请核对接口回读或补全表单。", "No commands available. Check readback or complete the form.");
     copy.disabled = !text;
-    status.textContent = "";
+    check.hidden = !canCheck || source.value !== "check" || !text;
   }
   copy.onclick = async () => {
     try {
@@ -44,16 +150,17 @@ function mountQoSCommands(root, device, snapshot) {
       status.textContent = tr("已选中，请手动复制", "Selected. Copy manually.");
     }
   };
-  panel.ontoggle = source.onchange = port.onchange = render;
+  panel.ontoggle = render;
+  source.onchange = port.onchange = () => { clearResults(); render(); };
   return {
     render,
-    target() { source.value = "target"; },
-    reset() { panel.hidden = true; source.selectedIndex = 0; out.textContent = ""; },
+    target() { clearResults(); source.value = "target"; },
+    reset() { clearResults(); panel.hidden = true; source.selectedIndex = 0; out.textContent = ""; },
   };
 }
 
 function switchCommandText(driver, source, { priority, pfcPriority, ports }) {
-  const onyx = driver === "onyx-ssh", sonic = driver === "sonic-ssh";
+  const onyx = driver === "nvidia-msn2010-cb2f", sonic = driver === "sonic-ssh";
   const actual = source === "actual";
   const notes = new Set(), lines = [], profiles = new Map();
   if (actual) priority = pfcPriority = 3;
@@ -66,6 +173,7 @@ function switchCommandText(driver, source, { priority, pfcPriority, ports }) {
     if (sonic) {
       for (const table of ["PORT_QOS_MAP", "QUEUE", "WRED_PROFILE"])
         lines.push("sonic-cfggen -d --var-json " + table);
+      lines.push("sonic-db-cli STATE_DB HGET 'BUFFER_MAX_PARAM_TABLE|global' mmu_size");
     } else if (onyx) {
       lines.push("show dcb priority-flow-control", "show qos");
       for (const { name } of ports)

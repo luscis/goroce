@@ -41,16 +41,24 @@ type sample struct {
 	Simulated bool
 }
 type metric struct {
-	EnvironmentID string           `json:",omitempty"`
-	DeviceID      int64            `json:",omitempty"`
-	Physical      *portObservation `json:",omitempty"`
-	history       []trafficSample
-	bytesValid    bool
-	hca           bool
-	Snapshot      *congestionSnapshot `json:",omitempty"`
-	EventID       int64               `json:",omitempty"`
-	Impact        *pathImpact         `json:",omitempty"`
-	IsSwitch      bool
+	QoSDifferences []qosDifference  `json:",omitempty"`
+	EnvironmentID  string           `json:",omitempty"`
+	DeviceID       int64            `json:",omitempty"`
+	Physical       *portObservation `json:",omitempty"`
+	history        []trafficSample
+	trend          *portTrend
+	period         time.Duration
+	bytesValid     bool
+	reportedPFC    bool
+	pfcHistory     [preSlots]*pfcInterval
+	PFCDirection   string     `json:",omitempty"`
+	PFCSend        *pfcSend   `json:",omitempty"`
+	PFCDetail      *pfcDetail `json:",omitempty"`
+	hca            bool
+	Snapshot       *congestionSnapshot `json:",omitempty"`
+	EventID        int64               `json:",omitempty"`
+	Impact         *pathImpact         `json:",omitempty"`
+	IsSwitch       bool
 	reading
 	Name, Plane, Expected, Status string
 	Time                          time.Time
@@ -114,7 +122,7 @@ func advance(old metric, r reading, now time.Time) metric {
 	x.RX = 0
 	x.TX = 0
 	x.ECN = 0
-	x.PFC = false
+	x.beginPFC()
 	x.Status = "未知"
 	dt := now.Sub(old.Time).Seconds()
 	delta := map[string]uint64{}
@@ -142,7 +150,10 @@ func advance(old metric, r reading, now time.Time) metric {
 	x.Status = "正常"
 	x.RX = float64(delta["rx_bytes"]) * 8 / dt / 1e9
 	x.TX = float64(delta["tx_bytes"]) * 8 / dt / 1e9
-	x.PFC = delta["pfc_frames"] > 0
+	x.trackPFC(old, func(key string) (uint64, bool) {
+		v, ok := delta[key]
+		return v, ok
+	})
 	x.clean++
 	if delta["queue_drops"] > 0 {
 		x.Drop = true
@@ -284,6 +295,7 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 			trace(x.Snapshot, i)
 			m.paths.resolveNICs(x.Snapshot, x.Plane, "snapshot")
 		}
+		x.recordPoint()
 		changed := x.Status != p.Status || x.PFC || x.Congested != p.Congested
 		if x.Physical != nil {
 			// Skip routine baseline and polling transitions on physical ports.
@@ -413,10 +425,12 @@ func (m *monitor) configure(plan fabric.Plan) {
 	}
 }
 
+const eventSchema = `CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at TEXT,device TEXT,port TEXT,status TEXT,data BLOB);`
+
 // Configure the expected links and API independently of the sampling transport.
 func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, error) {
 	db := m.db
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at TEXT,device TEXT,port TEXT,status TEXT,data BLOB);
+	_, err := db.Exec(eventSchema + `
  CREATE INDEX IF NOT EXISTS events_port_id ON events(device,port,id);
  CREATE INDEX IF NOT EXISTS events_environment_id ON events(json_extract(CAST(data AS TEXT), '$.EnvironmentID'),id);
  CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY,body BLOB);
@@ -456,6 +470,7 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 		json.NewEncoder(w).Encode(counts)
 	})
 	mux.HandleFunc("GET /api/v1/performance/traffic", m.serveTraffic)
+	mux.HandleFunc("GET /api/v1/performance/trend", m.servePortTrend)
 	mux.HandleFunc("GET /api/v1/performance/stream", m.stream)
 	mux.HandleFunc("GET /api/v1/performance", func(w http.ResponseWriter, r *http.Request) {
 		scope := r.URL.Query().Get("environment")
@@ -514,7 +529,13 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 			q += " AND json_extract(CAST(e.data AS TEXT), '$.EnvironmentID')=?"
 			args = append(args, scope)
 		}
-		if r.URL.Query().Get("type") == "congestion" {
+		switch r.URL.Query().Get("type") {
+		case "qos":
+			q += " AND status IN (?,?)"
+			args = append(args, qosMismatch, qosCleared)
+		case "pfc":
+			q += " AND (" + pfcPredicate + ")"
+		case "congestion":
 			// Filter before limiting and omit later copies of the frozen trace.
 			q += ` AND status IN ('持续拥塞','无损队列丢弃')
 				AND json_extract(CAST(data AS TEXT), '$.Congested') = 1
@@ -545,8 +566,11 @@ func (m *monitor) routes(plan fabric.Plan, next http.Handler) (http.Handler, err
 	if m.endpoints == nil {
 		return mux, nil
 	}
-	for path, q := range map[string]string{"audit": "SELECT json_object('actor',actor,'at',at,'change',json(body)) FROM audit ORDER BY id DESC LIMIT 100", "changes": "SELECT body FROM changes ORDER BY id DESC LIMIT 100"} {
-		mux.HandleFunc("GET /api/v1/"+path, func(w http.ResponseWriter, r *http.Request) {
+	for path, q := range map[string]string{
+		"GET /api/v1/audit":   "SELECT json_object('actor',actor,'at',at,'change',json(body)) FROM audit ORDER BY id DESC LIMIT 100",
+		"GET /api/v1/changes": "SELECT body FROM changes ORDER BY id DESC LIMIT 100",
+	} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			rows, e := db.QueryContext(r.Context(), q)
 			if e != nil {
 				http.Error(w, e.Error(), 500)

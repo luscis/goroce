@@ -153,8 +153,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
   let snapshot = Object.create(null),
     last = "";
   const num = (n) => Number(n).toFixed(2);
-  const warn = (x) => !["正常", "无流量", "采样中"].includes(x.Status);
+  const warn = (x) => !["正常", "无流量", "采样中", "无损配置告警解除"].includes(x.Status);
   const translatedStatus = {
+    "无损配置不一致": "Lossless settings mismatch",
+    "无损配置告警解除": "Lossless settings alert cleared",
     "疑似网卡混用": "Possible shared NIC traffic",
     "网卡混用已恢复": "Shared NIC alert cleared",
     正常: "Healthy",
@@ -204,6 +206,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     return `<span class="incidentState ${state}" title="${esc(hint)}">${incidentLabel(x)}</span>`;
   }
   function eventStatus(x) {
+    if (x.QoSDifferences?.length) {
+      const prefix = x.Status === "无损配置告警解除" ? tr("此前差异 · ", "Previous mismatch · ") : "";
+      return text(x) + `<br><small>${prefix}${esc(qosDifferenceText(x.QoSDifferences))}</small>`;
+    }
     if (!x.Congested) return text(x);
     const overlapping = x.Status === "持续拥塞" ? "" : " · " + text(x);
     return incidentBadge(x) + overlapping + impactButton(x);
@@ -673,12 +679,18 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     tr("搜索设备、接口、时间或告警类型", "Device, port, time or alert type"),
     (x) => [eventTime(x), x.Congested ? incidentLabel(x) : ""],
   );
-  const congestionOnly = document.createElement("button");
-  congestionOnly.id = "congestionOnly";
-  congestionOnly.type = "button";
-  congestionOnly.textContent = tr("仅看拥塞", "Congestion only");
-  congestionOnly.setAttribute("aria-pressed", "false");
-  $("#eventSearch").closest(".liveSearch").prepend(congestionOnly);
+  const filters = ["congestion", "pfc", "qos"].map(type => {
+    const button = document.createElement("button");
+    button.id = type + "Only";
+    button.type = "button";
+    button.textContent = type === "qos" ? tr("仅看无损配置", "Lossless settings only")
+      : type === "pfc" ? tr("仅看 PFC", "PFC only") : tr("仅看拥塞", "Congestion only");
+    button.setAttribute("aria-pressed", "false");
+    button.value = type;
+    return button;
+  });
+  const eventFilter = () => filters.find(b => b.getAttribute("aria-pressed") === "true")?.value || "";
+  $("#eventSearch").closest(".liveSearch").prepend(...filters);
   const getPort = (n, p) => snapshot[n]?.find((x) => x.Port === p);
   function routes() {
     const a = $("#source").value,
@@ -1167,9 +1179,9 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     { once: true },
   );
   let polling = false;
-  congestionOnly.onclick = () => {
-    const pressed = congestionOnly.getAttribute("aria-pressed") !== "true";
-    congestionOnly.setAttribute("aria-pressed", String(pressed));
+  for (const button of filters) button.onclick = () => {
+    const active = eventFilter();
+    for (const b of filters) b.setAttribute("aria-pressed", String(b === button && active !== b.value));
     $("#log").replaceChildren();
     showEvents(null);
     update();
@@ -1178,10 +1190,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     clearTimeout(poll);
     if (signal.aborted || !$("#history").open || polling) return;
     polling = true;
-    const filter = congestionOnly.getAttribute("aria-pressed");
+    const filter = eventFilter();
     try {
-      const events = await get(filter === "true" ? "events?type=congestion" : "events");
-      if (signal.aborted || filter !== congestionOnly.getAttribute("aria-pressed")) return;
+      const events = await get(filter ? "events?type=" + filter : "events");
+      if (signal.aborted || filter !== eventFilter()) return;
       showEvents(
         events.filter((x) => !device || x.Name === device.Name),
         [
@@ -1204,18 +1216,19 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         ],
       );
     } catch {
-      if (signal.aborted || filter !== congestionOnly.getAttribute("aria-pressed")) return;
+      if (signal.aborted || filter !== eventFilter()) return;
       showEvents(null);
       $("#log").textContent = tr("事件读取失败", "Could not load events");
     } finally {
       polling = false;
       if (!signal.aborted && $("#history").open)
-        poll = setTimeout(update, filter === congestionOnly.getAttribute("aria-pressed") ? 1500 : 0);
+        poll = setTimeout(update, filter === eventFilter() ? 1500 : 0);
     }
   }
   $("#history").ontoggle = update;
-  if (global && params.get("alerts") === "congestion") {
-    congestionOnly.setAttribute("aria-pressed", "true");
+  const initialFilter = filters.find(b => b.value === params.get("alerts"));
+  if (global && initialFilter) {
+    initialFilter.setAttribute("aria-pressed", "true");
     $("#history").open = true;
   }
 }

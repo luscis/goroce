@@ -22,6 +22,7 @@ type diagnosticSample struct {
 type diagnosticRDMA struct{ Device, Port, Model, State string }
 
 type diagnosticInterface struct {
+	LinkGbps         float64 `json:",omitempty"`
 	Name, State, PCI string
 	RDMA             *diagnosticRDMA `json:",omitempty"`
 	Counters         map[string]*string
@@ -100,7 +101,7 @@ func (i inventory) sampleDiagnostics(parent context.Context, a asset, d driver.D
 func diagnosticFrom(s driver.Snapshot, revision int64) diagnosticSample {
 	ports := make([]diagnosticInterface, 0, len(s.Interfaces))
 	for _, nic := range s.Interfaces {
-		p := diagnosticInterface{Name: nic.Name, State: nic.State, PCI: nic.PCI, Counters: map[string]*string{}}
+		p := diagnosticInterface{Name: nic.Name, LinkGbps: linkGbps(nic.Speed), State: nic.State, PCI: nic.PCI, Counters: map[string]*string{}}
 		// Preserve single-event deltas even after a byte counter exceeds 2^53.
 		add := func(counters map[string]*uint64) {
 			for key, value := range counters {

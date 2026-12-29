@@ -68,6 +68,9 @@ func TestLoginAndOperations(t *testing.T) {
 		t.Fatal(results)
 	}
 	call("GET", "operations?before=bad", 400)
+	for _, limit := range []string{"0", "26", "bad"} {
+		call("GET", "operations?limit="+limit, 400)
+	}
 	call("GET", "operations?since=-1", 400)
 	call("GET", "operations?since=bad", 400)
 	latest := results.Items[0].At
@@ -86,8 +89,12 @@ func TestLoginAndOperations(t *testing.T) {
 	if len(results.Items) != 25 || results.Before == 0 {
 		t.Fatal("missing page cursor")
 	}
+	read("operations?result=ok&limit=10")
+	if len(results.Items) != 10 || results.Before != results.Items[9].ID {
+		t.Fatal("wrong audit page size or cursor")
+	}
 	cursor := results.Before
-	read("operations?result=ok&before=" + strconv.FormatInt(cursor, 10))
+	read("operations?result=ok&limit=10&before=" + strconv.FormatInt(cursor, 10))
 	if len(results.Items) == 0 || results.Items[0].ID >= cursor {
 		t.Fatal("unstable page cursor")
 	}

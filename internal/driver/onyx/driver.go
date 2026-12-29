@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,27 @@ func (d device) SampleInterfaces(ctx context.Context) (model.Snapshot, error) {
 }
 
 func (d device) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapshot, error), error) {
-	return transport.OpenSwitchSampler(ctx, d.address, d.config, collect)
+	// Reading the full status table before every counters command pushes
+	// a one-second poll over its deadline on older Onyx switches. Cache only
+	// port metadata in this session. Never carry a missing counter forward.
+	var ports []model.Interface
+	var refresh time.Time
+	return transport.OpenSwitchSampler(ctx, d.address, d.config, func(cli *transport.CLI, address string, mode transport.ReadMode) (model.Snapshot, error) {
+		if time.Now().Before(refresh) {
+			s := model.Snapshot{Target: address, Hostname: cli.Hostname, ProductModel: cli.ProductModel, Time: time.Now().UTC(), LLDP: "unavailable", Interfaces: slices.Clone(ports)}
+			err := readCounters(cli, &s, true)
+			return s, err
+		}
+		s, err := collect(cli, address, mode)
+		if err == nil {
+			ports = slices.Clone(s.Interfaces)
+			for k := range ports {
+				ports[k].Counters = nil
+			}
+			refresh = time.Now().Add(15 * time.Second)
+		}
+		return s, err
+	})
 }
 
 func (o device) Capabilities() model.Capabilities {
@@ -62,27 +83,61 @@ func (o device) snapshot(ctx context.Context, readMode transport.ReadMode) (mode
 		return model.Snapshot{}, err
 	}
 	defer closeCLI()
-	return collect(cli, o.address, readMode)
+	s, err := collect(cli, o.address, readMode)
+	if err == nil && readMode == transport.ReadQoS {
+		// Optional help is the last interaction in this one-shot session.
+		// A missing help response must not lose the completed QoS read.
+		timer := time.AfterFunc(2*time.Second, cancel)
+		defer timer.Stop()
+		readKmaxLimit(cli, s.Interfaces)
+	}
+	return s, err
 }
 
-func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (model.Snapshot, error) {
-	s := model.Snapshot{Target: address, Time: time.Now().UTC(), LLDP: "unavailable"}
-	if cli.Hostname == "" {
+func sn2010Inventory(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "CHASSIS" {
+			return f[1] == "MSN2010-CB2F"
+		}
+	}
+	return false
+}
+
+func startCLI(cli *transport.CLI) error {
+	if cli.ProductModel == "" {
 		_, mode, err := cli.Read()
 		if err != nil {
-			return s, err
+			return err
 		}
 
 		if mode == ">" {
 			if _, err = cli.Run("enable"); err != nil {
-				return s, err
+				return err
 			}
 		}
 		if _, err = cli.Run("no cli session paging enable"); err != nil {
-			return s, err
+			return err
 		}
+		// Product model in show version is the generic x86onie platform.
+		raw, err := cli.Run("show inventory")
+		if err != nil {
+			return err
+		}
+		if !sn2010Inventory(raw) {
+			return model.UnsupportedModel("NVIDIA MSN2010-CB2F")
+		}
+		cli.ProductModel = "MSN2010-CB2F"
 	}
-	s.Hostname = cli.Hostname
+	return nil
+}
+
+func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (model.Snapshot, error) {
+	s := model.Snapshot{Target: address, Time: time.Now().UTC(), LLDP: "unavailable"}
+	if err := startCLI(cli); err != nil {
+		return s, err
+	}
+	s.Hostname, s.ProductModel = cli.Hostname, cli.ProductModel
 	if readMode == transport.Full {
 		version, err := cli.Run("show version")
 		if err != nil {
@@ -90,37 +145,25 @@ func collect(cli *transport.CLI, address string, readMode transport.ReadMode) (m
 		}
 		for _, line := range strings.Split(version, "\n") {
 			key, v, _ := strings.Cut(line, ":")
-			switch strings.TrimSpace(key) {
-			case "Product release":
+			if strings.TrimSpace(key) == "Product release" {
 				s.ProductVersion = strings.TrimSpace(v)
-			case "Product model":
-				s.ProductModel = strings.TrimSpace(v)
 			}
 		}
 	}
-	status, err := cli.Run("show interfaces ethernet status")
-	if err != nil {
+	if readMode == transport.Sample {
+		err := readCounters(cli, &s, true)
 		return s, err
 	}
-	s.Interfaces, err = onyxStatus(status)
+	var err error
+	s.Interfaces, err = readStatus(cli)
 	if err != nil {
 		return s, err
 	}
 	if readMode == transport.ReadQoS {
 		return s, readOnyxQoS(cli, s.Interfaces)
 	}
-	counters, err := cli.Run("show interfaces ethernet counters")
-	if err != nil {
+	if err := readCounters(cli, &s, false); err != nil {
 		return s, err
-	}
-	addOnyxCounters(s.Interfaces, counters)
-	if readMode == transport.Sample {
-		for _, nic := range s.Interfaces {
-			if len(nic.Counters) > 0 {
-				return s, nil
-			}
-		}
-		return s, errors.New("missing Onyx Ethernet counters")
 	}
 	remote, err := cli.Run("show lldp remote")
 	if err != nil {
@@ -190,6 +233,103 @@ var onyxFields = map[string]string{
 	"fcs errors": "fcs_errors", "symbol errors": "symbol_errors", "hoq discard packets": "hoq_dropped",
 	"undersize packets": "undersize_packets", "oversize packets": "oversize_packets",
 	"ecn marked packets": "ecn_marks",
+}
+
+func readStatus(cli *transport.CLI) ([]model.Interface, error) {
+	status, err := cli.Run("show interfaces ethernet status")
+	if err != nil {
+		return nil, err
+	}
+	return onyxStatus(status)
+}
+
+func readCounters(cli *transport.CLI, s *model.Snapshot, required bool) error {
+	// Request counters first on every sampling tick. Running the periodic
+	// status refresh first stretches one interval and shortens the next.
+	// Onyx does not timestamp the underlying hardware counter update.
+	s.CounterTime = time.Now()
+	counters, err := cli.Run("show interfaces ethernet counters")
+	s.CounterEnd = time.Now()
+	if err != nil {
+		return err
+	}
+	if s.Interfaces == nil {
+		s.Interfaces, err = readStatus(cli)
+		if err != nil {
+			return err
+		}
+	}
+	ports := s.Interfaces
+	addOnyxCounters(ports, counters)
+	if required && !slices.ContainsFunc(ports, func(n model.Interface) bool { return len(n.Counters) > 0 }) {
+		return errors.New("missing Onyx Ethernet counters")
+	}
+	// One priority-specific read for the whole switch. Ordinary Pause
+	// packets in the general Ethernet table cannot identify PFC.
+	s.PFCTime = time.Now()
+	pfc, err := cli.Run("show interfaces ethernet counters pfc prio 3")
+	s.PFCEnd = time.Now()
+	if err != nil {
+		return err
+	}
+	addOnyxPFCCounters(ports, pfc)
+	return nil
+}
+
+func addOnyxPFCCounters(ports []model.Interface, raw string) {
+	byName := make(map[string]*model.Interface, len(ports))
+	for i := range ports {
+		byName[ports[i].Name] = &ports[i]
+	}
+	var port *model.Interface
+	var priority bool
+	var dir string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Eth") {
+			name, tail, _ := strings.Cut(line, ":")
+			port, priority, dir = byName[name], false, ""
+			line = strings.TrimSpace(tail)
+		}
+		if port == nil {
+			continue
+		}
+		label := strings.ToLower(strings.Join(strings.Fields(line), " "))
+		if strings.HasPrefix(label, "pfc ") {
+			priority, dir = label == "pfc 3:", ""
+			continue
+		}
+		if !priority {
+			continue
+		}
+		if label == "rx:" || label == "tx:" {
+			dir = label[:2]
+			continue
+		}
+		if dir == "" {
+			continue
+		}
+		value, field, _ := strings.Cut(label, " ")
+		n, err := strconv.ParseUint(strings.ReplaceAll(value, ",", ""), 10, 64)
+		if err != nil {
+			continue
+		}
+		var key string
+		switch field {
+		case "pause packets":
+			key = "_prio3_pause"
+		case "pause duration":
+			key = "_prio3_pause_duration_raw"
+		case "pause duration (us)", "pause duration (µs)", "pause duration (usec)":
+			key = "_prio3_pause_duration"
+		default:
+			continue
+		}
+		if port.Counters == nil {
+			port.Counters = map[string]*uint64{}
+		}
+		port.Counters[dir+key] = &n
+	}
 }
 
 func addOnyxCounters(ports []model.Interface, raw string) {

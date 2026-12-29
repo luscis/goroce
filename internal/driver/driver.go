@@ -15,7 +15,32 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const LinuxSSH = "linux-ssh"
+const (
+	LinuxSSH = "linux-ssh"
+
+	Cisco93180   = "cisco-93180yc-fx3"
+	NvidiaSN2010 = "nvidia-msn2010-cb2f"
+)
+
+// ModelDriver resolves legacy inventory names without changing stored
+// driver IDs, which are also part of the saved policy identity.
+func ModelDriver(mode string) string {
+	switch mode {
+	case "onyx-ssh":
+		return NvidiaSN2010
+	case "nxos-ssh":
+		return Cisco93180
+	}
+	return mode
+}
+
+func HasSwitchQoS(mode string) bool {
+	switch ModelDriver(mode) {
+	case Cisco93180, NvidiaSN2010:
+		return true
+	}
+	return false
+}
 
 var alias = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*@)?[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
@@ -34,14 +59,15 @@ func Open(mode, target string) (Driver, error) {
 }
 
 func newDriver(mode, target string, config *ssh.ClientConfig) (Driver, error) {
-	switch mode {
+	switch ModelDriver(mode) {
+
 	case LinuxSSH:
 		return linux.New(transport.NewShell(target, target, config)), nil
 	case "sonic-ssh":
 		return sonic.New(transport.NewShell(target, target, config)), nil
-	case "nxos-ssh":
+	case Cisco93180:
 		return nxos.New(target, config), nil
-	case "onyx-ssh":
+	case NvidiaSN2010:
 		return onyx.New(target, config), nil
 	case "fakenos":
 		return fakenos.New(target, config), nil

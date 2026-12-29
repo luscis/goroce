@@ -375,7 +375,7 @@ function renderHeading(deviceCount, scope) {
     )
     .join("");
 }
-const pageSize = 16;
+const pageSize = 10;
 const rowHTML = (cells) =>
   `<tr>${cells.map((value) => `<td>${value}</td>`).join("")}</tr>`;
 const scrollTable = (titles, rows) =>
@@ -389,7 +389,8 @@ customElements.define(
     connectedCallback() {
       if (this.controls) return;
       this.body = this.querySelector("tbody") || this.firstElementChild;
-      this.rows = Array.from(this.body.children);
+      // Keep an expandable detail row on the same page as its credential.
+      this.rows = Array.from(this.hasAttribute("grouped") ? this.querySelector("table").tBodies : this.body.children);
       this.filtered = this.rows;
       this.controls = document.createElement("div");
       this.controls.className = "pager";

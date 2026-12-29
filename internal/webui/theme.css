@@ -403,13 +403,16 @@ section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 }
 #auditDetail code { font-family:var(--mono);font-size:12px }
 
-.qos,.netRows fieldset,.qos fieldset,.keyItem { border-color:var(--edge);background:var(--inset) }
+.qos,.netRows fieldset,.qos fieldset { border-color:var(--edge);background:var(--inset) }
 .qos { padding:0;background:none;border:0 }
 .qos .row:first-child { border-bottom:1px solid var(--edge);padding-bottom:14px }
-.qos legend,.netRows legend { font-size:14px;color:var(--text) }
+.qos fieldset > h3 { margin:16px 0 12px;padding-top:16px;border-top:1px solid var(--edge) }
+.qos .portMask .buttons { row-gap:8px }
+.qos legend,.qos fieldset > h3,.netRows legend { font-size:14px;color:var(--text) }
 .qos label,.network label { font-size:13px;color:var(--secondary) }
 .qos label :is(input,select),#prefBody input:not([type=checkbox]) { background:#13161b;color:var(--heading) }
 .qos .saved,.qos [role=status] { color:var(--blue) }
+.qos .saved { white-space:pre-line }
 dialog { background:var(--panel);border-color:var(--control);box-shadow:0 25px 85px #000c }
 dialog::backdrop { background:#000a;backdrop-filter:blur(4px) }
 dialog.actionDialog { width:min(480px,92vw);max-height:90dvh;overflow:auto }
@@ -417,7 +420,7 @@ dialog.actionDialog { width:min(480px,92vw);max-height:90dvh;overflow:auto }
 #actionDetails { display:grid;gap:12px;padding:20px;overflow-wrap:anywhere }
 #actionDetails strong { font-size:16px }
 #actionDetails p { margin:0;font-size:14px;line-height:1.7;color:var(--text);white-space:pre-line }
-#actionDetails .actionWarning { padding:10px 12px;border-radius:6px;color:#ffd293;background:#302417 }
+#actionDetails .actionWarning,.switchCommandDialog .actionWarning { padding:10px 12px;border-radius:6px;color:#ffd293;background:#302417 }
 .actionButtons { display:flex;justify-content:flex-end;gap:10px;padding:0 20px 20px }
 .actionButtons button { min-width:76px }
 button.destructive { color:white;background:#bc3541;border-color:#dc5360 }
@@ -518,7 +521,7 @@ html { scrollbar-gutter:stable }
 }
 
 #live .liveSearch { margin:10px 0 12px }
-#congestionOnly[aria-pressed="true"] { color:#ffc7ad;border-color:#a45139;background:#49261d }
+:is(#congestionOnly,#pfcOnly,#qosOnly)[aria-pressed="true"] { color:#ffc7ad;border-color:#a45139;background:#49261d }
 #history:has(#openCongestion.hot)>summary { color:#ffb5aa }
 .congestionTime { font-weight:550;white-space:nowrap;font-variant-numeric:tabular-nums }
 .incidentState { display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap }
@@ -543,6 +546,8 @@ html { scrollbar-gutter:stable }
 .authFields,.credentialFields,.keySource,.publicKey {display:grid;gap:12px;min-width:0}
 .credentialFields label {display:grid;gap:5px;min-width:0}
 .credentialFields input,.credentialFields select {min-width:0;width:100%}
+.credentialPassword { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px }
+.credentialPassword button { min-height:40px;white-space:nowrap }
 .keySource:empty,.savedKey:empty {display:none}
 .keySource button {justify-self:start}
 [data-public] summary {cursor:pointer;color:var(--accent)}
@@ -562,7 +567,52 @@ html { scrollbar-gutter:stable }
 #labelHint { overflow-wrap:anywhere }
 dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radius:7px;color:var(--heading);background:var(--inset);border:1px solid var(--control);font:13px/1.5 var(--mono)}
 .publicKey pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
-#credentialPanel .keyItem {min-width:0}
+#preferences:has(.keyList) { width:min(1080px,95vw) }
+.keyList { display:grid;grid-template-columns:minmax(0,1fr);gap:12px }
+.keyList .row,.keyList .actions { margin:0 }
+.keyFilters { display:flex;gap:10px;flex-wrap:wrap }
+.keyFilters input { flex:1 1 170px;min-width:0 }
+.keyFilters select { max-width:100% }
+.keyList .tableScroll { max-height:50vh }
+.keyList table { overflow:visible }
+.keyList thead { position:sticky;top:0;z-index:1 }
+.keyList td:first-child,.keyList td:nth-child(3) { white-space:normal;overflow-wrap:anywhere;min-width:120px }
+.keyList td:nth-child(3) { max-width:260px;line-height:1.6 }
+.keyList :is(th,td):last-child { text-align:right }
+.keyList td .actions { justify-content:flex-end;gap:6px }
+.keyList td button { font-size:12px;padding:5px 9px }
+.keyStatus { color:var(--muted) }
+.keyStatus.active { color:var(--good) }
+.keyStatus.expired { color:var(--warning) }
+#keyEmpty { padding:14px;text-align:center }
+#preferences:has(.credentialList) { width:min(880px,95vw) }
+.credentialList { display:grid;grid-template-columns:minmax(0,1fr);gap:12px }
+.credentialList>.row,.credentialList .actions { margin:0 }
+.credentialList .tableScroll { max-height:44vh;margin-bottom:6px }
+.credentialList table { overflow:visible }
+.credentialList thead { position:sticky;top:0;z-index:1 }
+.credentialList td:first-child,.credentialList td:nth-child(2) { white-space:normal;overflow-wrap:anywhere }
+.credentialList td:first-child { min-width:112px }
+.credentialList td:first-child small { color:var(--secondary);font-weight:400 }
+.credentialList :is(th,td):nth-child(4) { text-align:center }
+.credentialList th:last-child { text-align:right }
+.credentialList td .actions { justify-content:flex-end;gap:6px }
+.credentialList td button { padding:5px 9px;font-size:12px }
+.credentialList td.emptyCredentials { padding:24px 10px;text-align:center;color:var(--secondary);font-weight:400 }
+.credentialList [data-public] td { background:var(--inset);font-weight:400 }
+.credentialList .publicKey { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 }
+.credentialList .publicKey small { min-width:0;overflow-wrap:anywhere }
+.credentialList .publicKey pre { max-width:100%;font-size:12px }
+.credentialList details { border-top:1px solid var(--edge);padding-top:10px }
+.credentialList details .tableScroll { margin-top:10px }
+.credentialList .hostFingerprints :is(th,td) { text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:110px }
+.hostFingerprints code { display:block;min-width:190px;font:12px/1.5 var(--mono);user-select:all }
+@media(max-width:650px) {
+  #preferences:has(.credentialList,.keyList) #prefBody { padding:12px }
+  .credentialList .tableScroll { max-height:48vh }
+  .credentialList th,.credentialList td { padding:8px }
+  .credentialList td:first-child,.credentialList td:nth-child(2) { min-width:88px }
+}
 #body form .actions {flex-wrap:wrap}
 
 .switchPorts { flex-wrap:wrap; gap:10px; padding:12px 18px }
@@ -782,6 +832,8 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .diagGrid:empty { display:none }
 
 /* Keep field help on the control row even when a label wraps. */
+.qosAlert { max-height:32dvh;overflow:auto;overflow-wrap:anywhere;line-height:1.8 }
+.qosAlert summary { cursor:pointer }
 .qos { container-type:inline-size }
 .qos .qosFields {
   --fields:2;
@@ -790,13 +842,18 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   row-gap:6px;
 }
 .qos .qosFields.single { --fields:1 }
-.qos .qosFields.thresholds { --fields:4 }
+.qos .qosFields + .qosFields { margin-top:16px }
+.qos .qosFields.thresholds { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.qos .thresholds :is(input,select) { min-height:40px }
+.qos .localProbability { color:var(--warning);font-size:12px;white-space:nowrap }
+.qos .ecnHelp { grid-column:1/-1;margin-top:4px }
+.qos .ecnHelp summary { width:fit-content }
+.qos .ecnHelp small:not([hidden]) { display:block;margin-top:6px;line-height:1.5 }
 .qos .qosFields > label { grid-row:1/3;grid-template-rows:subgrid;align-items:center }
 .qos .qosFields > small { grid-area:2/-2;align-self:center }
 @container (max-width:960px) {
   .qos .qosFields.thresholds { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .qos .qosFields.thresholds > label { grid-row:auto;grid-template-rows:1fr auto }
-  .qos .qosFields.thresholds > small { grid-area:auto/1/auto/-1 }
 }
 @container (max-width:640px) {
   .qos .qosFields,.qos .qosFields.thresholds { grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));row-gap:10px }
@@ -858,6 +915,25 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
   background:var(--inset);color:var(--heading);font:13px/1.6 var(--mono)
 }
 .qosCommands [role=status]:empty { display:none }
+dialog.switchCommandDialog[open] {
+  display:flex;flex-direction:column;width:min(1160px,96vw);max-height:92dvh;
+}
+.switchCommandDialog .commandBody {
+  display:flex;flex:1 1 auto;flex-direction:column;gap:12px;padding:16px 20px;min-height:0;overflow:auto;
+}
+.switchCommandDialog .commandBody > :not(pre) { flex:none;overflow-wrap:anywhere }
+.switchCommandDialog .checkOutput {
+  flex:1 1 auto;min-height:5em;max-height:none;overflow:auto;white-space:pre;word-break:normal;
+  overflow-wrap:normal;overscroll-behavior:contain;
+}
+.switchCommandDialog .checkOutput:empty { display:none }
+.switchCommandDialog .checkOutput strong:not(.failure) { color:var(--heading) }
+.switchCommandDialog .actionButtons,.switchCommandDialog > .row { flex:none }
+.switchCommandDialog .actionButtons button { justify-content:center }
+@media(max-width:640px) {
+  .switchCommandDialog .commandBody,.switchCommandDialog > .row { padding:12px }
+  .switchCommandDialog .actionButtons { padding:0 12px 12px }
+}
 
 /* Aggregate traffic above the dashboard inventory. */
 #traffic>.row { flex-wrap:wrap;gap:10px }
