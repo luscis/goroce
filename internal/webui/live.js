@@ -1231,8 +1231,9 @@ function mountTraffic(signal) {
       ${panelNote(tr("每 2 秒汇总接收和发送速率，缺失时留空。", "RX and TX rates every 2 seconds. Gaps indicate missing data."))}</h2>
     <div class="actions">
       <div class="buttons" role="group" aria-label="${tr("时间范围", "Time range")}">
-        <button data-seconds="60" aria-pressed="true">${tr("1 分钟", "1 min")}</button>
-        <button data-seconds="300" aria-pressed="false">${tr("5 分钟", "5 min")}</button>
+        <button data-seconds="300" aria-pressed="true">${tr("5 分钟", "5 min")}</button>
+        <button data-seconds="900" aria-pressed="false">${tr("15 分钟", "15 min")}</button>
+        <button data-seconds="3600" aria-pressed="false">${tr("60 分钟", "60 min")}</button>
       </div>
       <a href="/performance">${tr("实时性能", "Live performance")} ↗</a>
     </div></div>
@@ -1256,7 +1257,7 @@ function mountTraffic(signal) {
   const clock = new Intl.DateTimeFormat(uiLocale, {timeStyle:"medium", hour12:false});
   const time = at => clock.format(at * 1000);
   const loading = tr("等待端口采样…", "Waiting for port samples…");
-  let history = [], seconds = 60;
+  let history = [], seconds = +find('[data-seconds][aria-pressed="true"]').dataset.seconds;
 
   function draw() {
     const end = history.at(-1)?.At;
@@ -1339,15 +1340,26 @@ function mountTraffic(signal) {
   });
 
   let timer, pending = false;
-  const url = monitorURL("performance/traffic");
+  const url = new URL(monitorURL("performance/traffic"), location.origin);
   async function refresh() {
     clearTimeout(timer);
     if (pending || signal.aborted || document.hidden) return;
     pending = true;
     try {
-      const r = await account.request(url, {signal:AbortSignal.any([signal, AbortSignal.timeout(5000)])});
+      const last = history.at(-1)?.At;
+      if (last == null) url.searchParams.delete("since");
+      else url.searchParams.set("since", last);
+      const r = await account.request(url.pathname + url.search, {signal:AbortSignal.any([signal, AbortSignal.timeout(5000)])});
       if (!r.ok) throw Error();
-      history = await r.json();
+      const points = await r.json();
+      if (last != null && points[0]?.At === last) {
+        history.pop();
+        history.push(...points);
+        const cutoff = history.at(-1).At - 3600;
+        while (history[0].At < cutoff) history.shift();
+      } else {
+        history = points;
+      }
       if (!find("output:not([hidden]), .trafficChart:focus-within")) draw();
     } catch {
       if (!signal.aborted) {

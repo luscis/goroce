@@ -248,8 +248,16 @@ const cards = Number(n),
       await page.click("#toggle");
       assert.match(await chart.innerText(), /1 Gbit\/s/);
       assert.match(await chart.innerText(), /2 Gbit\/s/);
-      await chart.locator("[data-seconds='300']").click();
+      const ranges = chart.locator("[data-seconds]");
+      assert.deepEqual(await ranges.allTextContents(), ["5 分钟", "15 分钟", "60 分钟"]);
       assert.equal(await chart.locator("[aria-pressed=true]").getAttribute("data-seconds"), "300");
+      for (const seconds of [900, 3600, 300]) {
+        await chart.locator(`[data-seconds="${seconds}"]`).click();
+        assert.equal(await chart.locator("[aria-pressed=true]").getAttribute("data-seconds"), String(seconds));
+        const ticks = await hca.locator(".trafficAxis span").allTextContents();
+        const at = t => t.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+        assert.equal((at(ticks.at(-1)) - at(ticks[0]) + 86400) % 86400, seconds);
+      }
       await hca.locator("input").press("End");
       assert.equal(await chart.locator("output:visible").count(), 2);
       assert.match(await hca.locator("output").innerText(), /RX 1 Gbit\/s/);

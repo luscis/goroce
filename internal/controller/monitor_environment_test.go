@@ -355,19 +355,24 @@ func TestTrafficWindow(t *testing.T) {
 	}
 	m.latest["b"] = []metric{{EnvironmentID: "b", IsSwitch: true, Valid: true, RX: 1, TX: 2}}
 	start := time.Unix(1000, 0)
-	for t := time.Duration(0); t <= 2*trafficWindow; t += trafficInterval {
+	for t := time.Duration(0); t <= 2*dashboardWindow; t += trafficInterval {
 		m.recordTraffic(start.Add(t))
 	}
 	h := m.traffic[""]
-	if len(h) != 151 || h[0].At != 1300 || h[150].At != 1600 {
+	if len(h) != 1801 || h[0].At != 4600 || h[1800].At != 8200 {
 		t.Fatal("unexpected history bounds", len(h))
 	}
-	if h[150].Servers != (trafficRates{RX: 9, TX: 10, Valid: 2, Total: 4}) || h[150].Switches.RX != 1 {
-		t.Fatal("aggregation", h[150])
+	if h[1800].Servers != (trafficRates{RX: 9, TX: 10, Valid: 2, Total: 4}) || h[1800].Switches.RX != 1 {
+		t.Fatal("aggregation", h[1800])
+	}
+	var delta []trafficPoint
+	scenarioCall(t, http.HandlerFunc(m.serveTraffic), "GET", "performance/traffic?environment=a&since=8198", nil, &delta)
+	if len(delta) != 2 || delta[0].At != 8198 || delta[1].At != 8200 || delta[0].Switches.Total != 0 {
+		t.Fatal("incremental traffic", delta)
 	}
 	delete(m.latest, "a")
-	m.recordTraffic(start.Add(2*trafficWindow + trafficInterval))
-	if len(m.traffic["a"]) != 0 || h[150].Servers.Valid != 2 {
+	m.recordTraffic(start.Add(2*dashboardWindow + trafficInterval))
+	if len(m.traffic["a"]) != 0 || h[1800].Servers.Valid != 2 {
 		t.Fatal("stale environment or changed history")
 	}
 }
