@@ -32,7 +32,13 @@ data = dict(User=account.pw_name, HostKey=" ".join(host[:2]), Hostname=os.uname(
             Distro=release.get("ID", "linux"), Version=release.get("VERSION_ID", "unknown"), Arch=arch)
 certificate = base64.b64decode(v["Certificate"])
 ctx = ssl.create_default_context()
-ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+tls_help = ("Join requires TLS 1.3. Run this script with a Python 3 build that supports TLS 1.3 "
+            "(current SSL library: " + ssl.OPENSSL_VERSION + ").")
+if getattr(ssl, "HAS_TLSv1_3", None) is False:
+    raise SystemExit(tls_help)
+# Python 3.6 can negotiate TLS 1.3 with a suitable OpenSSL but lacks TLSVersion.
+if hasattr(ssl, "TLSVersion"):
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
 ctx.load_verify_locations(cadata=certificate)
 ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
 
@@ -40,7 +46,15 @@ ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
 def call(path, output=None):
     c = http.client.HTTPSConnection(v["Controller"], context=ctx, timeout=120)
     try:
-        c.connect()
+        try:
+            c.connect()
+        except ssl.SSLError as exc:
+            if getattr(exc, "reason", "") in ("TLSV1_ALERT_PROTOCOL_VERSION", "UNSUPPORTED_PROTOCOL", "NO_PROTOCOLS_AVAILABLE"):
+                raise SystemExit(tls_help) from None
+            raise
+        # Check each new connection before sending the single-use token.
+        if c.sock.version() != "TLSv1.3":
+            raise SystemExit(tls_help)
         if c.sock.getpeercert(binary_form=True) != certificate:
             raise SystemExit("Controller certificate changed. Request a new Join script.")
         headers = {"Authorization": "Bearer " + v["Token"]}

@@ -374,6 +374,8 @@ controller_request "$api/topology" | python3 -m json.tool
 | 现象 | 操作 |
 |---|---|
 | 401 或文件已失效 | Dashboard 重新验证对应端口的管理令牌。节点侧先查设备是否已登记，未登记才重新签发 |
+| `AttributeError: module 'ssl' has no attribute 'TLSVersion'` | 更新控制器后重新签发脚本。Python 3.6.8 可使用支持 TLS 1.3 的 OpenSSL 完成注册。旧脚本可在有效期内改用支持 TLS 1.3 的新版 Python 执行 |
+| `Join requires TLS 1.3` | 执行 `python3 -I -c 'import ssl; print(ssl.OPENSSL_VERSION)'` 查看该解释器的 SSL 库，换用支持 TLS 1.3 的解释器，并检查注册入口是否支持 TLS 1.3 |
 | 节点连接超时或证书不匹配 | 核对注册入口、管理路由、时钟、控制器指纹及是否重启。保持证书验证开启 |
 | 已登记但 SSH 回连失败 | 核对回程端口、采集用户、sshd 实际主机公钥、authorized_keys、Python 3 和主机公钥路径。旧版固定命令节点还需检查 goroce 路径 |
 | 交换机保存后采集失败 | 用同一服务账号和环境运行 inspect，检查主机密钥、只读命令权限、SSH 别名或模拟隧道。修复后重扫原记录 |

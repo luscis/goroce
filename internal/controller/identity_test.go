@@ -287,6 +287,27 @@ func testScriptOnboarding(t *testing.T, prepare, shared bool) {
 		return string(msg), err
 	}
 	dst := filepath.Join(home, ".local", "bin", "goroce")
+	if shared {
+		// Expose the Python 3.6 ssl API without changing the SSL module used
+		// internally by Python's HTTPSConnection. Keep the real TLS handshake.
+		linux = strings.Replace(linux, "ctx = ssl.create_default_context()", `import types
+ssl = types.SimpleNamespace(**{k: v for k, v in vars(ssl).items() if k not in ("TLSVersion", "HAS_TLSv1_3")})
+ctx = ssl.create_default_context()`, 1)
+		unsupported := strings.Replace(linux, "ctx = ssl.create_default_context()", "ssl.HAS_TLSv1_3 = False\nctx = ssl.create_default_context()", 1)
+		if out, err := run(unsupported); err == nil || !strings.Contains(out, "Join requires TLS 1.3") || strings.Contains(out, "Traceback") {
+			t.Fatalf("expected incompatible SSL diagnostic: %v %s", err, out)
+		}
+		// A legacy client that only negotiated TLS 1.2 must stop before
+		// sending even the preflight request with the invitation.
+		legacy := strings.Replace(linux, "binding = call(\"/check\")", `ssl.SSLSocket.version = lambda self: "TLSv1.2"
+def unexpected_request(*args, **kwargs):
+    raise AssertionError("sent invitation over TLS 1.2")
+http.client.HTTPSConnection.request = unexpected_request
+binding = call("/check")`, 1)
+		if out, err := run(legacy); err == nil || !strings.Contains(out, "Join requires TLS 1.3") {
+			t.Fatalf("missing TLS 1.3 check: %v %s", err, out)
+		}
+	}
 	tampered := strings.Replace(linux, `binding = call("/check")`, `binding = call("/check")
 binding["SHA256"] = "bad"`, 1)
 	if out, err := run(tampered); err == nil || !strings.Contains(out, "verification failed") {
