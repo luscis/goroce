@@ -32,6 +32,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	switchCollection := fs.Bool("switch-collection", true, "Use a separate staggered collector for up to 128 Onyx switches during background sync")
 	lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
 	port := fs.Int("port", 8080, "Local console and API port")
+	httpAll := fs.Bool("http-all", false, "Listen for plain HTTP on all interfaces for container port forwarding. Publish only to host loopback")
 	httpsAddr := fs.String("https-addr", "", "HTTPS console, API and node registration on a management IP:port")
 	cert := fs.String("tls-cert", "", "HTTPS console certificate chain (PEM)")
 	key := fs.String("tls-key", "", "HTTPS console private key (PEM)")
@@ -170,7 +171,11 @@ func Serve(fs *flag.FlagSet, args []string) error {
 		stop := inv.startSync()
 		defer stop()
 	}
-	srv := http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: api, ReadHeaderTimeout: 5 * time.Second}
+	host := "127.0.0.1"
+	if *httpAll {
+		host = "0.0.0.0"
+	}
+	srv := http.Server{Addr: fmt.Sprintf("%s:%d", host, *port), Handler: api, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("GoRoCE at http://%s", srv.Addr)
 	if https == nil {
 		return srv.ListenAndServe()

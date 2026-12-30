@@ -1,0 +1,17 @@
+services:
+  goroce:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GOROCE_PORT:-8080}:8080"
+    volumes:
+      - goroce-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  goroce-data:

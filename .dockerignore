@@ -1,0 +1,20 @@
+# Only send build inputs. Local databases, tokens and release bundles stay out.
+**
+!go.mod
+!go.sum
+!Makefile
+!LICENSE
+!cmd/goroce/*.go
+!cmd/goroce/api.txt
+!docs/images/brand.go
+!docs/images/goroce*.svg
+!internal/**/*.go
+!internal/driver/linux/*.py
+!internal/driver/linux/goroce.service
+!internal/node/*.py
+!internal/webui/*.html
+!internal/webui/*.css
+!internal/webui/*.js
+!internal/webui/*.svg
+!internal/webui/xterm/*
+**/*_test.go

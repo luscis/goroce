@@ -12,6 +12,21 @@ GoRoCE 是面向数据中心的 RoCE 网络自动化监控平台。
 - **性能排障** · 在「实时性能」按环境查看真机端口速率、丢弃和 PFC 告警。选择「全部环境」可汇总各环境的结果。拥塞判定和路径溯源在各环境内独立进行。
 - **配置变更** · 规划 Bond、VLAN、MTU 和 IP 地址，对比 ECN、PFC 的目标值与设备读数。在仿真环境中演练审批、执行和回滚，通过审计记录追溯操作。
 
+## Docker 部署控制器
+
+安装 Docker 和 Compose v2 后，在仓库根目录以发现模式启动。首次构建会下载基础镜像和 Go 依赖。
+
+```sh
+docker compose up -d --build --wait
+docker compose exec goroce cat /data/admin.token
+```
+
+在私密终端读取令牌，打开[本地控制台](http://127.0.0.1:8080/login)登录。端口被占用时，在启动命令前加 `GOROCE_PORT=18080`，浏览器改用对应端口。Compose 只向宿主机回环地址发布 HTTP。容器中的 `-http-all` 用于端口转发，请勿将明文端口对外开放。
+
+命名卷 `goroce-data` 挂载到 `/data`，保存 SQLite 数据库、控制器私钥、令牌和 SSH 主机公钥。升级时先停服备份整个卷，再执行上面的启动命令。用 `docker compose down` 停服并保留数据，添加 `-v` 会删除数据卷。
+
+镜像支持 Linux AMD64 和 ARM64，包含两种架构的 Join 程序。跨主机 Join 需配置管理网 HTTPS。参见[Docker 部署和验收](docs/docker.md)。
+
 ## 体验 3D 双平面拓扑
 
 无需连接真实设备。安装 Go 1.23 或更高版本后，在仓库根目录运行以下命令。

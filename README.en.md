@@ -12,6 +12,21 @@ GoRoCE is a platform for automated monitoring of data center RoCE networks.
 - **Investigate performance issues.** Check port rates, drops, and PFC alerts by environment in **Live performance**. **All environments** combines the results. Each environment has its own congestion detection and path analysis.
 - **Verify changes.** Plan bonds, VLANs, MTUs, and IP addresses. Compare ECN and PFC targets with device readings. Rehearse approval, execution, and rollback in the lab and review the audit log.
 
+## Deploy the controller with Docker
+
+With Docker and Compose v2 installed, start discovery mode from the repository root. The first build downloads base images and Go dependencies.
+
+```sh
+docker compose up -d --build --wait
+docker compose exec goroce cat /data/admin.token
+```
+
+Read the token in a private terminal and sign in to the [local console](http://127.0.0.1:8080/login). If the port is busy, prefix the startup command with `GOROCE_PORT=18080` and use that port in the browser. Compose publishes HTTP on host loopback only. The image uses `-http-all` for port forwarding inside the container. Keep this plaintext port private.
+
+The `goroce-data` volume at `/data` stores SQLite, the controller key, tokens and SSH host keys. Before upgrading, stop the service and back up the entire volume, then repeat the startup command. `docker compose down` preserves the volume. Adding `-v` deletes it.
+
+The image runs on Linux AMD64 and ARM64 and includes both Join binaries. Cross-host Join requires a management HTTPS address. See the [Docker deployment guide (Chinese)](docs/docker.md).
+
 ## Explore a dual-plane fabric in 3D
 
 The sample runs without physical network equipment. With Go 1.23 or later installed, run these commands from the repository root.

@@ -1,0 +1,59 @@
+# Controllers only. The simulator projects keep their own compose.json files.
+name: goroce-controllers
+
+x-controller: &controller
+  image: ${GOROCE_IMAGE:?Set GOROCE_IMAGE to the locally built GoRoCE image}
+  pull_policy: never
+  network_mode: host
+  restart: unless-stopped
+  # The existing lab directories and SSH keys are private to root.
+  user: "0:0"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  tmpfs: [/tmp, /data]
+  healthcheck: &health
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18082/login"]
+    interval: 15s
+    timeout: 5s
+    retries: 4
+    start_period: 20s
+
+services:
+  lab:
+    <<: *controller
+    working_dir: /opt/goroce-lab
+    env_file: /opt/goroce-lab/env
+    environment:
+      GOROCE_TOKEN_FILE: /opt/goroce-lab/device.token
+      GOROCE_SSH_KNOWN_HOSTS: /opt/goroce-lab/known
+      GOROCE_LAB_SSH: "1"
+    volumes:
+      - /opt/goroce-lab:/opt/goroce-lab
+    command: >-
+      serve -port 18082 -db lab.db -lab-dir . -sync-parallel 32
+      -node-bin-dir /opt/goroce/node-binaries
+      -https-addr ${LAB_IP}:8082 -login-ssh root@${LAB_IP}
+      -tls-cert console-tls/server.crt -tls-key console-tls/server.key
+
+  lab128:
+    <<: *controller
+    working_dir: /opt/goroce-lab-128
+    env_file: /opt/goroce-lab-128/env
+    environment:
+      GOROCE_TOKEN_FILE: /opt/goroce-lab-128/device.token
+      GOROCE_SSH_KNOWN_HOSTS: /opt/goroce-lab-128/known
+      GOMAXPROCS: "2"
+    volumes:
+      - /opt/goroce-lab-128:/opt/goroce-lab-128
+      - /opt/goroce-lab/console-tls:/opt/goroce-lab/console-tls:ro
+    command: >-
+      serve -port 18083 -db 'file:lab.db?_pragma=synchronous(NORMAL)'
+      -controller-key lab.db.controller-key -lab-dir . -sync-interval 0
+      -node-bin-dir /opt/goroce/node-binaries
+      -https-addr ${LAB_IP}:8083 -login-ssh root@${LAB_IP}
+      -tls-cert /opt/goroce-lab/console-tls/server.crt
+      -tls-key /opt/goroce-lab/console-tls/server.key
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18083/login"]
