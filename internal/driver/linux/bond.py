@@ -56,8 +56,11 @@ def config(state):
     opts = {"mode": b["Mode"], "miimon": str(b["MIIMon"])}
     if b["Mode"] == "802.3ad":
         opts.update(xmit_hash_policy=b["Hash"], lacp_rate=b["Rate"])
-    else:
+    elif b.get("Primary"):
         opts.update(primary=b["Primary"])
+    for key in ("UpDelay", "DownDelay"):
+        if b.get(key):
+            opts[key.lower()] = str(b[key])
     return name, opts
 
 
@@ -154,7 +157,10 @@ def preflight(req, name, old, target, ids):
     require(old or name not in rows, "unowned")
     require(not ((set(layers(target)) - owned) & rows.keys()), "unowned")
     require(set(ids) == owned | members(old), "unowned")
-    current = nm("-t", "-f", "UUID,DEVICE", "connection", "show", "--active").splitlines()
+    try:
+        current = nm("-t", "-f", "UUID,DEVICE", "connection", "show", "--active").splitlines()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("nm_unavailable") from exc
     for line in current:
         uid, _, dev = line.partition(":")
         if dev in touched:
@@ -262,7 +268,7 @@ def main(payload):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             status, changed = execute(json.loads(base64.b64decode(payload)))
     except ValueError as e:
-        if str(e) in ("unowned", "busy", "rollback_missing"):
+        if str(e) in ("unowned", "busy", "rollback_missing", "nm_unavailable"):
             status = str(e)
     except Exception:
         pass

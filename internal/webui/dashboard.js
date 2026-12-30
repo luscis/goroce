@@ -1,4 +1,5 @@
 const iconPaths = {
+  assets: "M12 2 22 7V17L12 22 2 17V7Z M2 7l10 5 10-5 M12 12v10 M7 4.5l10 5v4",
   search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
   cpu: "M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",
   memory: "M2 6h20v11H2zM6 10v3m4-3v3m4-3v3m4-3v3M6 17v2m4-2v2m4-2v2m4-2v2",
@@ -52,18 +53,7 @@ function glyph(key) {
 const fabricTitle = () => (discovered ? tr("接线发现", "LLDP") : plan.Name);
 if (english) {
   document.documentElement.lang = "en";
-  document
-    .querySelectorAll("#navigation a span")
-    .forEach(
-      (el, i) =>
-        (el.textContent = [
-          "Dashboard",
-          "Switches",
-          "Servers",
-          "Topology",
-          "Live performance",
-        ][i]),
-    );
+  document.querySelector("#deviceNav").setAttribute("aria-label", "Device type");
   document.querySelector(".top small").textContent =
     fabricTitle() + " · " + (discovered ? "Discovered" : "Planned");
   document.querySelector("#reload").textContent = "Refresh";
@@ -240,10 +230,22 @@ const symbols = [
 ];
 const icon = (key) =>
   `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${Number.isInteger(key) ? symbols[key] : iconPaths[key]}"/></svg>`;
-document.querySelectorAll("#navigation a").forEach((el, i) => {
+const deviceNav = $("#deviceNav");
+const devicesLink = $("#devicesLink");
+const navLinks = [...document.querySelectorAll("#navigation a, #deviceNav a")];
+const navItems = {
+  "/": [0, "Dashboard"],
+  "/switches": [1, "Switches"],
+  "/servers": [2, "Servers"],
+  "/topology": ["topology", "Topology"],
+  "/performance": ["diag", "Live performance"],
+};
+navLinks.forEach(el => {
+  const [symbol, label] = el === devicesLink ? ["assets", "Devices"] : navItems[el.pathname];
+  if (english) el.querySelector("span").textContent = label;
   el.title = el.textContent;
-  el.insertAdjacentHTML("afterbegin", icon(i));
-  if (i && el.pathname !== "/performance")
+  el.insertAdjacentHTML("afterbegin", icon(symbol));
+  if (el.pathname !== "/" && el.pathname !== "/performance")
     el.insertAdjacentHTML("beforeend", "<em></em>");
 });
 $("#reload").onclick = () => location.reload();
@@ -263,32 +265,31 @@ navToggle.onclick = () => {
   localStorage.setItem("goroce.nav", compact ? "compact" : "");
 };
 function renderHeading(deviceCount, scope) {
-  const counts = [
-    0,
-    scope?.switches ?? switches.length,
-    scope?.servers ?? hosts.length,
-    scope?.links ?? access.length + uplinks.length,
-  ];
-  document.querySelectorAll("#navigation a").forEach((el, i) => {
-    const current = el.pathname === path;
+  const switchCount = scope?.switches ?? switches.length;
+  const serverCount = scope?.servers ?? hosts.length;
+  const linkCount = scope?.links ?? access.length + uplinks.length;
+  const counts = { "/switches": switchCount, "/servers": serverCount, "/topology": linkCount };
+  active = navLinks.find(el => el !== devicesLink && el.pathname === path);
+  deviceNav.hidden = !deviceNav.contains(active);
+  const heading = deviceNav.hidden ? active : devicesLink;
+  navLinks.forEach(el => {
+    const current = el === active || el === heading;
     el.classList.toggle("active", current);
-    if (current) {
-      active = el;
-      el.setAttribute("aria-current", "page");
-    } else el.removeAttribute("aria-current");
-    if (counts[i] !== undefined && i)
-      el.querySelector("em").textContent = counts[i];
+    if (current) el.setAttribute("aria-current", el === active ? "page" : "location");
+    else el.removeAttribute("aria-current");
+    const count = el === devicesLink ? deviceCount : counts[el.pathname];
+    if (count !== undefined) el.querySelector("em").textContent = count;
   });
   $(".top small").textContent =
     fabricTitle() +
     " · " +
     (discovered ? tr("实网推导", "Discovered") : tr("规划视图", "Planned"));
 
-  $("h1").textContent = active.title;
-  document.title = $("h1").textContent + " · " + fabricTitle() + " · GoRoCE";
+  $("h1").textContent = heading.title;
+  document.title = active.title + " · " + fabricTitle() + " · GoRoCE";
   $("h1").insertAdjacentHTML(
     "afterbegin",
-    active.querySelector("svg").outerHTML,
+    heading.querySelector("svg").outerHTML,
   );
   $("#pageDesc").textContent = {
     "/": tr(
@@ -321,16 +322,16 @@ function renderHeading(deviceCount, scope) {
       [
         1,
         tr("交换机", "Switches"),
-        counts[1],
-        counts[1] > switches.length
-          ? tr(`${switches.length} 台已分平面 · ${counts[1]-switches.length} 台未分`, `${switches.length} assigned · ${counts[1]-switches.length} unassigned`)
+        switchCount,
+        switchCount > switches.length
+          ? tr(`${switches.length} 台已分平面 · ${switchCount-switches.length} 台未分`, `${switches.length} assigned · ${switchCount-switches.length} unassigned`)
           : leaves + " Leaf · " + (switches.length - leaves - cores) + " Spine" + (cores ? " · " + cores + " Core" : ""),
         "/switches",
       ],
       [
         2,
         tr("服务器", "Servers"),
-        counts[2],
+        serverCount,
         rails.length +
           tr(" 条轨道 · ", " rails \u00b7 ") +
           planes.length +
@@ -347,7 +348,7 @@ function renderHeading(deviceCount, scope) {
       [
         "link",
         tr("物理链路", "Physical links"),
-        counts[3],
+        linkCount,
         scope?.extra ? tr(`含 ${scope.extra} 条额外确认的接线`, `Includes ${scope.extra} extra LLDP links`) : uplinks.length + tr(" 条上联", " uplinks"),
         "/topology",
       ],
@@ -900,40 +901,96 @@ function renderResources(content) {
   show();
 }
 
-const rocePriorityLimit = tr(
-  "GoRoCE 产品限制 · 默认 DSCP 映射固定为 RDMA 26 → UP 3、CNP 48 → UP 6，不支持自定义。",
-  "GoRoCE product limit · Fixed DSCP mappings for RDMA (26 → UP 3) and CNP (48 → UP 6).",
+const rocePrioritySpec = tr(
+  "GoRoCE 规范 · 默认 DSCP 映射固定为 RDMA 26 → UP 3、CNP 48 → UP 6，不支持自定义。",
+  "GoRoCE specification · Fixed DSCP mappings for RDMA (26 → UP 3) and CNP (48 → UP 6).",
 );
 function rocePriorityOverview() {
+  const hca = `<svg class="roceHCA" viewBox="0 0 128 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="9" y="8" width="113" height="43" rx="4" fill="var(--selected)"/>
+    <path d="M26 51v7h18v-7m5 0v7h50v-7M14 15H3v12h11zm0 17H3v12h11z"/>
+    <path d="M31 54h9m14 0h41" stroke-dasharray="2 2" stroke-width="4"/>
+    <path d="M19 21h15l8 6h9m-32 11h15l8-6h9m28-9h7l6-6h18m-31 13h31m-31 7h7l6 6h18" opacity=".6"/>
+    <rect x="51" y="16" width="28" height="27" rx="3" fill="var(--inset)"/>
+    <path d="M57 21v17m5-17v17m6-17v17m5-17v17"/>
+    <circle class="roceJack" cx="3" cy="21" r="2.5" fill="currentColor"/>
+    <circle class="roceJack" cx="3" cy="38" r="2.5" fill="currentColor"/>
+  </svg>`;
+  const queues = Array.from({length: 8}, (_, q) => {
+    const label = q === 3 ? "RDMA →" : q === 6 ? "← CNP" : "";
+    return `<li data-queue="${q}"><span>Q${q}</span>${label}</li>`;
+  }).join("");
   return `<div class="panel roceOverview">
     <h2>${icon("reverse")}${tr("RoCEv2 优先级与拥塞反馈", "RoCEv2 priorities and congestion feedback")}
-      ${panelNote(rocePriorityLimit)}</h2>
+      ${panelNote(rocePrioritySpec)}</h2>
     <div class="roceFlow">
-      <div class="roceData">
-        <strong>${tr("RDMA 数据", "RDMA data")} · A → B</strong>
-        <span>DSCP 26 → UP 3</span>
-        <i aria-hidden="true"></i>
-        <small>${icon(1)}${tr("交换机拥塞时将数据包的 ECN 标为 CE", "A congested switch sets the ECN field to CE")}</small>
-      </div>
-      <div class="roceHost receiver">
-        <strong>${icon("hca")}${tr("接收端 B", "Receiver B")}</strong>
-        <b>${tr("NP 通知点", "NP · Notification point")} · UP 3</b>
-        <span>${tr("收到 CE 标记后，向 A 发回 CNP。", "On receiving CE-marked data, B sends a CNP back to A.")}</span>
-      </div>
-      <div class="roceFeedback">
-        <strong>${tr("CNP 拥塞通知", "CNP feedback")} · A ← B</strong>
-        <span>DSCP 48 → UP 6</span>
-        <i aria-hidden="true"></i>
-      </div>
       <div class="roceHost sender">
-        <strong>${icon("hca")}${tr("发送端 A", "Sender A")}</strong>
+        <strong>${tr("发送端 A", "Sender A")} · HCA</strong>
+        ${hca}
         <b>${tr("RP 反应点", "RP · Reaction point")} · UP 3</b>
         <span>${tr("收到 CNP 后，降低对应流的发送速率。", "On receiving a CNP, A slows the affected RDMA flow.")}</span>
+        <div class="roceData">
+          <span>${tr("RDMA 数据", "RDMA data")} · A → B</span>
+          <span>DSCP 26 → UP 3 → Q3</span>
+        </div>
       </div>
+      <div class="roceSwitch">
+        <strong>${icon(1)}${tr("交换机", "Switch")}<small>${tr("8 个优先级队列示例", "8 priority queues · example")}</small></strong>
+        <div class="roceQueues">
+          <ol aria-label="${tr("优先级队列", "Priority queues")}">${queues}</ol>
+          <small>${tr("Q3 拥塞时，交换机将 RDMA 数据包的 ECN 标为 CE。", "When Q3 is congested, the switch marks RDMA packets with ECN CE.")}</small>
+        </div>
+      </div>
+      <div class="roceHost receiver">
+        <strong>${tr("接收端 B", "Receiver B")} · HCA</strong>
+        ${hca}
+        <b>${tr("NP 通知点", "NP · Notification point")} · UP 3</b>
+        <span>${tr("收到 CE 标记后，向 A 发回 CNP。", "On receiving CE-marked data, B sends a CNP back to A.")}</span>
+        <div class="roceFeedback">
+          <span>${tr("CNP 拥塞通知", "CNP feedback")} · A ← B</span>
+          <span>DSCP 48 → UP 6 → Q6</span>
+        </div>
+      </div>
+      <svg class="roceCables" aria-hidden="true">
+        <defs><marker id="rocePlug" markerWidth="8" markerHeight="8" refX="4" refY="4" markerUnits="userSpaceOnUse">
+          <circle cx="4" cy="4" r="3" fill="var(--selected)" stroke="currentColor" stroke-width="2"/>
+        </marker></defs>
+        <path/><path/><path/><path/>
+      </svg>
     </div>
-    <small>${tr("NP 和 RP 都按 RDMA 数据的 UP 3 启用。CNP 走 UP 6，便于与数据分队列转发。实际映射请在设备的「无损参数」中核对。",
-      "NP and RP follow the RDMA data priority (UP 3). UP 6 lets switches queue CNPs separately. Verify mappings in the device’s Lossless settings.")}</small>
+    <small>${tr("NP 和 RP 都按 RDMA 数据的 UP 3 启用。图中以 Q3 转发 RDMA 数据、Q6 转发 CNP 为例。实际队列映射请在设备的「无损参数」中核对。",
+      "NP and RP follow the RDMA data priority (UP 3). This example uses Q3 for RDMA data and Q6 for CNPs. Verify queue mappings in the device’s Lossless settings.")}</small>
   </div>`;
+}
+
+function connectRoceHCAs(signal) {
+  const cables = $(".roceCables");
+  const jacks = [...document.querySelectorAll(".roceFlow .roceJack")];
+  const queues = $(".roceQueues");
+  const observer = new ResizeObserver(() => {
+    const origin = cables.getBoundingClientRect();
+    const box = queues.getBoundingClientRect();
+    cables.querySelectorAll("path").forEach((path, i) => {
+      const jack = jacks[i].getBoundingClientRect();
+      const receiver = jacks[i].closest(".receiver") !== null;
+      const x = jack.left + jack.width / 2 - origin.left;
+      const y = jack.top + jack.height / 2 - origin.top;
+      if (jack.top >= box.top && jack.bottom <= box.bottom) {
+        path.setAttribute("d", `M${x} ${y}H${(receiver ? box.right : box.left) - origin.left}`);
+      } else {
+        // Route the port farthest from the switch around the other cable.
+        const outer = receiver ? i % 2 === 1 : i % 2 === 0;
+        const lane = outer ? 5 : 15;
+        const offset = outer ? 38 : 22;
+        const end = (receiver ? box.bottom - offset : box.top + offset) - origin.top;
+        const bend = receiver ? -6 : 6;
+        path.setAttribute("d", `M${x} ${y}H${lane+6}q-6 0 -6 ${bend}V${end-bend}q0 ${bend} 6 ${bend}H${box.left-origin.left}`);
+      }
+    });
+  });
+  observer.observe(cables);
+  observer.observe(queues);
+  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
 }
 
 function renderDashboard(signal, traceEvent, devices, environments = [], selectedEnv) {
@@ -982,6 +1039,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     }
     if (typeof mountTraffic === "function") mountTraffic(signal);
     $("#assets").insertAdjacentHTML("beforebegin", rocePriorityOverview());
+    connectRoceHCAs(signal);
     renderResources(content);
   } else if (path === "/topology") {
     const { isolated, names, assets, observed, extra, linked } = topology;
@@ -1474,6 +1532,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     render();
   } else {
     const sw = path === "/switches";
+    const labTraffic = labMode && typeof mountDeviceTraffic === "function";
     const nameCell = (name) =>
       discovered
         ? link(name)
@@ -1481,6 +1540,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     const rows = sw
       ? switches.map((s) => [
           nameCell(s.Name),
+          ...(labTraffic ? [deviceTrafficCell(s.Name)] : []),
           domain(s),
           topologyRoles[s.Role].name,
           ...(discovered
@@ -1507,6 +1567,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         ])
       : hosts.map((h) => [
           nameCell(h.Name),
+          ...(labTraffic ? [deviceTrafficCell(h.Name)] : []),
           ...(discovered
             ? [new Set(h.Connections.map((c) => c.Card)).size]
             : capacity.cells(
@@ -1535,6 +1596,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         sw
           ? [
               tr("交换机", "Switches"),
+              ...(labTraffic ? [deviceTrafficHeading(false)] : []),
               tr("轨道 / 平面", "Rail / plane"),
               tr("角色", "Role"),
               ...(discovered
@@ -1544,6 +1606,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
             ]
           : [
               tr("服务器", "Servers"),
+              ...(labTraffic ? [deviceTrafficHeading(true)] : []),
               ...(discovered ? [tr("HCA 数", "HCAs")] : capacity.titles(true)),
               ...planes.map((p) => tr("平面 ", "Plane ") + p + " · HCA → Leaf"),
             ],

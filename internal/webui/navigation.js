@@ -1,9 +1,7 @@
 // Keep the shell and the current view visible until the next route has data.
 const initialFabric = plan;
 const pageTemplate = document.querySelector("main section").cloneNode(true);
-const routePaths = new Set(
-  [...document.querySelectorAll("#navigation a")].map((a) => a.pathname),
-);
+const routePaths = new Set(navLinks.map(a => a.pathname));
 let currentRoute, lifetime, pending, renderTab;
 
 function sameDetail(from, to) {

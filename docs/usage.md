@@ -94,7 +94,7 @@ Linux 服务器统一使用 `Driver: "linux-ssh"`。接入方式 `AccessMethod` 
 
 - **预录入**。使用 `./goroce enroll -file nodes.json` 预录入服务器。清单示例为 `[{"Name":"node-001","Target":"10.20.0.21"}]`。在服务器列表勾选待加入的节点，点击「下载 Join 脚本」，或执行 `./goroce invite -file nodes.json`。录入无需 SSH 凭据，网卡和 LLDP 邻居在注册后自动扫描。
 - `Plan.Interfaces` 和 `Plan.Connections` 可选填[规划网卡与对端](../examples/enroll-nodes.json)。在「服务器 → 规划核对」对照采集结果，逐口确认修订。清单和扫描均不会自动覆盖已有规划。
-- **主动加入**。控制器绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。运行 `~/.local/bin/goroce join` 可重复检查 lldpd 和各 RoCE 端口的邻居，并通知控制器重扫本节点。仅检查本机时使用 `--local-only`。旧版节点须先执行一次新版升级脚本以启用通知。加上 `--install-lldpd` 后，程序按顺序检测 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令安装软件包，并通过 systemd 启用服务。
+- **主动加入**。控制器绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。运行 `~/.local/bin/goroce join` 可重复检查 NetworkManager 和 lldpd 的运行与开机启用状态、命令读取权限及各 RoCE 端口的邻居，并通知控制器重扫本节点。仅检查本机时使用 `--local-only`。旧版节点须先执行一次新版升级脚本以启用通知。加上 `--install-lldpd` 后，程序按顺序检测 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令安装软件包，并通过 systemd 启用服务。
 - **SSH 直连**。通过 OpenSSH 远程运行只读 Python 3 代码，无需安装 probe。使用 `./goroce inspect -driver linux-ssh -target user@host`。读取设备网口、RDMA 映射、计数及优先级 3 统计。Linux 节点统一通过 lldpd 的 `lldpcli -f json0 show neighbors` 采集 LLDP。未收到邻居时不推断连接。
 - `fakenos` 使用 SSH 交互终端，适配 FakeNOS 1.2.1 内置 cisco_nxos，读取 show interface status 和 show lldp neighbors。使用 `host:port`，在服务进程设置 GOROCE_FAKENOS_USER、GOROCE_FAKENOS_PASSWORD、GOROCE_FAKENOS_KNOWN_HOSTS。此样本仅验证命令交互及解析，无真实 PFC/ECN 计数。
 - 接入清单 API 为 `GET/POST /api/v1/devices`、`PUT/DELETE /api/v1/devices/{id}` 和 `POST /api/v1/devices/{id}/scan`。CLI 读写请求均携带 `Authorization: Bearer <token>`，设备字段为 Name、Driver、Target 和可选的 CredentialID。仅限可信本地单用户试验，扫描使用服务账户的 SSH 权限，勿对外代理。
@@ -170,7 +170,7 @@ python3.13 -m venv .venv
 | 远程 HTTPS 或 SSH 隧道 | 在控制器上执行。默认文件名取自 `serve -port`，即使浏览器使用不同的 HTTPS 或转发端口。 |
 | 容器 | 在控制面容器内用服务账号执行。宿主机的挂载路径可能不同。 |
 
-如果工作站能通过 SSH 直接读取控制器上的文件，可在 `serve` 参数中加 `-login-ssh ops@controller`。登录页会向访客显示该 SSH 目标和文件路径。仅在允许公开这些信息时启用。此选项只生成命令，不会开通 SSH 权限。没有读取权限时，请管理员签发授权令牌。
+如果工作站能通过 SSH 直接读取控制器上的文件，可在 `serve` 参数中加 `-login-ssh ops@controller`。启用后，「获取初始令牌」只显示工作站上的 SSH 命令，访客可见 SSH 目标和文件路径。仅在允许公开这些信息时启用。此选项只生成命令，不会开通 SSH 权限。没有读取权限时，请管理员签发授权令牌。
 
 例如，控制器使用 `-token-file /opt/goroce-lab/device.token -login-ssh ops@controller`，且 ops 能读取该文件时，在 Mac 工作站上执行以下命令即可粘贴登录。
 
@@ -299,6 +299,8 @@ Linux HCA 分方向比较同一时间段的物理口总流量和 RDMA 流量。�
 
 ### 搜索与接线发现
 
+点击左侧「设备管理」，在页面标题下方选择「交换机」或「服务器」。列表中的「近 5 分钟流量」用实线表示接收速率，虚线表示发送速率。将鼠标悬停在缩略图上可查看有效端口数和收发峰值。
+
 交换机和服务器列表的搜索框同时匹配接入设备和规划清单或发现接线，支持名称、管理地址、接口、对端及空格分隔的多个关键词。完整名称优先，清空搜索可恢复原列表。筛选后不再匹配的勾选会取消。中文界面使用「接线发现」，英文界面保留 LLDP。点击设备列表中的邻居数量进入「网络接口」。服务器和交换机按物理端口显示对端设备及端口，Bond 成员分别展示。点击对端可跳转并高亮对应接口。未录入的邻居只显示名称。
 
 ### Docker 集成环境
@@ -312,6 +314,8 @@ Linux HCA 分方向比较同一时间段的物理口总流量和 RDMA 流量。�
 [TODO · 规划与实际部署](TODO.md)
 
 ## 设备规格和占用
+
+服务器「概览」在接口统计下方显示 network.service（如有）、NetworkManager 和 LLDP（lldpd）的运行状态、开机启用状态以及 nmcli 和 lldpcli 是否可读取。若显示「未采集」，点击「重新扫描」获取最新状态。
 
 交换机与服务器列表显示最近一次扫描的总数、已使用和空闲数量。点击设备名称进入概览，选择交换机端口查看链路状态和 LLDP 对端。服务器按物理卡标识、PCI 插槽或 RDMA 设备去重。同一卡任一端口在线即计入已使用，全部离线才计入空闲。无法确认的状态单独列出。链路离线仍可能有物理接线。
 
@@ -366,7 +370,7 @@ MSR36-40、WX2510H 和 NetworkOS E550 仅支持查看。MSR36-40 路由器的端
 
 服务器无损配置直接作用于 RoCE 物理口（PF），无需先配置 VLAN 或保存网络目标。可以直接在物理口或 Bond 上配置 IP。下发时跳过 VF，保留现有 VLAN 和 IP 地址。对于已绑定 SSH 凭据的 Linux 采集节点，排空业务后单独确认「下发网卡配置」。下发仅支持优先级 3 的 mlx5 物理网卡，含 Bond 成员。控制器核验 PF 身份和 Bond 成员关系，配置 DSCP 信任、ECN、CNP DSCP 48、ToS 106 和指定的 PFC 动作，并回读核验。详见[运维和下线手册](device-onboarding.md)。
 
-**GoRoCE 的产品限制是 RDMA 和 CNP 只能使用默认的 DSCP 映射。** RDMA 数据固定为 DSCP 26 → 用户优先级（UP）3，CNP 反馈固定为 DSCP 48 → UP 6。NP 和 RP 是网卡处理拥塞的两个角色，共用被控数据流的优先级 3。PFC 单独配置。
+**GoRoCE 规范要求 RDMA 和 CNP 使用默认的 DSCP 映射。** RDMA 数据固定为 DSCP 26 → 用户优先级（UP）3，CNP 反馈固定为 DSCP 48 → UP 6。NP 和 RP 是网卡处理拥塞的两个角色，共用被控数据流的优先级 3。PFC 单独配置。
 
 以 A 向 B 发送数据为例，按下表顺序核对[拥塞反馈过程](https://docs.nvidia.com/nvidia-winof-2-documentation-v24-1.pdf#page=51)。反向传输时，两端角色交换。
 

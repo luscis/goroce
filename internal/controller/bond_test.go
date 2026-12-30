@@ -47,7 +47,12 @@ func TestBondTargets(t *testing.T) {
 	on := true
 	qosCall(t, h, "PUT", "qos"+url, scenarioToken, policy{QoS: &driver.QoS{NP: &on, RP: &on}}, 200, nil)
 	data.Links[0] = driver.Network{Interface: b.Name}
+	data.Bonds[0].Primary = ""
+	data.Bonds[0].UpDelay, data.Bonds[0].DownDelay = 100, 100
 	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 200, &data)
+	if b := data.Bonds[0]; b.Primary != "" || b.UpDelay != 100 || b.DownDelay != 100 {
+		t.Fatal("unexpected automatic primary or delay settings", b)
+	}
 	data.Bonds = []driver.Bond{}
 	data.Links = []driver.Network{{Interface: "enp1s0f0", VLAN: 120}, {Interface: "enp1s0f1", VLAN: 121}}
 	qosCall(t, h, "PUT", "network"+url, scenarioToken, data, 200, &data)

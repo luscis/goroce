@@ -110,7 +110,7 @@ var topics = map[string]commandHelp{
 	},
 	"join": {
 		"join [--install-lldpd] [--local-only]",
-		"Check lldpd and list RoCE ports and LLDP neighbors on this Linux node.\nRegistered nodes request a controller scan unless --local-only is set.\nFor first-time registration or to enable scans on older installations,\nrun the Python 3 script issued by goroce invite. Service changes require admin privileges.",
+		"Check network.service, NetworkManager and lldpd, then list RoCE ports and LLDP neighbors.\nRegistered nodes request a controller scan unless --local-only is set.\nFor first-time registration or to enable scans on older installations,\nrun the Python 3 script issued by goroce invite. Service changes require admin privileges.",
 		"goroce join\n  goroce join --install-lldpd",
 	},
 	"probe": {
@@ -120,7 +120,7 @@ var topics = map[string]commandHelp{
 	},
 	"collect": {
 		"collect",
-		"Use Python 3 to print a single JSON snapshot of local Linux hardware,\ninterfaces, RDMA ports and LLDP neighbors.",
+		"Use Python 3 to print a single JSON snapshot of local Linux hardware,\ninterfaces, RDMA ports, network.service, NetworkManager, lldpd and LLDP neighbors.",
 		"goroce collect",
 	},
 	"version": {"version", "Print the GoRoCE version. Also available as goroce --version.", "goroce version"},

@@ -82,6 +82,28 @@ type Network struct {
 	Addresses       []string
 }
 
+// Empty systemd properties indicate an unavailable reading, not a stopped unit.
+type ServiceStatus struct {
+	LoadState, ActiveState, UnitFileState string
+	SubState                              string `json:",omitempty"`
+	BootState                             string `json:",omitempty"`
+}
+
+// IfcfgBond keeps boot settings separate from live links and saved targets.
+// Up is ONBOOT in these rows. Ports are the physical member profiles.
+type IfcfgBond struct {
+	Bond  Bond
+	Links []Network
+	Ports []Network
+}
+
+type NetworkServices struct {
+	NetworkManager, LLDPD ServiceStatus
+	Network               *ServiceStatus `json:",omitempty"` // network.service, absent on older collectors
+	Ifcfg                 []IfcfgBond
+	NMCLI, LLDPADActive   bool
+}
+
 type Snapshot struct {
 	// Controller clock immediately before reading device counters, when known.
 	CounterTime time.Time `json:"-"`
@@ -89,22 +111,24 @@ type Snapshot struct {
 	PFCTime     time.Time `json:"-"`
 	PFCEnd      time.Time `json:"-"`
 	// SONiC STATE_DB total MMU capacity, not a per-queue guarantee.
-	MMUBytes       uint64    `json:",omitempty"`
-	ProductVersion string    `json:",omitempty"`
-	ProductModel   string    `json:",omitempty"`
-	Hostname       string    `json:",omitempty"`
-	BeforeJoin     bool      `json:",omitempty"`
-	Bonds          []Bond    `json:",omitempty"`
-	BondLab        bool      `json:",omitempty"`
-	Networks       []Network `json:",omitempty"`
-	Hardware       *Hardware `json:",omitempty"`
-	LLDP           string
-	Neighbors      []Neighbor
-	Target         string
-	Time           time.Time
-	Interfaces     []Interface
+	MMUBytes        uint64           `json:",omitempty"`
+	ProductVersion  string           `json:",omitempty"`
+	ProductModel    string           `json:",omitempty"`
+	Hostname        string           `json:",omitempty"`
+	BeforeJoin      bool             `json:",omitempty"`
+	Bonds           []Bond           `json:",omitempty"`
+	BondLab         bool             `json:",omitempty"`
+	Networks        []Network        `json:",omitempty"`
+	Hardware        *Hardware        `json:",omitempty"`
+	NetworkServices *NetworkServices `json:",omitempty"`
+	LLDP            string
+	Neighbors       []Neighbor
+	Target          string
+	Time            time.Time
+	Interfaces      []Interface
 }
 type Interface struct {
+	MTU                               int           `json:",omitempty"`
 	Description                       string        `json:",omitempty"`
 	Switch                            *PortSettings `json:",omitempty"`
 	RoCEQoS                           *RoCEQoS      `json:",omitempty"`

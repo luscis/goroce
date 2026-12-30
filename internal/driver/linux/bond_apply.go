@@ -42,6 +42,8 @@ func ApplyBond(ctx context.Context, dev model.Driver, req BondRequest) (NICResul
 			return result, errors.New("请检查成员口是否已有连接、地址、路由或正在承载管理流量")
 		case "rollback_missing":
 			return result, errors.New("此版本没有可回滚的 Bond 变更")
+		case "nm_unavailable":
+			return result, errors.New("无法通过 nmcli 读取 NetworkManager 连接，未修改 Bond。当前下发和回滚不支持仅使用 network.service 的节点")
 		case "preflight":
 			return result, errors.New("预检失败，请核对 root 权限、NetworkManager、PCI 和当前配置")
 		case "rolled_back":

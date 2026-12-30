@@ -33,6 +33,41 @@ function canConfigureLinux(d) {
     (d.AccessMethod === "join" || (d.AccessMethod === "ssh" && !!d.CredentialID));
 }
 
+function networkServiceSummary(snapshot) {
+  const services = snapshot?.NetworkServices;
+  const network = services?.Network;
+  const scriptsActive = network?.ActiveState === "active";
+  function status(name, unit, tool, readable, optional = false) {
+    const missing = unit?.LoadState === "not-found";
+    const exited = unit?.ActiveState === "active" && unit.SubState === "exited";
+    const state = exited ? tr("已执行 (active/exited)", "Completed (active/exited)") : {
+      active: tr("运行中", "Running"), inactive: tr("未运行", "Inactive"),
+      failed: tr("运行失败", "Failed"), activating: tr("启动中", "Starting"),
+    }[unit?.ActiveState] || unit?.ActiveState || tr("运行状态未知", "Runtime unknown");
+    const fileState = unit?.BootState || unit?.UnitFileState || (unit?.LoadState === "masked" ? "masked" : "");
+    const boot = {
+      enabled: tr("开机启用", "Enabled at boot"), disabled: tr("未开机启用", "Disabled at boot"),
+      masked: tr("已屏蔽", "Masked"), "enabled-runtime": tr("临时启用", "Enabled temporarily"),
+      generated: tr("动态生成，开机状态待核对", "Generated unit, verify boot settings"),
+    }[fileState] || fileState || tr("开机状态未知", "Boot status unknown");
+    const service = !unit ? tr("未采集", "Not sampled")
+      : missing ? tr("未找到服务", "Unit not found") : state;
+    const startup = unit && !missing ? " · " + boot : "";
+    const color = unit?.ActiveState === "failed" || (!optional && (missing || unit?.ActiveState === "inactive")) ? "free"
+      : unit?.ActiveState === "active" ? "used" : "";
+    const access = readable == null ? "" : " · " + tool + (readable ? tr(" 可读取", " readable") : tr(" 不可用", " unavailable"));
+    return `<div><strong>${name}</strong> <span class="diagState ${color}">${esc(service)}</span>${esc(startup)}${access}</div>`;
+  }
+  const readable = snapshot?.LLDP === "lldpcli" ? true : snapshot?.LLDP === "unavailable" ? false : null;
+  return `<div class="networkServices">
+    ${network?.LoadState !== "not-found" && (network?.LoadState || network?.ActiveState)
+      ? status("network.service", network, null, null, services.NetworkManager?.ActiveState === "active") : ""}
+    ${status("NetworkManager", services?.NetworkManager, "nmcli", services?.NMCLI, scriptsActive)}
+    ${status("LLDP · lldpd", services?.LLDPD, "lldpcli", readable)}
+    ${services?.LLDPADActive ? `<div class="serviceWarning">${tr("lldpad 服务或套接字活跃，请核对 DCBX 管理方", "lldpad service or socket is active. Check DCBX ownership.")}</div>` : ""}
+  </div>`;
+}
+
 function mountDevices(initial, signal, groups) {
   const modal = $("#popup"),
     body = $("#body"),
@@ -1032,7 +1067,6 @@ function mountDevices(initial, signal, groups) {
   signal.addEventListener("abort", () => subscription?.abort(), { once: true });
   function devicePage(d) {
     $("#stats").hidden = true;
-    subscription?.abort();
     const live = $("#live");
     if (live) {
       assets.after(live);
@@ -1111,7 +1145,7 @@ function mountDevices(initial, signal, groups) {
     let html = "";
     if (tab === "overview")
       html =
-        (isServer ? grid : "") +
+        (isServer ? grid + networkServiceSummary(s) : "") +
         draw(d) +
         card(
           "info",
@@ -1370,6 +1404,7 @@ function mountDevices(initial, signal, groups) {
     render();
   }
   function render() {
+    subscription?.abort();
     if ($("#live") && path !== "/topology") $("#live").hidden = true;
     lldpSources.clear();
     neighborIndex = new Map(devices.map((d) => [d.Name, d]));
@@ -1572,6 +1607,7 @@ function mountDevices(initial, signal, groups) {
     }
     const priorSearch = $("#deviceSearch")?.value ?? params.get("q") ?? "";
     const priorPage = assets.querySelector("gr-pages")?.page ?? 0;
+    const monitorTraffic = typeof mountDeviceTraffic === "function";
     assets.innerHTML =
       `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("勾选待加入的服务器可批量下载 Join 脚本，也可使用 SSH 凭据直接接入。", "Select servers to download Join scripts, or connect directly over SSH.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons">${currentUser.Permissions.some(p => ["devices","admin"].includes(p)) ? `<button id="tagDevices" disabled>${tr("环境标签","Environment label")}</button>` : ""}<button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button>${isServer && credentials.allowed ? `<button id="scripts">${glyph("key")}${tr("签发节点脚本", "Issue scripts")}</button>` : ""}<button id="add" class="add">${glyph("add")}${isServer ? tr("新增服务器", "Add server") : tr("新增交换机", "Add switch")}</button></div></div></div>
       <div class="inventorySearch"><input id="deviceSearch" type="search" autocomplete="off" aria-label="${isServer ? tr("搜索服务器", "Search servers") : tr("搜索交换机", "Search switches")}" placeholder="${isServer ? tr("搜索环境、设备编号、主机名、VLAN 或 IP", "Search device label, hostname, VLAN or IP") : tr("搜索环境、名称、管理地址、接口或对端", "Search name, address, interface or peer")}"><small id="searchSummary" role="status"></small></div>` +
@@ -1580,6 +1616,7 @@ function mountDevices(initial, signal, groups) {
             [
               `<input type="checkbox" id="all" aria-label="${tr("全选本页设备", "Select all devices on this page")}" title="${tr("全选本页设备", "Select all devices on this page")}">`,
               tr("设备编号 / 接入目标", "Device label / target"),
+              ...(monitorTraffic ? [deviceTrafficHeading(isServer)] : []),
               tr("主机名", "Hostname"),
               ...(isServer ? [] : [tr("驱动", "Driver")]),
               ...capacity.titles(isServer),
@@ -1591,6 +1628,7 @@ function mountDevices(initial, signal, groups) {
             list.map((d) => [
               `<input type="checkbox" data-select="${d.ID}" aria-label="${tr("选择", "Select")} ${esc(deviceLabel(d.Name))}">`,
               `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}${statusLabel(d) ? `<small title="${esc(methodName(d.AccessMethod || d.Driver))}">${esc(statusLabel(d))}</small>` : ""}${planLink(d)}`,
+              ...(monitorTraffic ? [deviceTrafficCell(d.Name)] : []),
               esc(d.Hostname || "—"),
               ...(isServer ? [] : [esc(switchModel(d.Driver))]),
               ...capacity.cells(
@@ -1747,6 +1785,10 @@ function mountDevices(initial, signal, groups) {
     };
     if (priorSearch) filter();
     enrolled?.show(priorPage);
+    if (monitorTraffic && (enrolled || (labMode && planned))) {
+      subscription = new AbortController();
+      mountDeviceTraffic(enrolled, labMode && planned, search, subscription.signal);
+    }
     $("#add").onclick = () => edit();
     if ($("#scripts") && !list.length) $("#scripts").onclick = () => scripts();
     if (isServer && !currentUser.Permissions.some(p => ["devices", "admin"].includes(p)))

@@ -1568,8 +1568,139 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
   }
 }
 
-// Only the dashboard requests history. The controller keeps collecting it
-// while the user visits inventory or drills into a particular port.
+// The controller samples independently of open browsers. Both views request
+// an overlapping point so a missing cursor resets history after a restart.
+function pollTraffic(signal, names, update) {
+  let timer, last, pending = false;
+  const url = new URL(monitorURL("performance/traffic"), location.origin);
+  for (const name of names) url.searchParams.append("device", name);
+  async function refresh() {
+    clearTimeout(timer);
+    if (pending || signal.aborted || document.hidden) return;
+    pending = true;
+    try {
+      if (last == null) url.searchParams.delete("since");
+      else url.searchParams.set("since", last);
+      const r = await account.request(url.pathname + url.search, {signal:AbortSignal.any([signal, AbortSignal.timeout(5000)])});
+      if (!r.ok) throw Error();
+      const points = await r.json();
+      if (!signal.aborted) last = update(points);
+    } catch {
+      if (!signal.aborted) last = update(null);
+    } finally {
+      pending = false;
+      if (!signal.aborted && !document.hidden) timer = setTimeout(refresh, 2000);
+    }
+  }
+  signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
+  document.addEventListener("visibilitychange", refresh, {signal});
+  refresh();
+}
+
+function mergeTraffic(history, points, seconds) {
+  const last = history.at(-1)?.At;
+  if (last == null || points[0]?.At !== last) return points;
+  history.pop();
+  history.push(...points);
+  const cutoff = history.at(-1).At - seconds;
+  while (history[0].At < cutoff) history.shift();
+  return history;
+}
+
+const trafficRate = diagnosticCharts(true).rate;
+const trafficSpeed = v => trafficRate("rx_bytes", v == null ? null : v * 1e9 / 8);
+
+function trafficSeries(points, seconds) {
+  const valid = points.filter(p => p.Valid);
+  const peak = k => valid.length ? Math.max(...valid.map(p => p[k])) : null;
+  const end = points.at(-1)?.At;
+  const top = Math.max(peak("RX"), peak("TX")) * 1.1 || 1e-9;
+  const start = end - seconds;
+  const x = p => (p.At - start) / seconds * 1000;
+  function line(k) {
+    let d = "", prev;
+    for (const p of points) {
+      if (!p.Valid) { prev = null; continue; }
+      d += (prev && p.At - prev.At <= 3 ? "L" : "M") +
+        x(p).toFixed(2) + " " + (104 - 100*p[k]/top).toFixed(2) + "h0.01";
+      prev = p;
+    }
+    return `<path class="${k}" d="${d}" vector-effect="non-scaling-stroke"/>`;
+  }
+  return { valid: valid.length > 0, peak, top, start, end, x, line };
+}
+
+function deviceTrafficHeading(server) {
+  const source = server ? tr("HCA 物理端口", "Physical HCA ports") : tr("交换机端口", "Switch ports");
+  const note = tr("每 2 秒汇总一次，实线为接收，虚线为发送。", "Every 2 seconds. Solid RX, dashed TX.");
+  return `<span title="${source} · ${note}">${tr("近 5 分钟流量", "Traffic · 5 min")}</span>`;
+}
+
+function deviceTrafficCell(name) {
+  return `<div class="deviceTraffic" data-device="${esc(name)}">—</div>`;
+}
+
+function drawDeviceTraffic(cell, points) {
+  const { valid, peak, line } = trafficSeries(points, 300);
+  const last = points.at(-1);
+  if (!valid) {
+    cell.textContent = last?.Total ? tr("等待采样", "Awaiting samples") : tr("暂无数据", "No data");
+    cell.removeAttribute("title");
+    return;
+  }
+  const ports = tr("有效端口", "Reporting ports") + ` ${last.Valid}/${last.Total}`;
+  cell.title = ports + "\n" + tr("近 5 分钟峰值", "5 min peak") +
+    ` · RX ${trafficSpeed(peak("RX"))} · TX ${trafficSpeed(peak("TX"))}`;
+  cell.innerHTML = `<svg viewBox="0 0 1000 108" preserveAspectRatio="none" aria-hidden="true">
+    <path class="grid" d="M0 104H1000M250 4V104M500 4V104M750 4V104"/>
+    ${line("RX")}${line("TX")}</svg>` +
+    ["RX", "TX"].map(k => `<span class="${k}">${k} <b>${trafficSpeed(last.Valid ? last[k] : null)}</b></span>`).join("");
+}
+
+function mountDeviceTraffic(enrolled, planned, search, signal) {
+  const details = planned && planned.closest("details");
+  let page, cells = [];
+  function show() {
+    const visible = [];
+    for (const pages of [enrolled, details?.open && planned]) {
+      if (!pages) continue;
+      const start = pages.page * pageSize;
+      for (const row of pages.filtered.slice(start, start + pageSize))
+        visible.push(row.querySelector(".deviceTraffic"));
+    }
+    if (visible.length === cells.length && visible.every((cell, i) => cell === cells[i])) return;
+    page?.abort();
+    cells = visible;
+    if (!cells.length) return;
+    page = new AbortController();
+    const names = new Set(cells.map(cell => cell.dataset.device));
+    const histories = new Map();
+    pollTraffic(AbortSignal.any([signal, page.signal]), names, data => {
+      let cursor;
+      for (const name of names) {
+        const points = mergeTraffic(histories.get(name) || [], data?.[name] || [], 300);
+        histories.set(name, points);
+        if (points.length) cursor = points.at(-1).At;
+      }
+      for (const cell of cells) {
+        if (data) drawDeviceTraffic(cell, histories.get(cell.dataset.device));
+        else {
+          cell.removeAttribute("title");
+          cell.textContent = tr("暂不可用", "Unavailable");
+        }
+      }
+      return cursor;
+    });
+  }
+  for (const pages of [enrolled, planned]) {
+    if (pages) pages.addEventListener("pagechange", show, {signal});
+  }
+  if (details) details.addEventListener("toggle", show, {signal});
+  // A new search can replace rows without changing the page number or count.
+  search.addEventListener("input", show, {signal});
+  show();
+}
+
 function mountTraffic(signal) {
   const panel = document.createElement("div");
   panel.id = "traffic";
@@ -1601,8 +1732,7 @@ function mountTraffic(signal) {
     return { key, title, coverage: group.querySelector("small"),
       summary: group.querySelector(".trafficSummary"), chart: group.querySelector(".trafficChart") };
   });
-  const { rate } = diagnosticCharts(true);
-  const speed = v => rate("rx_bytes", v == null ? null : v * 1e9 / 8);
+  const speed = trafficSpeed;
   const clock = new Intl.DateTimeFormat(uiLocale, {timeStyle:"medium", hour12:false});
   const time = at => clock.format(at * 1000);
   const loading = tr("等待端口采样…", "Waiting for port samples…");
@@ -1612,37 +1742,23 @@ function mountTraffic(signal) {
     const end = history.at(-1)?.At;
     const samples = history.filter(p => p.At >= end - seconds);
     const inspectors = [];
-    for (const group of groups) drawGroup(group, samples, end, inspectors);
+    for (const group of groups) drawGroup(group, samples, inspectors);
   }
 
-  function drawGroup({key, title, coverage, summary, chart}, samples, end, inspectors) {
-    const points = samples.map(p => ({at:p.At, ...p[key]}));
+  function drawGroup({key, title, coverage, summary, chart}, samples, inspectors) {
+    const points = samples.map(p => ({At:p.At, ...p[key]}));
     const last = points.at(-1);
-    const valid = points.filter(p => p.Valid);
-    const peak = k => valid.length ? Math.max(...valid.map(p => p[k])) : null;
+    const { valid, peak, top, start, end, x, line } = trafficSeries(points, seconds);
     const count = last ? `${last.Valid} / ${last.Total}` : "—";
     coverage.textContent = tr(`有效端口 ${count}`, `Reporting ports ${count}`);
     summary.innerHTML = ["RX","TX"].map(k => `<div class="${k}">
       <span>${k}</span><strong>${speed(last?.Valid ? last[k] : null)}</strong>
       <small>${tr("峰值", "Peak")} ${speed(peak(k))}</small></div>`).join("");
-    if (!valid.length) {
+    if (!valid) {
       chart.textContent = !last ? loading : !last.Total
         ? tr("当前范围没有这类端口", "No ports in this group")
         : tr("暂无有效速率，等待连续的字节计数采样", "Waiting for consecutive byte counters");
       return;
-    }
-    const top = Math.max(peak("RX"), peak("TX")) * 1.1 || 1e-9;
-    const start = end - seconds;
-    const x = p => (p.at - start) / seconds * 1000;
-    function line(k) {
-      let d = "", prev;
-      for (const p of points) {
-        if (!p.Valid) { prev = null; continue; }
-        d += (prev && p.at - prev.at <= 3 ? "L" : "M") +
-          x(p).toFixed(2) + " " + (104 - 100*p[k]/top).toFixed(2) + "h0.01";
-        prev = p;
-      }
-      return `<path class="${k}" d="${d}" vector-effect="non-scaling-stroke"/>`;
     }
     const ticks = [0, .25, .5, .75, 1].map(f => `<span>${time(start + seconds * f)}</span>`).join("");
     chart.innerHTML = `<div class="trafficScale">${[1,.5,0].map(f => `<span>${speed(top*f)}</span>`).join("")}</div>
@@ -1662,7 +1778,7 @@ function mountTraffic(signal) {
       tip.hidden = i == null;
       if (tip.hidden) return;
       const p = points[i];
-      const label = time(p.at) + (p.Valid
+      const label = time(p.At) + (p.Valid
         ? ` · RX ${speed(p.RX)} · TX ${speed(p.TX)} · ${p.Valid}/${p.Total}`
         : tr(" · 无采样", " · No data"));
       cursor.value = i;
@@ -1673,7 +1789,7 @@ function mountTraffic(signal) {
     const inspect = i => inspectors.forEach(show => show(i));
     cursor.onpointermove = e => {
       const t = start + seconds * e.offsetX / cursor.clientWidth;
-      inspect(points.reduce((i,p,j) => Math.abs(t-p.at) < Math.abs(t-points[i].at) ? j : i, 0));
+      inspect(points.reduce((i,p,j) => Math.abs(t-p.At) < Math.abs(t-points[i].At) ? j : i, 0));
     };
     cursor.onfocus = cursor.oninput = () => inspect(+cursor.value);
     cursor.onblur = cursor.onpointerleave = () => {
@@ -1688,42 +1804,14 @@ function mountTraffic(signal) {
     draw();
   });
 
-  let timer, pending = false;
-  const url = new URL(monitorURL("performance/traffic"), location.origin);
-  async function refresh() {
-    clearTimeout(timer);
-    if (pending || signal.aborted || document.hidden) return;
-    pending = true;
-    try {
-      const last = history.at(-1)?.At;
-      if (last == null) url.searchParams.delete("since");
-      else url.searchParams.set("since", last);
-      const r = await account.request(url.pathname + url.search, {signal:AbortSignal.any([signal, AbortSignal.timeout(5000)])});
-      if (!r.ok) throw Error();
-      const points = await r.json();
-      if (last != null && points[0]?.At === last) {
-        history.pop();
-        history.push(...points);
-        const cutoff = history.at(-1).At - 3600;
-        while (history[0].At < cutoff) history.shift();
-      } else {
-        history = points;
-      }
-      if (!find("output:not([hidden]), .trafficChart:focus-within")) draw();
-    } catch {
-      if (!signal.aborted) {
-        history = [];
-        draw();
-        for (const {chart} of groups)
-          chart.textContent = tr("流量采样暂不可用，正在重试…", "Traffic data unavailable. Retrying…");
-      }
-    } finally {
-      pending = false;
-      if (!signal.aborted && !document.hidden) timer = setTimeout(refresh, 2000);
-    }
-  }
-  signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
-  document.addEventListener("visibilitychange", refresh, {signal});
   draw();
-  refresh();
+  pollTraffic(signal, [], points => {
+    history = mergeTraffic(history, points || [], 3600);
+    if (!points || !find("output:not([hidden]), .trafficChart:focus-within")) draw();
+    if (!points) {
+      for (const {chart} of groups)
+        chart.textContent = tr("流量采样暂不可用，正在重试…", "Traffic data unavailable. Retrying…");
+    }
+    return history.at(-1)?.At;
+  });
 }

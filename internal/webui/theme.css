@@ -128,6 +128,13 @@ footer { border-color:var(--edge) }
 #settingsMenu { max-height:calc(100dvh - 100px);overflow:auto }
 main { border:0;background:transparent;border-radius:0;overflow:visible }
 .top { border:0;background:none;padding:0 0 22px }
+#deviceNav { display:flex;gap:6px;margin-bottom:18px;border-bottom:1px solid var(--edge) }
+#deviceNav a { display:flex;align-items:center;gap:8px;padding:10px 14px;color:var(--secondary);font-weight:550;border-bottom:2px solid transparent }
+#deviceNav a:hover { background:var(--raised);color:var(--heading);text-decoration:none }
+#deviceNav a.active { color:var(--blue);border-color:var(--accent) }
+#deviceNav .icon { width:17px;height:17px;color:inherit }
+#deviceNav em { padding:1px 7px;border-radius:12px;background:var(--raised);font:500 12px var(--ui) }
+#deviceNav .active em { background:var(--selected) }
 .top h1 { font-size:23px;line-height:1.35;letter-spacing:-.025em;font-weight:650;gap:10px;overflow-wrap:anywhere }
 .top h1 .icon { width:23px;height:23px;padding:0;border:0;border-radius:0;background:none;color:var(--blue) }
 .top h1 a { font-size:14px;font-weight:500;letter-spacing:normal;color:var(--muted) }
@@ -140,7 +147,7 @@ section { padding:0 }
   header { padding-top:23px }
   #navigation { overflow-y:auto }
   .compact #navigation { display:flex;flex-direction:column;gap:6px }
-  .compact #navigation > a { flex:0 0 42px;margin-block:0;padding-block:0 }
+  .compact #navigation a { flex:0 0 42px;margin-block:0;padding-block:0 }
   .brand { padding-bottom:28px }
   #toggle { top:25px }
   nav a { min-height:42px;margin:4px 0 }
@@ -295,6 +302,14 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .detailpage :is(dt,dd) { border-color:var(--line) }
 .detailpage dt { color:var(--muted) }
 .detailpage dd { color:var(--text);font-weight:500 }
+.networkServices {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));
+  gap:8px 20px;color:var(--secondary);font-size:12px;overflow-wrap:anywhere
+}
+.detailpage>.networkServices { background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:13px 18px }
+.netObserved .networkServices { margin-bottom:12px }
+.networkServices strong { font-size:13px;margin-right:6px }
+.networkServices .serviceWarning { grid-column:1/-1;color:var(--warning) }
 .hardware>div,.detailpage .hardware>div,.rack,.detailpage .rack {
   background:var(--inset);
   border-color:var(--edge);
@@ -355,33 +370,41 @@ section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 #overviewCongestion { display:flex;align-items:center;gap:8px;background:#321a20;color:#ffb5aa;border:1px solid #74353d;border-radius:10px;padding:12px 16px;margin-bottom:14px }
 .roceOverview { container-type:inline-size }
 .roceFlow {
-  display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:12px 18px;
-  grid-template-areas:"sender data receiver" "sender feedback receiver";
+  position:relative;display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:12px 28px;
   font-size:13px;color:var(--secondary);
 }
 .roceHost {
-  display:grid;align-content:center;gap:5px;padding:14px 16px;
+  display:grid;grid-template-rows:auto 1fr auto auto auto;justify-items:center;text-align:center;gap:5px;padding:14px 16px;
   background:var(--inset);border:1px solid var(--edge);border-radius:8px;
 }
-.roceHost.sender { grid-area:sender }
-.roceHost.receiver { grid-area:receiver }
-.roceHost strong,.roceData small { display:flex;align-items:center;gap:7px }
-.roceHost strong { font-size:15px;margin-bottom:3px }
-.roceHost b,.roceHost .icon { color:var(--blue) }
-.roceData { grid-area:data;color:var(--blue) }
-.roceFeedback { grid-area:feedback;color:var(--plane-a) }
-.roceData,.roceFeedback { display:flex;justify-content:center;flex-wrap:wrap;gap:6px 14px;align-items:center }
-.roceFlow :is(.roceData,.roceFeedback) strong { color:inherit;font-size:14px }
-.roceFlow i { position:relative;flex-basis:100%;height:2px;background:currentColor }
-.roceFlow i::after { content:"";position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left:9px solid;border-right:0 }
-.roceFeedback i { transform:rotate(180deg) }
-.roceData small { color:var(--secondary);margin-top:5px }
+.roceHost strong,.roceSwitch strong { display:flex;align-items:center;gap:7px;font-size:15px;margin-bottom:3px }
+.roceHost b,.roceHCA { color:var(--blue) }
+.roceHCA { align-self:center;width:min(128px,100%);margin:6px 0 }
+.roceHost.sender .roceHCA { transform:scaleX(-1) }
+.roceCables { position:absolute;inset:0;width:100%;height:100%;pointer-events:none;color:var(--blue) }
+.roceCables path { fill:none;stroke:currentColor;stroke-width:2;marker-end:url(#rocePlug) }
+.roceSwitch { display:grid;grid-template-rows:auto 1fr }
+.roceSwitch strong { margin-bottom:8px }
+.roceSwitch strong small { margin-left:auto;font-size:12px;font-weight:400 }
+.roceQueues { display:grid;grid-template-rows:1fr auto;background:var(--raised);border:1px solid var(--control);border-radius:8px;padding:10px 12px }
+.roceSwitch ol { display:grid;gap:3px;list-style:none;padding:0;margin:0 0 8px }
+.roceSwitch li {
+  display:flex;align-items:center;gap:10px;padding:3px 10px;font:600 12px/1.2 var(--mono);
+  background:var(--inset);border:1px solid var(--control);border-radius:4px;
+}
+.roceSwitch li span { margin-right:auto }
+.roceSwitch li::before { content:"";width:14px;height:8px;background:repeating-linear-gradient(to right,currentColor 0 3px,transparent 3px 5px) }
+.roceSwitch :is([data-queue="3"],[data-queue="6"]) { border-color:currentColor;background:color-mix(in srgb,currentColor 12%,var(--inset)) }
+.roceSwitch [data-queue="3"] { color:var(--blue) }
+.roceSwitch [data-queue="6"] { color:var(--plane-a) }
+.roceData,.roceFeedback { display:grid;justify-items:center;gap:2px;width:100%;margin-top:10px;padding-top:10px;border-top:1px solid var(--edge) }
 .roceOverview>small { display:block;margin-top:14px }
 @container (max-width:740px) {
-  .roceFlow { grid-template-columns:1fr;grid-template-areas:"data" "receiver" "feedback" "sender" }
-  .roceFlow i { display:none }
-  .roceData small { margin:0;flex-basis:100%;justify-content:center }
-  .roceHost { padding:10px 12px }
+  .roceFlow { grid-template-columns:1fr;padding-left:30px }
+  .roceHost.sender .roceHCA { transform:none }
+  .roceHost { grid-template:repeat(4,auto) / auto 1fr;justify-items:start;text-align:left;gap:3px 12px;padding:10px 12px }
+  .roceData,.roceFeedback { grid-column:1/-1;margin-top:6px;display:flex;justify-content:center;flex-wrap:wrap;gap:2px 12px }
+  .roceHCA { grid-area:1/1/4;align-self:center;width:clamp(52px,20cqi,90px);margin:0 }
 }
 #assets .inventoryOverview .row { padding:0;margin:0;border:0;gap:10px 24px }
 .inventoryOverview .capacityBar { margin:12px 0 2px }
@@ -1108,8 +1131,17 @@ dialog.switchCommandDialog[open] {
 #traffic .actions { flex-wrap:wrap;gap:10px }
 #traffic a { color:var(--blue);font-size:12px }
 #traffic button[aria-pressed=true] { background:var(--selected);color:var(--blue) }
-#traffic .RX { color:var(--plane-a) }
-#traffic .TX { color:var(--plane-b) }
+#traffic .RX,.deviceTraffic .RX { color:var(--plane-a) }
+#traffic .TX,.deviceTraffic .TX { color:var(--plane-b) }
+.deviceTraffic { width:118px;color:var(--muted);font-size:12px;line-height:1.35 }
+.deviceTraffic svg { display:block;width:100%;height:30px;overflow:visible;fill:none;margin-bottom:4px }
+.deviceTraffic path { stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round }
+.deviceTraffic .grid { stroke:var(--control);stroke-width:1;vector-effect:non-scaling-stroke }
+.deviceTraffic path.TX { stroke-dasharray:3 3 }
+.deviceTraffic span { display:flex;align-items:center;gap:4px;font-weight:500 }
+.deviceTraffic span::before { content:"";width:10px;border-top:2px solid }
+.deviceTraffic span.TX::before { border-top-style:dashed }
+.deviceTraffic b { margin-left:auto;font-weight:400;color:var(--text) }
 .trafficGroups { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px }
 .trafficGroups>[data-traffic]+[data-traffic] { border-left:1px solid var(--edge);padding-left:20px }
 .trafficGroups .row small { font-size:12px;color:var(--muted) }

@@ -133,7 +133,7 @@ func TestDeploymentTokenInstructions(t *testing.T) {
 				r.Header.Set("X-Forwarded-Host", "untrusted.test")
 				c.page(w, r)
 				page := html.UnescapeString(w.Body.String())
-				if !strings.Contains(page, "<code>cat "+tc.arg+"</code>") || !strings.Contains(page, "token recover -token-file "+tc.arg+"</code>") {
+				if strings.Contains(page, "<code>cat "+tc.arg+"</code>") != (tc.ssh == "") || !strings.Contains(page, "token recover -token-file "+tc.arg+"</code>") {
 					t.Errorf("wrong commands for %s: %+v", base, c)
 				}
 				for _, unwanted := range []string{"untrusted.test", "$GOROCE_TOKEN_FILE", "/ignore", "/8082.token"} {
@@ -141,7 +141,7 @@ func TestDeploymentTokenInstructions(t *testing.T) {
 						t.Errorf("unexpected %q in login page", unwanted)
 					}
 				}
-				if strings.Contains(page, "ssh ops@lab 'cat /opt/lab/device.token'") != (tc.ssh != "") || strings.Contains(page, "<strong>192.0.2.1</strong>") != (tc.addr != "") {
+				if strings.Contains(page, "ssh ops@lab 'cat /opt/lab/device.token'") != (tc.ssh != "") || strings.Contains(page, "<strong>192.0.2.1</strong>") != (tc.addr != "" && tc.ssh == "") {
 					t.Error("incorrect deployment information")
 				}
 			}

@@ -34,6 +34,8 @@ function mountNetwork(root, ctx) {
  <div class="row netSave"><div class="buttons"><button type="submit" class="add" disabled>${glyph("save")}${tr("保存网络目标", "Save network settings")}</button><button type="button" class="reread">${glyph("reload")}${tr("重新读取", "Reload")}</button></div><small role="status">${tr("读取中…", "Loading…")}</small></div>
  <small>${tr("保存仅更新本地目标，Bond 变更须另行执行。留空的状态和 MTU 保持不变。移除只清除已保存的目标。", "Saving only updates local targets. Apply bond changes separately. Blank status and MTU fields keep their current values. Removing a row only deletes the saved target.")}</small></form>`,
   );
+  if (id && ctx.device?.Snapshot?.NetworkServices)
+    root.querySelector(".netActual").insertAdjacentHTML("beforebegin", networkServiceSummary(ctx.device.Snapshot));
   const form = root.querySelector("form.network"),
     rows = form.querySelector(".netRows"),
     submit = form.querySelector('[type="submit"]');

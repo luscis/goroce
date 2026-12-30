@@ -99,7 +99,7 @@ The controller reports `ConnectionStatus` as `pending` before registration, `unv
 
 - **Enrollment.** Run `./goroce enroll -file nodes.json` with entries such as `[{"Name":"node-001","Target":"10.20.0.21"}]`. Select the servers and choose **Download Join script**, or run `./goroce invite -file nodes.json`. Enrollment requires no SSH credentials. The controller scans NICs and LLDP neighbors after registration.
 - Use `Plan.Interfaces` and `Plan.Connections` for [expected NICs and peers](../examples/enroll-nodes.json). Under **Servers → Plan review**, compare the plan with the latest scan and confirm each correction per port. Neither a rescan nor a repeated import overwrites an existing plan.
-- **Join.** The controller pins the SSH host key supplied by the node. Each script contains a single-use token valid for one hour. The node needs Python 3 and SSH. The script reports host and OS details, downloads the matching Linux binary from the controller, verifies its SHA-256 digest and installs it as `~/.local/bin/goroce`. Linux controllers serve their own architecture by default. For macOS or mixed architectures, supply `-node-bin-dir ./node-binaries` with Linux builds. Run `~/.local/bin/goroce join` to check lldpd, list RoCE peers and request a controller scan of this node. Use `--local-only` to skip the notification. Older installations need a new upgrade script to provision the scan credential. Add `--install-lldpd` to install the package using the first available command (`yum`, `dnf`, `apt-get`, `apt`) and enable the service with systemd.
+- **Join.** The controller pins the SSH host key supplied by the node. Each script contains a single-use token valid for one hour. The node needs Python 3 and SSH. The script reports host and OS details, downloads the matching Linux binary from the controller, verifies its SHA-256 digest and installs it as `~/.local/bin/goroce`. Linux controllers serve their own architecture by default. For macOS or mixed architectures, supply `-node-bin-dir ./node-binaries` with Linux builds. Run `~/.local/bin/goroce join` to check the runtime and boot status of NetworkManager and lldpd, verify access through nmcli and lldpcli, list RoCE peers and request a controller scan of this node. Use `--local-only` to skip the notification. Older installations need a new upgrade script to provision the scan credential. Add `--install-lldpd` to install the package using the first available command (`yum`, `dnf`, `apt-get`, `apt`) and enable the service with systemd.
 - **Direct SSH.** GoRoCE runs read-only Python 3 code over OpenSSH without installing a probe. Run `./goroce inspect -driver linux-ssh -target user@host` to read network interfaces, RDMA mappings, counters, and priority 3 statistics. Linux LLDP discovery uses `lldpd` and `lldpcli -f json0 show neighbors`. It infers links only when it receives neighbor data.
 - `fakenos` uses an interactive SSH terminal with the `cisco_nxos` profile bundled in FakeNOS 1.2.1. It runs `show interface status` and `show lldp neighbors`. Specify the target as `host:port` and set `GOROCE_FAKENOS_USER`, `GOROCE_FAKENOS_PASSWORD`, and `GOROCE_FAKENOS_KNOWN_HOSTS` in the service environment. This sample tests command interaction and parsing only. It has no real PFC or ECN counters.
 
@@ -180,7 +180,7 @@ Open the [login page](http://127.0.0.1:8080/login) and expand **Get your initial
 | Remote HTTPS or SSH tunnel | Run on the controller. The default file name uses `serve -port` even when the browser uses a different HTTPS or forwarded port. |
 | Container | Run as the service account inside the controller container. Host mount paths may differ. |
 
-If a workstation can read the controller file directly over SSH, add `-login-ssh ops@controller` to `serve`. Enable this only where visitors may see the SSH destination and file path. The option generates a command and grants no SSH privileges. If you lack read access, ask an administrator for a delegated token.
+If a workstation can read the controller file directly over SSH, add `-login-ssh ops@controller` to `serve`. With this option, **Get your initial token** shows only the workstation SSH command. Enable it only where visitors may see the SSH destination and file path. The option generates a command and grants no SSH privileges. If you lack read access, ask an administrator for a delegated token.
 
 For example, with `-token-file /opt/goroce-lab/device.token -login-ssh ops@controller` and read access for ops, run the following on a Mac workstation and paste the token into the login form.
 
@@ -309,6 +309,8 @@ The audit log covers sign-in and sign-out, token changes, device enrollment and 
 
 ### Search and LLDP discovery
 
+Open **Devices** in the sidebar. Below the page title, select **Switches** or **Servers**. In **Traffic · 5 min**, the solid line shows receive rates and the dashed line shows transmit rates. Hover over a chart to see the reporting port count and peak rates.
+
 The switch and server lists search enrolled devices together with the planned inventory or discovered links. Search by name, management address, interface, or peer. Use spaces between keywords. Exact name matches appear first. Filtering clears selections that no longer match. Clear the search to restore the full list.
 
 The Chinese interface uses **接线发现** for LLDP discovery. In either language, select a device's neighbor count to open **Interfaces**. Each physical port shows its peer device and port, with bond members listed separately. Select a peer to open its details and highlight the corresponding interface. Unenrolled neighbors appear as names only.
@@ -325,6 +327,10 @@ For initial enrollment of legacy emulators, temporarily start the controller wit
 [TODO · Planning and deployment](TODO.md)
 
 ## Device specifications and utilization
+
+The server **Overview** shows whether network.service (when present), NetworkManager and LLDP (lldpd) are running and enabled at boot, and whether the collector can read nmcli and lldpcli output. If either service shows **Not sampled**, rescan the server.
+
+On network.service hosts, open **Interfaces** to compare existing dual-port ifcfg bond profiles with live links. **Import as target** loads one bond and its named VLANs into the editor. Review the draft before saving. This does not change files or restart networking. An empty primary allows automatic selection. The active port can change without changing the boot configuration.
 
 The switch and server lists show total, used, and free capacity from the latest scan. Select a device name to open its overview. Select a switch port to see its link state and LLDP peer.
 
@@ -394,7 +400,7 @@ Open **Lossless settings** on a switch or server's details page to review the fi
 
 With `scan` permission, **Lossless settings** on a managed or Linux inventory node shows cached priority 3 NP, RP and PFC. Click **Reload** to read the node before applying changes. The page shows the read time and saved target separately. Check the per-interface readings for mixed or missing values. Reading settings leaves the saved target and device configuration unchanged.
 
-**GoRoCE supports only the default DSCP mappings for RDMA and CNP.** This product limit fixes RDMA at DSCP 26 → UP 3 and CNP at DSCP 48 → UP 6. Both NIC roles, NP and RP, use the priority of the data flow they control. PFC is separate.
+**The GoRoCE specification defines fixed DSCP mappings for RDMA and CNP.** RDMA uses DSCP 26 → UP 3 and CNP uses DSCP 48 → UP 6. Both NIC roles, NP and RP, use the priority of the data flow they control. PFC is separate.
 
 For an RDMA flow from A to B, follow the [congestion feedback sequence](https://docs.nvidia.com/nvidia-winof-2-documentation-v24-1.pdf#page=51) below. The roles reverse for traffic from B to A.
 

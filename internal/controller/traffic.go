@@ -26,6 +26,11 @@ type trafficPoint struct {
 	Servers, Switches trafficRates
 }
 
+type deviceTrafficPoint struct {
+	At int64 // Unix seconds
+	trafficRates
+}
+
 // Match the HCA inventory: a bonded card may expose RDMA on just one
 // function. Include its other physical ports, never the logical devices.
 func hcaPorts(snapshot *driver.Snapshot) map[string]bool {
@@ -58,13 +63,25 @@ func hcaPorts(snapshot *driver.Snapshot) map[string]bool {
 	return ports
 }
 
+func (p *trafficPoint) rates(isSwitch bool) *trafficRates {
+	if isSwitch {
+		return &p.Switches
+	}
+	return &p.Servers
+}
+
+func (r *trafficRates) merge(other trafficRates) {
+	r.RX += other.RX
+	r.TX += other.TX
+	r.Valid += other.Valid
+	r.Total += other.Total
+}
+
 func (p *trafficPoint) add(x *metric) {
-	r := &p.Servers
-	if x.IsSwitch {
-		r = &p.Switches
-	} else if !x.hca {
+	if !x.IsSwitch && !x.hca {
 		return
 	}
+	r := p.rates(x.IsSwitch)
 	r.Total++
 	if !x.Valid || (x.Physical != nil && (!x.Physical.Bytes || x.Physical.Stale || x.Physical.exceeded())) {
 		return
@@ -74,13 +91,17 @@ func (p *trafficPoint) add(x *metric) {
 	r.TX += x.TX
 }
 
-// Sample environment totals independently of open browsers.
+// Keep the device and environment charts on the same clock and port set.
 func (m *monitor) recordTraffic(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	all := &trafficPoint{At: now.Unix()}
 	points := map[string]*trafficPoint{"": all}
-	for _, rows := range m.latest {
+	if m.deviceTraffic == nil {
+		m.deviceTraffic = make(map[string][]deviceTrafficPoint)
+	}
+	cutoff := now.Add(-trafficWindow).Unix()
+	for name, rows := range m.latest {
 		if len(rows) == 0 {
 			continue
 		}
@@ -88,12 +109,21 @@ func (m *monitor) recordTraffic(now time.Time) {
 		if points[id] == nil {
 			points[id] = &trafficPoint{At: now.Unix()}
 		}
+		var device trafficPoint
 		for i := range rows {
-			points[id].add(&rows[i])
-			if id != "" {
-				all.add(&rows[i])
-			}
+			device.add(&rows[i])
 		}
+		sw := rows[0].IsSwitch
+		rates := *device.rates(sw)
+		points[id].rates(sw).merge(rates)
+		if id != "" {
+			all.rates(sw).merge(rates)
+		}
+		h := m.deviceTraffic[name]
+		for len(h) > 0 && h[0].At < cutoff {
+			h = h[1:]
+		}
+		m.deviceTraffic[name] = append(h, deviceTrafficPoint{all.At, rates})
 	}
 	if m.traffic == nil {
 		m.traffic = make(map[string][]trafficPoint)
@@ -123,13 +153,34 @@ func (m *monitor) serveTraffic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	scope := q.Get("environment")
+	w.Header().Set("Cache-Control", "no-store")
+	// Inventory requests only the devices on the visible page.
+	if names := q["device"]; len(names) > 0 {
+		if len(names) > 32 {
+			http.Error(w, "Too many devices", http.StatusBadRequest)
+			return
+		}
+		history := make(map[string][]deviceTrafficPoint)
+		m.mu.RLock()
+		for _, name := range names {
+			if !inMonitorScope(scope, m.latest[name]) {
+				continue
+			}
+			points := m.deviceTraffic[name]
+			start := sort.Search(len(points), func(i int) bool { return points[i].At >= since })
+			history[name] = append([]deviceTrafficPoint{}, points[start:]...)
+		}
+		m.mu.RUnlock()
+		json.NewEncoder(w).Encode(history)
+		return
+	}
 	m.mu.RLock()
-	points := m.traffic[q.Get("environment")]
+	points := m.traffic[scope]
 	// Include the cursor so the browser can detect a missing overlap
 	// after a controller restart or an extended absence.
 	start := sort.Search(len(points), func(i int) bool { return points[i].At >= since })
 	history := append([]trafficPoint{}, points[start:]...)
 	m.mu.RUnlock()
-	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(history)
 }

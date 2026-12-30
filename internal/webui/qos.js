@@ -89,7 +89,7 @@ function mountQoS(
   const portGrid = (key, label) =>
     `<div class="maskGrid">${interfaces.map((i) => `<label title="${esc([i.Name, i.peer].filter(Boolean).join(" · "))}"><input type="checkbox" name="${key}" value="${esc(i.Name)}" aria-label="${esc(i.Name)} ${label}"><span>${esc(i.Name.slice(skip))}</span></label>`).join("")}</div>`;
   root.innerHTML = `<form class="qos">
- <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(rocePriorityLimit)}</h2><small>RoCEv2</small></div>
+ <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(rocePrioritySpec)}</h2><small>RoCEv2</small></div>
  <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · UP 3 · NP / RP / PFC", "Node readback · UP 3 · NP / RP / PFC")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
  ${server ? '<div class="ecnWarning failure" role="alert" hidden></div>' : ""}
  <fieldset${server ? "" : ' class="portMask"'}><legend>${icon("overview")}${tr("RDMA 流量分类 / ECN", "RDMA traffic classification / ECN")}</legend>

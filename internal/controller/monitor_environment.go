@@ -177,6 +177,7 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 		groups[id] = group
 	}
 	next := map[string][]metric{}
+	keepTraffic := map[string]bool{}
 	byName := map[string]*monitor{}
 	for name, id := range ids {
 		group := groups[id]
@@ -208,6 +209,7 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 		// moved or replaced device must never inherit a previous baseline.
 		old := p.devices[name]
 		if prev := p.byName[name]; prev != nil && old.ID == d.ID && old.Driver == d.Driver && old.AccessMethod == d.AccessMethod && old.Target == d.Target {
+			keepTraffic[name] = len(rows) > 0 && inMonitorScope(id, prev.latest[name])
 			before := map[string]metric{}
 			for _, x := range prev.latest[name] {
 				before[x.Port] = x
@@ -250,6 +252,11 @@ func (m *monitor) repartition(inv inventory, view inventoryView) {
 	p.byName, p.devices = byName, devices
 	m.mu.Lock()
 	m.latest = next
+	for name := range m.deviceTraffic {
+		if !keepTraffic[name] {
+			delete(m.deviceTraffic, name)
+		}
+	}
 	m.mu.Unlock()
 }
 

@@ -212,6 +212,14 @@ func TestEnvironmentMonitor(t *testing.T) {
 	if len(trend) != 0 {
 		t.Fatal("unknown scope leaked rates")
 	}
+	deviceHistory := func(scope string) map[string][]deviceTrafficPoint {
+		var history map[string][]deviceTrafficPoint
+		scenarioCall(t, h, "GET", "performance/traffic?device=node-1&device=node-2&"+scope, nil, &history)
+		return history
+	}
+	if d := deviceHistory(a); len(d) != 1 || len(d["node-1"]) != 4 || d["node-1"][3].RX != 1 {
+		t.Fatal("unexpected device traffic in first environment", d)
+	}
 	var summary struct{ Active, Total, Valid int }
 	scenarioCall(t, h, "GET", "performance/congestion?"+a, nil, &summary)
 	if summary.Active != 1 || summary.Valid != 1 || summary.Total != 1 {
@@ -263,6 +271,9 @@ func TestEnvironmentMonitor(t *testing.T) {
 	qosCall(t, h, "PUT", "topology/labels", scenarioToken, map[string]any{"Devices": []int{1}, "Label": "B"}, 204, nil)
 	if len(get(a)) != 0 || get(b)["node-1"][0].Valid {
 		t.Fatal("baseline migrated")
+	}
+	if d := deviceHistory(b); len(d["node-1"]) != 0 || len(d["node-2"]) != 4 || len(deviceHistory(a)) != 0 {
+		t.Fatal("unexpected traffic after moving device", d)
 	}
 	if removed := frame(); len(removed) != 1 || len(removed["node-1"]) != 0 {
 		t.Fatal(removed)
@@ -369,6 +380,17 @@ func TestTrafficWindow(t *testing.T) {
 	scenarioCall(t, http.HandlerFunc(m.serveTraffic), "GET", "performance/traffic?environment=a&since=8198", nil, &delta)
 	if len(delta) != 2 || delta[0].At != 8198 || delta[1].At != 8200 || delta[0].Switches.Total != 0 {
 		t.Fatal("incremental traffic", delta)
+	}
+	var devices map[string][]deviceTrafficPoint
+	scenarioCall(t, http.HandlerFunc(m.serveTraffic), "GET", "performance/traffic?device=a&device=b&device=absent", nil, &devices)
+	if len(devices) != 2 || len(devices["a"]) != 151 || len(devices["b"]) != 151 || devices["a"][0].At != 7900 ||
+		devices["a"][150].trafficRates != h[1800].Servers || devices["b"][150].trafficRates != h[1800].Switches {
+		t.Fatal("unexpected device window or rates")
+	}
+	devices = nil
+	scenarioCall(t, http.HandlerFunc(m.serveTraffic), "GET", "performance/traffic?device=b&since=8198", nil, &devices)
+	if len(devices) != 1 || len(devices["b"]) != 2 || devices["b"][0].At != 8198 {
+		t.Fatal("incremental device traffic", devices)
 	}
 	delete(m.latest, "a")
 	m.recordTraffic(start.Add(2*dashboardWindow + trafficInterval))

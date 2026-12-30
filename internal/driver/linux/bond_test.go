@@ -128,3 +128,33 @@ assert execute(req)==("verified",1) and len(actual)==4
 		t.Fatal(err)
 	}
 }
+
+func TestBondWithoutNetworkManager(t *testing.T) {
+	program := bondScript + `
+import tempfile
+tmp = tempfile.TemporaryDirectory()
+class TestRoot(type(pathlib.Path())):
+    def stat(self, *args, **kwargs):
+        info = super().stat(*args, **kwargs)
+        return os.stat_result((*info[:4], 0, *info[5:]))
+ROOT = TestRoot(tmp.name)
+os.geteuid = lambda: 0
+check_pair = lambda target: None
+links = lambda: {}
+def run(*args):
+    assert args == ("nmcli", "-w", "12", "-t", "-f", "UUID,DEVICE", "connection", "show", "--active")
+    raise subprocess.CalledProcessError(8, args)
+bond = dict(Name="bond0", Mode="active-backup", Primary="p0", MIIMon=100, Members=["p0","p1"], Remove=False)
+target = dict(Bond=bond, Links=[])
+req = dict(Scope="test", Revision=1, Action="apply", Target=target)
+main(base64.b64encode(json.dumps(req).encode()))
+assert not (ROOT / "bond0.json").exists()
+`
+	d := device{shell: transport.Shell{Run: func(context.Context, string, string) ([]byte, error) {
+		return exec.Command("python3", "-I", "-c", program).CombinedOutput()
+	}}}
+	result, err := ApplyBond(context.Background(), d, BondRequest{})
+	if err == nil || result.Status != "nm_unavailable" || !strings.Contains(err.Error(), "network.service") {
+		t.Fatal(result, err)
+	}
+}

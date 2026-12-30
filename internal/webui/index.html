@@ -362,7 +362,12 @@ if (sessionStorage.getItem("goroce.signedIn")) {
 </script>
 <header>
 <div class="brand"><img src="/logo.svg" alt="GoRoCE"><span>GoRoCE</span><button id="toggle" aria-label="收起导航" aria-expanded="true" aria-controls="navigation">‹</button></div>
-<nav id="navigation"><a href="/"><span>仪表盘</span></a><a href="/switches"><span>交换机</span></a><a href="/servers"><span>服务器</span></a><a href="/topology"><span>拓扑</span></a><a href="/performance"><span>实时性能</span></a></nav>
+<nav id="navigation">
+  <a href="/"><span>仪表盘</span></a>
+  <a href="/switches" id="devicesLink"><span>设备管理</span></a>
+  <a href="/topology"><span>拓扑</span></a>
+  <a href="/performance"><span>实时性能</span></a>
+</nav>
 <footer>
 <button id="settings" popovertarget="settingsMenu" aria-label="设置" aria-describedby="navUser">
 <svg class="userAvatar" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></svg>
@@ -374,7 +379,12 @@ if (sessionStorage.getItem("goroce.signedIn")) {
 <div id="settingsMenu" popover></div>
 <dialog id="preferences" aria-labelledby="prefTitle"></dialog>
 <main>
-<div class="top"><div><h1></h1><p id="pageDesc"></p></div><div class="actions"><small>{{if .Discovered}}接线发现{{else}}{{.Name}}{{end}} · {{if .Discovered}}实网推导{{else}}规划视图{{end}}</small><div class="buttons" role="group" aria-label="页面操作"><button id="reload">刷新</button></div></div></div>
+<div class="top">
+<div><h1></h1><p id="pageDesc"></p></div><div class="actions"><small>{{if .Discovered}}接线发现{{else}}{{.Name}}{{end}} · {{if .Discovered}}实网推导{{else}}规划视图{{end}}</small><div class="buttons" role="group" aria-label="页面操作"><button id="reload">刷新</button></div></div></div>
+<div id="deviceNav" role="navigation" aria-label="设备类型" hidden>
+  <a href="/switches"><span>交换机</span></a>
+  <a href="/servers"><span>服务器</span></a>
+</div>
 <p class="failure" role="alert" id="navigationError"></p>
 <section><div id="stats"></div>{{if and .Lab .Monitoring}}<div id="live" class="panel"></div>{{end}}<div id="assets"></div><div id="content"></div></section>
 </main>

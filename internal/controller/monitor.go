@@ -72,19 +72,20 @@ type metric struct {
 	evidence                      congestionEvidence
 }
 type monitor struct {
-	mailer     *mailNotifier
-	partitions *monitorPartitions
-	paths      *pathIndex
-	db         *sql.DB
-	endpoints  map[string]int
-	auth       string
-	roles      map[string]tokenSource
-	expected   map[string]map[string]metric
-	mu         sync.RWMutex
-	latest     map[string][]metric
-	traffic    map[string][]trafficPoint
-	client     http.Client
-	change     sync.Mutex
+	mailer        *mailNotifier
+	partitions    *monitorPartitions
+	paths         *pathIndex
+	db            *sql.DB
+	endpoints     map[string]int
+	auth          string
+	roles         map[string]tokenSource
+	expected      map[string]map[string]metric
+	mu            sync.RWMutex
+	latest        map[string][]metric
+	traffic       map[string][]trafficPoint
+	deviceTraffic map[string][]deviceTrafficPoint
+	client        http.Client
+	change        sync.Mutex
 }
 
 func (m *monitor) device(ctx context.Context, name string, body any) (sample, error) {

@@ -123,7 +123,7 @@ func validBond(b driver.Bond) error {
 		return fmt.Errorf("Bond 名称应以字母开头，限 15 位字母、数字、下划线和短横线")
 	}
 	if b.Remove {
-		if len(b.Members) != 0 || b.Mode != "" || b.Primary != "" || b.Hash != "" || b.Rate != "" || b.MIIMon != 0 {
+		if len(b.Members) != 0 || b.Mode != "" || b.Primary != "" || b.Hash != "" || b.Rate != "" || b.MIIMon != 0 || b.UpDelay != 0 || b.DownDelay != 0 {
 			return fmt.Errorf("解除聚合只需指定 Bond 名称")
 		}
 		return nil
@@ -134,14 +134,19 @@ func validBond(b driver.Bond) error {
 	if b.MIIMon < 1 || b.MIIMon > 60000 {
 		return fmt.Errorf("链路检测间隔为 1–60000 ms")
 	}
+	for _, delay := range []int{b.UpDelay, b.DownDelay} {
+		if delay < 0 || delay > 60000 || delay%b.MIIMon != 0 {
+			return fmt.Errorf("链路延迟须为检测间隔的整数倍，范围为 0–60000 ms")
+		}
+	}
 	switch b.Mode {
 	case "802.3ad":
 		if !slices.Contains([]string{"layer2", "layer2+3", "layer3+4", "encap2+3", "encap3+4"}, b.Hash) || (b.Rate != "fast" && b.Rate != "slow") || b.Primary != "" {
 			return fmt.Errorf("请核对 LACP 哈希策略和速率")
 		}
 	case "active-backup":
-		if !slices.Contains(b.Members, b.Primary) || b.Hash != "" || b.Rate != "" {
-			return fmt.Errorf("主备模式须从成员中选择主端口")
+		if b.Primary != "" && !slices.Contains(b.Members, b.Primary) || b.Hash != "" || b.Rate != "" {
+			return fmt.Errorf("主备模式的首选端口须为成员口或留空")
 		}
 	default:
 		return fmt.Errorf("仅支持 802.3ad 和 active-backup")

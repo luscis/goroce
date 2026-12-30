@@ -23,7 +23,12 @@ def run(cmd, **kwargs):
     print("COMMAND", *cmd)
     return types.SimpleNamespace(returncode=0)
 subprocess.run = run
+up = dict(LoadState="loaded", ActiveState="active", UnitFileState="enabled")
+down = dict(LoadState="loaded", ActiveState="inactive", UnitFileState="disabled")
 subprocess.check_output = lambda *args, **kwargs: json.dumps({
+ "NetworkServices": dict(NetworkManager=up if status=="running" else down, NMCLI=status=="running",
+                         Network=dict(ActiveState="active",SubState="exited",UnitFileState="generated") if status=="legacy" else {},
+                         LLDPD=up if status=="running" else down, LLDPADActive=status=="conflict"),
  "Interfaces":[
    {"Name":"eno1"},
    {"Name":"ib0","RDMA":{"LinkLayer":"InfiniBand"}},
@@ -39,9 +44,11 @@ subprocess.check_output = lambda *args, **kwargs: json.dumps({
 		managers, state, install string
 		want                     []string
 	}{
-		{"", "running", "false", []string{"installed active enabled", "leaf-a / Eth1/1, leaf-b / Eth1/2", "no neighbor", "bond0"}},
+		{"", "running", "false", []string{"NetworkManager: active enabled", "nmcli: readable", "lldpd: installed active enabled", "lldpcli: readable", "leaf-a / Eth1/1, leaf-b / Eth1/2", "no neighbor", "bond0"}},
 		{"", "running", "true", []string{"installed active enabled"}},
-		{"yum", "missing", "false", []string{"not installed inactive disabled", "~/.local/bin/goroce join --install-lldpd"}},
+		{"", "legacy", "false", []string{"network.service: active (exited) generated", "NetworkManager: inactive disabled"}},
+		{"yum", "missing", "false", []string{"NetworkManager: inactive disabled", "nmcli: unavailable", "not installed inactive disabled", "~/.local/bin/goroce join --install-lldpd"}},
+		{"", "conflict", "false", []string{"lldpad is active", "No service changes made"}},
 		{"yum,dnf", "missing", "true", []string{"yum install -y lldpd", "systemctl enable --now lldpd.service"}},
 		{"dnf", "missing", "true", []string{"dnf install -y lldpd", "systemctl enable --now lldpd.service"}},
 		{"apt-get,apt", "missing", "true", []string{"apt-get update", "apt-get install -y lldpd", "systemctl enable --now lldpd.service"}},

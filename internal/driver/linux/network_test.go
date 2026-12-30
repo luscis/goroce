@@ -11,6 +11,61 @@ import (
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
+func TestNetworkServices(t *testing.T) {
+	prefix, _, ok := strings.Cut(linuxInventory, "\ninterfaces = []")
+	if !ok {
+		t.Fatal("missing inventory entry point")
+	}
+	script := prefix + `
+def run(args, **kwargs):
+    if args == ["systemctl", "is-enabled", "network.service"]:
+        return subprocess.CompletedProcess(args, 0, stdout=b"enabled\n")
+    assert args[:2] == ["systemctl", "show"] and kwargs["timeout"] > 0
+    assert "SubState" in args[2]
+    assert set(args[3:]) == {"NetworkManager.service","network.service","lldpd.service","lldpad.service","lldpad.socket"}
+    return subprocess.CompletedProcess(args, 1, stdout=b"""Id=lldpd.service
+LoadState=not-found
+ActiveState=inactive
+
+Id=NetworkManager.service
+LoadState=loaded
+ActiveState=active
+UnitFileState=disabled
+
+Id=network.service
+LoadState=loaded
+ActiveState=active
+SubState=exited
+UnitFileState=generated
+
+Id=lldpad.socket
+ActiveState=active
+""")
+def command(*args):
+    assert args == ("nmcli", "-t", "-f", "STATE", "general", "status")
+    return "disconnected\n"
+subprocess.run = run
+print(json.dumps(dict(NetworkServices=network_services())))
+def timeout(*args, **kwargs):
+    raise subprocess.TimeoutExpired("systemctl", 2)
+subprocess.run = timeout
+command = lambda *args: ""
+missing = network_services()
+assert not missing["NetworkManager"] and not missing["Network"] and not missing["LLDPD"] and not missing["NMCLI"]
+`
+	out, err := exec.Command("python3", "-I", "-c", script).CombinedOutput()
+	var snapshot model.Snapshot
+	if err != nil || json.Unmarshal(out, &snapshot) != nil || snapshot.NetworkServices == nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	s := snapshot.NetworkServices
+	if s.NetworkManager.ActiveState != "active" || s.NetworkManager.UnitFileState != "disabled" ||
+		s.Network == nil || s.Network.ActiveState != "active" || s.Network.SubState != "exited" || s.Network.BootState != "enabled" ||
+		s.LLDPD.LoadState != "not-found" || !s.LLDPADActive || !s.NMCLI {
+		t.Fatalf("unexpected services: %+v", s)
+	}
+}
+
 func TestLinuxLogicalInterfaces(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -66,41 +121,91 @@ assert networks(ports)[1]["ConnectedRoutes"] == []
 	}
 }
 
-func TestManagedVLANMetadata(t *testing.T) {
+func TestManagedNetworkMetadata(t *testing.T) {
 	calls := 0
 	d := device{installed: true, shell: transport.Shell{Run: func(_ context.Context, _, cmd string) ([]byte, error) {
 		calls++
 		if cmd == `"$HOME/.local/bin/goroce" collect` {
 			return []byte(`{"Interfaces":[],"Networks":[{"Interface":"bond1","VLAN":852,"MTU":5500},{"Interface":"bond2","VLAN":852},{"Interface":"bond3","VLAN":853}]}`), nil
 		}
-		if !strings.HasPrefix(cmd, "python3 -c 'vlan_metadata_only = True") {
+		if !strings.HasPrefix(cmd, "python3 -c 'network_metadata = ") {
 			t.Fatalf("unexpected command")
 		}
-		return []byte(`[{"Interface":"bond1","VLAN":852,"VLANDevice":"vlanA","Alias":"storage","ConnectedRoutes":[{"Destination":"9.9.9.0/24","Source":"9.9.9.13"}]},
+		if calls == 2 && !strings.Contains(cmd, `network_metadata = ["Networks","NetworkServices"]`) {
+			t.Fatal("expected one combined read for the old Join collector")
+		}
+		return []byte(`{"NetworkServices":{"NetworkManager":{"ActiveState":"active"},"Network":{"LoadState":"not-found"},"LLDPD":{"ActiveState":"inactive"}},
+          "Networks":[{"Interface":"bond1","VLAN":852,"VLANDevice":"vlanA","Alias":"storage","ConnectedRoutes":[{"Destination":"9.9.9.0/24","Source":"9.9.9.13"}]},
           {"Interface":"bond2","VLAN":852,"VLANDevice":"ambiguous1"},
           {"Interface":"bond2","VLAN":852,"VLANDevice":"ambiguous2"},
-          {"Interface":"bond3","VLAN":851,"VLANDevice":"unrelated"}]`), nil
+          {"Interface":"bond3","VLAN":851,"VLANDevice":"unrelated"}]}`), nil
 	}}}
 	s, err := d.Snapshot(context.Background())
 	if err != nil || len(s.Networks) != 3 || calls != 2 {
 		t.Fatal(s, err, calls)
 	}
+	if s.NetworkServices == nil || s.NetworkServices.NetworkManager.ActiveState != "active" || s.NetworkServices.LLDPD.ActiveState != "inactive" {
+		t.Fatal("missing service status", s.NetworkServices)
+	}
 	n := s.Networks
 	if n[0].VLANDevice != "vlanA" || n[0].Alias != "storage" || n[0].MTU != 5500 || len(n[0].ConnectedRoutes) != 1 || n[1].VLANDevice != "" || n[2].VLANDevice != "" {
 		t.Fatal(n)
 	}
-	d.completeVLANMetadata(context.Background(), n[:1])
+	s.Networks = n[:1]
+	d.completeNetworkMetadata(context.Background(), &s)
 	if calls != 2 {
 		t.Fatal("already enriched snapshot triggered an extra SSH read")
 	}
 	named := []model.Network{{Interface: "bond1", VLAN: 852, VLANDevice: "vlanA", Alias: "old"}}
-	d.completeVLANMetadata(context.Background(), named)
+	s.Networks = named
+	d.completeNetworkMetadata(context.Background(), &s)
 	if len(named[0].ConnectedRoutes) != 1 || named[0].Alias != "old" {
 		t.Fatal(named)
 	}
 	named[0].VLANDevice, named[0].ConnectedRoutes = "renamed", nil
-	d.completeVLANMetadata(context.Background(), named)
+	d.completeNetworkMetadata(context.Background(), &s)
 	if named[0].ConnectedRoutes != nil || named[0].VLANDevice != "renamed" {
 		t.Fatal(named)
+	}
+}
+
+func TestManagedServiceRead(t *testing.T) {
+	calls := 0
+	d := device{installed: true, shell: transport.Shell{Run: func(_ context.Context, _, cmd string) ([]byte, error) {
+		if cmd == `"$HOME/.local/bin/goroce" collect` {
+			return []byte(`{"Interfaces":[],"LLDP":"lldpcli"}`), nil
+		}
+		calls++
+		script := `network_metadata = ["NetworkServices"]` + "\n" + linuxInventory
+		if cmd != pythonCommand(script) {
+			t.Fatal("expected service status only")
+		}
+		if calls == 2 {
+			return nil, context.DeadlineExceeded
+		}
+		// Run the actual supplemental script with no system tools available.
+		probe := exec.Command("python3", "-I", "-c", script)
+		probe.Env = []string{"PATH=/nonexistent"}
+		return probe.Output()
+	}}}
+	for _, want := range []bool{true, false} {
+		s, err := d.Snapshot(context.Background())
+		if err != nil || s.LLDP != "lldpcli" || (s.NetworkServices != nil) != want {
+			t.Fatal("optional service read", s, err)
+		}
+	}
+}
+
+func TestManagedLegacyNetworkService(t *testing.T) {
+	d := device{installed: true, shell: transport.Shell{Run: func(_ context.Context, _, cmd string) ([]byte, error) {
+		if cmd == `"$HOME/.local/bin/goroce" collect` {
+			return []byte(`{"Interfaces":[],"NetworkServices":{"NetworkManager":{"LoadState":"masked"},"LLDPD":{"ActiveState":"active"}}}`), nil
+		}
+		return []byte(`{"NetworkServices":{"Network":{"ActiveState":"active","SubState":"exited"}}}`), nil
+	}}}
+	s, err := d.Snapshot(context.Background())
+	n := s.NetworkServices
+	if err != nil || n == nil || n.Network == nil || n.Network.SubState != "exited" || n.NetworkManager.LoadState != "masked" || n.LLDPD.ActiveState != "active" {
+		t.Fatal(n, err)
 	}
 }

@@ -130,7 +130,15 @@ python3 ./node-001.py --install-lldpd
 
 只升级程序时省略 `--install-lldpd`。控制器在下载前和提交时都核对原 SSH 主机公钥和采集账号，主机密钥不匹配时停止。升级脚本校验下载的 SHA-256 和程序版本输出，在本机检查成功后原子替换 `~/.local/bin/goroce`，保留 `authorized_keys`、设备 ID、接线规划和策略。控制器更新安装记录并重新扫描。出现 `Upgraded` 即表示升级已登记，若回连失败，可修复 SSH 后重新扫描。
 
-**LLDP 与 RoCE 检查**。默认只检查 lldpd 的安装、运行、开机启用和当前账户的读取状态，未安装或暂未收到邻居仍可登记。需要在首次注册时同时安装和启用服务，可用 `python3 ./node-001.py --install-lldpd` 替代上述命令。安装时依次查找 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令，不按发行版或系统版本筛选。APT 安装前会刷新软件包索引。安装或启用服务需要管理员权限，普通采集账号尝试 `sudo -n`。也可由管理员提前安装并执行 `systemctl enable --now lldpd`。发现 lldpad 服务或套接字活跃时跳过服务变更，先核实 DCBX 管理方。保留系统现有接口范围和通告配置。
+**网络服务与 RoCE 检查**
+
+`goroce join --local-only` 和服务器完整扫描会检查 network.service、NetworkManager 和 lldpd 的运行状态和开机启用状态，并分别检查当前账号能否通过 `nmcli` 和 `lldpcli` 读取数据。无法查询 systemd 时显示未知。服务未运行或尚未收到 LLDP 邻居时仍可登记。检查不会启动或修改 NetworkManager。
+
+部分节点通过传统网络脚本启动。若 `network.service` 显示 `active (exited)`，表示启动流程已执行完成。NetworkManager 已屏蔽时无需为采集而启用它。请单独检查 LLDP 服务、接口状态、地址和路由。`generated` 表示服务单元由系统动态生成，控制器会另查 `systemctl is-enabled network.service`。无法确认时提示人工核对。可在「网络接口」中[核对并导入已有 ifcfg](bonds.md#核对并导入已有-ifcfg)。
+
+服务器「概览」顶部和「网络接口」显示最近一次完整扫描的服务状态，点击「重新扫描」更新。旧版 Join 节点未上报服务状态时，控制器通过 SSH 补读，读取失败时概览显示「未采集」。SSH 直连节点使用控制器内置的采集脚本。
+
+需要在首次注册时同时安装和启用服务，可用 `python3 ./node-001.py --install-lldpd` 替代上述命令。安装时依次查找 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令，不按发行版或系统版本筛选。APT 安装前会刷新软件包索引。安装或启用服务需要管理员权限，普通采集账号尝试 `sudo -n`。也可由管理员提前安装并执行 `systemctl enable --now lldpd`。发现 lldpad 服务或套接字活跃时跳过服务变更，先核实 DCBX 管理方。保留系统现有接口范围和通告配置。
 
 看到 `Registered` 后，一次性邀请已经核销，即使首次 SSH 扫描失败也无需重新注册。补装 LLDP 时，以原采集账号执行下面的本机命令。安装需要系统已配置的软件源提供 `lldpd` 包。新版节点在检查完成后通知控制器通过 SSH 重扫本机。
 
@@ -145,6 +153,8 @@ python3 ./node-001.py --install-lldpd
 示例输出如下。只列出 RDMA 链路层为 Ethernet 的物理网口，按本地接口显示邻居，Bond 成员分别列出。
 
 ```text
+NetworkManager: active enabled
+nmcli: readable
 lldpd: installed active enabled
 lldpcli: readable
 RoCE interfaces

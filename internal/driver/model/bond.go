@@ -7,6 +7,8 @@ type Bond struct {
 	Members             []string
 	Hash, Rate, Primary string
 	MIIMon              int
+	UpDelay             int `json:",omitempty"`
+	DownDelay           int `json:",omitempty"`
 	Remove              bool
 }
 

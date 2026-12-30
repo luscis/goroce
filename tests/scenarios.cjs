@@ -114,8 +114,8 @@ const cards = Number(n),
         );
         assert.deepEqual(await help.locator("code").allTextContents(), [
           "ssh ops@lab 'cat /opt/lab/device.token'" + (mac ? " | pbcopy" : ""),
-          "cat /opt/lab/device.token",
         ]);
+        assert.doesNotMatch(await help.innerText(), /终端将显示令牌明文|The terminal will display the token/);
         assert(!(await page.content()).includes(process.env.SCENARIO_TOKEN));
       }
       await page.fill("#token", process.env.SCENARIO_TOKEN);
@@ -341,6 +341,100 @@ const cards = Number(n),
         el.clientWidth > 0 && el.scrollWidth > el.clientWidth &&
         getComputedStyle(el).textOverflow === "ellipsis"));
       assert.equal(await usage.locator(".portTotals").count(), 0);
+      for (const [path, name, scope] of [
+        ["/servers", "node-1", "label:甲 & A"],
+        ["/switches", "node-2", "label:B"],
+      ]) {
+        await go(path + "?environment=" + encodeURIComponent(scope));
+        const spark = loc('#assets .deviceTraffic[data-device="' + name + '"]');
+        await spark.locator("svg").waitFor();
+        assert.match(await loc("#assets thead").innerText(), /近 5 分钟流量/);
+        assert.match(await spark.innerText(), /RX\s*1 Gbit\/s\s*TX\s*2 Gbit\/s/);
+        assert.match(await spark.getAttribute("title"), /有效端口 1\/1/);
+        // The simulated eight-second intervals leave gaps inside the five-minute window.
+        for (const key of ["RX", "TX"]) {
+          const d = await spark.locator("path." + key).getAttribute("d");
+          assert.match(d, /^M946\.67 .*M973\.33 .*M1000\.00 /);
+          assert(!d.includes("L"));
+        }
+      }
+      await mockView(view => {
+        const server = view.Devices.find(d => d.Name === "node-1");
+        for (let i = 0; i < 10; i++)
+          view.Devices.unshift({...server, ID: 10+i, Name: "pending-" + i, Snapshot: null});
+      }, {times: 1});
+      await go("/servers");
+      await loc("#assets .deviceTraffic").first().filter({hasText:"暂无数据"}).waitFor();
+      assert.equal(await loc("#assets .deviceTraffic svg").count(), 0);
+      await loc('#assets [data-page="1"]').first().click();
+      await loc("#assets .deviceTraffic svg").waitFor();
+      await page.fill("#deviceSearch", "pending-1");
+      await loc("#assets .deviceTraffic:visible").filter({hasText:"暂无数据"}).waitFor();
+      const refreshed = page.waitForRequest(req => {
+        const url = new URL(req.url());
+        return url.pathname === "/api/v1/performance/traffic" &&
+          url.searchParams.getAll("device").join() === "node-1" && url.searchParams.has("since");
+      });
+      await page.fill("#deviceSearch", "node-1");
+      await refreshed;
+      await loc("#assets .deviceTraffic:visible svg").waitFor();
+      await mockView(view => {
+        const snapshot = view.Devices.find(d => d.Name === "node-1").Snapshot;
+        snapshot.NetworkServices = {
+          NetworkManager: {ActiveState:"active", UnitFileState:"disabled"},
+          LLDPD: {ActiveState:"active", UnitFileState:"enabled"},
+          NMCLI: true, LLDPADActive: true,
+        };
+        snapshot.LLDP = "unavailable";
+      }, {times: 1});
+      await go("/servers?id=1");
+      const overview = await page.innerText(".detailpage > .metrics + .networkServices");
+      assert.match(overview, /NetworkManager\s*运行中 · 未开机启用 · nmcli 可读取/);
+      assert.match(overview, /LLDP · lldpd\s*运行中 · 开机启用 · lldpcli 不可用/);
+      assert.match(overview, /lldpad.*DCBX/s);
+      await page.click('.tabs [href*="tab=network"]');
+      assert.match(await page.innerText(".netObserved .networkServices"), /NetworkManager.*nmcli 可读取.*lldpcli 不可用/s);
+      await mockView(view => {
+        const node = view.Devices.find(d => d.Name === "node-1");
+        const snapshot = node.Snapshot;
+        const Members = ["enp1s0f0np0", "enp1s0f1np1"];
+        const Bond = {Name:"bond1-roce", Mode:"active-backup", Members, MIIMon:100, UpDelay:100, DownDelay:100, Primary:""};
+        const base = {Interface:Bond.Name, VLAN:0, Up:true, MTU:5500, Addresses:[]};
+        const Links = [base, {...base, VLAN:852, VLANDevice:"ipsan-0", Addresses:["192.0.2.11/24"]}];
+        node.BondPairs = [{Card:"0000:01:00", Members}];
+        snapshot.Bonds = [Bond];
+        snapshot.Networks = Links;
+        snapshot.Interfaces = Members.map((Name,i) => ({
+          Name, Bond:Bond.Name, BondMode:Bond.Mode, MemberState:i ? "backup" : "active", State:"up", MTU:5500,
+        }));
+        snapshot.NetworkServices = {
+          Network: {LoadState:"loaded", ActiveState:"active", SubState:"exited", UnitFileState:"generated", BootState:"enabled"},
+          NetworkManager: {LoadState:"masked", ActiveState:"inactive", SubState:"dead"},
+          LLDPD: {ActiveState:"active", UnitFileState:"enabled"}, NMCLI:false,
+          Ifcfg:[{Bond, Links, Ports:Members.map(Interface => ({...base,Interface}))}],
+        };
+        snapshot.LLDP = "lldpcli";
+      }, {times: 1});
+      await go("/servers?id=1&tab=network");
+      const services = loc(".netObserved .networkServices");
+      assert.match(await services.innerText(), /network\.service\s*已执行 \(active\/exited\).*开机启用/);
+      assert.match(await services.innerText(), /NetworkManager\s*未运行 · 已屏蔽/);
+      assert.match(await services.innerText(), /LLDP · lldpd\s*运行中 · 开机启用 · lldpcli 可读取/);
+      assert.equal(await services.locator(".diagState.free").count(), 0);
+      await loc(".bondBox").filter({hasText:"可保存 Bond 目标"}).waitFor();
+      const startup = loc(".ifcfgBond");
+      assert.match(await startup.innerText(), /自动选择主口.*updelay 100.*downdelay 100.*当前活动口 enp1s0f0np0.*与运行配置匹配/s);
+      await startup.locator("[data-import-ifcfg]").click();
+      await accept.click();
+      await loc("form.network[data-dirty]").waitFor();
+      assert.equal(await loc(".netLine [name=VLANDevice]:enabled").inputValue(), "ipsan-0");
+      assert.equal(await loc(".netLine [name=Addresses]").last().inputValue(), "192.0.2.11/24");
+      assert.equal(await loc("[data-apply-bond]").count(), 0);
+      await loc("[data-edit-bond]").click();
+      assert.equal(await loc("#bondEditor [name=Primary]").inputValue(), "");
+      assert.equal(await loc("#bondEditor [name=UpDelay]").inputValue(), "100");
+      assert.equal(await loc("#bondEditor [name=DownDelay]").inputValue(), "100");
+      await loc("#bondEditor [data-cancel]").click();
       await go("/performance");
       await check("", 2, "NODE-1");
       await page.click("#environment");
@@ -879,17 +973,65 @@ const cards = Number(n),
       assert.deepEqual([totals[0], totals[1], totals[3]], ["3", "2", "5"]);
       assert.match(await page.innerText(".discoveryIssues summary"), /× 2/);
       assert.match(await page.innerText(".inventoryOverview"), /5 \/ 5/);
-      assert.match(await loc(".roceOverview .panelNote").innerText(), /产品限制.*固定.*不支持自定义/);
+      assert.match(await loc(".roceOverview .panelNote").innerText(), /GoRoCE 规范.*固定.*不支持自定义/);
       const flow = loc(".roceFlow");
-      assert.match(await flow.locator(".roceData").innerText(), /RDMA.*A → B.*DSCP 26 → UP 3.*ECN.*CE/s);
-      assert.match(await flow.locator(".receiver").innerText(), /接收端 B.*NP.*UP 3.*发回 CNP/s);
-      assert.match(await flow.locator(".roceFeedback").innerText(), /CNP.*A ← B.*DSCP 48 → UP 6/s);
-      assert.match(await flow.locator(".sender").innerText(), /发送端 A.*RP.*UP 3.*降低/s);
+      assert.match(await flow.locator(".sender .roceData").innerText(), /RDMA.*A → B.*DSCP 26 → UP 3 → Q3/s);
+      assert.match(await flow.locator(".roceSwitch").innerText(), /交换机.*Q3 拥塞.*ECN.*CE/s);
+      const queues = flow.locator(".roceSwitch li");
+      assert.deepEqual(await queues.locator("span").allTextContents(), ["Q0","Q1","Q2","Q3","Q4","Q5","Q6","Q7"]);
+      const checkQueueLayout = async () => {
+        const heading = flow.locator(".roceSwitch > strong");
+        assert.match(await heading.innerText(), /交换机\s*8 个优先级队列示例/);
+        const titleBox = await heading.boundingBox();
+        const queueBox = await flow.locator(".roceQueues").boundingBox();
+        assert(titleBox.y + titleBox.height <= queueBox.y);
+        const boxes = await queues.evaluateAll(rows => rows.map(row => row.getBoundingClientRect().toJSON()));
+        assert(boxes.every((box,i) => box.left === boxes[0].left && (!i || box.top >= boxes[i-1].bottom)));
+        assert.equal(await flow.locator(".roceHost .roceHCA:visible").count(), 2);
+        for (const side of [".sender", ".receiver"])
+          assert.equal(await flow.locator(side + " .roceJack").count(), 2);
+        assert.match(await queues.nth(3).innerText(), /RDMA →/);
+        assert.match(await queues.nth(6).innerText(), /← CNP/);
+        await page.waitForFunction(() => {
+          const wires = document.querySelectorAll(".roceCables path");
+          const jacks = document.querySelectorAll(".roceHost .roceJack");
+          const box = document.querySelector(".roceQueues").getBoundingClientRect();
+          const plugs = new Set();
+          return wires.length === 4 && [...wires].every((wire, i) => {
+            if (!wire.getTotalLength()) return false;
+            const jack = jacks[i].getBoundingClientRect();
+            const point = length => wire.getPointAtLength(length).matrixTransform(wire.getScreenCTM());
+            const start = point(0), end = point(wire.getTotalLength());
+            plugs.add([Math.round(end.x), Math.round(end.y)].join(","));
+            return Math.abs(start.x - jack.left - jack.width / 2) < 1 &&
+              Math.abs(start.y - jack.top - jack.height / 2) < 1 &&
+              Math.min(Math.abs(end.x - box.left), Math.abs(end.x - box.right)) < 1 &&
+              end.y > box.top && end.y < box.bottom;
+          }) && plugs.size === 4;
+        });
+      };
+      await checkQueueLayout();
+      const color = el => el.evaluate(node => getComputedStyle(node).color);
+      for (const label of [".roceData", ".roceFeedback"]) {
+        assert(await flow.locator(label).evaluate(el => {
+          const text = getComputedStyle(el.parentElement.querySelector(":scope > span"));
+          return [...el.children].every(line => {
+            const style = getComputedStyle(line);
+            return style.color === text.color && style.fontWeight === text.fontWeight;
+          });
+        }));
+      }
+      assert.notEqual(await color(queues.nth(3)), await color(queues.nth(6)));
+      assert.match(await flow.locator(".receiver").innerText(), /接收端 B.*HCA.*NP.*UP 3.*发回 CNP/s);
+      assert.match(await flow.locator(".receiver .roceFeedback").innerText(), /CNP.*A ← B.*DSCP 48 → UP 6 → Q6/s);
+      assert.match(await flow.locator(".sender").innerText(), /发送端 A.*HCA.*RP.*UP 3.*降低/s);
       const flowBoxes = () => flow.locator(":scope > div").evaluateAll(els =>
         els.map(el => el.getBoundingClientRect().toJSON()));
-      const [data, receiver, feedback, sender] = await flowBoxes();
-      assert(sender.right <= data.left && data.right <= receiver.left && data.bottom <= feedback.top);
+      assert.doesNotMatch(await flow.locator(".roceSwitch").innerText(), /DSCP/);
+      const [sender, sw, receiver] = await flowBoxes();
+      assert(sender.right <= sw.left && sw.right <= receiver.left);
       await page.setViewportSize({width:390, height:844});
+      await checkQueueLayout();
       const mobile = await flowBoxes();
       assert(mobile.every((box,i) => (!i || box.top >= mobile[i-1].bottom) && box.right <= 390));
       assert(await loc(".roceOverview").evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -1014,7 +1156,8 @@ const cards = Number(n),
           await page.reload();
           await loc("#assets .strip").waitFor();
           assert.equal(await page.innerText("h1"), "Dashboard");
-          assert.match(await flow.innerText(), /Notification point.*Reaction point/s);
+          assert.match(await flow.locator(".sender").innerText(), /Reaction point.*RDMA data.*DSCP 26/s);
+          assert.match(await flow.locator(".receiver").innerText(), /Notification point.*CNP feedback.*DSCP 48/s);
           async function checkEnglish() {
             const chinese = await page.evaluate(() =>
               [...document.querySelectorAll("body *:not(script,style)")]
@@ -1031,11 +1174,12 @@ const cards = Number(n),
             assert.deepEqual([...new Set(chinese)], [], page.url());
           }
           await checkEnglish();
+          await page.click("#devicesLink");
           for (const [route, name] of [
             ["servers", "node-1"],
             ["switches", "leaf-a0"],
           ]) {
-            await page.click('nav a[href="/' + route + '"]');
+            await page.click('#deviceNav a[href="/' + route + '"]');
             const link = loc("#assets a").filter({ hasText: name }).first();
             await link.waitFor();
             await checkEnglish();
@@ -1148,8 +1292,28 @@ const cards = Number(n),
       await signIn();
       await loc("#assets .strip").waitFor();
       const navigation = await loc("#navigation").elementHandle();
-      await page.click('nav a[href="/servers"]');
-      await loc("#add").waitFor();
+      assert(await loc("#deviceNav").isHidden());
+      await page.click("#devicesLink");
+      await loc('#deviceNav a[href="/switches"][aria-current]').waitFor();
+      assert.equal(await page.innerText("h1"), "设备管理");
+      const deviceNav = await loc("#deviceNav").elementHandle();
+      await page.click('#deviceNav a[href="/servers"]');
+      await loc('#deviceNav a[href="/servers"][aria-current]').waitFor();
+      assert(await loc('main > .top + #deviceNav').isVisible());
+      assert(await loc('#navigation > #devicesLink[aria-current]').isVisible());
+      assert.equal(await loc('#navigation #deviceNav').count(), 0);
+      assert(await deviceNav.evaluate(el =>
+        el.getBoundingClientRect().top >= document.querySelector("h1").getBoundingClientRect().bottom));
+      assert.equal(await loc("#navigation [aria-current]").count(), 1);
+      await page.click("#toggle");
+      assert(await loc("#deviceNav a[aria-current] span").isVisible());
+      assert(await loc("#deviceNav a[aria-current] svg").isVisible());
+      await page.click("#toggle");
+      assert(await deviceNav.evaluate(el => el.isConnected));
+      await page.goBack();
+      await loc('#deviceNav a[href="/switches"][aria-current]').waitFor();
+      await page.goForward();
+      await loc('#deviceNav a[href="/servers"][aria-current]').waitFor();
       assert(await navigation.evaluate((el) => el.isConnected));
       await page.click('#assets a[href^="/servers?id="]');
       await loc(".hcaGrid").waitFor();
@@ -1169,7 +1333,7 @@ const cards = Number(n),
       await page.goForward();
       await loc(".network h2").waitFor();
       assert(await livePanel.evaluate((el) => el.isConnected));
-      await page.click('nav a[href="/servers"]');
+      await page.click('#deviceNav a[href="/servers"]');
       await page.click("#settings");
       await page.click("#openCredentials");
       await loc("#newCredential").waitFor();
@@ -1476,8 +1640,8 @@ const cards = Number(n),
       await selectEnvironment("label:Stage");
       assert.equal(await loc("#assets [data-select]").count(), 2);
       assert.equal(await loc("#environment").count(), 1);
-      await page.click('nav a[href="/switches"]');
-      await loc('nav a[href="/switches"][aria-current]').waitFor();
+      await page.click('#deviceNav a[href="/switches"]');
+      await loc('#deviceNav a[href="/switches"][aria-current]').waitFor();
       assert.equal(await loc("#assets [data-select]").count(), 0);
       await page.click('nav a[href="/topology"]');
       await loc("#pendingNodes .isolatedNodes").waitFor();
@@ -1516,7 +1680,7 @@ const cards = Number(n),
         return sw;
       };
       await mockView(huawei, {times: 1});
-      await page.click('nav a[href="/switches"]');
+      await page.click('#deviceNav a[href="/switches"]');
       const hostname = loc("#assets tbody td").filter({hasText:/^HUAWEI$/});
       await hostname.waitFor();
       assert.equal(await hostname.locator("+ td").innerText(), "huawei-s5720s-28p-si-ac");
@@ -2477,8 +2641,12 @@ const cards = Number(n),
     assert.equal(await loc("#assets tbody tr:visible").count(), 1);
     await page.fill("#deviceSearch", "");
     assert.match(await server.innerText(), /16 线程.*64 GiB.*256 GiB/s);
+    const inventoryCells = (row, titles) => row.evaluate((tr, titles) => {
+      const headers = Array.from(tr.closest("table").tHead.rows[0].cells, th => th.innerText);
+      return titles.map(title => tr.cells[headers.indexOf(title)].innerText);
+    }, titles);
     assert.deepEqual(
-      (await server.locator("td").allInnerTexts()).slice(6, 9).map(Number),
+      (await inventoryCells(server, ["HCA 总数", "已使用", "空闲"])).map(Number),
       [cards, cards, 0],
     );
     await server.locator("a").first().click();
@@ -2708,12 +2876,13 @@ const cards = Number(n),
       assert.equal(await pairs.count(), 2);
       assert.equal(await editor.evaluate((f) => f.checkValidity()), false);
       await editor.locator("[name=Mode]").selectOption("active-backup");
+      assert.match(await editor.locator(".bondNote").innerText(), /无需配置对端聚合/);
       const primary = editor.locator("[name=Primary]");
       for (const i of [1, 0]) {
         await pairs.nth(i).check();
         assert.equal(await editor.locator("[name=Pair]:checked").count(), 1);
         assert.deepEqual(await primary.locator("option").allTextContents(),
-          [`enp${i+1}s0f0`, `enp${i+1}s0f1`]);
+          ["自动选择", `enp${i+1}s0f0`, `enp${i+1}s0f1`]);
       }
       await primary.selectOption("enp1s0f1");
       await editor.locator("[name=MIIMon]").fill("250");
@@ -2735,6 +2904,9 @@ const cards = Number(n),
       await loc("form.network [role=status]").filter({hasText:"已保存"}).waitFor();
       await page.reload({waitUntil:"domcontentloaded"});
       const first = loc(".bondItem").filter({hasText:"bond0"});
+      await first.locator(".bondLinks a").first().waitFor();
+      assert.equal(await first.locator(".bondLinks a").count(), 2);
+      assert.equal(await first.locator(".bondLinks .failure").count(), 0);
       await first.locator("[data-edit-bond]").click();
       assert.equal(await pairs.count(), 1);
       assert.equal(await primary.inputValue(), "enp1s0f1");
@@ -2743,6 +2915,7 @@ const cards = Number(n),
       await editor.locator("[name=Hash]").selectOption("layer2+3");
       await editor.locator("[type=submit]").click();
       assert.match(await first.innerText(), /layer2\+3/);
+      await first.locator(".bondLinks .failure").filter({hasText: "缺少对端配置"}).waitFor();
       assert.equal(await page.inputValue('[data-nic="bond0"] [name=Addresses]'), "10.22.0.1/24");
       await first.locator("[data-remove-bond]").click();
       await accept.click();
@@ -2771,10 +2944,10 @@ const cards = Number(n),
     assert.equal(await loc("#assets tbody tr:visible").count(), 1);
     await page.fill("#deviceSearch", "");
     const used = 2 * ports + 1;
-    const switchCells = await leaf.locator("td").allInnerTexts();
-    assert.equal(switchCells[3], "fakenos");
+    const [driver, ...counts] = await inventoryCells(leaf, ["驱动", "端口总数", "已使用", "空闲"]);
+    assert.equal(driver, "fakenos");
     assert.deepEqual(
-      switchCells.slice(4, 7).map(Number),
+      counts.map(Number),
       [16, used, 16 - used],
     );
     await leaf.locator("a").first().click();

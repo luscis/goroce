@@ -11,8 +11,11 @@ function bondSummary(state) {
     (b.Members || []).join(" + "),
     b.Hash,
     b.Rate,
-    b.Primary ? tr("主口 ", "Primary ") + b.Primary : "",
+    b.Primary ? tr("主口 ", "Primary ") + b.Primary :
+      b.Mode === "active-backup" ? tr("自动选择主口", "Automatic primary") : "",
     b.MIIMon ? b.MIIMon + " ms" : "",
+    b.UpDelay ? "updelay " + b.UpDelay + " ms" : "",
+    b.DownDelay ? "downdelay " + b.DownDelay + " ms" : "",
     ...(state.Links || []).map((l) =>
       [
         l.VLAN ? "VLAN " + l.VLAN : tr("无标签", "Untagged"),
@@ -28,6 +31,33 @@ function bondSummary(state) {
     .filter(Boolean)
     .join(" · ");
 }
+function ifcfgDifferences({Bond: boot, Ports, Links}, snapshot) {
+  const actual = snapshot.Bonds?.find(b => b.Name === boot.Name);
+  const diff = new Set();
+  if (!actual) return [tr("未发现运行中的 Bond", "No live bond")];
+  if (actual.Members.length !== boot.Members.length || boot.Members.some(m => !actual.Members.includes(m)))
+    diff.add(tr("成员口", "Members"));
+  for (const key of ["Mode", "Primary", "MIIMon", "UpDelay", "DownDelay", "Hash", "Rate"])
+    if ((boot[key] || "") !== (actual[key] || "")) diff.add(key);
+  for (const port of Ports) {
+    const nic = snapshot.Interfaces.find(n => n.Name === port.Interface);
+    if (!nic || nic.Bond !== boot.Name) diff.add(port.Interface);
+    if (port.MTU && port.MTU !== nic?.MTU) diff.add(port.Interface + " MTU");
+  }
+  const live = (snapshot.Networks || []).filter(row => row.Interface === boot.Name);
+  if (live.length !== Links.length) diff.add("VLAN");
+  for (const row of Links) {
+    const name = row.VLANDevice || row.Interface;
+    const active = live.find(n => n.VLAN === row.VLAN && n.VLANDevice === row.VLANDevice);
+    if (!active) { diff.add(name); continue; }
+    if (row.MTU && row.MTU !== active.MTU) diff.add(name + " MTU");
+    if (row.Up !== active.Up) diff.add(name + " UP");
+    const ips = (active.Addresses || []).filter(ip => !/^(fe[89ab][0-9a-f]:|169\.254\.)/i.test(ip));
+    if (ips.length !== row.Addresses.length || row.Addresses.some(ip => !ips.includes(ip))) diff.add(name + " IP");
+  }
+  return [...diff];
+}
+
 function mountBonds(form, ctx, links, onChange) {
   const { device: d, devices, interfaces, request, popup, modal, lab } = ctx;
   const allowed = currentUser.Permissions.some(
@@ -45,10 +75,6 @@ function mountBonds(form, ctx, links, onChange) {
         Name: i.Bond,
         Mode: i.BondMode,
         Members: members.map((n) => n.Name),
-        Primary:
-          i.BondMode === "active-backup"
-            ? members.find((n) => n.MemberState === "active")?.Name
-            : "",
       });
     }
   const box = document.createElement("section");
@@ -56,7 +82,10 @@ function mountBonds(form, ctx, links, onChange) {
   form.querySelector(".netRows").before(box);
   let goals = [],
     revision = 0;
-  const canRun = canConfigureLinux(d);
+  const nm = snap.NetworkServices?.NetworkManager;
+  const nmUnavailable = !snap.NetworkServices?.NMCLI &&
+    (["inactive", "failed"].includes(nm?.ActiveState) || ["masked", "not-found"].includes(nm?.LoadState));
+  const canRun = canConfigureLinux(d) && !nmUnavailable;
   const byPort = new Map();
   for (const node of devices.filter((s) =>
     switchDrivers.includes(switchModel(s.Driver)),
@@ -87,6 +116,8 @@ function mountBonds(form, ctx, links, onChange) {
     return endpointLabel(dest.node.Name, dest.port);
   }
   async function compare(el, b, net) {
+    // Active-backup uses independent ports. Only flag known conflicts.
+    const standby = b.Mode === "active-backup";
     const group = new Set(),
       issues = new Set(),
       rows = [];
@@ -110,11 +141,11 @@ function mountBonds(form, ctx, links, onChange) {
         if (config) {
           src = actual ? tr("回读", "Observed") : tr("目标", "Target");
           info = switchPortText(config).filter(Boolean).join(" · ");
-          if (!config.LACP)
+          if (!standby && !config.LACP)
             issues.add(tr("对端聚合状态未知", "Unknown aggregation state"));
-          if (config.LLDP !== "on")
+          if (!standby && config.LLDP !== "on")
             issues.add(tr("请确认对端 LLDP 已开启", "Verify LLDP is on"));
-          if (b.Mode === "active-backup" && config.Group)
+          if (standby && config.Group)
             issues.add(
               tr(
                 "主备端口须退出聚合组并关闭 LACP",
@@ -127,9 +158,10 @@ function mountBonds(form, ctx, links, onChange) {
             if (config.Group) group.add(node.Name + "/" + config.Group);
           }
           for (const l of net.filter((l) => l.Interface === b.Name && l.VLAN)) {
+            if (standby && !config.Mode) continue;
             const allowed =
               config.Mode === "trunk" &&
-              config.VLANs.split(",").some((s) => {
+              (config.VLANs || "").split(",").some((s) => {
                 const [a, z = a] = s.split("-").map(Number);
                 return a <= l.VLAN && l.VLAN <= z;
               });
@@ -149,14 +181,14 @@ function mountBonds(form, ctx, links, onChange) {
                 "Switch target differs from observed state",
               ),
             );
-        } else
+        } else if (!standby)
           issues.add(
             tr(
               "缺少对端配置，请人工核对",
               "No peer configuration. Verify manually.",
             ),
           );
-      } else issues.add(tr("接线未确认", "Unconfirmed wiring"));
+      } else if (!standby) issues.add(tr("接线未确认", "Unconfirmed wiring"));
       const label = esc(peerLabel(name));
       rows.push(
         `<div>${esc(name)} → ${peer ? `<a href="/switches?id=${peer.node.ID}&tab=ports&port=${encodeURIComponent(peer.port)}">${label}</a>` : label} <small>${esc(src)} ${esc(info)}</small></div>`,
@@ -169,14 +201,58 @@ function mountBonds(form, ctx, links, onChange) {
           "Different groups. Verify MLAG across switches.",
         ),
       );
-    el.innerHTML =
-      rows.join("") +
-      `<div class="failure">${esc([...issues].join(" · "))}</div>`;
+    el.innerHTML = rows.join("") +
+      (issues.size ? `<div class="failure">${esc([...issues].join(" · "))}</div>` : "");
   }
   function commit(b, net) {
     goals = goals.filter((x) => x.Name !== b.Name);
     if (!b.Remove || observed.has(b.Name)) goals.push(b);
     onChange(net);
+  }
+  function showStartup(entry) {
+    const { Bond: b, Links, Ports } = entry;
+    const diff = ifcfgDifferences(entry, snap);
+    const active = interfaces.find(n => n.Bond === b.Name && n.MemberState === "active");
+    const card = document.createElement("article");
+    card.className = "bondItem ifcfgBond";
+    const rows = [...Ports, ...Links].map(row => [
+      "ifcfg-" + (row.VLANDevice || row.Interface), row.VLAN ? "VLAN " + row.VLAN : "",
+      row.MTU ? "MTU " + row.MTU : "", ...row.Addresses, "ONBOOT=" + (row.Up ? "yes" : "no"),
+    ].filter(Boolean).join(" · "));
+    card.innerHTML = `<div class="row"><strong>${esc(b.Name)} · ${tr("ifcfg 启动配置", "ifcfg boot settings")}</strong>
+      <button type="button" data-import-ifcfg>${tr("导入为目标", "Import as target")}</button></div>
+      <small>${esc(bondSummary({Bond:b}))}</small>
+      <small>${active && b.Mode === "active-backup" ? tr("当前活动口 ", "Active port ") + esc(active.Name) + " · " : ""}${diff.length
+        ? tr("运行配置有差异或缺少回读", "Differences or missing observations") + " · " + esc(diff.join(", "))
+        : tr("与运行配置匹配", "Matches live settings")}</small>
+      <details><summary>${tr("查看成员、MTU 和地址", "Members, MTU and addresses")}</summary>${rows.map(esc).join("<br>")}</details>`;
+    const button = card.querySelector("button");
+    const pair = availablePairs(b).some(p => p.Members.every(name => b.Members.includes(name)));
+    const incompatible = Ports.some(p => !p.Up || p.Addresses.length || (p.MTU && p.MTU !== Links[0].MTU));
+    button.disabled = !allowed || !pair || !b.MIIMon || incompatible;
+    if (allowed && button.disabled) {
+      const note = document.createElement("small");
+      note.textContent = tr("导入需同卡双口、有效 miimon、成员开机启用、无独立地址且 MTU 与父接口一致。",
+        "Import requires a dual-port NIC, miimon and enabled members with no standalone addresses and matching MTUs.");
+      card.append(note);
+    }
+    button.onclick = async () => {
+      const keep = links().filter(row => row.Interface !== b.Name);
+      if (keep.some(row => b.Members.includes(row.Interface))) {
+        form.querySelector("[role=status]").textContent = tr("请先核对并移除成员口的独立目标。", "Review and remove standalone member targets first.");
+        return;
+      }
+      if (!await actionDialog({
+        title: tr("导入 ifcfg 启动配置", "Import ifcfg boot settings"),
+        subject: deviceLabel(d.Name) + " · " + b.Name,
+        message: bondSummary(entry),
+        warning: tr("仅替换此 Bond 和所属 VLAN 的编辑内容。保存后更新控制器目标，不修改节点文件。",
+          "Replace draft settings for this bond and its VLANs. Saving updates controller targets only. Node files stay unchanged."),
+        action: tr("导入", "Import"),
+      })) return;
+      commit(b, [...keep, ...Links]);
+    };
+    box.append(card);
   }
   function availablePairs(b) {
     const taken = new Set(
@@ -215,6 +291,8 @@ function mountBonds(form, ctx, links, onChange) {
   <div class="bondMembers">${options.join("")}</div>
   <div class="bondPair"><label>${tr("哈希策略", "Hash policy")}<select name="Hash">${["layer3+4", "layer2+3", "layer2", "encap2+3", "encap3+4"].map((k) => `<option>${k}</option>`).join("")}</select></label><label>${tr("LACP 速率", "LACP rate")}<select name="Rate"><option value="fast">Fast · 1 s</option><option value="slow">Slow · 30 s</option></select></label></div>
   <div class="bondPair"><label>${tr("主端口", "Primary port")}<select name="Primary"></select></label><label>${tr("链路检测间隔 (ms)", "Link monitoring (ms)")}<input type="number" min="1" max="60000" required name="MIIMon" value="${Number(b?.MIIMon) || 100}"></label></div>
+  <div class="bondPair"><label>${tr("链路恢复延迟 (ms)", "Up delay (ms)")}<input type="number" min="0" max="60000" name="UpDelay" value="${Number(b?.UpDelay) || 0}"></label>
+  <label>${tr("链路断开延迟 (ms)", "Down delay (ms)")}<input type="number" min="0" max="60000" name="DownDelay" value="${Number(b?.DownDelay) || 0}"></label></div>
   <small class="bondNote"></small><div role="alert" class="failure"></div>
   <div class="actions"><button type="button" data-cancel>${tr("取消", "Cancel")}</button><button class="add" type="submit">${tr("确认并配置网络", "Continue to network settings")}</button></div></form>`,
     );
@@ -226,10 +304,11 @@ function mountBonds(form, ctx, links, onChange) {
     const selected = () => pairs[editor.querySelector("[name=Pair]:checked")?.value]?.Members || [];
     function sync() {
       const lacp = f.Mode.value === "802.3ad",
-        primary = f.Primary.value || b?.Primary;
+        primary = f.Primary.options.length ? f.Primary.value : b?.Primary;
       f.Hash.closest(".bondPair").hidden = !lacp;
       f.Primary.parentNode.hidden = lacp;
       f.Primary.replaceChildren(
+        new Option(tr("自动选择", "Automatic"), "", false, !primary),
         ...selected().map(
           (name) => new Option(name, name, false, name === primary),
         ),
@@ -240,8 +319,8 @@ function mountBonds(form, ctx, links, onChange) {
             "Enable LACP on both switch ports in the same group with matching VLANs.",
           )
         : tr(
-            "交换机两口保持独立，关闭 LACP，放通相同 VLAN。核对 MTU、无损策略和 MAC 迁移。",
-            "Use standalone switch ports with LACP off and matching VLANs. Check MTU, lossless settings and MAC moves.",
+            "主备模式无需配置对端聚合。交换机两口保持独立，放通相同 VLAN，支持 MAC 迁移。",
+            "Active-backup needs no peer aggregation. Use independent switch ports with matching VLANs and allow MAC moves.",
           );
     }
     sync();
@@ -276,7 +355,11 @@ function mountBonds(form, ctx, links, onChange) {
         Members: members,
         Mode: f.Mode.value,
         MIIMon: Number(f.MIIMon.value),
+        UpDelay: Number(f.UpDelay.value),
+        DownDelay: Number(f.DownDelay.value),
       };
+      if (goal.UpDelay % goal.MIIMon || goal.DownDelay % goal.MIIMon)
+        return error(tr("链路延迟须为检测间隔的整数倍。", "Delays must be multiples of the monitoring interval."));
       if (goal.Mode === "802.3ad") {
         goal.Hash = f.Hash.value;
         goal.Rate = f.Rate.value;
@@ -322,8 +405,12 @@ function mountBonds(form, ctx, links, onChange) {
             "仿真变更需独立审批，仅支持 A 平面。",
             "Lab changes require separate approval on plane A.",
           )
-        : tr("此节点仅支持保存目标。", "Targets only for this node.");
+        : nmUnavailable
+          ? tr("可保存 Bond 目标。NetworkManager 不可用，无法下发或回滚。若服务状态已变更，请重新扫描。",
+               "You can save bond targets. Apply and rollback require NetworkManager. Rescan after service changes.")
+          : tr("此节点仅支持保存目标。", "Targets only for this node.");
     box.querySelector(".bondItems").before(hint);
+    for (const entry of snap.NetworkServices?.Ifcfg || []) showStartup(entry);
     for (const b of all().values()) {
       const goal = goals.find((v) => v.Name === b.Name);
       const actual = observed.get(b.Name);

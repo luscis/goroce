@@ -57,7 +57,7 @@ footer svg{width:14px}
 <section>
 <form id="loginForm" method="post">
 <h1 data-en="Sign in to the console">登录控制台</h1>
-<p data-en="Use an administrator or delegated token for this controller.">使用当前控制面的管理员令牌或授权令牌。</p>
+<p data-en="GoRoCE is a platform for monitoring traffic and troubleshooting congestion in data center RoCE networks.">GoRoCE 是面向数据中心的 RoCE 网络流量监控和拥塞排查平台。</p>
 <label for="token" data-en="Access token">访问令牌</label>
 <div class="field">
 <svg viewBox="0 0 24 24"><path d="M14 14a6 6 0 1 0-4-4L2 18v4h4v-3h3v-3h3zM17 7h.01"/></svg>
@@ -72,12 +72,11 @@ footer svg{width:14px}
 {{if .SSH}}
 <p id="sshHelp" data-en="On your workstation, run this in a private POSIX shell with SSH access to the controller.">在工作站的私密终端执行（需要控制器 SSH 权限，使用 Bash 或 Zsh）。</p>
 <div class="command"><code id="sshRead">{{.SSH}}</code></div>
-{{end}}
-{{if .Read}}
+{{else if .Read}}
 <p><span data-en="On the controller">在控制器</span>{{if .Controller}} <strong>{{.Controller}}</strong>{{end}} <span data-en="run as the service account.">上用服务账号执行。</span>
 {{if .Clipboard}}<span data-en="This copies the token to the Mac clipboard.">令牌会复制到这台 Mac 的剪贴板。</span>{{else}}<span data-en="The terminal will display the token.">终端将显示令牌明文。</span>{{end}}</p>
 <div class="command"><code>{{.Read}}</code></div>
-{{if not .SSH}}<p data-en="For an SSH tunnel, use the remote terminal. For a container, run inside the controller container.">通过 SSH 隧道访问时，请在远端执行。容器部署请在控制面容器内执行。</p>{{end}}
+<p data-en="For an SSH tunnel, use the remote terminal. For a container, run inside the controller container.">通过 SSH 隧道访问时，请在远端执行。容器部署请在控制面容器内执行。</p>
 {{end}}
 <p data-en="Without access to the file, ask an administrator for a delegated token.">没有文件读取权限？请联系管理员签发授权令牌。</p>
 </details>

@@ -22,7 +22,10 @@ var inventoryScript string
 //go:embed dscp.py
 var dscpScript string
 
-var linuxInventory = dscpScript + "\n" + inventoryScript
+//go:embed ifcfg.py
+var ifcfgScript string
+
+var linuxInventory = dscpScript + "\n" + ifcfgScript + "\n" + inventoryScript
 
 func pythonCommand(script string) string {
 	return "python3 -c '" + strings.ReplaceAll(script, "'", "'\\''") + "'"
@@ -64,7 +67,7 @@ func (d device) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapsho
 	return func() (model.Snapshot, error) { return d.inventory(ctx, read, false) }, nil
 }
 
-func (d device) inventory(ctx context.Context, read func() ([]byte, error), supplementVLAN bool) (model.Snapshot, error) {
+func (d device) inventory(ctx context.Context, read func() ([]byte, error), supplementNetwork bool) (model.Snapshot, error) {
 	s := model.Snapshot{Target: d.shell.Target, Time: time.Now().UTC()}
 	if err := ctx.Err(); err != nil {
 		return s, err
@@ -79,8 +82,8 @@ func (d device) inventory(ctx context.Context, read func() ([]byte, error), supp
 	if s.Interfaces == nil {
 		return s, fmt.Errorf("missing Linux interfaces")
 	}
-	if supplementVLAN {
-		d.completeVLANMetadata(ctx, s.Networks)
+	if supplementNetwork {
+		d.completeNetworkMetadata(ctx, &s)
 	}
 	for _, iface := range s.Interfaces {
 		if iface.RDMA != nil {
@@ -90,9 +93,9 @@ func (d device) inventory(ctx context.Context, read func() ([]byte, error), supp
 	return s, nil
 }
 
-// Supplement older managed inventories only when both scans identify one
-// device for the parent/tag pair. Preserve the original addresses and MTU.
-func (d device) completeVLANMetadata(ctx context.Context, links []model.Network) {
+// Use at most one optional SSH read for older Join collectors. Keep the
+// original addresses and MTU, and match VLANs only by unique parent/tag.
+func (d device) completeNetworkMetadata(ctx context.Context, s *model.Snapshot) {
 	type key struct {
 		parent string
 		tag    int
@@ -113,23 +116,54 @@ func (d device) completeVLANMetadata(ctx context.Context, links []model.Network)
 		}
 		return index
 	}
-	missing := unique(links)
+	missing := unique(s.Networks)
 	for k, n := range missing {
 		if n == nil || (n.VLANDevice != "" && n.ConnectedRoutes != nil) {
 			delete(missing, k)
 		}
 	}
-	if len(missing) == 0 {
+	var fields []string
+	if len(missing) > 0 {
+		fields = append(fields, "Networks")
+	}
+	svc := s.NetworkServices
+	if (svc == nil || svc.Network == nil || (svc.Network.LoadState == "loaded" && svc.Ifcfg == nil)) && s.LLDP != "simulated" {
+		fields = append(fields, "NetworkServices")
+	}
+	if len(fields) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	raw, err := d.shell.Run(ctx, d.shell.Target, pythonCommand("vlan_metadata_only = True\n"+linuxInventory))
-	var rows []model.Network
-	if err != nil || json.Unmarshal(raw, &rows) != nil {
+	request, _ := json.Marshal(fields)
+	raw, err := d.shell.Run(ctx, d.shell.Target, pythonCommand("network_metadata = "+string(request)+"\n"+linuxInventory))
+	var extra model.Snapshot
+	if err != nil || json.Unmarshal(raw, &extra) != nil {
 		return
 	}
-	for k, row := range unique(rows) {
+	if s.NetworkServices == nil {
+		s.NetworkServices = extra.NetworkServices
+	} else if extra.NetworkServices != nil {
+		if svc.Network == nil || extra.NetworkServices.Network != nil && extra.NetworkServices.Network.LoadState != "" {
+			svc.Network = extra.NetworkServices.Network
+		}
+		svc.Ifcfg = extra.NetworkServices.Ifcfg
+	}
+	for _, n := range extra.Interfaces {
+		for i := range s.Interfaces {
+			if s.Interfaces[i].Name == n.Name && s.Interfaces[i].MTU == 0 {
+				s.Interfaces[i].MTU = n.MTU
+			}
+		}
+	}
+	for _, b := range extra.Bonds {
+		for i := range s.Bonds {
+			if s.Bonds[i].Name == b.Name {
+				s.Bonds[i].UpDelay, s.Bonds[i].DownDelay = b.UpDelay, b.DownDelay
+			}
+		}
+	}
+	for k, row := range unique(extra.Networks) {
 		n := missing[k]
 		if n == nil || row == nil || row.VLANDevice == "" || (n.VLANDevice != "" && n.VLANDevice != row.VLANDevice) {
 			continue

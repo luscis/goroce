@@ -25,6 +25,39 @@ def command(*args):
         return ""
 
 
+def network_services():
+    # Query all units once per full scan. A missing unit can cause systemctl
+    # to exit nonzero while still reporting the other units.
+    units = {}
+    try:
+        result = subprocess.run(
+            ["systemctl", "show", "--property=Id,LoadState,ActiveState,SubState,UnitFileState",
+             "NetworkManager.service", "network.service", "lldpd.service", "lldpad.service", "lldpad.socket"],
+            timeout=2, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        for block in result.stdout.decode().split("\n\n"):
+            fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+            if "Id" in fields:
+                units[fields.pop("Id")] = fields
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        pass
+    network = units.get("network.service", {})
+    if network.get("UnitFileState") == "generated":
+        # The SysV generator creates a unit even for a disabled init script.
+        try:
+            boot = subprocess.run(["systemctl", "is-enabled", "network.service"], timeout=2,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode().strip()
+            if boot in ("enabled", "disabled"):
+                network["BootState"] = boot
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            pass
+    return dict(NetworkManager=units.get("NetworkManager.service", {}),
+                Network=network, Ifcfg=ifcfg_inventory() if network.get("LoadState") == "loaded" else [],
+                LLDPD=units.get("lldpd.service", {}),
+                LLDPADActive=any(units.get(unit, {}).get("ActiveState") == "active"
+                                 for unit in ("lldpad.service", "lldpad.socket")),
+                NMCLI=bool(command("nmcli", "-t", "-f", "STATE", "general", "status").strip()))
+
+
 def roce_classification(net, ib, text):
     details = {"ECNPriority": 3}
     cnp = number(read(net / "ecn/roce_np/cnp_dscp"))
@@ -140,8 +173,26 @@ def networks(interfaces):
         return []
 
 
-if globals().get("vlan_metadata_only"):
-    print(json.dumps(networks(None)))
+if globals().get("network_metadata"):
+    extra = {}
+    if "Networks" in network_metadata:
+        extra["Networks"] = networks(None)
+    if "NetworkServices" in network_metadata:
+        extra["NetworkServices"] = network_services()
+        # Older Join collectors lack physical MTUs and bond delay counters.
+        # Only return values for parsed profiles; never invent live devices.
+        extra["Interfaces"], extra["Bonds"] = [], []
+        for entry in extra["NetworkServices"]["Ifcfg"]:
+            name = entry["Bond"]["Name"]
+            base = pathlib.Path("/sys/class/net") / name / "bonding"
+            if base.is_dir():
+                extra["Bonds"].append(dict(Name=name, UpDelay=number(read(base / "updelay")) or 0,
+                                          DownDelay=number(read(base / "downdelay")) or 0))
+            for dev in entry["Bond"]["Members"]:
+                mtu = number(read(pathlib.Path("/sys/class/net") / dev / "mtu"))
+                if mtu:
+                    extra["Interfaces"].append(dict(Name=dev, MTU=mtu))
+    print(json.dumps(extra))
     raise SystemExit(0)
 
 interfaces_only = globals().get("interfaces_only", False)
@@ -176,6 +227,8 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         Counters=counters,
     )
     row["Card"] = read(dev / "serial") or pci.rsplit(".", 1)[0]
+    if not interfaces_only:
+        row["MTU"] = number(read(net / "mtu")) or 0
     if (dev / "physfn").exists():
         row["VirtualFunction"] = True
     master = net / "master"
@@ -188,6 +241,9 @@ for net in sorted(pathlib.Path("/sys/class/net").iterdir()):
         cfg = bonds.setdefault(row["Bond"], dict(Name=row["Bond"], Mode=row["BondMode"],
                                 MIIMon=number(read(bond / "miimon")) or 0, Members=[]))
         cfg["Members"].append(net.name)
+        if not interfaces_only:
+            cfg["UpDelay"] = number(read(bond / "updelay")) or 0
+            cfg["DownDelay"] = number(read(bond / "downdelay")) or 0
         if row["BondMode"] == "802.3ad":
             cfg["Hash"] = read(bond / "xmit_hash_policy").split(" ")[0]
             cfg["Rate"] = read(bond / "lacp_rate").split(" ")[0]
@@ -326,6 +382,7 @@ def lldp_neighbors():
 neighbors, status = lldp_neighbors()
 snapshot = dict(Interfaces=interfaces, Neighbors=neighbors, LLDP=status)
 if not interfaces_only:
-    snapshot.update(Bonds=list(bonds.values()), Networks=networks(interfaces), Hardware=hardware())
+    snapshot.update(Bonds=list(bonds.values()), Networks=networks(interfaces), Hardware=hardware(),
+                    NetworkServices=network_services())
 if not globals().get("batch_mode"):
     print(json.dumps(snapshot))

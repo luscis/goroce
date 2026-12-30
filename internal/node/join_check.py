@@ -9,7 +9,7 @@ import time
 install = sys.argv[2] == "true"
 
 
-def check_lldpd():
+def install_lldpd():
     def active(unit):
         return subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
 
@@ -24,21 +24,12 @@ def check_lldpd():
     cli = "/usr/sbin/lldpcli"
     installed = os.path.isfile(cli)
     if not shutil.which("systemctl"):
-        print("lldpd:", "installed" if installed else "not installed", "systemctl unavailable")
-        if install:
-            raise SystemExit("Automatic lldpd setup requires systemd")
-        return
+        raise SystemExit("Automatic lldpd setup requires systemd")
     running = active("lldpd.service")
     enabled = subprocess.run(["systemctl", "is-enabled", "--quiet", "lldpd.service"],
                              stderr=subprocess.DEVNULL).returncode == 0
-    print("lldpd:", "installed" if installed else "not installed",
-          "active" if running else "inactive", "enabled" if enabled else "disabled")
     if active("lldpad.service") or active("lldpad.socket"):
         print("WARNING: lldpad is active. Check DCBX ownership. No service changes made.")
-        return
-    if not install:
-        if not installed or not running:
-            print("LLDP unavailable. After registration, run ~/.local/bin/goroce join --install-lldpd.")
         return
     if not installed:
         manager = next((name for name in ("yum", "dnf", "apt-get", "apt") if shutil.which(name)), None)
@@ -57,13 +48,40 @@ def check_lldpd():
             time.sleep(0.5)
 
 
+def service_status(unit):
+    if unit.get("LoadState") == "not-found":
+        return "unit not found"
+    state = unit.get("ActiveState") or "unknown"
+    if state == "active" and unit.get("SubState") == "exited":
+        state += " (exited)"
+    boot = unit.get("BootState") or unit.get("UnitFileState") or ("masked" if unit.get("LoadState") == "masked" else "unknown")
+    return state + " " + boot
+
+
 def show_roce(executable):
     snapshot = json.loads(subprocess.check_output([str(executable), "collect"], timeout=20))
     def print_row(fields):
         print("  ".join("".join(c if c.isprintable() else "?" for c in str(field)) for field in fields))
 
+    services = snapshot.get("NetworkServices") or {}
+    network = services.get("Network") or {}
+    if network and network.get("LoadState") != "not-found":
+        print("network.service:", service_status(network))
+    for entry in services.get("Ifcfg") or []:
+        bond = entry["Bond"]
+        print_row(["ifcfg", bond["Name"], bond["Mode"], *bond["Members"],
+                   "MTU", entry["Links"][0]["MTU"]])
+    print("NetworkManager:", service_status(services.get("NetworkManager") or {}))
+    print("nmcli:", "readable" if services.get("NMCLI") else "unavailable")
+    installed = os.path.isfile("/usr/sbin/lldpcli")
+    lldpd = services.get("LLDPD") or {}
+    print("lldpd:", "installed" if installed else "not installed", service_status(lldpd))
     readable = snapshot.get("LLDP") == "lldpcli"
     print("lldpcli:", "readable" if readable else "unavailable (check service, socket permissions and JSON)")
+    if not install and services.get("LLDPADActive"):
+        print("WARNING: lldpad is active. Check DCBX ownership. No service changes made.")
+    elif not install and not readable and (not installed or lldpd.get("ActiveState") == "inactive"):
+        print("LLDP unavailable. After registration, run ~/.local/bin/goroce join --install-lldpd.")
     peers = {}
     for n in snapshot.get("Neighbors") or []:
         peers.setdefault(n["Local"], []).append(n["Remote"] + " / " + n["Port"])
@@ -98,5 +116,6 @@ def show_roce(executable):
                        ", ".join(n.get("Addresses") or []) or "-", n.get("VLANDevice") or "-", n.get("Alias") or "-"])
 
 
-check_lldpd()
+if install:
+    install_lldpd()
 show_roce(sys.argv[1])
