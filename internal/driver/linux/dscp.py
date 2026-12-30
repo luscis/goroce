@@ -2,6 +2,11 @@
 import re
 
 
+# RoCE LAG exposes a shared mlx5_bond_N device instead of mlx5_N.
+def mlx5_device(name):
+    return re.fullmatch(r"mlx5_(?:bond_)?[0-9]+", name) is not None
+
+
 def dscp_priorities(text):
     mapping = {}
     for line in text.splitlines():

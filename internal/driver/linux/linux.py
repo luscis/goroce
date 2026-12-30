@@ -96,7 +96,7 @@ def roce_classification(net, ib, text):
     cnp = number(read(net / "ecn/roce_np/cnp_dscp"))
     if cnp is not None and cnp <= 63:
         details["CNPDSCP"] = cnp
-    if re.fullmatch(r"mlx5_[0-9]+", ib):
+    if mlx5_device(ib):
         tos = number(command("cma_roce_tos", "-d", ib).strip())
         if tos is not None and tos <= 255:
             details["CMAToS"] = tos

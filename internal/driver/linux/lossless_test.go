@@ -49,6 +49,7 @@ def run(*args):
         table="" if hw["trust"]=="pcp" else "".join("  prio:%d dscp:%02d,\n"%(v,k) for k,v in mapping.items())
         return "Priority trust state: "+hw["trust"]+"\n    enabled  "+hw["pfc"].replace(",","  ")+"\n"+table
     if args[0]=="cma_roce_tos":
+        assert args[1:3]==("-d",data["Ports"][0]["IB"])
         if len(args)>3:
             if fail: raise RuntimeError("hardware error")
             hw["tos"]=args[-1]
@@ -91,6 +92,17 @@ for role in ("np","rp"):
 assert hw==dict(trust="dscp",pfc="1,0,0,1,0,0,0,0",tos="106")
 assert (nic/"ecn/roce_np/cnp_dscp").read_text().strip()=="48"
 assert apply(data)["Changed"]==0
+# A RoCE LAG device must still belong to the scanned PCI function.
+port=data["Ports"][0]
+ib=pci/"infiniband"
+hw["tos"]="0"
+for name in ("mlx5_bond_0", "mlx5_bond_", "../infiniband/mlx5_0"):
+    port["IB"]=name
+    assert apply(data)==dict(Status="preflight",Port=1,Stage="ib",Reason="invalid")
+    assert hw["tos"]=="0"
+(ib/"mlx5_0").rename(ib/"mlx5_bond_0")
+port["IB"]="mlx5_bond_0"
+assert apply(data)==dict(Status="verified",Changed=1) and hw["tos"]=="106"
 # No settings until a successful, explicit apply on a Join-managed node.
 CONFIG = NET/"goroce"
 CONFIG.mkdir()
@@ -134,6 +146,8 @@ try:
 except SystemExit as error:
     assert error.code==1 and hw["tos"]=="0"
 hw["tos"]="106"
+(ib/"mlx5_bond_0").rename(ib/"mlx5_0")
+port["IB"]="mlx5_0"
 data["Ports"][0]["Bond"]=""
 data["QoS"]["PFC"]=False
 assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]
@@ -184,6 +198,8 @@ config,details=qos(net,"mlx5_0")
 assert config==dict(NP=True,RP=False,PFC=True)
 assert details==dict(Trust="dscp",ECNPriority=3,CMAToS=106,CNPDSCP=48,
                      DSCPToPriority={26:3,27:3,25:3,48:6,49:6,7:0,0:0})
+assert qos(net,"mlx5_bond_1")[1]==details
+assert "CMAToS" not in qos(net,"mlx5_bond_1x")[1]
 assert not dscp_priorities(table+"prio:5 dscp:26,\n")
 table=table.replace("state: dscp","state: pcp")
 assert "DSCPToPriority" not in qos(net,"mlx5_0")[1]

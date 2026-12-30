@@ -44,7 +44,7 @@ def plan(data, check):
         name, bond, ib = port["Name"], port["Bond"], port["IB"]
         require(re.fullmatch(r"[\w][\w.:-]{0,14}", name, re.ASCII))
         check["Stage"] = "ib"
-        require(re.fullmatch(r"mlx5_[0-9]+", ib))
+        require(mlx5_device(ib))
         net = NET / name
         dev = net / "device"
         check["Stage"] = "pci"
