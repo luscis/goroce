@@ -60,6 +60,7 @@ const account = (() => {
     if (rotatingDefault) leave();
   };
   $("#about").onclick = () => {
+    const docsURL = "https://github.com/luscis/goroce/tree/main/docs";
     const entries = [
       [tr("当前实例", "Instance"), location.host],
       [tr("网络", "Fabric"), fabricTitle()],
@@ -89,7 +90,14 @@ const account = (() => {
     open(
       "info",
       about,
-      `<div class="aboutTitle"><img src="/logo.svg" alt="">GoRoCE</div><p>${tr("RoCE 网络规划、设备发现与运行监控", "RoCE network planning, discovery and monitoring")}</p><dl>${entries.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`,
+      `<div class="aboutTitle"><img src="/logo.svg" alt="">GoRoCE</div>
+      <p>${tr("GoRoCE 是面向数据中心的 RoCE 网络自动化监控平台。", "GoRoCE is a platform for automated monitoring of data center RoCE networks.")}</p>
+      <dl>${entries.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+      <a class="aboutDocs" href="${docsURL}" target="_blank" rel="noopener noreferrer">
+        ${svg("M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14")}
+        <span><strong>${tr("项目文档", "Documentation")}</strong><small>${docsURL}</small></span>
+        ${svg("M5 19 19 5M6 5h13v13")}
+      </a>`,
     );
   };
   const scopes = {

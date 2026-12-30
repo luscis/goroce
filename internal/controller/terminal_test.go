@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -348,6 +349,12 @@ func TestTerminalSSH(t *testing.T) {
 		}
 		return nil, nil
 	}}
+	config.PublicKeyCallback = func(m ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		if m.User() != "collector" || !bytes.Equal(key.Marshal(), i.signer.PublicKey().Marshal()) {
+			return nil, fmt.Errorf("wrong controller identity")
+		}
+		return nil, nil
+	}
 	config.AddHostKey(host)
 	serve := func(denyPTY bool) {
 		conn, err := listener.Accept()
@@ -411,20 +418,27 @@ func TestTerminalSSH(t *testing.T) {
 		t.Fatal("server allowed Telnet")
 	}
 	login := terminalLogin(t, h, scenarioToken)
+	expectFailure := func(req terminalRequest, reason string) {
+		t.Helper()
+		denied, _, err := websocket.DefaultDialer.Dial("ws"+srv.URL[4:]+"/console/devices/1", http.Header{"Origin": {srv.URL}, "Authorization": {login}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer denied.Close()
+		denied.SetReadDeadline(time.Now().Add(5 * time.Second))
+		req.terminalSize = terminalSize{110, 37}
+		if err := denied.WriteJSON(req); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := denied.ReadMessage(); !websocket.IsCloseError(err, 4000) || err.(*websocket.CloseError).Text != reason {
+			t.Fatalf("expected %s, got %v", reason, err)
+		}
+	}
+	controller := terminalRequest{Protocol: "ssh", UseControllerKey: true}
+	expectFailure(controller, "unavailable") // Direct SSH must use its own bound credential.
 	go serve(true)
-	denied, _, err := websocket.DefaultDialer.Dial("ws"+srv.URL[4:]+"/console/devices/1", http.Header{"Origin": {srv.URL}, "Authorization": {login}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer denied.Close()
-	denied.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if err := denied.WriteJSON(terminalRequest{Protocol: "ssh", terminalSize: terminalSize{110, 37}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := denied.ReadMessage(); !websocket.IsCloseError(err, 4000) || err.(*websocket.CloseError).Text != "pty" {
-		t.Fatal("missing PTY diagnosis", err)
-	}
-	for _, mode := range []string{"linux-ssh", "h3c-comware7", "join"} {
+	expectFailure(terminalRequest{Protocol: "ssh"}, "pty")
+	for _, mode := range []string{"linux-ssh", "h3c-comware7", "join", "controller"} {
 		req := terminalRequest{Protocol: "ssh"}
 		switch mode {
 		case "h3c-comware7":
@@ -433,6 +447,12 @@ func TestTerminalSSH(t *testing.T) {
 			_, err = i.db.Exec("UPDATE devices SET driver='linux-ssh', access_method='join' WHERE id=1; DELETE FROM device_credentials; INSERT INTO managed_nodes VALUES(1,'collector',?)", host.PublicKey().Marshal())
 			req.User, req.Password = "reader", "test-only"
 			t.Setenv("GOROCE_SSH_KNOWN_HOSTS", filepath.Join(t.TempDir(), "missing"))
+		case "controller":
+			req = controller
+			expectFailure(terminalRequest{Protocol: "ssh", UseControllerKey: true, User: "other"}, "unavailable")
+			expectFailure(terminalRequest{Protocol: "ssh", UseControllerKey: true, Password: "test-only"}, "unavailable")
+			go serve(true)
+			expectFailure(req, "pty")
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -449,4 +469,13 @@ func TestTerminalSSH(t *testing.T) {
 		terminalRead(t, ws, "ok\r\n")
 		ws.Close()
 	}
+	if _, err := i.db.Exec("UPDATE managed_nodes SET host_key=? WHERE id=1", i.signer.PublicKey().Marshal()); err != nil {
+		t.Fatal(err)
+	}
+	go serve(false)
+	expectFailure(controller, "host-key")
+	if _, err := i.db.Exec("DELETE FROM managed_nodes"); err != nil {
+		t.Fatal(err)
+	}
+	expectFailure(controller, "unavailable")
 }

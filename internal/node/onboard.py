@@ -15,6 +15,7 @@ v = json.loads(r'''__INVITATION__''')
 parser = argparse.ArgumentParser(prog="join")
 parser.add_argument("host_key", nargs="?", default="/etc/ssh/ssh_host_ed25519_key.pub")
 parser.add_argument("--install-lldpd", action="store_true", help="install and enable lldpd if needed")
+parser.add_argument("--no-pty", action="store_true", help="disable Console PTY access when adding a new controller key")
 args = parser.parse_args()
 account = pwd.getpwuid(os.getuid())
 home = pathlib.Path(os.environ.get("HOME") or account.pw_dir)
@@ -122,7 +123,11 @@ if not upgrade:
         keys.seek(0)
         pub = v["PublicKey"].encode()
         if not any(pub in line and not line.lstrip().startswith(b"#") for line in keys):
-            keys.write(b"\nrestrict " + pub + b" GoRoCE-controller\n")
+            options = b"restrict" if args.no_pty else b"restrict,pty"
+            keys.write(b"\n" + options + b" " + pub + b" GoRoCE-controller\n")
+            print("Added controller key with SSH options", options.decode())
+        else:
+            print("Controller key already present. Preserved existing SSH options.")
 # Stage private storage before consuming the invitation. Never save the
 # invitation itself or a management API credential on the node.
 state = home / ".local" / "share" / "goroce"

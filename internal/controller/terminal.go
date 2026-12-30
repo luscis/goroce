@@ -28,13 +28,15 @@ func (s terminalSize) valid() bool {
 type terminalRequest struct {
 	terminalSize
 	Protocol, User, Password string
+	UseControllerKey         bool
 	ConfirmPlaintext         bool
 }
 
 type terminalTarget struct {
 	asset
-	address string
-	pin     ssh.PublicKey
+	address  string
+	pin      ssh.PublicKey
+	joinUser string
 }
 
 // Derive both endpoints from inventory. Never accept a browser-supplied host,
@@ -42,14 +44,20 @@ type terminalTarget struct {
 func (i inventory) terminalTarget(ctx context.Context, id int64, req terminalRequest) (terminalTarget, error) {
 	var d terminalTarget
 	var key []byte
-	err := i.db.QueryRowContext(ctx, `SELECT d.id,d.name,d.driver,d.access_method,d.target,coalesce(c.credential,0),m.host_key
+	err := i.db.QueryRowContext(ctx, `SELECT d.id,d.name,d.driver,d.access_method,d.target,coalesce(c.credential,0),m.host_key,coalesce(m.username,'')
  FROM devices d LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN managed_nodes m ON m.id=d.id
- WHERE d.id=?`, id).Scan(&d.ID, &d.Name, &d.Driver, &d.AccessMethod, &d.Target, &d.CredentialID, &key)
+ WHERE d.id=?`, id).Scan(&d.ID, &d.Name, &d.Driver, &d.AccessMethod, &d.Target, &d.CredentialID, &key, &d.joinUser)
 	if err != nil {
 		return d, err
 	}
 	invalid := errors.New("unsupported terminal")
 	if d.Driver != driver.LinuxSSH && !driver.IsSwitch(d.Driver) {
+		return d, invalid
+	}
+	// Join authentication always uses the enrolled identity and host pin.
+	// Direct devices still use their bound credential or a one-time login.
+	if req.UseControllerKey && (req.Protocol != accessSSH || d.AccessMethod != accessJoin ||
+		req.User != "" || req.Password != "" || !sshUser.MatchString(d.joinUser) || i.signer == nil) {
 		return d, invalid
 	}
 	if d.AccessMethod == accessJoin {
@@ -94,7 +102,9 @@ func (i inventory) dialTerminal(ctx context.Context, d terminalTarget, req termi
 		return driver.TelnetConsole(ctx, d.address)
 	}
 	c := credentialInput{User: req.User, Kind: "password", Secret: req.Password}
-	if c.User == "" && c.Secret == "" {
+	if req.UseControllerKey {
+		c = credentialInput{User: d.joinUser, Kind: "controller"}
+	} else if c.User == "" && c.Secret == "" {
 		var err error
 		c, err = i.readCredential(i.db, d.CredentialID)
 		if err != nil {

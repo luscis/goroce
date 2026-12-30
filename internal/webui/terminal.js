@@ -11,6 +11,7 @@ export function openTerminal(d, navigation) {
   dialog.className = "deviceTerminal";
   dialog.setAttribute("aria-labelledby", "terminalTitle");
   const isSwitch = d.Driver !== "linux-ssh";
+  const joined = !isSwitch && d.AccessMethod === "join" && d.ConnectionStatus !== "pending";
   const primary = usesTelnet(d) ? "telnet" : "ssh";
   dialog.innerHTML = `<div class="row">
     <h2 id="terminalTitle">${glyph("terminal")}Console · ${esc(deviceLabel(d.Name))}</h2>
@@ -19,7 +20,8 @@ export function openTerminal(d, navigation) {
     <form autocomplete="off">
       <label>${tr("协议","Protocol")}<select name="protocol"><option value="ssh">SSH</option>${isSwitch ? '<option value="telnet">Telnet</option>' : ""}</select></label>
       <label data-ssh>${tr("登录方式","Sign in with")}<select name="auth">
-        ${d.CredentialID ? `<option value="stored">${tr("设备凭据","Device credential")}</option>` : ""}
+        ${joined ? `<option value="controller">${tr("控制器 SSH 密钥","Controller SSH key")}</option>` :
+          d.CredentialID ? `<option value="stored">${tr("设备凭据","Device credential")}</option>` : ""}
         <option value="manual">${tr("临时账号和密码","One-time username and password")}</option></select></label>
       <label data-manual>${tr("用户名","Username")}<input name="user" maxlength="64" autocomplete="off" spellcheck="false"></label>
       <label data-manual>${tr("密码","Password")}<input name="password" type="password" autocomplete="new-password"></label>
@@ -92,7 +94,9 @@ export function openTerminal(d, navigation) {
     socket.onopen = () => {
       fit.fit();
       const request = { ...size(), Protocol: protocol.value, ConfirmPlaintext: plaintext.checked };
-      if (password.required) {
+      if (protocol.value === "ssh" && auth.value === "controller") {
+        request.UseControllerKey = true;
+      } else if (password.required) {
         request.User = user.value;
         request.Password = password.value;
       }
@@ -110,8 +114,11 @@ export function openTerminal(d, navigation) {
     };
     socket.onclose = event => {
       const errors = {
-        "host-key": tr("主机密钥未通过校验，请先核对 known_hosts。", "Verify the SSH host key in known_hosts."),
-        pty: tr("SSH 认证成功，但无法分配交互终端（PTY）。请换用有终端权限的账号，或请管理员核对公钥限制和 PermitTTY。","SSH authenticated but PTY allocation failed. Use a terminal-enabled account or check key restrictions and PermitTTY."),
+        "host-key": joined ? tr("请核对节点注册时绑定的主机公钥。","Verify the host key recorded at Join.") :
+          tr("主机密钥未通过校验，请先核对 known_hosts。", "Verify the SSH host key in known_hosts."),
+        pty: auth.value === "controller" ?
+          tr("控制器密钥认证成功，但节点拒绝分配终端（PTY）。请管理员核对注册账号的公钥限制和 PermitTTY，或改用临时账号。","Controller key accepted, but the node denied PTY access. Check the registered account’s key restrictions and PermitTTY or use a one-time login.") :
+          tr("SSH 认证成功，但无法分配交互终端（PTY）。请换用有终端权限的账号，或请管理员核对公钥限制和 PermitTTY。","SSH authenticated but PTY allocation failed. Use a terminal-enabled account or check key restrictions and PermitTTY."),
         shell: tr("SSH 认证成功，但设备未能启动交互式 Shell。","SSH authenticated but the device could not start a shell."),
         timeout: tr("控制器连接设备超时，请检查管理网和设备响应。","The controller timed out while connecting to the device."),
         connect: tr("连接失败，请检查端口、账号和终端权限。", "Check port, credentials and PTY access."),

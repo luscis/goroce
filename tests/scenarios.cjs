@@ -1940,6 +1940,30 @@ const cards = Number(n),
       await page.reload();
       await loc(".nodePlan tbody").filter({ hasText: "未发现邻居" }).waitFor();
       assert.match(await loc(".detailNav [data-join]").innerText(), /下载升级脚本/);
+      // Joined devices use the enrolled identity; never forward stale manual fields.
+      await page.click(".detailNav [data-terminal]");
+      const terminal = loc("dialog.deviceTerminal[open]");
+      const authMode = terminal.locator("[name=auth]");
+      assert.equal(await authMode.inputValue(), "controller");
+      assert.equal(await terminal.locator("[data-manual]:visible").count(), 0);
+      await authMode.selectOption("manual");
+      await terminal.locator("[name=user]").fill("temporary");
+      await terminal.locator("[name=password]").fill("test-only");
+      await authMode.selectOption("controller");
+      assert.equal(await terminal.locator("[name=password]").inputValue(), "");
+      let frame;
+      await page.routeWebSocket(`**/console/devices/${prepared[0]}`, ws => {
+        ws.onMessage(message => {
+          frame = JSON.parse(message);
+          ws.close({code:4000, reason:"pty"});
+        });
+      });
+      await terminal.locator("button[type=submit]").click();
+      await terminal.locator("[role=status]").filter({hasText:"控制器密钥认证成功"}).waitFor();
+      assert.equal(frame.UseControllerKey, true);
+      assert.equal(frame.Protocol, "ssh");
+      assert(!("User" in frame || "Password" in frame || "CredentialID" in frame));
+      await terminal.locator("[data-close]").click();
       await page.click(".detailNav [data-join]");
       await loc("form").filter({hasText: "SSH 主机密钥指纹"}).waitFor();
       await page.click("#close");

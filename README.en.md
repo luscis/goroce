@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-GoRoCE is a self-hosted RoCE network automation and diagnostics platform for data center network and operations teams. From one console, you can trace a server NIC to its switch port, verify cabling, investigate congestion, and check lossless network settings.
+GoRoCE is a platform for automated monitoring of data center RoCE networks.
 
 ![GoRoCE dual-plane topology plan with 32 servers and 16 switches](docs/images/topology.png)
 

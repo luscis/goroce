@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -205,12 +206,23 @@ func TestLegacyManaged(t *testing.T) {
 }
 
 func TestScriptOnboarding(t *testing.T) {
-	t.Run("direct", func(t *testing.T) { testScriptOnboarding(t, false, false) })
-	t.Run("enrolled", func(t *testing.T) { testScriptOnboarding(t, true, false) })
-	t.Run("sharedHTTPS", func(t *testing.T) { testScriptOnboarding(t, true, true) })
+	for _, tc := range []struct {
+		name            string
+		prepare, shared bool
+		existing        string
+		args            []string
+	}{
+		{name: "direct"},
+		{name: "enrolled", prepare: true},
+		{name: "sharedHTTPS", prepare: true, shared: true},
+		{name: "noPTY", args: []string{"--no-pty"}},
+		{name: "preserveExisting", existing: "restrict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testScriptOnboarding(t, tc.prepare, tc.shared, tc.existing, tc.args) })
+	}
 }
 
-func testScriptOnboarding(t *testing.T, prepare, shared bool) {
+func testScriptOnboarding(t *testing.T, prepare, shared bool, existing string, args []string) {
 	var i inventory
 	var h http.Handler
 	if shared {
@@ -327,7 +339,22 @@ binding["SHA256"] = "bad"`, 1)
 			t.Fatal("changed node before verification", path)
 		}
 	}
-	if out, err := run(linux); err != nil || !strings.Contains(out, "Join diagnostics ran") || !strings.Contains(out, "Scan OK") {
+	keysPath := filepath.Join(home, ".ssh", "authorized_keys")
+	pub := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(i.signer.PublicKey())))
+	wantKeys := "\nrestrict,pty " + pub + " GoRoCE-controller\n"
+	if slices.Contains(args, "--no-pty") {
+		wantKeys = "\nrestrict " + pub + " GoRoCE-controller\n"
+	}
+	if existing != "" {
+		wantKeys = existing + " " + pub + " provisioned-by-admin\n"
+		if err := os.MkdirAll(filepath.Dir(keysPath), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keysPath, []byte(wantKeys), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := run(linux, args...); err != nil || !strings.Contains(out, "Join diagnostics ran") || !strings.Contains(out, "Scan OK") {
 		t.Fatalf("%v %s", err, out)
 	}
 	if info, err := os.Stat(dst); err != nil || info.Mode().Perm() != 0700 {
@@ -339,8 +366,8 @@ binding["SHA256"] = "bad"`, 1)
 	if out, err := run(linux, "--install-lldpd"); err == nil || !strings.Contains(out, "~/.local/bin/goroce join --install-lldpd") || strings.Contains(out, "Join diagnostics ran") {
 		t.Fatalf("expected a used invitation to direct the user to local setup: %v %s", err, out)
 	}
-	b, err := os.ReadFile(filepath.Join(home, ".ssh", "authorized_keys"))
-	if err != nil || bytes.Count(b, []byte("GoRoCE-controller")) != 1 {
+	b, err := os.ReadFile(keysPath)
+	if err != nil || string(b) != wantKeys {
 		t.Fatal("wrong key installation")
 	}
 	var profiles struct{ Managed []managedIdentity }
