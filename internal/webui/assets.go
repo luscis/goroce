@@ -24,6 +24,9 @@ var bondJS string
 //go:embed capacity.js
 var capacityJS string
 
+//go:embed core_map.js
+var coreMapJS string
+
 //go:embed credentials.js
 var credentialsJS string
 
@@ -100,6 +103,7 @@ func script(data string) http.HandlerFunc {
 func Register(m *http.ServeMux) {
 	m.HandleFunc("GET /live.js", script(live))
 	m.HandleFunc("GET /capacity.js", script(capacityJS))
+	m.HandleFunc("GET /core_map.js", script(coreMapJS))
 	m.HandleFunc("GET /navigation.js", script(navigationJS))
 	m.HandleFunc("GET /dashboard.js", script(dashboard))
 	m.HandleFunc("GET /theme.css", asset("text/css; charset=utf-8", themeCSS))

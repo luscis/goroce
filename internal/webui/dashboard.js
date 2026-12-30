@@ -537,6 +537,8 @@ function additionalCables(devices, assets) {
     order.compare(b.name, d.name) || order.compare(a.port, c.port));
 }
 
+// Display only. Unclassified LLDP links have no routing plane or rail.
+const defaultPlaneLabel = "default pannel";
 const oneWayColor = "#facc15", verifiedColor = "#49daba";
 const lldpType = oneWay => oneWay ? tr("单向 LLDP", "One-way LLDP") : "LLDP";
 
@@ -555,19 +557,62 @@ function switchCaption(d) {
   return [hostname, switchModel(d.Driver)].filter(Boolean).join(" · ");
 }
 
+// Match the role hints used by the LLDP diagram without assigning a plane
+// or inventing links for devices outside the inferred fabric.
+function displaySwitchRole(name) {
+  return byName.get(name)?.Role || /^(core|spine|leaf)(?:[-_]|$)/i.exec(name)?.[1].toLowerCase() || "switch";
+}
+
+// Use full physical adjacency so selecting one rail doesn't regroup hosts.
+// Multiple ports on the same Leaf still count as one neighbor.
+function topologyNodeGroups(hosts, observed, assets, environment) {
+  const peers = new Map(hosts.map(h => [h.Name, new Set(h.Connections.map(c => c.Leaf))]));
+  for (const [a,b] of observed) {
+    for (const [end,other] of [[a,b],[b,a]]) {
+      if (!assets.get(end.name)?.Driver.startsWith("linux") || assets.get(other.name)?.Driver.startsWith("linux")) continue;
+      if (!peers.has(end.name)) peers.set(end.name, new Set());
+      peers.get(end.name).add(other.name);
+    }
+  }
+  const grouped = new Map(), membership = new Map();
+  for (const [name, leaves] of peers) {
+    if (!leaves.size) continue;
+    const key = JSON.stringify([environment.get(name), [...leaves].sort()]);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(name);
+  }
+  const groups = [];
+  for (const names of grouped.values()) {
+    if (names.length < 2) continue;
+    names.sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
+    const first = names[0], last = names.at(-1);
+    const m = first.match(/^(.*?)(\d+)$/);
+    const consecutive = m && names.every((name,i) =>
+      name === m[1]+String(Number(m[2])+i).padStart(m[2].length,"0"));
+    const label = consecutive ? first+"–"+last.slice(m[1].length) : first+tr(" 等"," et al.");
+    const group = {id:groups.length, names, label};
+    groups.push(group);
+    for (const name of names) membership.set(name,group);
+  }
+  return {groups, membership};
+}
+
 // Give each device one box with ports facing its neighbors.
-function observedMap(cables, assets, focus, port, vertical, stretch) {
+function observedMap(cables, assets, focus, port, vertical, stretch, nodeGroups) {
   const boxes = new Map();
   const tiers = [[], [], [], []];
   function box(name) {
-    if (boxes.has(name)) return boxes.get(name);
+    const group = nodeGroups.get(name);
+    const folded = group && !group.open;
+    const key = folded ? group : name;
+    if (boxes.has(key)) return boxes.get(key);
     const asset = assets.get(name);
     const server = asset.Driver.startsWith("linux");
-    const role = byName.get(name)?.Role || name.split("-", 1)[0].toLowerCase();
+    const role = displaySwitchRole(name);
     const rank = server ? 3 : role === "core" ? 0 : role === "spine" ? 1 : 2;
-    const details = [switchCaption(asset), managementIP(asset)].filter(Boolean);
-    const item = { name, server, rank, details, ports: [[], []] };
-    boxes.set(name, item);
+    const details = folded ? [group.names.length + " Node"] : [switchCaption(asset), managementIP(asset)].filter(Boolean);
+    const item = { name, server, rank, details, ports: [[], []], summary:folded ? group : null };
+    boxes.set(key, item);
     tiers[rank].push(item);
     return item;
   }
@@ -583,7 +628,7 @@ function observedMap(cables, assets, focus, port, vertical, stretch) {
   const lengths = layers.map(layer => {
     let length = -gap;
     for (const item of layer) {
-      const lanes = Math.max(...item.ports.map(side => side.length));
+      const lanes = item.summary ? 1 : Math.max(...item.ports.map(side => side.length));
       item.header = vertical ? 30 + item.details.length * 18 : 0;
       item.size = vertical ? item.header + 6 + lanes * 24 :
         Math.max(item.server ? 156 : 244, 8 + lanes * 116, ...item.details.map(s => 20 + Math.min(s.length,40)*7.5));
@@ -607,24 +652,26 @@ function observedMap(cables, assets, focus, port, vertical, stretch) {
     const cross = center * stretch - depth/2;
     const spare = (span - lengths[i]) / layer.length;
     let start = 24 + spare/2;
-    for (const {name, server, details, header, ports, size} of layer) {
+    for (const {name, server, details, header, ports, size, summary} of layer) {
       const [x,y] = point(start,cross);
       const [w,h] = point(size,depth);
       const color = server ? "#a5c9ff" : "#49daba";
       const count = ports[0].length + ports[1].length;
-      const label = deviceLabel(name), max = Math.floor((w-(vertical ? 100 : 16)) / 9);
+      const label = summary ? summary.label : deviceLabel(name), max = Math.floor((w-(vertical ? 100 : 16)) / 9);
       const limit = Math.floor((w-20)/7.5);
       const tx = vertical ? x+10 : x+w/2, ty = y+(vertical ? 21 : h/2+5-details.length*9);
       const align = vertical ? "start" : "middle";
-      nodes += `<a data-kind="${server ? "server" : "switch"}" href="${url(name)}"${name === focus && !port ? ' data-focus="true"' : ""}><title>${esc([label,...details].join(" · "))}</title>
+      const group = nodeGroups.get(name);
+      nodes += `<a data-kind="${server ? "server" : "switch"}"${group ? ' data-node-start="'+group.id+'"' : ""}${summary ? ' data-node-group="'+summary.id+'"' : ""} href="${url(name)}"${name === focus && !port ? ' data-focus="true"' : ""}><title>${esc([label,...details].join(" · "))}</title>
         <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${name === focus ? "#173a50" : "#12202e"}" stroke="${color}"/>
-        ${text(tx,ty,label.length > max ? label.slice(0,max-2)+"…]" : label,15,color,align)}
+        ${text(tx,ty,label.length > max ? label.slice(0,max-2)+"…]" : label,14,color,align)}
         ${details.map((s,i) => text(tx,ty+18*(i+1),s.length > limit ? "…"+s.slice(1-limit) : s,12,"#b8cde2",align)).join("")}
         ${vertical ? text(x+w-10,y+21,tr(count+" 个接口",count+" ports"),13,"#a3b9d1","end") : ""}</a>`;
       ports.forEach((side,k) => side.forEach((end,j) => {
         end.along = start + header + (j+.5)*(size-header)/side.length;
         end.cross = cross + k*depth;
         end.layer = i;
+        if (summary) return;
         const half = vertical ? (ports[1-k].length ? 70 : w/2-8) : 56;
         const [tx,ty] = point(end.along,end.cross + (k ? -1 : 1)*(vertical ? half+8 : 19));
         const active = name === focus && port === end.port;
@@ -665,7 +712,7 @@ function topologyLegend(detail, hasIsolated) {
   return (oneWay ? sample(oneWayColor, lldpType(true)) : "") +
     (verified ? sample(verifiedColor, tr("双向确认","Verified both ways")) : "") +
     (hasIsolated ? `<span class="isolatedKey">${tr("游离节点","Isolated nodes")}</span>` : "") +
-    (oneWay || verified ? `<small>${tr("LLDP 接线未分配平面和轨道","No plane or rail assigned to LLDP links")}</small>` : "");
+    (oneWay || verified ? `<small>${defaultPlaneLabel} · ${tr("LLDP 接线未分配轨道","LLDP links without a rail")}</small>` : "");
 }
 
 function topologyNodes(devices) {
@@ -1095,9 +1142,11 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       .map(({ code, name }) => `<span><b>${code}</b> = ${name}</span>`)
       .join("");
     content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option></select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
- <div class="buttons" role="group" aria-label="${tr("拓扑视图", "Topology view")}"><button id="orientation">横向</button><button id="grouping" hidden>展开设备</button><button id="minus" aria-label="${tr("缩小", "Zoom out")}">${glyph("minus")}</button><output id="zoom"></output><button id="plus" aria-label="${tr("放大", "Zoom in")}">${glyph("add")}</button><button id="fit">${glyph("fit")}${tr("适应窗口", "Fit")}</button><button id="full">${glyph("full")}${tr("全屏", "Full screen")}</button></div></div>
+ <div class="buttons" role="group" aria-label="${tr("拓扑视图", "Topology view")}"><button id="flatView">${tr("平面","2D")}</button><button id="coreView">${tr("立体","3D")}</button><button id="orientation">横向</button><button id="grouping" hidden>展开设备</button><button id="minus" aria-label="${tr("缩小", "Zoom out")}">${glyph("minus")}</button><output id="zoom"></output><button id="plus" aria-label="${tr("放大", "Zoom in")}">${glyph("add")}</button><button id="fit">${glyph("fit")}${tr("适应窗口", "Fit")}</button><button id="full">${glyph("full")}${tr("全屏", "Full screen")}</button></div></div>
  <div id="portFocus" hidden></div>
  <div class="roleKey"><strong>${tr("命名规范", "Device codes")}</strong>${roleKey}</div>
+ <div id="coreAngle" hidden><label for="yaw">${tr("水平视角","Rotation")}</label><input type="range" id="yaw" min="-28" max="28" value="17"><output for="yaw"></output><button id="toSwitches">${tr("交换机","Switches")} ↑</button><button id="toNodes"></button><small>${tr("左右拖动旋转 · 点击设备查看关联链路","Drag to rotate · Select a device to show its links")}</small></div>
+ <div id="nodeGroups" role="group" aria-label="${tr("服务器分组","Node groups")}" hidden></div>
  <div id="viewport"><div id="detail"></div></div>
  <div id="topologyLegend"></div><div id="pendingNodes"></div><div id="wires"></div></div>`;
     const select = $("#device"),
@@ -1142,6 +1191,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       choose("");
     });
     const groupByName = new Map((environments || []).flatMap(g=>g.Members.map(m=>[m,g.ID])));
+    const nodeGroups = topologyNodeGroups(hosts, observed, assets, groupByName);
+    const nodeBar = $("#nodeGroups");
     const cross = (a,b) => groupByName.get(a) !== groupByName.get(b);
     // One-way reports cannot establish membership. Draw ungrouped links in the all-devices view.
     const ungrouped = groups.length ? observed.filter(([a,b,oneWay]) =>
@@ -1178,7 +1229,46 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     // grouping preference when the filter is cleared.
     const expandAll = () => rail.value ? !groupedRail : expanded;
     const devicesExpanded = () => expandAll() || !!select.value;
+    const coreView = $("#coreView"), yaw = $("#yaw");
+    let spatial = query.get("view") === "3d";
+    let spatialExpanded = spatial && query.get("expanded") === "1";
+    $("#toSwitches").onclick = () => viewport.scrollTo(0, 0);
+    $("#toNodes").onclick = () => {
+      const first = detail.querySelector('a[data-role="node"],a[data-role="node-group"]');
+      if (!first) return;
+      const pos = first.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+      viewport.scrollBy(pos.left-frame.left-24*layerScale, pos.top-frame.top-62*layerScale);
+    };
     let diagrams = [];
+    let rotationFrame;
+    function rotate() {
+      $("#coreAngle output").textContent = yaw.value + "°";
+      if (rotationFrame) return;
+      rotationFrame = requestAnimationFrame(() => {
+        rotationFrame = null;
+        if (spatial && !signal.aborted) drawMaps();
+      });
+    }
+    yaw.oninput = rotate;
+    let drag;
+    detail.onpointerdown = e => {
+      if (!spatial || !e.isPrimary || e.button !== 0 || e.target.closest("a")) return;
+      detail.setPointerCapture(e.pointerId);
+      drag = {id:e.pointerId, x:e.clientX, angle:Number(yaw.value)};
+    };
+    detail.onpointermove = e => {
+      if (drag?.id !== e.pointerId) return;
+      yaw.value = drag.angle + (e.clientX-drag.x)*90/viewport.clientWidth;
+      rotate();
+    };
+    detail.onlostpointercapture = () => { drag = null; };
+    function switchView(next) {
+      if (spatial === next) return;
+      spatial = next;
+      render();
+    }
+    $("#flatView").onclick = () => switchView(false);
+    coreView.onclick = () => switchView(true);
     // The SVG scales uniformly, so compensate on the layer axis before
     // drawing boxes and wire endpoints. Leave the surrounding UI at layerScale.
     function drawMaps() {
@@ -1197,6 +1287,11 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       detail.style.width = width + "px";
     }
     function fitDevices() {
+      if (spatial) {
+        resize(Math.min(1, viewport.clientWidth/detail.offsetWidth, viewport.clientHeight/detail.offsetHeight));
+        fitAll = true;
+        return;
+      }
       const maps = [...detail.querySelectorAll("svg[data-width]")];
       if (!maps.length || viewport.hidden) return;
       // Keep the layer axis and the unscaled captions in place. Only fit the
@@ -1230,10 +1325,13 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         const fillWidth = Math.min(1, viewport.clientWidth / detail.offsetWidth);
         const fit = Math.min(readable, fillWidth);
         minScale = Math.min(fit, 0.1);
-        layerScale = scale = vertical ? fillWidth : detail.offsetWidth > 1200 ? readable : fit;
+        // Keep Node captions readable. Fit explicitly scales the whole fabric.
+        const overview = Math.max(.72, viewport.clientHeight / 884);
+        layerScale = scale = spatial ? Math.min(fillWidth, spatialExpanded ? 1 : overview)
+          : vertical ? fillWidth : detail.offsetWidth > 1200 ? readable : fit;
       } else {
         scale = Math.max(minScale, Math.min(3, next));
-        layerScale = Math.max(layerScale, scale);
+        layerScale = spatial ? scale : Math.max(layerScale, scale);
         if (Math.abs(layerScale / scale - oldStretch) > 1e-8) drawMaps();
       }
       detail.style.zoom = layerScale;
@@ -1254,6 +1352,13 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       render();
     };
     $("#grouping").onclick = () => {
+      if (spatial) {
+        spatialExpanded = !spatialExpanded;
+        if (!spatialExpanded && byName.get(select.value)?.Role === "leaf") choose("");
+        else render();
+        return;
+      }
+      for (const group of nodeGroups.groups) delete group.override;
       if (rail.value) groupedRail = devicesExpanded();
       else expanded = !devicesExpanded();
       choose("");
@@ -1388,7 +1493,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       }
       if (showObserved) for (const [a,b,oneWay] of observedHere) {
         if (n && ![a,b].some(e=>e.name===n && (!focusPort || e.port===focusPort))) continue;
-        rows.push(["—",lldpType(oneWay),deviceCell(a.name),portCell(a.name,a.port),deviceCell(b.name),portCell(b.name,b.port)]);
+        rows.push([defaultPlaneLabel,lldpType(oneWay),deviceCell(a.name),portCell(a.name,a.port),deviceCell(b.name),portCell(b.name,b.port)]);
       }
       for (const u of uplinks.filter((u) => visible(byName.get(u.Leaf)) && inScope(u.Spine)))
         if (trace ? trace.links.has(cableKey(u)) : matchesUplink(u, n, focusPort))
@@ -1400,7 +1505,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
             deviceCell(u.Spine),
             portHTML(switchPort(u.Spine, u.SpinePort)),
           ]);
-      for (const c of access.filter((c) => visible(c) && inScope(c.Leaf)))
+      const visibleAccess = access.filter(c => visible(c) && inScope(c.Leaf));
+      for (const c of visibleAccess)
         if (trace ? trace.links.has(cableKey(c)) : matchesAccess(c, n, focusPort))
           rows.push([
             domain(c),
@@ -1426,6 +1532,27 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
           Object.values(rows).filter(row => row.length).map(row => `<div>${row.join("")}</div>`).join("")
         }</div>`;
       }
+      const focusGroup = nodeGroups.membership.get(n);
+      const visibleHosts = new Set(visibleAccess.map(c => c.Name));
+      const visibleGroups = nodeGroups.groups.filter(group => {
+        const name = group.names[0];
+        if (!inScope(name) || trace) return false;
+        if (spatial) return true;
+        if (n && !node && cross(n,name)) return false;
+        if (!linked.has(name)) return showObserved;
+        return visibleHosts.has(name);
+      });
+      for (const group of nodeGroups.groups) {
+        const planned = linked.has(group.names[0]);
+        group.open = !!trace || group === focusGroup ||
+          (group.override ?? (spatial || !planned || devicesExpanded()));
+      }
+      nodeBar.hidden = !visibleGroups.length;
+      nodeBar.innerHTML = visibleGroups.length ? '<strong>Node</strong>' + visibleGroups.map(group => {
+        const action = group.open ? tr("收起","Collapse") : tr("展开","Expand");
+        const title = action+" "+group.label+" · "+group.names.length+" Node";
+        return `<button type="button" data-node-group="${group.id}" aria-expanded="${group.open}" aria-label="${esc(title)}" title="${esc(title)}">${glyph(group.open ? "minus" : "add")}<span>${esc(group.label)}</span><b>${group.names.length}</b></button>`;
+      }).join("") : "";
       let pendingCards = "";
       diagrams = [];
       for (const group of groups.length ? groups : [{set:null,cables:observedHere}]) {
@@ -1440,19 +1567,51 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
           const pending = group.Members.filter(name=>isolated.has(name));
           pendingCards += isolatedCards(pending, esc(group.Label) + " · " + tr("待接线","Awaiting wiring"));
         }
-        if (cables.length) diagrams.push(stretch => observedMap(cables,assets,n,focusPort,vertical,stretch));
+        if (spatial) continue;
+        if (cables.length) diagrams.push(stretch => observedMap(cables,assets,n,focusPort,vertical,stretch,nodeGroups.membership));
         const subset = {Switches:envSwitches,Hosts:hosts.filter(h=>contains(h.Name)),Uplinks:uplinks.filter(u=>contains(u.Leaf))};
         for (let i=0;i<envPlanes.length;i+=2)
-          diagrams.push(stretch => cableMap(n,rail.value,envPlanes.slice(i,i+2),expandAll(),vertical,focusPort,trace,subset,assets,stretch));
+          diagrams.push(stretch => cableMap(n,rail.value,envPlanes.slice(i,i+2),expandAll(),vertical,focusPort,trace,subset,assets,stretch,nodeGroups.membership));
       }
-      if (showObserved && !selectedEnv && ungrouped.length &&
+      if (!spatial && showObserved && !selectedEnv && ungrouped.length &&
           (!n || node || ungrouped.some(([a,b]) => a.name === n || b.name === n)))
-        diagrams.push(stretch => observedMap(ungrouped,assets,n,focusPort,vertical,stretch));
+        diagrams.push(stretch => observedMap(ungrouped,assets,n,focusPort,vertical,stretch,nodeGroups.membership));
       const waiting = !rail.value && !plane.value
         ? [...isolated.keys()].filter(key => inScope(key) && !assets.get(key)?.Environment) : [];
       const cards = pendingCards + isolatedCards(waiting, tr("游离节点", "Isolated nodes"));
       $("#pendingNodes").innerHTML = cards;
+      $("#flatView").setAttribute("aria-pressed", String(!spatial));
+      coreView.setAttribute("aria-pressed", String(spatial));
+      $("#orientation").hidden = spatial;
+      $("#coreAngle").hidden = !spatial;
+      $(".roleKey").hidden = spatial || !activeSwitches.length;
+      if (spatial) {
+        if (byName.get(n)?.Role === "leaf" || trace) spatialExpanded = true;
+        // Use the whole active scope so a switch, shared host or LLDP
+        // neighbor has just one position across all visible environments.
+        const scope = {
+          Switches: activeSwitches.filter(visible),
+          Hosts: hosts.filter(h => inScope(h.Name)),
+          Uplinks: uplinks,
+        };
+        const layout = spatialLayout(scope, rail.value, spatialExpanded,
+          showObserved ? observedHere : [],
+          devices.filter(d => inScope(d.Name) && (showObserved || d.Driver.startsWith("linux"))),
+          groupByName, nodeGroups.membership);
+        $("#coreAngle output").textContent = yaw.value + "°";
+        $("#toSwitches").hidden = !layout.nodes.length;
+        $("#toNodes").hidden = !layout.servers.length;
+        $("#toNodes").textContent = "Node · " + layout.servers.length + " ↓";
+        if (layout.nodes.length || layout.servers.length)
+          diagrams.push(() => spatialMap(layout, Number(yaw.value), n, focusPort, trace));
+      }
       viewport.hidden = !diagrams.length && !!cards;
+      const url = new URL(location.href);
+      if (spatial) url.searchParams.set("view","3d");
+      else if (url.searchParams.get("view") === "3d") url.searchParams.delete("view");
+      if (spatial && spatialExpanded) url.searchParams.set("expanded","1");
+      else url.searchParams.delete("expanded");
+      if (url.href !== location.href) history.replaceState(null, "", url);
       if (!keepZoom) scale = layerScale;
       drawMaps();
       $("#topologyLegend").innerHTML = topologyLegend(detail, waiting.length > 0);
@@ -1460,8 +1619,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         ? tr("横向", "Horizontal")
         : tr("纵向", "Vertical");
       const grouping = $("#grouping");
-      grouping.hidden = !detail.querySelector('svg[data-groupable="true"]');
-      grouping.textContent = devicesExpanded()
+      grouping.hidden = (spatial && !!trace) || !detail.querySelector('svg[data-groupable="true"]');
+      grouping.textContent = (spatial ? spatialExpanded : devicesExpanded())
         ? tr("分组总览", "Overview")
         : tr("展开设备", "Expand devices");
       $("#wires").innerHTML =
@@ -1503,7 +1662,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       search.oninput();
       viewport.scrollTo(0, 0);
       const current = canvas.querySelector(".isolatedNodes [aria-current]");
-      if (current) current.scrollIntoView({block:"nearest"});
+      if (current && !spatial) current.scrollIntoView({block:"nearest"});
       resize(keepZoom ? scale : undefined);
     }
     function choose(n, port = "", keepZoom = false) {
@@ -1515,7 +1674,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       const sw = byName.get(n);
       if (sw && !served.get(sw.Name).has($("#rail").value))
         $("#rail").value = "";
-      if (sw && $("#plane").value) $("#plane").value = sw.Plane;
+      if (sw && $("#plane").value && !(spatial && sharedCore(sw))) $("#plane").value = sw.Plane;
       select.value = n;
       const url = new URL("/topology",location.href);
       if (n) url.searchParams.set("device",n);
@@ -1542,15 +1701,44 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       $("#rail").value = "";
       $("#plane").value = "";
       expanded = false;
+      spatialExpanded = false;
+      for (const group of nodeGroups.groups) delete group.override;
       choose("");
     };
     canvas.addEventListener("click", (e) => {
+      const toggle = e.target.closest("[data-node-group]");
+      if (toggle) {
+        e.preventDefault();
+        const group = nodeGroups.groups[Number(toggle.dataset.nodeGroup)];
+        const left = viewport.scrollLeft, top = viewport.scrollTop;
+        group.override = !group.open;
+        const focus = select.value;
+        if (nodeGroups.membership.get(focus) === group || (!spatial && linked.has(focus))) choose("");
+        else render(!auto);
+        const button = nodeBar.querySelector(`[data-node-group="${group.id}"]`);
+        button?.focus({preventScroll:true});
+        viewport.scrollTo(left,top);
+        const target = detail.querySelector(`[data-node-start="${group.id}"]`);
+        if (target) {
+          const box = target.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+          viewport.scrollBy(
+            box.left < frame.left || box.right > frame.right ? box.left - frame.left - 40 : 0,
+            spatial || box.top < frame.top || box.bottom > frame.bottom ? box.top - frame.top - 40 : 0,
+          );
+        }
+        return;
+      }
       const a = e.target.closest('a[href^="/topology?device="]');
       if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
       e.preventDefault();
       const params = new URL(a.getAttribute("href"),location.href).searchParams;
       // Clicking a device in the diagram keeps the other physical links in view.
-      if (detail.contains(a)) {
+      if (spatial && a.dataset.group) {
+        spatialExpanded = true;
+        render();
+        return;
+      }
+      if (detail.contains(a) && !spatial) {
         if (rail.value) groupedRail = false;
         else expanded = true;
       }
@@ -1785,7 +1973,7 @@ function ranges(name, list) {
       .join(", ") || "—"
   );
 }
-function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, plan, assets, stretch) {
+function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, plan, assets, stretch, nodeGroups) {
   const expanded = expandAll || !!focus;
   // A single server can expose all its rails in one view, even on a large fabric.
   const selectedHost = trace || expandAll ? undefined : plan.Hosts.find((h) => h.Name === focus);
@@ -1833,7 +2021,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
   const grouped = new Map(),
     location = new Map();
   for (const h of hosts) {
-    const key = JSON.stringify(h.Connections.map((c) => c.Leaf).sort());
+    const key = nodeGroups.get(h.Name) || h.Name;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(h);
   }
@@ -1847,10 +2035,14 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       ["core", "spine", "leaf"].map((role) => layer(role, p).length),
     ),
   );
-  const count = Math.max(switchCount, expanded ? hosts.length : groups.length);
-  const railPorts = rail && expanded ? hosts.reduce((n, h) => Math.max(n, h.Connections.length), 0) : 0;
+  const hostRows = groups.flatMap(items => {
+    const group = nodeGroups.get(items[0].Name);
+    return (group?.open ?? expanded) ? items.map(h => [h]) : [items];
+  });
+  const count = Math.max(switchCount, hostRows.length);
+  const railPorts = rail && (expanded || hostRows.length > groups.length) ? hosts.reduce((n, h) => Math.max(n, h.Connections.length), 0) : 0;
   const groupable = groups.length < hosts.length || count > columns;
-  const overview = !expanded && count > columns;
+  const overview = !expanded && hostRows.length === groups.length && count > columns;
   const singlePlane = planes.length === 1;
   const coreGap = (vertical ? 234 : 106) * stretch;
   const before = layer("core", left).length ? coreGap : 0;
@@ -1953,16 +2145,18 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
     }
     const pos = { x, y, h: vertical ? w : h, span: vertical ? h : w, name: deviceLabel(caption(items)) };
     for (const item of items) location.set(item.Name, pos);
+    const group = y === hostLayer && nodeGroups.get(chosen.Name);
+    const summary = group && !group.open && items.length === group.names.length;
     [x, y] = point(x, y);
     boxes +=
-      `<g opacity="${muted ? 0.52 : 1}"><a href="/topology?device=${encodeURIComponent(chosen.Name)}"${active ? ' data-focus="true"' : ""}><title>${esc(title)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="7" fill="${active ? "#244663" : "#171e26"}" stroke="${color}" stroke-width="${active ? 2 : 1}"/></a>` +
+      `<g opacity="${muted ? 0.52 : 1}"><a${group ? ' data-node-start="'+group.id+'"' : ""}${summary ? ' data-node-group="'+group.id+'"' : ""} href="/topology?device=${encodeURIComponent(chosen.Name)}"${active ? ' data-focus="true"' : ""}><title>${esc(title)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="7" fill="${active ? "#244663" : "#171e26"}" stroke="${color}" stroke-width="${active ? 2 : 1}"/></a>` +
       lines
         .map((t, i) => nicLink(nicDevice, nicNames[i-1], label(
             x,
             y + 4 + (i - (lines.length - 1) / 2) * (lines.length > 3 ? (vertical ? 16 : 14) : 17),
             t,
             i === 0 ? "#f3f6fb" : color,
-            i === 0 ? (vertical ? 16 : 14) : model && i === 1 ? Math.min(12,(w-8)/(model.length*.62)) : vertical ? 14 : 12,
+            i === 0 ? (vertical ? 14 : 13) : model && i === 1 ? Math.min(12,(w-8)/(model.length*.62)) : vertical ? 14 : 12,
           )))
         .join("") +
       "</g>";
@@ -1989,11 +2183,11 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
         28,
         "Plane " + p + " · " + shorten(railLabel, 28),
         color,
-        18,
+        14,
       );
     } else {
       backdrop +=
-        label(56, (sy + ly) / 2 - 7, "Plane " + p, color, 16) +
+        label(56, (sy + ly) / 2 - 7, "Plane " + p, color, 13) +
         label(56, (sy + ly) / 2 + 14, shorten(railLabel, 13), color, 12);
     }
     for (const role of ["core", "spine", "leaf"]) {
@@ -2004,7 +2198,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       const { code, name } = topologyRoles[role];
       const text = `${code} · ${name} · ${list.length}`;
       backdrop += vertical
-        ? label(y, 60, text, "#afbbc9", 15)
+        ? label(y, 60, text, "#afbbc9", 13)
         : label(56, y + 4, text, "#afbbc9");
       // Group by actual rail membership, independent of switch naming and order.
       const perRail =
@@ -2065,7 +2259,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       });
     }
   }
-  const hostRows = expanded ? hosts.map(h => [h]) : groupRows(groups).map(batch => batch.flat());
+  const displayedHosts = overview ? groupRows(hostRows).map(batch => batch.flat()) : hostRows;
   const hostLabel = topologyRoles.node.code + " · " + tr("服务器", "Servers");
   backdrop += vertical
     ? label(
@@ -2073,7 +2267,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
         28,
         hostLabel + " · " + hosts.length + tr(" 台", ""),
         "#f1f5fa",
-        18,
+        14,
       ) +
       label(
         hostLayer,
@@ -2134,7 +2328,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       });
     }
   } else
-    hostRows.forEach((items, i) => {
+    displayedHosts.forEach((items, i) => {
       const chosen = items.find((h) => h.Name === focus);
       const ports = items.reduce((n, h) => n + h.Connections.length, 0);
       const contributing = trace ? items.filter((h) => trace.participants.has(h.Name)) : [];
@@ -2151,9 +2345,9 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
         : details.length > 2 ? [details.length + tr(" 个接口", " ports")] : details;
       box(
         items,
-        center(i, hostRows.length),
+        center(i, displayedHosts.length),
         hostLayer,
-        Math.min(150, span / hostRows.length - 8),
+        Math.min(150, span / displayedHosts.length - 8),
         56,
         "#a3b9d1",
         [deviceLabel(shorten(title, 14)), ...desc.map((d) => shorten(d, 18))],
@@ -2263,8 +2457,8 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       )
     : overview
       ? tr(
-          "分组总览 · 悬停查看链路数量 · 点击分组定位首台设备",
-          "Grouped view · Hover for link counts or select a group to locate the first device",
+          "分组总览 · 悬停查看链路数量 · 点击 Node 组展开",
+          "Grouped view · Hover for link counts or click a Node group to expand it",
         )
       : tr(
           "每条线对应一个物理连接 · 悬停查看两端端口 · 点击设备高亮接线",

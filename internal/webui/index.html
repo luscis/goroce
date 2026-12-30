@@ -394,6 +394,7 @@ if (sessionStorage.getItem("goroce.signedIn")) {
 <script>let plan={{.Plan}}; const currentUser={{.User}}; const buildInfo={{.Build}};const english=localStorage.getItem("goroce.language")==="en";const tr=(zh,en)=>english?en:zh;const uiLocale=tr("zh-CN","en-US"); const discovered={{.Discovered}};const labMode={{.Lab}};</script>
 <script src="/capacity.js"></script>
 <dialog id="popup"><div class="row"><h2 id="caption"></h2><div class="buttons"><button id="copy">复制 JSON</button><button id="close">关闭</button></div></div><div id="body"></div></dialog>
+<script src="/core_map.js"></script>
 <script src="/dashboard.js"></script>
 <script src="/switch_ports.js"></script>
 <script src="/bond.js"></script>

@@ -47,6 +47,10 @@ By default, each server has 8 HCAs. Plane A carries rails R0, R2, R4, and R6. Pl
 
 The fabric has 512 leaf switches, 64 spine switches, 16,384 access links, and 16,384 uplinks. Use `--rails 2` to generate a plan with two HCAs per server.
 
+Use **2D** or **3D** in the topology toolbar. The [3D view](http://127.0.0.1:8080/topology?view=3d) works with direct Leaf connections, Leaf–Spine fabrics, dedicated or shared Cores and LLDP devices without plane assignments. Drag to rotate. **Expand devices** separates Leaves on the same rail. The 3D view shows all servers by default. When there are more than 32 access links, select a Leaf or server to see its access links.
+
+Both views group servers in the same environment by their set of access switches. Use **−** in the Node bar to collapse one group and **+** or the group box to expand it. Switching views keeps manual changes. Selecting a server opens its group. The diagram labels LLDP switches without a plane as `default pannel` and uses the `core-`, `spine-` and `leaf-` name prefixes to place switches on separate levels. Links still follow LLDP reports.
+
 The [discovered topology](http://127.0.0.1:8080/topology) and [planned topology](http://127.0.0.1:1080/topology) open in a vertical layout. Both views scale to the available width up to 100%. You can zoom in, switch to a horizontal layout or expand all devices. Zooming out and **Fit** keep the center of each layer in place. Fit uses the available height in vertical mode and the available width in horizontal mode. The 2,048 servers appear in eight groups in the center, flanked by the two planes. Select [a server](http://127.0.0.1:1080/topology?device=node-001) to check each HCA's rail, network interface, and leaf port.
 
 Select **Expand devices** to show each switch and server separately, including servers connected to the same set of leaves. Each line represents one physical cable. Hover over it to see both ports. Changing the orientation, rail, or plane keeps the devices expanded. Select **Overview** to group them again with the current filters.

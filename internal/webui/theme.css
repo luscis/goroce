@@ -350,6 +350,22 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .roleKey span { white-space:nowrap }
 .roleKey b { display:inline-block;min-width:20px;text-align:center;border-radius:4px;background:var(--selected);color:var(--blue);font:600 12px/20px var(--mono) }
 #detail svg:not(.icon) { background:#060709 }
+#canvas .tools .buttons { flex-wrap:wrap;row-gap:6px }
+#canvas .tools .buttons button[aria-pressed=true] { background:var(--selected);color:var(--blue) }
+#canvas :is(#flatView,#coreView,#plane) { font-size:12px;font-weight:400 }
+#nodeGroups { display:flex;align-items:center;gap:6px;overflow-x:auto;padding:7px 2px 2px;font-size:12px }
+#nodeGroups strong { color:var(--secondary);font-weight:500;margin-right:4px }
+#nodeGroups button { flex:none;min-height:28px;padding:3px 9px;gap:6px;font-size:12px }
+#nodeGroups button span { max-width:18ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+#nodeGroups button b { color:var(--secondary);font-weight:400 }
+#nodeGroups button[aria-expanded=false] { color:var(--blue);background:var(--selected) }
+#nodeGroups .actionIcon { width:13px;height:13px }
+#coreAngle { display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 2px 0;font-size:13px }
+#coreAngle input { padding:0;width:145px;min-height:20px;accent-color:var(--blue) }
+#coreAngle output { min-width:34px;font-variant-numeric:tabular-nums }
+#detail svg[data-layout="3d"] { touch-action:pan-y;cursor:grab;user-select:none }
+#detail svg[data-layout="3d"] > text { paint-order:stroke;stroke:#060709;stroke-width:5px;stroke-linejoin:round }
+#detail svg[data-layout="3d"] a:hover polygon { stroke:white }
 #detail small,.isolatedNodes small { font-size:12px }
 #topologyLegend:not(:empty) { display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;padding:10px 2px 0;color:var(--secondary);font-size:13px }
 #topologyLegend span { display:inline-flex;align-items:center;gap:8px }
@@ -554,7 +570,6 @@ dialog pre { background:var(--inset);border-color:var(--edge);color:#b8cdf0;font
   #assets .panel>.row .actions { flex-wrap:wrap }
   #assets .buttons button { padding:5px 7px }
   #live>details { padding-inline:9px }
-  #canvas .tools .buttons { flex-wrap:wrap;row-gap:6px }
   .top .actions,.detailNav .buttons { max-width:100%;overflow:auto }
   h2,.panel h2 { font-size:14px }
 }

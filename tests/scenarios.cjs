@@ -21,7 +21,7 @@ const cards = Number(n),
           "-v",
           "-count=1",
           "-run",
-          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor)$",
+          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SharedCoreLab)$",
           "./internal/controller",
         ],
         {
@@ -128,6 +128,61 @@ const cards = Number(n),
         false,
       );
     }
+    if (scenario === "shared-core") {
+      await go("/topology?view=3d");
+      await signIn();
+      const map = loc('#detail svg[data-layout="3d"]');
+      await map.waitFor();
+      const checkNodes = async () => {
+        const names = await map.locator('a[data-role="node"] text').allTextContents();
+        assert.deepEqual(names.sort(), Array.from({length:128}, (_,i) =>
+          "node-" + String(i+1).padStart(3,"0")));
+      };
+      await checkNodes();
+      const groups = loc("#nodeGroups button");
+      const nodes = map.locator('a[data-role="node"]');
+      assert.equal(await groups.count(), 4);
+      await groups.first().click();
+      assert.equal(await nodes.count(), 96);
+      await groups.nth(1).click();
+      assert.equal(await nodes.count(), 64);
+      await map.locator('a[data-role="node-group"]').first().click();
+      assert.equal(await nodes.count(), 96);
+      assert.equal(await groups.nth(1).getAttribute("aria-expanded"), "false");
+      await page.selectOption("#device", "node-033");
+      await checkNodes();
+      await page.click("#reset");
+      await page.click("#flatView");
+      const hosts = loc('#detail svg a[href*="device=node-"] rect');
+      assert.equal(await hosts.count(), 4);
+      await groups.first().click();
+      assert.equal(await hosts.count(), 35);
+      await groups.first().click();
+      assert.equal(await hosts.count(), 4);
+      await page.click("#coreView");
+      assert.equal(await nodes.count(), 96);
+      await page.click("#reset");
+      await checkNodes();
+      await page.click("#grouping");
+      assert.equal(await map.locator('a[data-role="leaf"]').count(), 32);
+      assert.equal(await map.locator('.cable[data-count="16"]').count(), 64);
+      await page.reload();
+      await map.waitFor();
+      assert.equal(await map.locator("a").count(), 166);
+      await page.click("#toNodes");
+      await map.locator('a[data-role="node"]').last().click();
+      assert.equal(await map.locator(".cable.access").count(), 8);
+      await checkNodes();
+      await page.selectOption("#device", "leaf-a0");
+      assert.equal(await map.locator(".cable.access").count(), 32);
+      await checkNodes();
+      await page.click("#grouping");
+      assert.equal(await map.locator('a[data-role="leaf"]').count(), 8);
+      await page.selectOption("#rail", "0");
+      await checkNodes();
+      assert.deepEqual(errors, []);
+      return;
+    }
     await go("/performance");
     await signIn();
     if (scenario === "same-hostname") {
@@ -136,10 +191,19 @@ const cards = Number(n),
       const wires = loc(".observedMap .cable");
       await wires.first().waitFor({state:"attached"});
       assert.equal(await wires.count(), 2);
+      assert.match(await loc("#topologyLegend").innerText(), /default pannel/);
+      assert.equal(await loc("#wires tbody td:first-child").filter({hasText:"default pannel"}).count(), 2);
       assert.equal(await loc(".observedMap .oneWay").getAttribute("stroke"), "#facc15");
       assert.equal(await loc(".observedMap .cable:not(.oneWay)").getAttribute("stroke"), "#49daba");
       assert.match(await loc(".observedMap .oneWay").locator("..").textContent(), /Eth1\/4.*NODE-2.*eno1/);
       assert.equal(await loc(".observedMap a[href*='port=eth']").count(), 0);
+      await page.click("#coreView");
+      const map = loc('#detail svg[data-layout="3d"]');
+      assert.equal(await map.locator(".cable.observed").count(), 2);
+      assert.equal(await map.locator(".cable.observed.oneWay").count(), 1);
+      assert.equal(await map.locator('[data-role="node"]').count(), 2);
+      await page.click("#flatView");
+      assert.equal(await wires.count(), 2);
 
       await go("/switches?id=" + n + "&tab=ports");
       const dialog = loc("dialog.lldpDialog");
@@ -703,6 +767,10 @@ const cards = Number(n),
       await dialog.locator('a[href*="branch=1.1.1.1.1"]').click();
       await loc("#detail .congestedLink").waitFor();
       assert.equal(await loc("#detail .inferredLink").count(), 5);
+      await page.click("#coreView");
+      assert.equal(await loc('#detail svg[data-layout="3d"] .inferredLink').count(), 5);
+      assert.equal(await loc("#detail .congestedLink").count(), 1);
+      await page.click("#flatView");
       assert.equal(await loc("#wires tbody tr").count(), 6);
       await page.selectOption("#source", "one");
       await page.selectOption("#dest", "four");
@@ -1917,6 +1985,12 @@ const cards = Number(n),
         await page.click("#orientation");
       }
       assert.doesNotMatch(await loc("#detail").textContent(), /compute\.example\.test|10\.10\.100\.103:23|\[2001:db8::7\]:22/);
+      await page.click("#coreView");
+      const tier = role => loc('#detail a[data-role="'+role+'"]').first().evaluate(a => a.getBBox().y);
+      assert(await tier("spine") < await tier("leaf"));
+      assert.match(await loc('#detail svg[data-layout="3d"]').textContent(), /default pannel/);
+      assert.equal(await loc("#detail .cable.observed").count(), 6);
+      await page.click("#flatView");
       await page.fill("#wires input[type=search]", "192.0.2.8");
       const matches = await loc("#wires tbody tr").allInnerTexts();
       assert(matches.length > 0 && matches.every(row => row.includes("192.0.2.8")));
@@ -2453,6 +2527,18 @@ const cards = Number(n),
     );
     assert.equal(await loc("#plane option").count(), 3);
     assert.equal(await loc("#rail option").count(), cards + 1);
+    // Plane-local Leaf/Spine networks have no shared Core.
+    await page.click("#coreView");
+    const spatial = loc('#detail svg[data-layout="3d"]');
+    assert.equal(await spatial.locator('[data-role="node"]').count(), 2);
+    assert.equal(await spatial.locator('[data-role="core"]').count(), 0);
+    assert.equal(await spatial.locator(".cable.uplink").count(), cards);
+    await page.selectOption("#rail", "0");
+    assert.equal(await spatial.locator('[data-role="leaf"]').count(), 1);
+    assert.equal(await spatial.locator('[data-role="node"]').count(), 2);
+    await page.click("#flatView");
+    assert.equal(await page.inputValue("#rail"), "0");
+    await page.selectOption("#rail", "");
     // Both servers use the same Leaves, even in the smallest fabric.
     const hostBoxes = loc('#detail svg a[href^="/topology?device=node-"] rect');
     assert.equal(await hostBoxes.count(), 1);

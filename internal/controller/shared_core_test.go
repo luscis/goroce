@@ -2,6 +2,8 @@ package controller
 
 import (
 	"bytes"
+	"database/sql"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -22,6 +24,20 @@ func TestSharedCoreLab(t *testing.T) {
 	}
 	if len(p.Hosts) != 128 || len(p.Switches) != 38 || len(p.Uplinks) != 1032 {
 		t.Fatal("unexpected eight-rail lab size")
+	}
+	if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
+		t.Run("3D topology", func(t *testing.T) {
+			db, err := sql.Open("sqlite", ":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			ui, err := inventoryHandler(db, handler(p), scenarioToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scenarioBrowser(t, ui, "shared-core", "8", "1")
+		})
 	}
 	m := newMonitor(nil)
 	m.configure(p)

@@ -65,6 +65,13 @@ function mountEnvironment(groups, selected, signal) {
       return;
     }
     const url = new URL(location.pathname, location.href);
+    if (url.pathname === "/topology") {
+      const params = new URLSearchParams(location.search);
+      if (params.get("view") === "3d") {
+        url.searchParams.set("view", "3d");
+        if (params.get("expanded") === "1") url.searchParams.set("expanded", "1");
+      }
+    }
     // An explicit empty value clears the scope inherited by internal links.
     url.searchParams.set("environment", group?.ID || "");
     navigate(url);
