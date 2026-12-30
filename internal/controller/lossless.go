@@ -96,6 +96,10 @@ func (i inventory) checkLossless(ctx context.Context, id int64, targets map[stri
 	if err != nil || json.Unmarshal(raw, &snap) != nil || len(targets) == 0 {
 		return fmt.Errorf("配置已下发，无损参数对账扫描失败，请重新扫描")
 	}
+	return checkObservedQoS(snap, targets, sw)
+}
+
+func checkObservedQoS(snap driver.Snapshot, targets map[string]driver.QoS, sw bool) error {
 	observed := qosFrom(snap, 0, sw)
 	match := func(want, got *bool) bool { return want == nil || got != nil && *want == *got }
 	for name, want := range targets {

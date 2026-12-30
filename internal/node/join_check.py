@@ -76,6 +76,11 @@ def show_roce(executable):
     installed = os.path.isfile("/usr/sbin/lldpcli")
     lldpd = services.get("LLDPD") or {}
     print("lldpd:", "installed" if installed else "not installed", service_status(lldpd))
+    lossless = services.get("Lossless") or {}
+    if lossless.get("Name"):
+        print_row([lossless["Name"] + ":", service_status(lossless)])
+        if lossless.get("Timer"):
+            print_row([lossless["Name"].replace(".service", ".timer") + ":", service_status(lossless["Timer"])])
     readable = snapshot.get("LLDP") == "lldpcli"
     print("lldpcli:", "readable" if readable else "unavailable (check service, socket permissions and JSON)")
     if not install and services.get("LLDPADActive"):

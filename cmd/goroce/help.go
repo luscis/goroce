@@ -27,6 +27,7 @@ Controller
 Linux node
   join      Check local RoCE ports and request a scan of this registered node
   probe     Sample RDMA ports and counters
+  restore-lossless  Restore the node’s verified lossless settings at boot
   collect   Print a hardware, interface and neighbor snapshot as JSON
 
 Other
@@ -109,14 +110,19 @@ var topics = map[string]commandHelp{
 		"goroce inspect -driver linux-ssh -target collector@node-001\n  goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0",
 	},
 	"join": {
-		"join [--install-lldpd] [--local-only]",
-		"Check network.service, NetworkManager and lldpd, then list RoCE ports and LLDP neighbors.\nRegistered nodes request a controller scan unless --local-only is set.\nFor first-time registration or to enable scans on older installations,\nrun the Python 3 script issued by goroce invite. Service changes require admin privileges.",
+		"join [--install-lldpd] [--local-only] [--install-service]",
+		"Check network.service, NetworkManager and lldpd, then list RoCE ports and LLDP neighbors.\nJoin installs goroce.service if neither it nor roce-checker.service exists.\n--local-only skips installation and controller notification. --install-service\nincludes installation in the local check.\nFor first-time registration or to enable scans on older installations,\nrun the Python 3 script issued by goroce invite. Service changes require admin privileges.",
 		"goroce join\n  goroce join --install-lldpd",
 	},
 	"probe": {
 		"probe [-count N] [-interval DURATION]",
 		"Sample RDMA ports and counters on Linux. Each sample produces one JSON line.",
 		"goroce probe -count 30 -interval 1s",
+	},
+	"restore-lossless": {
+		"restore-lossless",
+		"Run by goroce.service at boot. Checks the saved PF identities before applying /etc/goroce/lossless.json.",
+		"goroce restore-lossless",
 	},
 	"collect": {
 		"collect",

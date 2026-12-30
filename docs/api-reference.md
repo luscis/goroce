@@ -29,7 +29,7 @@
 | `GET /tasks` | `list-tasks` | `list_tasks()` | 已认证 | 按 ID 倒序返回 Items。每页最多 25 条，使用响应 Before 作为下一页的 before 参数 |
 | `GET /tasks/{id}` | `get-task ID` | `get_task(id)` | 已认证 | 返回状态、提交人、对象、时间、错误和核验结果。普通令牌只可查看自身提交的任务，audit 和管理员可查看全部 |
 
-真机端口 VLAN、LACP、LLDP、交换机与服务器无损配置、Bond 下发和回滚在确认后返回 HTTP 202、任务 `ID` 和 `Location`。保存目标、预览、只读操作及仿真审批仍使用原有接口。可关闭窗口，后台按提交顺序处理。执行前再次检查权限和版本。
+真机端口 VLAN、LACP、LLDP、交换机与服务器无损配置、节点无损服务安装、Bond 下发和回滚在确认后返回 HTTP 202、任务 `ID` 和 `Location`。保存目标、预览、只读操作及仿真审批仍使用原有接口。可关闭窗口，后台按提交顺序处理。执行前再次检查权限和版本。
 
 轮询单个任务，`State` 依次为 `queued`、`running` 和 `checking`，`Finished` 非零表示结束。仅 `succeeded` 表示回读对账通过，结果在 `Result`。下发失败为 `failed`，下发后对账失败为 `check_failed`。服务重启时未完成的任务标为 `interrupted`。失败时查看 `Error`，先回读核对部分生效的配置，再决定是否重新预览，切勿自动重发确认请求。
 
@@ -79,6 +79,7 @@
 | `POST /devices/{id}/ports/vlan/apply` | `apply-port-vlan ID -file FILE` | `apply_port_vlan(id, body)` | scan + network + apply | 预览 VLAN，提交 DeviceRevision、端口目标 Revision 和 Ports。确认时另加 Confirm=true 和 Digest |
 | `GET /devices/{id}/qos` | `read-device-qos ID` | `read_device_qos(id)` | scan | 查询 refresh=1 强制回读，默认允许使用缓存。服务器 RoCE 按 PF 返回 Trust、ECNPriority、CMAToS、CNPDSCP 和 DSCPToPriority，缺失表示未知 |
 | `POST /devices/{id}/qos/check` | `check-device-qos ID -file FILE` | `check_device_qos(id, body)` | scan | 设备 Revision，可选 Port，执行核对命令 |
+| `POST /devices/{id}/lossless-service` | `install-lossless-service ID -file FILE` | `install_lossless_service(id, body)` | devices + scan + qos + apply | 提交 DeviceRevision 预览程序、架构和可用策略。确认时加 Confirm=true 和 Digest。QoS 为空或确认时指定 InstallOnly=true 时安装服务并写入空配置，无需 RDMA 物理口。否则同时应用已保存的目标并回读 |
 | `POST /devices/{id}/qos/apply` | `apply-device-qos ID -file FILE` | `apply_device_qos(id, body)` | scan + qos + apply | DeviceRevision 和目标 Revision 用于预览。确认时再加 Confirm=true 和 Digest |
 | `GET /qos` | `get-qos` | `get_qos()` | 已认证 | 查询 id、name，可选 port。规划设备用 plan、name |
 | `PUT /qos` | `update-qos -file FILE` | `update_qos(body)` | qos | 查询同读取，提交目标 Revision、QoS、固定的 RDMAPriority=3 及端口范围。PFC 单独配置 |

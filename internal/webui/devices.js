@@ -33,37 +33,69 @@ function canConfigureLinux(d) {
     (d.AccessMethod === "join" || (d.AccessMethod === "ssh" && !!d.CredentialID));
 }
 
+function serviceStatus(name, unit, tool, readable) {
+  const missing = unit?.LoadState === "not-found";
+  const exited = unit?.ActiveState === "active" && unit.SubState === "exited";
+  const state = exited ? tr("已执行 (active/exited)", "Completed (active/exited)") : {
+    active: tr("运行中", "Running"), inactive: tr("未运行", "Inactive"),
+    failed: tr("运行失败", "Failed"), activating: tr("启动中", "Starting"),
+  }[unit?.ActiveState] || unit?.ActiveState || tr("运行状态未知", "Runtime unknown");
+  const timer = unit?.Timer;
+  const bootUnit = timer || unit;
+  const fileState = bootUnit?.BootState || bootUnit?.UnitFileState || (bootUnit?.LoadState === "masked" ? "masked" : "");
+  const boot = {
+    enabled: tr("开机启用", "Enabled at boot"), disabled: tr("未开机启用", "Disabled at boot"),
+    masked: tr("已屏蔽", "Masked"), "enabled-runtime": tr("临时启用", "Enabled temporarily"),
+    static: tr("静态单元", "Static unit"),
+    generated: tr("动态生成，开机状态待核对", "Generated unit, verify boot settings"),
+  }[fileState] || fileState || tr("开机状态未知", "Boot status unknown");
+  const idle = timer?.ActiveState === "active" && unit.ActiveState === "inactive";
+  const service = !unit ? tr("未采集", "Not sampled")
+    : missing ? tr("未找到服务", "Unit not found")
+    : idle ? tr("等待触发", "Waiting for timer") : state;
+  const result = unit?.LastResult;
+  const lastRun = !result || missing ? "" : result === "success"
+    ? tr(" · 上次执行成功", " · Last run succeeded")
+    : tr(" · 上次执行失败", " · Last run failed") + " (" + result + ")";
+  const timerState = !timer ? "" : timer.ActiveState === "active"
+    ? tr(" · 定时器运行中", " · Timer active")
+    : timer.ActiveState === "failed" ? tr(" · 定时器失败", " · Timer failed")
+    : timer.ActiveState === "inactive" ? tr(" · 定时器未运行", " · Timer inactive")
+    : tr(" · 定时器状态未知", " · Timer state unknown");
+  const startup = unit && !missing ? lastRun + timerState + " · " + boot : "";
+  const color = missing || unit?.ActiveState === "failed" || (result && result !== "success") ||
+    (timer && ["inactive", "failed"].includes(timer.ActiveState)) ? "free"
+    : idle || unit?.ActiveState === "active" ? "used" : unit?.ActiveState === "inactive" ? "free" : "";
+  const access = readable == null ? "" : " · " + tool + (readable ? tr(" 可读取", " readable") : tr(" 不可用", " unavailable"));
+  return `<div><strong>${esc(name)}</strong> <span class="diagState ${color}">${esc(service)}</span>${esc(startup)}${access}</div>`;
+}
+
+function losslessServiceStatus(snapshot) {
+  const unit = snapshot?.NetworkServices?.Lossless;
+  const name = tr("无损配置", "Lossless settings") + (unit?.Name ? " · " + unit.Name : "");
+  const unreadable = unit && !unit.ActiveState && !unit.UnitFileState && !unit.LoadState;
+  const status = unreadable
+    ? `<div><strong>${esc(name)}</strong> ${tr("未能读取服务状态，请重新扫描", "Service status unavailable. Rescan the server.")}</div>`
+    : serviceStatus(name, unit);
+  return `<div class="losslessService">${status}</div>`;
+}
+
 function networkServiceSummary(snapshot) {
   const services = snapshot?.NetworkServices;
   const network = services?.Network;
-  const scriptsActive = network?.ActiveState === "active";
-  function status(name, unit, tool, readable, optional = false) {
-    const missing = unit?.LoadState === "not-found";
-    const exited = unit?.ActiveState === "active" && unit.SubState === "exited";
-    const state = exited ? tr("已执行 (active/exited)", "Completed (active/exited)") : {
-      active: tr("运行中", "Running"), inactive: tr("未运行", "Inactive"),
-      failed: tr("运行失败", "Failed"), activating: tr("启动中", "Starting"),
-    }[unit?.ActiveState] || unit?.ActiveState || tr("运行状态未知", "Runtime unknown");
-    const fileState = unit?.BootState || unit?.UnitFileState || (unit?.LoadState === "masked" ? "masked" : "");
-    const boot = {
-      enabled: tr("开机启用", "Enabled at boot"), disabled: tr("未开机启用", "Disabled at boot"),
-      masked: tr("已屏蔽", "Masked"), "enabled-runtime": tr("临时启用", "Enabled temporarily"),
-      generated: tr("动态生成，开机状态待核对", "Generated unit, verify boot settings"),
-    }[fileState] || fileState || tr("开机状态未知", "Boot status unknown");
-    const service = !unit ? tr("未采集", "Not sampled")
-      : missing ? tr("未找到服务", "Unit not found") : state;
-    const startup = unit && !missing ? " · " + boot : "";
-    const color = unit?.ActiveState === "failed" || (!optional && (missing || unit?.ActiveState === "inactive")) ? "free"
-      : unit?.ActiveState === "active" ? "used" : "";
-    const access = readable == null ? "" : " · " + tool + (readable ? tr(" 可读取", " readable") : tr(" 不可用", " unavailable"));
-    return `<div><strong>${name}</strong> <span class="diagState ${color}">${esc(service)}</span>${esc(startup)}${access}</div>`;
-  }
+  const manager = services?.NetworkManager;
+  const showNetwork = manager?.ActiveState !== "active" && (
+    network?.ActiveState === "active" ||
+    (network?.LoadState === "loaded" && (
+      (network.BootState || network.UnitFileState) === "enabled" ||
+      !manager || ["masked", "not-found"].includes(manager.LoadState)
+    ))
+  );
   const readable = snapshot?.LLDP === "lldpcli" ? true : snapshot?.LLDP === "unavailable" ? false : null;
   return `<div class="networkServices">
-    ${network?.LoadState !== "not-found" && (network?.LoadState || network?.ActiveState)
-      ? status("network.service", network, null, null, services.NetworkManager?.ActiveState === "active") : ""}
-    ${status("NetworkManager", services?.NetworkManager, "nmcli", services?.NMCLI, scriptsActive)}
-    ${status("LLDP · lldpd", services?.LLDPD, "lldpcli", readable)}
+    ${showNetwork ? serviceStatus("network.service", network) : serviceStatus("NetworkManager", manager, "nmcli", services?.NMCLI)}
+    ${serviceStatus("LLDP · lldpd", services?.LLDPD, "lldpcli", readable)}
+    ${losslessServiceStatus(snapshot)}
     ${services?.LLDPADActive ? `<div class="serviceWarning">${tr("lldpad 服务或套接字活跃，请核对 DCBX 管理方", "lldpad service or socket is active. Check DCBX ownership.")}</div>` : ""}
   </div>`;
 }
@@ -258,7 +290,8 @@ function mountDevices(initial, signal, groups) {
     <small>${tr("每台节点一个 .py 文件，多台打包为 ZIP。脚本包含控制器公钥及一次性凭据，1 小时内有效。重新签发会使旧脚本失效。请通过可信渠道分发。", "One .py per node, zipped for multiple nodes. Each contains the controller public key and a one-hour, single-use token. Reissuing invalidates earlier scripts. Distribute securely.")}</small>
     ${selection.some((d) => d.CredentialID) ? `<small>${tr("注册成功后，节点将使用控制器密钥。原 SSH 凭据会解除关联，共享凭据仍会保留。", "Registration switches the node to the controller key. The shared SSH credential stays available for other devices.")}</small>` : ""}
     <small>${tr("用原采集账号执行 python3 ./设备编号.py。首次加入会导入控制器公钥。已托管节点先核对 SSH 主机密钥指纹，再更新 ~/.local/bin/goroce，保留原有 SSH 授权和设备规划。", "Run python3 ./NODE.py as the collection user. First-time setup adds the controller key. Upgrades verify the registered SSH host key fingerprint and update ~/.local/bin/goroce, preserving SSH access and device plans.")}</small>
-    <small>${tr("可加 --install-lldpd 安装并启用服务，需要管理员权限。脚本用过后可执行 ~/.local/bin/goroce join --install-lldpd。", "Add --install-lldpd to install and enable the service with administrator privileges. After using the script, run ~/.local/bin/goroce join --install-lldpd locally.")}</small>
+    <small>${tr("节点缺少 roce-checker.service 和 goroce.service 时，Join 会安装并启用 goroce.service，用于开机恢复已下发并验证的无损配置。安装需要管理员权限。", "If neither roce-checker.service nor goroce.service exists, Join installs and enables goroce.service to restore verified lossless settings at boot. Installation requires administrator privileges.")}</small>
+    <small>${tr("可加 --install-lldpd 安装并启用 lldpd，需要管理员权限。脚本用过后可执行 ~/.local/bin/goroce join --install-lldpd。", "Add --install-lldpd to install and enable lldpd with administrator privileges. After using the script, run ~/.local/bin/goroce join --install-lldpd locally.")}</small>
     <p role="status"></p><p class="failure"></p><button class="add" type="submit">${tr("生成并下载", "Generate and download")}</button><div class="pending"></div></form>`,
     );
     const form = body.querySelector("form");
@@ -1042,7 +1075,6 @@ function mountDevices(initial, signal, groups) {
       network: "view",
       performance: "chart",
       qos: "tune",
-      diag: "diag",
     };
     return `<div class="detailNav"><div class="tabs" role="navigation" aria-label="${tr("设备详情", "Device details")}">${Object.entries(
       tabs,
@@ -1074,6 +1106,94 @@ function mountDevices(initial, signal, groups) {
   const networkTab = tr("网络接口", "Interfaces");
   let subscription;
   signal.addEventListener("abort", () => subscription?.abort(), { once: true });
+  let installingService = false;
+  function bindServiceInstall(d) {
+    const row = assets.querySelector(".losslessService");
+    const unit = d.Snapshot?.NetworkServices?.Lossless;
+    const permissions = currentUser.Permissions;
+    if (!row || !canConfigureLinux(d) || unit?.Name !== "goroce.service" || unit.LoadState !== "not-found" ||
+        !(permissions.includes("admin") || ["devices", "scan", "qos", "apply"].every(p => permissions.includes(p)))) return;
+    row.insertAdjacentHTML("beforeend", `<button type="button" data-install-service>${tr("安装服务", "Install service")}</button>
+      <small role="status"></small>`);
+    const button = row.querySelector("button");
+    const status = (message, failed = false) => {
+      const current = assets.querySelector(".losslessService");
+      const label = current?.querySelector("small");
+      if (label) {
+        label.classList.toggle("failure", failed);
+        label.textContent = message;
+      }
+      if (failed && current?.querySelector("button")) current.querySelector("button").disabled = false;
+    };
+    button.disabled = installingService;
+    button.onclick = async () => {
+      if (button.disabled) return;
+      if (assets.querySelector("form[data-dirty]")) {
+        status(tr("请先保存或撤销页面上的修改。", "Save or discard your edits first."), true);
+        return;
+      }
+      button.disabled = true;
+      const endpoint = api + "/" + d.ID + "/lossless-service";
+      const target = { DeviceRevision: d.Revision };
+      try {
+        status(tr("正在检查节点和已保存的配置…", "Checking the node and saved settings…"));
+        const plan = await request(endpoint, "POST", target);
+        if (!button.isConnected) return;
+        status("");
+        const q = plan.QoS;
+        const accepted = await actionDialog({
+          title: tr("安装 GoRoCE 服务", "Install GoRoCE service"),
+          subject: deviceLabel(d.Name) + " · " + d.Target + " · Linux " + plan.Arch,
+          message: [
+            tr("程序", "Program") + "  /usr/local/libexec/goroce",
+            tr("服务", "Service") + "  /etc/systemd/system/goroce.service",
+            tr("配置", "Settings") + "  /etc/goroce/lossless.json",
+            "",
+            ...(q ? [
+              tr("已保存目标", "Saved target") + " v" + plan.Revision + " · " + qosText(q, true, true),
+              "PF · " + plan.Ports.join(", "),
+              q.NP || q.RP || q.PFC ? "DSCP 26 → UP 3 · DSCP 48 → UP 6" : "",
+              q.NP || q.RP ? "RoCE ToS 106 · CNP DSCP 48" : "",
+            ] : [tr("将写入空配置，不修改网卡。后续可在「无损参数」中下发配置。",
+                    "Installs an empty configuration without changing NICs. You can apply a policy later in Lossless settings.")]),
+          ].join("\n").trim(),
+          warning: q
+            ? tr("仅安装会启用开机服务，不修改网卡。选择「安装并下发」将立即应用以上配置，请先排空相关端口的业务。",
+                 "Install only enables the service at boot and leaves NICs unchanged. Install and apply changes the listed NICs immediately. Drain traffic first.")
+            : tr("将通过 SSH 安装并启用开机服务，需要节点管理员权限。",
+                 "Installs over SSH and enables the service at boot. Node administrator access is required."),
+          secondary: q ? tr("仅安装", "Install only") : "",
+          action: q ? tr("安装并下发", "Install and apply") : tr("确认安装", "Install"),
+        });
+        if (!accepted || !button.isConnected) return;
+        const installOnly = !q || accepted === "secondary";
+        const task = await request(endpoint, "POST", {
+          ...target, Confirm: true, Digest: plan.Digest, ...(installOnly ? {InstallOnly:true} : {}),
+        });
+        installingService = true;
+        account.trackTask(task, (message, failed) => {
+          if (failed) installingService = false;
+          status(message, failed);
+        }, async () => {
+          installingService = false;
+          if (signal.aborted) return;
+          if (!assets.querySelector("form[data-dirty]")) await load();
+          else {
+            const latest = (await request(api)).find(item => item.ID === d.ID);
+            const current = assets.querySelector(".losslessService");
+            if (latest && current) {
+              d.Snapshot.NetworkServices = latest.Snapshot.NetworkServices;
+              current.outerHTML = losslessServiceStatus(latest.Snapshot);
+            }
+          }
+        });
+      } catch (err) {
+        status(err.message, true);
+      } finally {
+        button.disabled = installingService;
+      }
+    };
+  }
   function devicePage(d) {
     $("#stats").hidden = true;
     const live = $("#live");
@@ -1091,14 +1211,14 @@ function mountDevices(initial, signal, groups) {
       ...(isServer ? { network: networkTab, planning: tr("规划核对", "Plan review") } : { ports: networkTab }),
       ...(([huaweiDriver, comwareDriver, e550Driver].includes(d.Driver)) ? {} : { qos: tr("无损参数", "Lossless settings") }),
       performance: performanceTab,
-      diag: tr("诊断", "Diagnostics"),
     };
     const requested = ["ports", "lldp"].includes(params.get("tab"))
       ? isServer
         ? "network"
         : "ports"
       : params.get("tab");
-    const tab = Object.hasOwn(tabs, requested) ? requested : "overview";
+    const tab = requested === "diag" ? "performance"
+      : Object.hasOwn(tabs, requested) ? requested : "overview";
     const interfaceRates = tab === "performance" &&
       (!live || (!hosts.some(h => h.Name === d.Name) && !byName.has(d.Name)));
     const url = (key) => path + "?id=" + d.ID + "&tab=" + key;
@@ -1114,7 +1234,7 @@ function mountDevices(initial, signal, groups) {
       d.Target +
       " · " +
       (interfaceRates
-        ? tr("根据设备接口计数器计算收发速率。", "Traffic rates from device interface counters.")
+        ? tr("查看接口收发速率、丢弃和拥塞计数。", "Inspect interface rates, drops and congestion counters.")
         : tab === "performance"
         ? tr(
             "查看当前设备的端口采样、接线和告警。",
@@ -1127,15 +1247,10 @@ function mountDevices(initial, signal, groups) {
               "核对物理接口和 Bond 成员，配置 VLAN、地址及 MTU。",
               "Review physical interfaces and Bond members, configure VLANs, addresses and MTU.",
             )
-          : tab === "diag"
-            ? tr(
-                "检查接口流量、丢弃和拥塞计数。",
-                "Inspect traffic, drops and congestion counters by interface.",
-              )
-            : tr(
-                "查看设备信息、接口和接线发现。",
-                "Review device details, interfaces and LLDP neighbors.",
-              ));
+          : tr(
+              "查看设备信息、接口和接线发现。",
+              "Review device details, interfaces and LLDP neighbors.",
+            ));
     document.title = deviceLabel(d.Name) + " · GoRoCE";
     $(".top small").textContent = tr("记录 ID　", "Record ID ") + d.ID;
     const rdma = ports.filter((i) => i.RDMA);
@@ -1221,21 +1336,14 @@ function mountDevices(initial, signal, groups) {
         tr(ports.length + " 个接口", "Interfaces: " + ports.length),
         readOnlyPorts(d) ? tr("查看物理端口和 LLDP 邻接。此设备只读。", "Review physical ports and LLDP neighbors. This device is read-only.") : undefined,
       );
-    else if (tab === "diag" || interfaceRates)
-      html = card(
-        interfaceRates ? "chart" : "diag",
-        interfaceRates ? performanceTab : tr("接口诊断", "Interface diagnostics"),
-        '<p id="diagStatus" role="status"></p><div class="diagGrid"></div>',
-        '<span id="diagTime"></span>',
-        interfaceRates ? tr(
-          `每 ${diagnosticPeriod(d) / 1000} 秒采样，按实际间隔计算速率。显示最近 5 分钟，累计值见「诊断」。`,
-          `Sampled every ${diagnosticPeriod(d) / 1000} s. Rates use elapsed time. Charts show the last 5 minutes. See Diagnostics for totals.`,
-        ) : tr(`采样周期 ${diagnosticPeriod(d) / 1000} 秒，折线显示最近 5 分钟的增量。`,
-           `Sampling interval ${diagnosticPeriod(d) / 1000} s. Lines show changes over the last 5 minutes.`) +
-          (usesScanNeighbors(d.Driver)
-            ? tr("邻居来自最近一次扫描。", " Neighbors come from the latest scan.")
-            : tr("展开计数器查看累计值和增量明细。", " Expand counters for totals and deltas.")),
-      );
+    const counters = '<p id="diagStatus" role="status"></p><div class="diagGrid"></div>';
+    const sampleNote = tr(
+      `每 ${diagnosticPeriod(d) / 1000} 秒采样，按实际间隔计算速率。展开计数器查看累计值、增量和最近 5 分钟的趋势。`,
+      `Sampled every ${diagnosticPeriod(d) / 1000} s. Rates use elapsed time. Expand counters for totals, deltas and 5-minute trends.`,
+    ) + (usesScanNeighbors(d.Driver)
+      ? tr("邻居来自最近一次扫描。", " Neighbors come from the latest scan.") : "");
+    if (interfaceRates)
+      html = card("chart", performanceTab, counters, '<span id="diagTime"></span>', sampleNote);
     assets.innerHTML =
       detailNav(
         tabs,
@@ -1252,11 +1360,33 @@ function mountDevices(initial, signal, groups) {
     if (tab === "ports" && !isServer && ports.length)
       mountSwitchPorts(assets.querySelector(".detailCard"), d, request, popup, modal, !!live);
     if (interfacesTab) highlightInterface(params.get("port"));
-    if (tab === "performance" && live && !html) {
-      assets.querySelector(".detailpage").append(live);
-      live.hidden = false;
+    if (tab === "performance") {
       subscription = new AbortController();
-      mountLive(devices, subscription.signal);
+      const pageSignal = subscription.signal;
+      const neighbors = sample => portNeighbors(d, sample);
+      if (interfaceRates) {
+        mountDiagnostics(assets, d, neighbors, pageSignal);
+      } else {
+        assets.querySelector(".detailpage").append(live);
+        live.hidden = false;
+        mountLive(devices, pageSignal);
+        // Simulated port telemetry and the device's own counters are separate sources.
+        const section = document.createElement("details");
+        section.id = "interfaceCounters";
+        section.innerHTML = `<summary>${icon("diag")}${tr("接口计数器", "Interface counters")}${panelNote(sampleNote)}</summary>
+          <small id="diagTime"></small><div></div>`;
+        live.querySelector("#history").before(section);
+        const body = section.lastElementChild;
+        let polling;
+        section.addEventListener("toggle", () => {
+          polling?.abort();
+          body.innerHTML = section.open ? counters : "";
+          if (!section.open) return;
+          polling = new AbortController();
+          mountDiagnostics(section, d, neighbors, AbortSignal.any([pageSignal, polling.signal]));
+        }, { signal: pageSignal });
+        section.open = requested === "diag";
+      }
     }
     if (tab === "network" && s) {
       const peers = new Map(
@@ -1288,13 +1418,11 @@ function mountDevices(initial, signal, groups) {
         })),
       });
     }
+    if (isServer) bindServiceInstall(d);
     const hcaGrid = tab === "overview" && isServer && assets.querySelector(".hcaGrid");
     if (hcaGrid) {
       subscription = new AbortController();
       mountHCATraffic(hcaGrid, d, subscription.signal);
-    } else if (tab === "diag" || interfaceRates) {
-      subscription = new AbortController();
-      mountDiagnostics(assets, d, sample => portNeighbors(d, sample), subscription.signal, interfaceRates);
     }
   }
   function bindSelection(list) {
@@ -1373,7 +1501,7 @@ function mountDevices(initial, signal, groups) {
     const actions = {
       scan: tr("扫描", "Scan"),
       view: tr("接口", "Interface"),
-      diag: tr("诊断", "Diagnostics"),
+      diag: performanceTab,
       ...(canUseTerminal(d) ? { terminal: "Console" } : {}),
       edit: tr("编辑", "Edit"),
     };
@@ -1840,7 +1968,7 @@ function mountDevices(initial, signal, groups) {
       return;
     }
     if (b.diag) {
-      navigate(new URL(path + "?id=" + b.diag + "&tab=diag", location.href));
+      navigate(new URL(path + "?id=" + b.diag + "&tab=performance", location.href));
       return;
     }
     const d = devices.find(

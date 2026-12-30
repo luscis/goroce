@@ -94,7 +94,7 @@ Linux 服务器统一使用 `Driver: "linux-ssh"`。接入方式 `AccessMethod` 
 
 - **预录入**。使用 `./goroce enroll -file nodes.json` 预录入服务器。清单示例为 `[{"Name":"node-001","Target":"10.20.0.21"}]`。在服务器列表勾选待加入的节点，点击「下载 Join 脚本」，或执行 `./goroce invite -file nodes.json`。录入无需 SSH 凭据，网卡和 LLDP 邻居在注册后自动扫描。
 - `Plan.Interfaces` 和 `Plan.Connections` 可选填[规划网卡与对端](../examples/enroll-nodes.json)。在「服务器 → 规划核对」对照采集结果，逐口确认修订。清单和扫描均不会自动覆盖已有规划。
-- **主动加入**。控制器绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。运行 `~/.local/bin/goroce join` 可重复检查 NetworkManager 和 lldpd 的运行与开机启用状态、命令读取权限及各 RoCE 端口的邻居，并通知控制器重扫本节点。仅检查本机时使用 `--local-only`。旧版节点须先执行一次新版升级脚本以启用通知。加上 `--install-lldpd` 后，程序按顺序检测 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令安装软件包，并通过 systemd 启用服务。
+- **主动加入**。控制器绑定节点上报的 SSH 主机公钥。脚本内含一次性凭据，1 小时有效，可从待加入列表撤销。新节点需要 SSH 和 Python 3。脚本上报主机名、系统版本、架构及 SSH 身份，从控制器拉取并校验对应的 Linux 程序，安装至 `~/.local/bin/goroce`。首次加入、升级和运行 `~/.local/bin/goroce join` 时，若没有 `roce-checker.service` 和 `goroce.service`，会[安装无损配置恢复服务](device-onboarding.md#网络服务与-roce-检查)，需要管理员权限。Join 还会检查网络管理服务和 lldpd 的运行与开机启用状态、命令读取权限及各 RoCE 端口的邻居，并通知控制器重扫本节点。仅检查本机时使用 `--local-only`。旧版节点须先执行一次新版升级脚本以启用通知。加上 `--install-lldpd` 后，程序按顺序检测 `yum`、`dnf`、`apt-get`、`apt`，使用首个可用命令安装软件包，并通过 systemd 启用服务。
 - **SSH 直连**。通过 OpenSSH 远程运行只读 Python 3 代码，无需安装 probe。使用 `./goroce inspect -driver linux-ssh -target user@host`。读取设备网口、RDMA 映射、计数及优先级 3 统计。Linux 节点统一通过 lldpd 的 `lldpcli -f json0 show neighbors` 采集 LLDP。未收到邻居时不推断连接。
 - `fakenos` 使用 SSH 交互终端，适配 FakeNOS 1.2.1 内置 cisco_nxos，读取 show interface status 和 show lldp neighbors。使用 `host:port`，在服务进程设置 GOROCE_FAKENOS_USER、GOROCE_FAKENOS_PASSWORD、GOROCE_FAKENOS_KNOWN_HOSTS。此样本仅验证命令交互及解析，无真实 PFC/ECN 计数。
 - 接入清单 API 为 `GET/POST /api/v1/devices`、`PUT/DELETE /api/v1/devices/{id}` 和 `POST /api/v1/devices/{id}/scan`。CLI 读写请求均携带 `Authorization: Bearer <token>`，设备字段为 Name、Driver、Target 和可选的 CredentialID。仅限可信本地单用户试验，扫描使用服务账户的 SSH 权限，勿对外代理。
@@ -122,7 +122,7 @@ goroce serve -discover -sync-interval 10m -diagnostic-interval 30s -sync-paralle
 
 按设备 ID 选择前 128 台允许后台同步的 Onyx 交换机，兼容 `onyx-ssh` 和 `nvidia-msn2010-cb2f`。它们分 4 组错峰读取，单独保留 SSH 会话。其余设备继续使用 `-sync-parallel`。启用后控制器的总并发可能高于这个参数。独立采集最多同时建立 8 条采样连接，状态刷新和全量扫描共用另外 10 个低频任务名额。
 
-在设备「诊断」查看采集组、耗时、按时完成数、计划数、跳过数和失败数。统计从本次调度开始累计，重启或设备版本改变后重新计算。`GET /api/v1/devices/{id}/diagnostics` 的 `Collection` 包含跳过原因和超时次数，`Commands` 提供两次读命令的时间。`Previous` 最多保留前 3 个样本，`Reset` 表示需要重建增量基线。`PFCMissing` 表示本次流量数据可读，但 PFC 命令失败。详见[128 台交换机采集方案](switch-collection-128.md)。
+在设备「实时性能」查看采集组、耗时、按时完成数、计划数、跳过数和失败数。统计从本次调度开始累计，重启或设备版本改变后重新计算。`GET /api/v1/devices/{id}/diagnostics` 的 `Collection` 包含跳过原因和超时次数，`Commands` 提供两次读命令的时间。`Previous` 最多保留前 3 个样本，`Reset` 表示需要重建增量基线。`PFCMissing` 表示本次流量数据可读，但 PFC 命令失败。详见[128 台交换机采集方案](switch-collection-128.md)。
 
 ### 本地 FakeNOS 联调
 
@@ -240,9 +240,9 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 - **查看 PFC 详情**。在「告警与事件」选择「仅看 PFC」，打开「PFC 详情」。触发采样结束时为零点，前 3 个周期包含触发周期，之后再补齐 2 个周期。默认每 2 秒采样，表格按实际时长计算 RX、TX 平均速率，分别显示 PFC 帧、ECN 标记和队列丢弃增量。P3 表示优先级 3，RX 表示本端收到，TX 表示本端发出。合计计数无法区分方向，帧数也无法确定暂停时长。缺失或回退的读数显示「—」。旧事件只展示当时保存的数据。
 - **查询 API**。从 `GET /api/v1/topology/labels` 取得环境 ID，将其编码后作为 `environment` 参数，例如 `GET /api/v1/performance?environment=label%3AStage`。相同参数适用于 `/api/v1/performance/trend?device=设备名&port=端口名`、`/api/v1/performance/stream`（SSE）、`/api/v1/performance/congestion`、`/api/v1/events` 和 `/api/v1/events/{id}`。省略参数返回汇总结果。事件列表在所选范围内取最新 100 条，跨环境查询单个事件返回 404。升级前未记录环境的事件只在汇总中可见。
 
-在服务器或交换机详情的「诊断」页，可以同时查看设备上报的所有接口、链路状态和 LLDP 邻居。已断开的接口默认折叠，展开后可查看历史增量。链路恢复时，接口自动移回主列表。有 `scan` 权限时，页面按设备采样周期读取诊断数据。首轮建立基线，此后显示相邻两次采样的差值。折线保留最近 5 分钟，优先显示收发字节数。展开「计数器」可查看各项累计值、增量和趋势。计数器缺失或归零时，该项增量显示为「—」。页面隐藏时浏览器暂停轮询，返回后重新建立基线。控制器的后台采集继续运行。实时采样不覆盖扫描快照。没有扫描权限时仅显示已保存的快照。
+在服务器或交换机详情的「实时性能」页，可以同时查看设备上报的所有接口、链路状态和 LLDP 邻居。仿真设备需展开「接口计数器」。已断开的接口默认折叠，展开后可查看历史增量。链路恢复时，接口自动移回主列表。有 `scan` 权限时，页面按设备采样周期读取诊断数据。首轮建立基线，此后按实际间隔计算速率。折线保留最近 5 分钟的收发速率。展开「计数器」可查看各项累计值、增量和趋势。计数器缺失或归零时，该项增量显示为「—」。页面隐藏时浏览器暂停轮询，返回后重新建立基线。控制器的后台采集继续运行。实时采样不覆盖扫描快照。没有扫描权限时仅显示已保存的快照。
 
-在服务器和交换机的「网络接口」或「诊断」中，点击对应端口的「邻接」查看本端接口、上报的系统名与端口、邻接核对结果。也可从服务器概览的 HCA 分布进入，或在交换机概览中先选端口。对端匹配到已录入设备时，可查看设备清单中的管理地址、端口状态及采集时间，并点击对端跳转。备用口只有对端记录时标为「仅对端上报」。
+在服务器和交换机的「网络接口」或「实时性能」中，点击对应端口的「邻接」查看本端接口、上报的系统名与端口、邻接核对结果。也可从服务器概览的 HCA 分布进入，或在交换机概览中先选端口。对端匹配到已录入设备时，可查看设备清单中的管理地址、端口状态及采集时间，并点击对端跳转。备用口只有对端记录时标为「仅对端上报」。
 
 「关联依据」分别列出本端与对端上报的系统名称、端口和匹配方式。控制器忽略主机名的大小写和末尾的点。同名服务器的接口清单齐全时，优先通过唯一的网卡名区分。若网卡也同名，只有一台服务器的该网卡反向上报同一设备及端口时才能确定归属。无法区分时仍显示「名称不唯一」。只有未采集到主机名的设备才按设备名称匹配。双方上报的设备和端口相互对应且没有冲突时显示「双向确认」。管理地址和接口 MAC 仅供人工核对。
 
@@ -333,7 +333,7 @@ Linux HCA 分方向比较同一时间段的物理口总流量和 RDMA 流量。�
 
 ## 设备规格和占用
 
-服务器「概览」在接口统计下方显示 network.service（如有）、NetworkManager 和 LLDP（lldpd）的运行状态、开机启用状态以及 nmcli 和 lldpcli 是否可读取。若显示「未采集」，点击「重新扫描」获取最新状态。
+服务器「概览」和「网络接口」只显示一项网络管理服务。NetworkManager 运行时优先显示它，否则显示已激活的 network.service。LLDP（lldpd）和无损配置服务各自显示一项。「无损参数」页也会显示无损配置服务。优先显示 `roce-checker.service` 和它的定时器，服务不存在时显示 `goroce.service`。若显示「未采集」，点击「重新扫描」获取最新状态。两项无损服务都不存在时，可点击「安装服务」，[核对程序、服务与无损配置并下发](device-onboarding.md#网络服务与-roce-检查)。安装无需 RDMA 物理口或已保存的策略。「确认安装」和「仅安装」会启用开机服务并写入空配置。只有选择「安装并下发」才会立即修改网卡。
 
 交换机与服务器列表显示最近一次扫描的总数、已使用和空闲数量。点击设备名称进入概览，选择交换机端口查看链路状态和 LLDP 对端。服务器按物理卡标识、PCI 插槽或 RDMA 设备去重。同一卡任一端口在线即计入已使用，全部离线才计入空闲。无法确认的状态单独列出。链路离线仍可能有物理接线。
 

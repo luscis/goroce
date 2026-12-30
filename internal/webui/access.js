@@ -659,6 +659,8 @@ const account = (() => {
     "config.network": tr("保存网络配置", "Save network"),
     "config.switchPreview": tr("预览交换机端口变更", "Preview switch port changes"),
     "config.switchApply": tr("下发交换机端口配置", "Apply switch port settings"),
+    "config.previewService": tr("预览无损服务安装", "Preview lossless service installation"),
+    "config.installService": tr("安装无损服务", "Install lossless service"),
     "config.apply": tr("下发网卡 ECN / PFC", "Apply NIC ECN / PFC"),
     "config.qos": tr(
       "保存无损参数与预览仿真变更",

@@ -104,7 +104,7 @@ const esc = (value) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 // Keep any underlying editor open while the user reviews the action.
-function actionDialog({ title, subject, message, warning, action }) {
+function actionDialog({ title, subject, message, warning, action, secondary }) {
   const dialog = document.createElement("dialog");
   dialog.className = "actionDialog";
   dialog.setAttribute("aria-labelledby", "actionTitle");
@@ -117,15 +117,17 @@ function actionDialog({ title, subject, message, warning, action }) {
     </div>
     <div class="actionButtons">
       ${action ? `<button type="button" data-cancel autofocus>${tr("取消", "Cancel")}</button>` : ""}
+      ${secondary ? `<button type="button" data-secondary>${esc(secondary)}</button>` : ""}
       <button type="button" data-accept class="${action ? "destructive" : "add"}">${esc(action || tr("知道了", "OK"))}</button>
     </div>`;
   if (action) dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+  if (secondary) dialog.querySelector("[data-secondary]").onclick = () => dialog.close("secondary");
   dialog.querySelector("[data-accept]").onclick = () => dialog.close("accept");
   document.body.append(dialog);
   return new Promise((resolve) => {
     dialog.onclose = () => {
       dialog.remove();
-      resolve(dialog.returnValue === "accept");
+      resolve(secondary && dialog.returnValue === "secondary" ? "secondary" : dialog.returnValue === "accept");
     };
     dialog.showModal();
   });

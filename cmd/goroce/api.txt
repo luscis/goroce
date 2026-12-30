@@ -42,6 +42,7 @@ read-port-vlan          POST   /devices/{id}/ports/vlan/read json
 apply-port-vlan         POST   /devices/{id}/ports/vlan/apply json
 read-device-qos         GET    /devices/{id}/qos
 check-device-qos        POST   /devices/{id}/qos/check     json
+install-lossless-service POST  /devices/{id}/lossless-service json
 apply-device-qos        POST   /devices/{id}/qos/apply     json
 get-qos                 GET    /qos
 update-qos              PUT    /qos                        json

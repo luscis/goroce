@@ -49,7 +49,7 @@ function mountTasks({ open, request, actions, when, auditTarget }) {
             <div class="row"><strong>#${t.ID} · ${esc(actions[t.Action] || t.Action)}</strong>
             <b class="${color}">${esc(labels[t.State] || t.State)}</b></div>
             <div>${esc(auditTarget(t))}</div>
-            ${t.Error ? '<div class="failure">' + esc(t.Error) + '</div>' : ""}
+            ${t.Error ? `<div class="failure${t.Action === "config.installService" ? " serviceLog" : ""}">${esc(t.Error)}</div>` : ""}
             <small>${esc(t.Actor)} · ${esc(when(t.Created))}${t.Finished ? " → " + esc(when(t.Finished)) : ""}</small>
           </div>`;
         }).join("") || `<p>${tr("暂无配置任务", "No configuration tasks")}</p>`;

@@ -22,7 +22,21 @@ def run(args, **kwargs):
         return subprocess.CompletedProcess(args, 0, stdout=b"enabled\n")
     assert args[:2] == ["systemctl", "show"] and kwargs["timeout"] > 0
     assert "SubState" in args[2]
-    assert set(args[3:]) == {"NetworkManager.service","network.service","lldpd.service","lldpad.service","lldpad.socket"}
+    if "lldpad.socket" in args:
+        assert "ExecMainExitTimestampMonotonic" not in args[2]
+        assert set(args[3:]) == {"lldpad.socket","roce-checker.timer","goroce.timer"}
+        return subprocess.CompletedProcess(args, 1, stdout=b"""Id=lldpad.socket
+ActiveState=active
+
+Id=roce-checker.timer
+LoadState=loaded
+ActiveState=active
+SubState=waiting
+UnitFileState=enabled
+""")
+    assert "ExecMainExitTimestampMonotonic" in args[2]
+    assert set(args[3:]) == {"NetworkManager.service","network.service","lldpd.service","lldpad.service",
+                           "roce-checker.service","goroce.service"}
     return subprocess.CompletedProcess(args, 1, stdout=b"""Id=lldpd.service
 LoadState=not-found
 ActiveState=inactive
@@ -38,7 +52,15 @@ ActiveState=active
 SubState=exited
 UnitFileState=generated
 
-Id=lldpad.socket
+Id=roce-checker.service
+LoadState=loaded
+ActiveState=inactive
+UnitFileState=static
+Result=success
+ExecMainExitTimestampMonotonic=1000
+
+Id=goroce.service
+LoadState=loaded
 ActiveState=active
 """)
 def command(*args):
@@ -48,8 +70,27 @@ subprocess.run = run
 print(json.dumps(dict(NetworkServices=network_services())))
 def timeout(*args, **kwargs):
     raise subprocess.TimeoutExpired("systemctl", 2)
-subprocess.run = timeout
 command = lambda *args: ""
+# systemd 219 omits all subsequent units after an unsupported property.
+def legacy(args, **kwargs):
+    output = []
+    for name in args[3:]:
+        state = "not-found" if name.startswith(("roce-checker.", "goroce.")) else "loaded"
+        output.append("Id=" + name + "\nLoadState=" + state + "\nActiveState=inactive")
+        if not name.endswith(".service") and "ExecMainExitTimestampMonotonic" in args[2]:
+            break
+    return subprocess.CompletedProcess(args, 1, stdout="\n\n".join(output).encode())
+subprocess.run = legacy
+absent = network_services()["Lossless"]
+assert absent["Name"] == "goroce.service" and absent["LoadState"] == "not-found" and "Timer" not in absent
+subprocess.run = timeout
+units = {"goroce.service":dict(LoadState="loaded", Result="success", ExecMainExitTimestampMonotonic="0")}
+assert not lossless_service(units)
+units["roce-checker.service"] = dict(LoadState="not-found")
+selected = lossless_service(units)
+assert selected["Name"] == "goroce.service" and "LastResult" not in selected
+units["roce-checker.service"]["LoadState"] = "masked"
+assert lossless_service(units)["Name"] == "roce-checker.service"
 missing = network_services()
 assert not missing["NetworkManager"] and not missing["Network"] and not missing["LLDPD"] and not missing["NMCLI"]
 `
@@ -59,6 +100,10 @@ assert not missing["NetworkManager"] and not missing["Network"] and not missing[
 		t.Fatalf("%v %s", err, out)
 	}
 	s := snapshot.NetworkServices
+	if s.Lossless == nil || s.Lossless.Name != "roce-checker.service" || s.Lossless.ActiveState != "inactive" ||
+		s.Lossless.LastResult != "success" || s.Lossless.Timer == nil || s.Lossless.Timer.SubState != "waiting" {
+		t.Fatal(s.Lossless)
+	}
 	if s.NetworkManager.ActiveState != "active" || s.NetworkManager.UnitFileState != "disabled" ||
 		s.Network == nil || s.Network.ActiveState != "active" || s.Network.SubState != "exited" || s.Network.BootState != "enabled" ||
 		s.LLDPD.LoadState != "not-found" || !s.LLDPADActive || !s.NMCLI {
@@ -134,7 +179,7 @@ func TestManagedNetworkMetadata(t *testing.T) {
 		if calls == 2 && !strings.Contains(cmd, `network_metadata = ["Networks","NetworkServices"]`) {
 			t.Fatal("expected one combined read for the old Join collector")
 		}
-		return []byte(`{"NetworkServices":{"NetworkManager":{"ActiveState":"active"},"Network":{"LoadState":"not-found"},"LLDPD":{"ActiveState":"inactive"}},
+		return []byte(`{"NetworkServices":{"NetworkManager":{"ActiveState":"active"},"Network":{"LoadState":"not-found"},"Lossless":{"Name":"goroce.service","LoadState":"not-found"},"LLDPD":{"ActiveState":"inactive"}},
           "Networks":[{"Interface":"bond1","VLAN":852,"VLANDevice":"vlanA","Alias":"storage","ConnectedRoutes":[{"Destination":"9.9.9.0/24","Source":"9.9.9.13"}]},
           {"Interface":"bond2","VLAN":852,"VLANDevice":"ambiguous1"},
           {"Interface":"bond2","VLAN":852,"VLANDevice":"ambiguous2"},
@@ -201,11 +246,35 @@ func TestManagedLegacyNetworkService(t *testing.T) {
 		if cmd == `"$HOME/.local/bin/goroce" collect` {
 			return []byte(`{"Interfaces":[],"NetworkServices":{"NetworkManager":{"LoadState":"masked"},"LLDPD":{"ActiveState":"active"}}}`), nil
 		}
-		return []byte(`{"NetworkServices":{"Network":{"ActiveState":"active","SubState":"exited"}}}`), nil
+		return []byte(`{"NetworkServices":{"Network":{"ActiveState":"active","SubState":"exited"},"Lossless":{"Name":"goroce.service"}}}`), nil
 	}}}
 	s, err := d.Snapshot(context.Background())
 	n := s.NetworkServices
-	if err != nil || n == nil || n.Network == nil || n.Network.SubState != "exited" || n.NetworkManager.LoadState != "masked" || n.LLDPD.ActiveState != "active" {
+	if err != nil || n == nil || n.Network == nil || n.Network.SubState != "exited" || n.Lossless == nil || n.Lossless.Name != "goroce.service" || n.NetworkManager.LoadState != "masked" || n.LLDPD.ActiveState != "active" {
 		t.Fatal(n, err)
+	}
+}
+
+func TestManagedEmptyLosslessStatus(t *testing.T) {
+	calls := 0
+	d := device{installed: true, shell: transport.Shell{Run: func(_ context.Context, _, cmd string) ([]byte, error) {
+		calls++
+		if cmd == `"$HOME/.local/bin/goroce" collect` {
+			return []byte(`{"Interfaces":[],"NetworkServices":{"Network":{"LoadState":"loaded"},"Ifcfg":[],"Lossless":{},"LLDPD":{"ActiveState":"active"}}}`), nil
+		}
+		if !strings.Contains(cmd, `network_metadata = ["NetworkServices"]`) {
+			t.Fatal("expected service metadata read")
+		}
+		return []byte(`{"NetworkServices":{"Lossless":{"Name":"goroce.service","LoadState":"not-found"}}}`), nil
+	}}}
+	s, err := d.Snapshot(context.Background())
+	n := s.NetworkServices
+	if err != nil || n == nil || n.Lossless == nil || n.Lossless.Name != "goroce.service" || n.Lossless.LoadState != "not-found" ||
+		n.LLDPD.ActiveState != "active" || n.Network == nil || n.Network.LoadState != "loaded" {
+		t.Fatal(n, err)
+	}
+	d.completeNetworkMetadata(context.Background(), &s)
+	if calls != 2 {
+		t.Fatalf("expected one supplementary read, got %d", calls-1)
 	}
 }

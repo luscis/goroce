@@ -26,3 +26,13 @@ func ApplyNIC(ctx context.Context, dev Driver, interfaces []Interface, q QoS) (N
 func OpenNXSession(ctx context.Context, d Driver) (*NXSession, error) {
 	return fakenos.OpenNXSession(ctx, d)
 }
+
+func RestoreLossless() error { return linux.RestoreLossless() }
+
+func ServiceArchitecture(ctx context.Context, dev Driver) (string, error) {
+	return linux.ServiceArchitecture(ctx, dev)
+}
+
+func InstallService(ctx context.Context, dev Driver, arch, digest string, binary []byte, interfaces []Interface, q *QoS) error {
+	return linux.InstallService(ctx, dev, arch, digest, binary, interfaces, q)
+}

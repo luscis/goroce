@@ -30,12 +30,15 @@ func runCLI(args []string) error {
 	}
 	fs := commandFlags(name, args)
 	switch name {
-	case "version", "collect":
+	case "version", "collect", "restore-lossless":
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {
 			return fmt.Errorf("Usage  goroce %s", name)
+		}
+		if name == "restore-lossless" {
+			return driver.RestoreLossless()
 		}
 		if name == "collect" {
 			ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)

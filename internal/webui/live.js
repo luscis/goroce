@@ -99,7 +99,7 @@ function mountLive(data, signal, groups = []) {
   const toDevice = (n) => {
     const d = byID.get(n);
     return d
-      ? `<a href="/${d.Driver.startsWith("linux-") ? "servers" : "switches"}?id=${d.ID}&tab=diag">${deviceHTML(n)}</a>`
+      ? `<a href="/${d.Driver.startsWith("linux-") ? "servers" : "switches"}?id=${d.ID}&tab=performance">${deviceHTML(n)}</a>`
       : deviceHTML(n);
   };
   const options = hosts.map((h) => `<option value="${esc(h.Name)}">${esc(deviceLabel(h.Name))}</option>`).join("");
@@ -897,8 +897,10 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         invalid: {rx_bytes:RXOverLimit, tx_bytes:TXOverLimit},
         at: At, delta: { ...counters, rx_bytes: Bytes ? RX * 125000000 : null, tx_bytes: Bytes ? TX * 125000000 : null }
       }));
-      const plot = (label, keys, chart = counts) => {
-        const svg = chart.trend(history, keys, true);
+      const packets = tr("包", "packets"), frames = tr("帧", "frames");
+      const plot = (label, keys, unit) => {
+        const chart = unit ? counts : rates;
+        const svg = chart.trend(history, keys, {axes:true, unit});
         if (!svg) return "";
         const legend = keys.map((key, i) => {
           const value = history.at(-1).delta[key];
@@ -907,11 +909,11 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         });
         return `<div class="diagPlot"><div class="row"><strong>${label}</strong>${legend.join("")}</div>${svg}</div>`;
       };
-      body.innerHTML = plot(tr("收发速率", "Traffic"), ["rx_bytes", "tx_bytes"], rates)
-        + plot(tr("ECN 标记增量", "ECN marks Δ"), ["RXMarks", "TXMarks"])
-        + plot(tr("PFC 帧增量 · P3", "PFC frames Δ · P3"), ["RXFrames", "TXFrames"])
-        + plot(tr("PFC 合计增量", "Total PFC frames Δ"), ["Frames"])
-        + plot(tr("队列丢弃增量", "Queue drops Δ"), ["Drops"])
+      body.innerHTML = plot(tr("收发速率", "Traffic"), ["rx_bytes", "tx_bytes"])
+        + plot(tr("ECN 标记增量", "ECN marks Δ"), ["RXMarks", "TXMarks"], packets)
+        + plot(tr("PFC 帧增量 · P3", "PFC frames Δ · P3"), ["RXFrames", "TXFrames"], frames)
+        + plot(tr("PFC 合计增量", "Total PFC frames Δ"), ["Frames"], frames)
+        + plot(tr("队列丢弃增量", "Queue drops Δ"), ["Drops"], packets)
         || tr("暂无连续有效采样", "Waiting for consecutive samples");
     }
     async function refresh() {

@@ -52,7 +52,7 @@ func newShell(target, address string, config *ssh.ClientConfig, publicKeyOnly bo
 	s := Shell{Target: target, Address: address, Config: config, publicKeyOnly: publicKeyOnly}
 	s.Run = func(ctx context.Context, host, command string) ([]byte, error) {
 		if config != nil {
-			return runCommand(ctx, address, config, command)
+			return runCommand(ctx, address, config, command, nil)
 		}
 		args := append(sshArgs("-T", publicKeyOnly), host, command)
 		return exec.CommandContext(ctx, "ssh", args...).Output()
@@ -60,7 +60,15 @@ func newShell(target, address string, config *ssh.ClientConfig, publicKeyOnly bo
 	return s
 }
 
-func runCommand(ctx context.Context, address string, config *ssh.ClientConfig, command string) ([]byte, error) {
+// RunInput streams a payload only to an authenticated, bound SSH endpoint.
+func (s Shell) RunInput(ctx context.Context, command string, input io.Reader) ([]byte, error) {
+	if s.Config == nil {
+		return nil, fmt.Errorf("file transfer requires a bound SSH identity")
+	}
+	return runCommand(ctx, s.Address, s.Config, command, input)
+}
+
+func runCommand(ctx context.Context, address string, config *ssh.ClientConfig, command string, input io.Reader) ([]byte, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
@@ -79,6 +87,7 @@ func runCommand(ctx context.Context, address string, config *ssh.ClientConfig, c
 		return nil, err
 	}
 	defer session.Close()
+	session.Stdin = input
 	stdout, err := session.StdoutPipe()
 	if err != nil {
 		return nil, err

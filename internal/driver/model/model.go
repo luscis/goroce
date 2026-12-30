@@ -97,9 +97,17 @@ type IfcfgBond struct {
 	Ports []Network
 }
 
+type LosslessService struct {
+	ServiceStatus
+	Name       string
+	LastResult string         `json:",omitempty"`
+	Timer      *ServiceStatus `json:",omitempty"`
+}
+
 type NetworkServices struct {
 	NetworkManager, LLDPD ServiceStatus
-	Network               *ServiceStatus `json:",omitempty"` // network.service, absent on older collectors
+	Network               *ServiceStatus   `json:",omitempty"` // network.service, absent on older collectors
+	Lossless              *LosslessService `json:",omitempty"`
 	Ifcfg                 []IfcfgBond
 	NMCLI, LLDPADActive   bool
 }

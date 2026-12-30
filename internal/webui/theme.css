@@ -309,6 +309,14 @@ button.danger:not(:disabled):hover { background:#391a22;color:#ffb0b6;border-col
 .detailpage>.networkServices { background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:13px 18px }
 .netObserved .networkServices { margin-bottom:12px }
 .networkServices strong { font-size:13px;margin-right:6px }
+.losslessService { display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px }
+.losslessService button { font-size:12px;padding:4px 10px }
+.losslessService small:empty { display:none }
+.losslessService small { flex-basis:100% }
+.losslessService small.failure,#taskPanel .serviceLog {
+  white-space:pre-wrap;overflow-wrap:anywhere;background:var(--inset);
+  padding:8px 10px;border-left:2px solid var(--danger);font:12px/1.65 var(--mono);
+}
 .networkServices .serviceWarning { grid-column:1/-1;color:var(--warning) }
 .hardware>div,.detailpage .hardware>div,.rack,.detailpage .rack {
   background:var(--inset);
@@ -499,7 +507,7 @@ dialog.actionDialog { width:min(480px,92vw);max-height:90dvh;overflow:auto }
 #actionDetails strong { font-size:16px }
 #actionDetails p { margin:0;font-size:14px;line-height:1.7;color:var(--text);white-space:pre-line }
 #actionDetails .actionWarning,.switchCommandDialog .actionWarning { padding:10px 12px;border-radius:6px;color:#ffd293;background:#302417 }
-.actionButtons { display:flex;justify-content:flex-end;gap:10px;padding:0 20px 20px }
+.actionButtons { display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;padding:0 20px 20px }
 .actionButtons button { min-width:76px }
 button.destructive { color:white;background:#bc3541;border-color:#dc5360 }
 button.destructive:not(:disabled):hover { background:#ce3c49;border-color:#f46d79 }
@@ -980,7 +988,6 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .diagState.free { color:var(--warning) }
 .portTrend .diagPlot>.row { flex-wrap:wrap;gap:12px }
 .portTrend .diagPlot strong { margin-right:auto }
-.portTrend .diagPlot small:last-child { margin-left:auto }
 #metrics [data-port-trend] { padding:4px 8px;font-size:12px }
 .diagPlot { margin-top:14px;color:var(--muted);font-size:13px }
 .diagPlot b { font-size:15px;font-weight:600 }
@@ -988,7 +995,35 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .rateRow span { text-align:right }
 .rateRow b { font-size:13px;color:var(--text) }
 .diagTrend { display:block;width:100%;height:76px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round }
-.diagPlot .diagTrend,.hcaTraffic .diagTrend,.diagEmpty {
+.trendAxes {
+  display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:10px;
+  margin:8px 0 4px;color:var(--muted);font:11px/14px var(--mono);
+}
+.trendAxes .diagTrend { height:106px }
+.portTrend .trendAxes .diagTrend { height:128px }
+/* Align time ticks across port metrics even when their unit labels differ. */
+@supports (grid-template-columns:subgrid) {
+  dialog.portTrend .snapshotBody { display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:10px }
+  dialog.portTrend :is(.diagPlot,.trendAxes) { display:grid;grid-column:1/-1;grid-template-columns:subgrid }
+  dialog.portTrend .diagPlot>.row { grid-column:1/-1 }
+}
+.trendGrid line { stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke }
+.trendGrid line[y1="56"],.trendGrid line[x2="2"] { stroke:var(--control) }
+.trendY {
+  display:flex;flex-direction:column;justify-content:space-between;align-self:center;
+  height:86.6667%;line-height:0;text-align:right;white-space:nowrap;
+}
+.trendX { grid-column:2;position:relative;height:16px;margin:0 .68%;container-type:inline-size }
+.trendX span { position:absolute;transform:translateX(-50%);white-space:nowrap }
+.trendX span:first-child { transform:none }
+.trendX span:last-child { transform:translateX(-100%) }
+@container (max-width:370px) {
+  .trendX .quarter { display:none }
+}
+@container (max-width:190px) {
+  .trendX span:not(:first-child,:last-child) { display:none }
+}
+.hcaTraffic .diagTrend,.diagEmpty {
   margin-top:6px;
   background:linear-gradient(var(--line) 1px,transparent 1px) 0 50%/100% 40%;
 }

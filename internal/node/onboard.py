@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(dir=str(bindir)) as staging:
     version = subprocess.check_output([str(tmp), "version"], timeout=10).decode().strip()
     if not version.startswith("GoRoCE "):
         raise SystemExit("Unexpected GoRoCE executable")
-    check = [str(tmp), "join", "--local-only"]
+    check = [str(tmp), "join", "--local-only", "--install-service"]
     if args.install_lldpd:
         check.append("--install-lldpd")
     subprocess.run(check, stdin=subprocess.DEVNULL, check=True)

@@ -206,6 +206,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("POST /api/v1/network/bond", record(db, "config.bondApply", acl.require("apply", inv.applyBond)))
 	mux.HandleFunc("GET /api/v1/network", acl.require("", inv.network))
 	mux.HandleFunc("PUT /api/v1/network", record(db, "config.network", acl.require("network", inv.network)))
+	mux.HandleFunc("POST /api/v1/devices/{id}/lossless-service", record(db, "config.installService", acl.require("apply", inv.installLosslessService)))
 	mux.HandleFunc("POST /api/v1/qos/apply", record(db, "config.apply", acl.require("apply", inv.applyNIC)))
 	mux.HandleFunc("GET /api/v1/qos", acl.require("", inv.qos))
 	mux.HandleFunc("POST /api/v1/devices/{id}/qos/apply", record(db, "config.switchApply", acl.require("apply", inv.switchQoS)))

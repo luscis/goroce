@@ -91,7 +91,49 @@ for role in ("np","rp"):
 assert hw==dict(trust="dscp",pfc="1,0,0,1,0,0,0,0",tos="106")
 assert (nic/"ecn/roce_np/cnp_dscp").read_text().strip()=="48"
 assert apply(data)["Changed"]==0
+# No settings until a successful, explicit apply on a Join-managed node.
+CONFIG = NET/"goroce"
+CONFIG.mkdir()
+UNIT = CONFIG/"goroce.service"
+policy = CONFIG/"lossless.json"
+assert apply(data, persist=True)["Changed"]==0 and not policy.exists()
+UNIT.write_text("ExecStart=/usr/local/libexec/goroce restore-lossless\n")
+checker = "not-found"
+def show(*args, **kwargs):
+    assert args[0][-1]=="roce-checker.service"
+    return subprocess.CompletedProcess(args,0,stdout=("LoadState="+checker).encode())
+subprocess.run = show
+restore()
+assert not policy.exists()
+policy.write_text(json.dumps(dict(Version=1, Ports=[], QoS=None)))
+hw["tos"]="0"
+restore()
+assert hw["tos"]=="0"
+assert apply(data, persist=True)["Status"]=="verified"
+saved = policy.read_text()
+assert json.loads(saved) == dict(Version=1, **data) and policy.stat().st_mode & 0o777 == 0o600
+hw["tos"]="0"
+checker="loaded"
+restore()
+assert hw["tos"]=="0"
+checker="not-found"
+restore()
+assert hw["tos"]=="106" and policy.read_text()==saved
+replace=os.replace
+def disk_error(*args): raise OSError("full")
+os.replace=disk_error
+result=apply(dict(data,QoS=dict(NP=False,RP=False)), persist=True)
+assert result["Stage"]=="persist" and result["Status"]=="rolled_back"
+assert policy.read_text()==saved and (nic/"ecn/roce_np/enable/3").read_text().strip()=="1"
+os.replace=replace
 (nic/"master").unlink()
+hw["tos"]="0"
+try:
+    restore()
+    raise AssertionError("changed Bond must block restore")
+except SystemExit as error:
+    assert error.code==1 and hw["tos"]=="0"
+hw["tos"]="106"
 data["Ports"][0]["Bond"]=""
 data["QoS"]["PFC"]=False
 assert apply(data)["Changed"]==1 and hw["pfc"]==original["pfc"]

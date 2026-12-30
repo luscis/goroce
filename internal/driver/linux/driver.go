@@ -127,7 +127,10 @@ func (d device) completeNetworkMetadata(ctx context.Context, s *model.Snapshot) 
 		fields = append(fields, "Networks")
 	}
 	svc := s.NetworkServices
-	if (svc == nil || svc.Network == nil || (svc.Network.LoadState == "loaded" && svc.Ifcfg == nil)) && s.LLDP != "simulated" {
+	needNetwork := svc == nil || svc.Network == nil || (svc.Network.LoadState == "loaded" && svc.Ifcfg == nil)
+	// Older Join collectors can return an empty lossless unit on systemd 219.
+	needLossless := svc == nil || svc.Lossless == nil || svc.Lossless.Name == "" || svc.Lossless.LoadState == ""
+	if (needNetwork || needLossless) && s.LLDP != "simulated" {
 		fields = append(fields, "NetworkServices")
 	}
 	if len(fields) == 0 {
@@ -144,10 +147,15 @@ func (d device) completeNetworkMetadata(ctx context.Context, s *model.Snapshot) 
 	if s.NetworkServices == nil {
 		s.NetworkServices = extra.NetworkServices
 	} else if extra.NetworkServices != nil {
-		if svc.Network == nil || extra.NetworkServices.Network != nil && extra.NetworkServices.Network.LoadState != "" {
-			svc.Network = extra.NetworkServices.Network
+		if needLossless && extra.NetworkServices.Lossless != nil {
+			svc.Lossless = extra.NetworkServices.Lossless
 		}
-		svc.Ifcfg = extra.NetworkServices.Ifcfg
+		if needNetwork {
+			if svc.Network == nil || extra.NetworkServices.Network != nil && extra.NetworkServices.Network.LoadState != "" {
+				svc.Network = extra.NetworkServices.Network
+			}
+			svc.Ifcfg = extra.NetworkServices.Ifcfg
+		}
 	}
 	for _, n := range extra.Interfaces {
 		for i := range s.Interfaces {

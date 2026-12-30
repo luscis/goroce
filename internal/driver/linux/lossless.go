@@ -29,13 +29,7 @@ func ApplyNIC(ctx context.Context, dev model.Driver, interfaces []model.Interfac
 	if !ok || q.Validate(false) != nil {
 		return result, errors.New("仅支持使用 SSH 凭据接入的 Linux 采集节点")
 	}
-	var ports []nicTarget
-	for _, p := range interfaces {
-		if !p.IsRDMAPF() {
-			continue
-		}
-		ports = append(ports, nicTarget{p.Name, p.Bond, p.PCI, p.RDMA.Device})
-	}
+	ports := nicTargets(interfaces)
 	if len(ports) == 0 {
 		return result, errors.New("未找到可配置的网卡")
 	}
@@ -61,6 +55,17 @@ func ApplyNIC(ctx context.Context, dev model.Driver, interfaces []model.Interfac
 	return result, errors.New("未收到有效的网卡下发结果，无法确认是否写入，请重新扫描核对")
 }
 
+func nicTargets(interfaces []model.Interface) []nicTarget {
+	var ports []nicTarget
+	for _, p := range interfaces {
+		if !p.IsRDMAPF() {
+			continue
+		}
+		ports = append(ports, nicTarget{p.Name, p.Bond, p.PCI, p.RDMA.Device})
+	}
+	return ports
+}
+
 type nicTarget struct {
 	Name, Bond, PCI, IB string
 }
@@ -73,6 +78,17 @@ type nicFailure struct {
 }
 
 var nicName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,14}$`)
+
+var nicStages = map[string]string{
+	"name": "网口名称无效", "pci": "PCI 地址与扫描结果不符，请重新扫描",
+	"pf": "当前接口为 VF，只能配置物理口 PF", "driver": "未绑定 mlx5_core 驱动",
+	"ib": "未找到对应的 mlx5 RDMA 设备，请重新扫描", "bond": "Bond 成员关系已变化，请重新扫描",
+	"persist": "保存已验证的开机无损配置",
+	"qos":     "mlnx_qos 的信任模式或 PFC 位图", "trust": "mlnx_qos 信任模式",
+	"dscp26": "mlnx_qos 的 DSCP 26 映射", "dscp48": "mlnx_qos 的 DSCP 48 映射",
+	"pfc": "mlnx_qos 优先级 3 的 PFC 位图", "tos": "cma_roce_tos 的 RoCE ToS",
+	"NP": "优先级 3 的 ECN NP 开关", "RP": "优先级 3 的 ECN RP 开关", "cnp": "CNP DSCP",
+}
 
 func (f nicFailure) err(status string, ports []nicTarget) error {
 	prefix, suffix := "下发失败", "无法确认回滚结果，请重新扫描核对"
@@ -87,15 +103,7 @@ func (f nicFailure) err(status string, ports []nicTarget) error {
 		name = ports[f.Port-1].Name
 		prefix = name + " " + prefix
 	}
-	step := map[string]string{
-		"name": "网口名称无效", "pci": "PCI 地址与扫描结果不符，请重新扫描",
-		"pf": "当前接口为 VF，只能配置物理口 PF", "driver": "未绑定 mlx5_core 驱动",
-		"ib": "未找到对应的 mlx5 RDMA 设备，请重新扫描", "bond": "Bond 成员关系已变化，请重新扫描",
-		"qos": "mlnx_qos 的信任模式或 PFC 位图", "trust": "mlnx_qos 信任模式",
-		"dscp26": "mlnx_qos 的 DSCP 26 映射", "dscp48": "mlnx_qos 的 DSCP 48 映射",
-		"pfc": "mlnx_qos 优先级 3 的 PFC 位图", "tos": "cma_roce_tos 的 RoCE ToS",
-		"NP": "优先级 3 的 ECN NP 开关", "RP": "优先级 3 的 ECN RP 开关", "cnp": "CNP DSCP",
-	}[f.Stage]
+	step := nicStages[f.Stage]
 	if step == "" {
 		return errors.New(prefix + "，未返回具体检查项。" + suffix)
 	}

@@ -2,7 +2,9 @@
 import base64
 from collections import namedtuple
 import json
+import os
 import pathlib
+import tempfile
 import re
 import subprocess
 
@@ -134,7 +136,58 @@ def reason(exc):
     return "invalid"
 
 
-def apply(data):
+CONFIG = pathlib.Path("/etc/goroce")
+UNIT = pathlib.Path("/etc/systemd/system/goroce.service")
+
+
+def save_policy(data):
+    # Only Join-managed units opt in. Other SSH targets do not use this unit.
+    try:
+        if "ExecStart=/usr/local/libexec/goroce restore-lossless" not in UNIT.read_text().splitlines():
+            return
+    except FileNotFoundError:
+        return
+    fd, name = tempfile.mkstemp(dir=str(CONFIG))
+    try:
+        with os.fdopen(fd, "w") as policy:
+            json.dump(dict(Version=1, Ports=data["Ports"], QoS=data["QoS"]), policy)
+            policy.flush()
+            os.fsync(policy.fileno())
+        os.replace(name, str(CONFIG / "lossless.json"))
+    except Exception:
+        os.unlink(name)
+        raise
+
+
+def restore():
+    # A checker installed after Join takes precedence on the next boot.
+    state = subprocess.run(["systemctl", "show", "-p", "LoadState", "roce-checker.service"],
+                           stdout=subprocess.PIPE, timeout=5).stdout.strip()
+    if state != b"LoadState=not-found":
+        if not state.startswith(b"LoadState="):
+            raise SystemExit("Cannot determine roce-checker.service status")
+        print("Skipping restore because roce-checker.service is present")
+        return
+    try:
+        data = json.loads((CONFIG / "lossless.json").read_text())
+    except FileNotFoundError:
+        print("No verified GoRoCE lossless settings yet")
+        return
+    # Service-only installation writes an empty policy until the first apply.
+    if data == dict(Version=1, Ports=[], QoS=None):
+        print("GoRoCE installed without a NIC policy")
+        return
+    require(data["Version"] == 1 and data["Ports"])
+    q = data["QoS"]
+    require(all(isinstance(q[key], bool) for key in ("NP", "RP")))
+    require("PFC" not in q or isinstance(q["PFC"], bool))
+    result = apply(data)
+    print(json.dumps(result))
+    if result["Status"] != "verified":
+        raise SystemExit(1)
+
+
+def apply(data, persist=False):
     attempted = []
     check = {}
     try:
@@ -154,6 +207,9 @@ def apply(data):
         for step in steps:
             check.update(Port=step.port, Stage=step.stage, Phase="verify")
             require(read(step.kind, step.target) == step.new)
+        if persist:
+            check.update(Port=0, Stage="persist", Phase="write")
+            save_policy(data)
         return dict(Status="verified", Changed=len(attempted))
     except Exception as exc:
         check["Reason"] = reason(exc)
@@ -177,4 +233,4 @@ def apply(data):
 
 
 def main(encoded):
-    print(json.dumps(apply(json.loads(base64.b64decode(encoded)))))
+    print(json.dumps(apply(json.loads(base64.b64decode(encoded)), persist=True)))

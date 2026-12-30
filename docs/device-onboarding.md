@@ -130,9 +130,27 @@ python3 ./node-001.py
 python3 ./node-001.py --install-lldpd
 ```
 
-只升级程序时省略 `--install-lldpd`。控制器在下载前和提交时都核对原 SSH 主机公钥和采集账号，主机密钥不匹配时停止。升级脚本校验下载的 SHA-256 和程序版本输出，在本机检查成功后原子替换 `~/.local/bin/goroce`，保留 `authorized_keys`、设备 ID、接线规划和策略。控制器更新安装记录并重新扫描。出现 `Upgraded` 即表示升级已登记，若回连失败，可修复 SSH 后重新扫描。
+无需安装 lldpd 时省略 `--install-lldpd`。控制器在下载前和提交时都核对原 SSH 主机公钥和采集账号，主机密钥不匹配时停止。升级脚本校验下载的 SHA-256 和程序版本输出，在本机检查成功后原子替换 `~/.local/bin/goroce`，保留 `authorized_keys`、设备 ID、接线规划和策略。控制器更新安装记录并重新扫描。出现 `Upgraded` 即表示升级已登记，若回连失败，可修复 SSH 后重新扫描。
 
-**网络服务与 RoCE 检查**
+#### 网络服务与 RoCE 检查
+
+首次加入、升级和执行 `~/.local/bin/goroce join` 时，程序会检查节点上的无损配置服务。
+
+- 有 `roce-checker.service` 时保留原服务。服务空闲且定时器运行时，概览显示「等待触发」，并列出上次执行结果和定时器的开机状态。
+- 确认没有 `roce-checker.service` 时检查 `goroce.service`。已有单元保持原样。两者都没有时，Join 在节点安装并启用 `goroce.service`。安装需要 root 或非交互式 sudo，权限不足会中止本次 Join。无法查询 systemd 时提示并跳过安装。
+- 只读检查用 `goroce join --local-only`。如需安装服务但跳过控制器通知，可用 `goroce join --local-only --install-service`。
+
+**为存量节点安装无损服务**
+
+1. 在「设备管理 → 服务器」打开节点，点击「重新扫描」。已绑定 SSH 凭据或通过 Join 托管的 Linux 节点，在确认两项服务均不存在时显示「安装服务」。状态未知、已有服务或仿真节点不显示此操作。
+2. 从「概览」「网络接口」或「无损参数」点击「安装服务」，核对管理地址和 CPU 架构。安装需要管理员或同时具有 devices、scan、qos、apply 权限的令牌。节点需有 systemd、Python 3 和 root 或非交互式 sudo 权限。
+3. 安装服务无需 RDMA 网卡、网卡配置工具或已保存的策略。没有可用的 RDMA 物理口或无损目标时，点击「确认安装」。有可用目标时，可选「仅安装」。这两种方式都会写入空配置，不修改网卡。要同时应用目标，先核对 NP、RP、PFC、策略版本和物理口，确认网卡工具可用并排空相关端口的流量，再点击「安装并下发」。
+4. 控制器通过已绑定的 SSH 连接传输 Linux 程序、systemd 单元及配置。节点校验程序 SHA-256，安装到 `/usr/local/libexec/goroce`，写入 `/etc/systemd/system/goroce.service` 和 `/etc/goroce/lossless.json`，随即启用并启动服务。若目标文件已存在，安装会停止并保留原文件。
+5. 在任务中心确认服务已运行且开机启用。选择「安装并下发」时还会回读网卡参数。失败时，查看任务中的错误日志。服务启动失败时，安装器会在清理本次新建的文件前读取 systemd 状态和本次启动的无损配置检查结果。任务只保存已识别的错误字段，不保存原始 SSH 输出或完整系统日志。
+
+例如，`Status=preflight Port=1 Stage=NP Reason=missing` 表示预览中第一个物理口缺少优先级 3 的 ECN NP 接口。任务会显示网口名和对应的 sysfs 路径。此时预检尚未写入网卡配置。若连接中断或未取得检查结果，先重新扫描，并在节点执行 `systemctl status goroce.service` 和 `journalctl -u goroce.service -b` 核对结果。
+
+`goroce.service` 在网络上线后执行一次 `/usr/local/libexec/goroce restore-lossless`。Join 自动安装时没有策略，不修改网卡。使用「无损参数」确认下发且物理口回读验证通过后，节点将配置原子写入 `/etc/goroce/lossless.json`。仅保存控制器目标不会更新该文件。开机时重新核对网卡名、PCI、驱动、RDMA 设备和 Bond 成员关系，检查失败则停止恢复。若后来安装了 `roce-checker.service`，GoRoCE 跳过恢复。此服务只处理无损参数，保留原有 ifcfg、Bond、VLAN 和地址配置。
 
 `goroce join --local-only` 和服务器完整扫描会检查 network.service、NetworkManager 和 lldpd 的运行状态和开机启用状态，并分别检查当前账号能否通过 `nmcli` 和 `lldpcli` 读取数据。无法查询 systemd 时显示未知。服务未运行或尚未收到 LLDP 邻居时仍可登记。检查不会启动或修改 NetworkManager。
 
@@ -279,7 +297,7 @@ H3C 下发命令通过模拟 SSH 会话验证，实机验证仅执行读取。�
 
 1. 在控制器上核验并固定 SSH 主机公钥。打开「交换机 → 新增交换机」，选择 `Cisco Nexus 93180YC-FX3 · NX-OS`。选用登录后直接进入 `#` 提示符的只读账号，测试连接后保存并扫描。使用 SSH 别名时可先执行 `./goroce inspect -driver cisco-93180yc-fx3 -target nexus-leaf`。
 2. 会话使用 `terminal length 0` 关闭分页。需允许 `show version | json`、[`show interface | json`](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/102x/command-reference/show/b_n9k_show_commands_1021/m_i_showcmds.pdf#page=107)、`show lldp neighbors detail | json`、`show interface priority-flow-control | json` 和 `show running-config ipqos`。最后一条仅查询 QoS 配置，控制器不保存原始命令输出。
-3. 「诊断」以 2 秒为周期读取物理以太网口和计数器，邻居来自最近一次扫描。无损页按 CoS 3 核对 [PFC 运行状态](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/qos/cisco-nexus-9000-nx-os-quality-of-service-configuration-guide-103x/m-configuring-priority-flow-control.html)。ECN 仅识别出口队列策略中标准的 `c-out-8q-q3` 和 `c-out-q3` 类。端口显式绑定优先于系统策略。缺少绑定、厂商未返回的数据和无法识别的分类显示为未知。请在设备上核验实际入口分类。
+3. 「实时性能」以 2 秒为周期读取物理以太网口和计数器，邻居来自最近一次扫描。无损页按 CoS 3 核对 [PFC 运行状态](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/configuration/qos/cisco-nexus-9000-nx-os-quality-of-service-configuration-guide-103x/m-configuring-priority-flow-control.html)。ECN 仅识别出口队列策略中标准的 `c-out-8q-q3` 和 `c-out-q3` 类。端口显式绑定优先于系统策略。缺少绑定、厂商未返回的数据和无法识别的分类显示为未知。请在设备上核验实际入口分类。
 4. 「等价命令」可切换设备回读、当前表单和核对命令，并筛选单个端口。表单示例使用同号的 UP 和 QoS 组，WRED 权重取 0。应用前请核实全局无损类、缓冲和端口策略的影响范围。有 `scan` 权限时可执行核对命令，配置命令仅供预览。
 
 **NVIDIA Onyx 接入**
@@ -288,7 +306,7 @@ H3C 下发命令通过模拟 SSH 会话验证，实机验证仅执行读取。�
 2. 账号需要有权进入 `enable`，不支持单独的二次提权口令。驱动在当前会话关闭分页，执行 `show version`、`show interfaces ethernet status`、`show interfaces ethernet counters` 和 `show lldp remote`。无需获取运行配置。
 3. 如果 LLDP 端口 ID 为 MAC 地址，驱动通过 `show lldp interfaces ethernet 1/17 remote` 等逐端口查询补充物理网卡名。仅在远端系统名和端口 ID 匹配，且端口描述为唯一接口名时采用，否则保留原端口 ID。接线发现支持按唯一主机名匹配设备编号。发现单台交换机和服务器的接线不会凭空生成 Spine 或平面。
 4. 扫描和「无损参数」回读还需允许 `show dcb priority-flow-control`、`show qos` 和按端口范围执行的 [`show interfaces ethernet 1/1-1/22 congestion-control`](https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=495)。控制器根据各端口优先级 3 的实际 TC 映射读取 ECN，按全局 PFC、优先级列表和每个端口的运行状态判断 PFC。保留端口管理模式、运行状态及原始阈值。未读到的概率留空。
-5. 「诊断」默认每 2 秒读取接口状态和计数器，邻居来自最近一次扫描。累计暂停帧不等于某优先级的 PFC 帧，缺失的数据不填零。诊断和定时扫描不会修改交换机配置。
+5. 「实时性能」默认每 2 秒读取接口状态和计数器，邻居来自最近一次扫描。累计暂停帧不等于某优先级的 PFC 帧，缺失的数据不填零。诊断和定时扫描不会修改交换机配置。
 6. 「重新读取」会尝试在配置模式查询 `maximum-absolute ?` 的参数范围，不提交该配置行。无权限时仍可查看常规回读值。要修改端口，请先[核对目标和下发范围](usage.md#无损参数)，排空相关业务后再确认。
 
 **SONiC 示例**。先将核验过的交换机主机公钥放入服务账户的 known_hosts。使用现有只读身份，在该账户的 `~/.ssh/config` 中配置别名。
@@ -356,7 +374,7 @@ CLI 打印各设备 ID 和名称。重复执行会复用同名且驱动、目标
 
 ### 诊断页的长连接
 
-同一控制器上，多人查看同一设备的「诊断」时，共享一条连接和一个只读采集会话。每次请求仍需扫描权限。Linux、SONiC、NX-OS 和 Onyx 默认约每 2 秒采样一次。并发请求返回同一份数据和采样时间，重复样本不计入速率。实时读数不会覆盖资产快照。
+同一控制器上，多人查看同一设备的「实时性能」时，共享一条连接和一个只读采集会话。每次请求仍需扫描权限。Linux、SONiC、NX-OS 和 Onyx 默认约每 2 秒采样一次。并发请求返回同一份数据和采样时间，重复样本不计入速率。实时读数不会覆盖资产快照。
 
 - Linux 和 SONiC 使用固定的远端命令循环。两种 Linux 接入方式均通过 SSH 运行 Python 3 采集接口计数器，无需在节点新增常驻服务。Onyx 和 NX-OS 在同一终端内反复读取状态和计数器。
 - 页面隐藏或关闭后，该页面停止请求。没有其他查看者时，控制器停止采样，最后一次请求 60 秒后关闭会话。连接每 30 秒尝试保活。

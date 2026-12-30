@@ -25,14 +25,30 @@ def command(*args):
         return ""
 
 
-def network_services():
-    # Query all units once per full scan. A missing unit can cause systemctl
-    # to exit nonzero while still reporting the other units.
+def lossless_service(units):
+    # An inactive checker may be between timer runs. Fall back only if absent.
+    name = "roce-checker"
+    if units.get(name + ".service", {}).get("LoadState") == "not-found":
+        name = "goroce"
+    service = units.get(name + ".service")
+    if not service:
+        return {}
+    status = dict(service, Name=name + ".service")
+    # systemd also reports Result=success before the first run.
+    if number(service.get("ExecMainExitTimestampMonotonic", "")):
+        status["LastResult"] = service.get("Result", "")
+    timer = units.get(name + ".timer")
+    if timer and timer.get("LoadState") != "not-found" and service.get("LoadState") != "not-found":
+        status["Timer"] = timer
+    return status
+
+
+def systemd_units(names, properties):
+    # A missing unit can cause a nonzero exit despite usable output.
     units = {}
     try:
         result = subprocess.run(
-            ["systemctl", "show", "--property=Id,LoadState,ActiveState,SubState,UnitFileState",
-             "NetworkManager.service", "network.service", "lldpd.service", "lldpad.service", "lldpad.socket"],
+            ["systemctl", "show", "--property=" + properties] + names,
             timeout=2, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         for block in result.stdout.decode().split("\n\n"):
             fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
@@ -40,6 +56,18 @@ def network_services():
                 units[fields.pop("Id")] = fields
     except (OSError, subprocess.SubprocessError, UnicodeError):
         pass
+    return units
+
+
+def network_services():
+    # systemd 219 stops listing units at the first socket or timer when
+    # ExecMainExitTimestampMonotonic is requested. Only services have it.
+    common = "Id,LoadState,ActiveState,SubState,UnitFileState"
+    units = systemd_units(
+        ["NetworkManager.service", "network.service", "lldpd.service", "lldpad.service",
+         "roce-checker.service", "goroce.service"],
+        common + ",Result,ExecMainExitTimestampMonotonic")
+    units.update(systemd_units(["lldpad.socket", "roce-checker.timer", "goroce.timer"], common))
     network = units.get("network.service", {})
     if network.get("UnitFileState") == "generated":
         # The SysV generator creates a unit even for a disabled init script.
@@ -50,8 +78,13 @@ def network_services():
                 network["BootState"] = boot
         except (OSError, subprocess.SubprocessError, UnicodeError):
             pass
+    lossless = lossless_service(units)
+    for unit in list(units.values()) + [lossless]:
+        unit.pop("Result", None)
+        unit.pop("ExecMainExitTimestampMonotonic", None)
     return dict(NetworkManager=units.get("NetworkManager.service", {}),
                 Network=network, Ifcfg=ifcfg_inventory() if network.get("LoadState") == "loaded" else [],
+                Lossless=lossless,
                 LLDPD=units.get("lldpd.service", {}),
                 LLDPADActive=any(units.get(unit, {}).get("ActiveState") == "active"
                                  for unit in ("lldpad.service", "lldpad.socket")),

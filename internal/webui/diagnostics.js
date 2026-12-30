@@ -17,30 +17,42 @@ function diagnosticCharts(interfaceRates) {
   const number = new Intl.NumberFormat(uiLocale);
   const compact = new Intl.NumberFormat(uiLocale, { maximumFractionDigits: 2 });
   const format = (value) => value == null ? "—" : number.format(value);
-  function bytes(value) {
-    if (value == null) return "—";
-    const n = Number(value);
-    const power = Math.min(6, Math.floor(Math.log2(Math.max(1, n)) / 10));
-    return compact.format(n / 1024 ** power) + " " +
-      ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"][power];
+  const tickNumber = new Intl.NumberFormat(uiLocale, { maximumSignificantDigits: 4, notation: "compact" });
+  function rateUnit(key, value) {
+    if (key.endsWith("_pause_duration")) return [1, "µs/s"];
+    if (key.endsWith("_packets") || key.endsWith("_ecn_marks") || key.endsWith("_OK")) return [1, "pkt/s"];
+    if (!key.endsWith("_bytes")) return [1, "/s"];
+    const power = Math.min(4, Math.floor(Math.log10(Math.max(1, value * 8)) / 3));
+    return [8 / 1000 ** power, ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"][power]];
   }
 
   function rate(key, value) {
     if (value == null) return "—";
-    if (key.endsWith("_pause_duration")) return compact.format(value) + " µs/s";
-    if (key.endsWith("_packets") || key.endsWith("_ecn_marks") || key.endsWith("_OK")) return compact.format(value) + " pkt/s";
-    if (!key.endsWith("_bytes")) return compact.format(value) + " /s";
-    const bits = value * 8;
-    const power = Math.min(4, Math.floor(Math.log10(Math.max(1, bits)) / 3));
-    return compact.format(bits / 1000 ** power) + " " + ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"][power];
+    const [factor, unit] = rateUnit(key, value);
+    return compact.format(value * factor) + " " + unit;
+  }
+
+  // Round the shared scale in display units. A count axis only has whole ticks.
+  function valueScale(key, peak, countUnit) {
+    const [factor, unit] = interfaceRates ? rateUnit(key, peak) : [1, countUnit];
+    // Avoid an extra interval when unit conversion rounds a tick upward.
+    const top = Number((peak * factor).toPrecision(12)) || 1;
+    const magnitude = 10 ** Math.floor(Math.log10(top / 4));
+    const steps = interfaceRates ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10];
+    const step = steps.map(n => n * magnitude).find(n => n * 4 >= top && (interfaceRates || n >= 1)) || 1;
+    const intervals = Math.ceil(top / step);
+    const labels = Array.from({length: intervals + 1}, (_, i) =>
+      tickNumber.format((intervals - i) * step) + (i === 0 ? " " + unit : ""));
+    return { max: intervals * step / factor, labels };
   }
 
   // Both directions use a common scale. Missing samples break the line.
-  function trend(history, keys, showTime = false, ceiling = 1) {
+  function trend(history, keys, {axes = false, showTime = axes, ceiling = 1, unit = ""} = {}) {
     const series = keys.map((key) => history.map((point) => point.delta[key]));
     const values = series.flat().filter((n) => n != null).map(Number);
     if (!values.length) return "";
-    const max = Math.max(ceiling, ...values);
+    const scale = axes ? valueScale(keys[0], Math.max(...values), unit) : null;
+    const max = scale?.max ?? Math.max(ceiling, ...values);
     const step = 290 / Math.max(1, history.length - 1);
     const end = history.at(-1).at;
     const span = end - history[0].at;
@@ -60,7 +72,7 @@ function diagnosticCharts(interfaceRates) {
     });
     let axis = "", tips = "";
     if (showTime) {
-      axis = `<div class="row"><small>${history.length > 1 ? clock.format(history[0].at) : ""}</small><small>${clock.format(end)}</small></div>`;
+      if (!axes) axis = `<div class="row"><small>${history.length > 1 ? clock.format(history[0].at) : ""}</small><small>${clock.format(end)}</small></div>`;
       tips = history.map(({ at, delta, invalid }, i) => {
         if (!keys.some(key => delta[key] != null)) return "";
         const left = i ? (x(i - 1) + x(i)) / 2 : x(i) - step / 2;
@@ -70,7 +82,21 @@ function diagnosticCharts(interfaceRates) {
         return `<rect x="${left.toFixed(2)}" width="${(right-left).toFixed(2)}" height="60" fill="transparent"><title>${clock.format(at)} · ${label}</title></rect>`;
       }).join("");
     }
-    return `<svg class="diagTrend" viewBox="0 0 294 60" preserveAspectRatio="none" aria-hidden="true">${paths.join("")}${markers.join("")}${tips}</svg>` + axis;
+    let grid = "", labels = "";
+    if (axes) {
+      const ticks = span >= 4000 ? [0, .25, .5, .75, 1] : span >= 2000 ? [0, .5, 1] : span > 0 ? [0, 1] : [1];
+      labels = scale.labels.map(label => `<span>${esc(label)}</span>`).join("");
+      const horizontal = scale.labels.map((_, i) => {
+        const y = 4 + 52 * i / (scale.labels.length - 1);
+        return `<line x1="2" x2="292" y1="${y}" y2="${y}"/>`;
+      });
+      const vertical = ticks.map(f => `<line x1="${2 + 290*f}" x2="${2 + 290*f}" y1="4" y2="56"/>`);
+      grid = `<g class="trendGrid">${horizontal.join("")}${vertical.join("")}</g>`;
+      axis = ticks.map(f => `<span class="${f === .25 || f === .75 ? "quarter" : ""}" style="left:${100*f}%">${clock.format(end - span * (1-f))}</span>`).join("");
+    }
+    const svg = `<svg class="diagTrend" viewBox="0 0 294 60" preserveAspectRatio="none" aria-hidden="true">${grid}${paths.join("")}${markers.join("")}${tips}</svg>`;
+    if (!axes) return svg + axis;
+    return `<div class="trendAxes"><div class="trendY">${labels}</div>${svg}<div class="trendX">${axis}</div></div>`;
   }
 
   function update(card, nic, at, seconds, selectedKeys) {
@@ -85,12 +111,16 @@ function diagnosticCharts(interfaceRates) {
     while (card.history.length && card.history[0].at <= at - windowMS) card.history.shift();
     const raw = nic.RDMA?.Counters ? { ...nic.Counters, ...nic.RDMA.Counters } : nic.Counters || {};
     const keys = selectedKeys || Object.keys(raw);
-    const current = Object.create(null), delta = Object.create(null);
+    const current = Object.create(null), changes = Object.create(null);
+    const delta = interfaceRates ? Object.create(null) : changes;
     for (const key of keys) {
       const value = raw[key], before = card.previous?.[key];
       const n = current[key] = value == null ? null : BigInt(value);
-      if (n != null && before != null && n >= before)
-        delta[key] = interfaceRates ? Number(n - before) / seconds : n - before;
+      if (n != null && before != null && n >= before) {
+        // Preserve exact counter differences before converting to per-second rates.
+        changes[key] = n - before;
+        if (interfaceRates) delta[key] = Number(changes[key]) / seconds;
+      }
     }
     const invalid = {};
     if (interfaceRates && nic.LinkGbps > 0) {
@@ -99,18 +129,18 @@ function diagnosticCharts(interfaceRates) {
       }
     }
     // Keep a gap at a new baseline so no line or delta crosses an outage.
-    if (card.previous || card.history.length) card.history.push({ at, delta, invalid });
+    if (card.previous || card.history.length) card.history.push({ at, delta, invalid, changes });
     if (at != null) card.previous = current;
-    return { keys, current, delta, invalid };
+    return { keys, current, delta, invalid, changes };
   }
   function displayRate(key, value, invalid) {
     const text = rate(key, value);
     return invalid?.[key] ? markRate(text) : text;
   }
-  return { format, bytes, rate, displayRate, trend, update };
+  return { format, rate, displayRate, trend, update };
 }
 
-function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = false) {
+function mountDiagnostics(root, device, portNeighbors, signal) {
   const grid = root.querySelector(".diagGrid");
   const down = document.createElement("details");
   down.className = "diagDown";
@@ -120,7 +150,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
   const downGrid = down.querySelector(".diagGrid");
   const status = root.querySelector("#diagStatus");
   const timestamp = root.querySelector("#diagTime");
-  const { format, bytes, displayRate, trend, update } = diagnosticCharts(interfaceRates);
+  const { format, displayRate, trend, update } = diagnosticCharts(true);
   const cards = new Map();
   function renderRates(plot, card, current, rates) {
     const available = key => current[key] != null;
@@ -139,7 +169,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
     ].filter(([,rx,tx]) => available(rx) || available(tx));
     const values = (keys, labels = ["RX", "TX"]) => keys.map((key,i) =>
       `<span class="series${i}">${labels[i]} <b>${displayRate(key, rates[key], card.history.at(-1)?.invalid)}</b></span>`).join("");
-    const chart = pair && trend(card.history, pair, true);
+    const chart = pair && trend(card.history, pair, {axes:true});
     plot.innerHTML = (pair ? `<div class="row">${values(pair)}</div>` +
       (chart || `<div class="diagEmpty">${tr("暂无连续采样", "Waiting for consecutive samples")}</div>`)
       : tr("此接口未上报流量计数器", "No traffic counters reported")) +
@@ -149,7 +179,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
 
   function renderPort(card, nic, peers, time, seconds) {
     const rd = nic.RDMA;
-    const { keys, current, delta } = update(card, nic, time, seconds);
+    const { keys, current, delta, changes } = update(card, nic, time, seconds);
     const state = capacity.state(nic.State);
     const group = state === "free" ? downGrid : grid;
     if (card.el.parentNode !== group) group.append(card.el);
@@ -163,30 +193,21 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
     }
 
     const details = card.el.querySelector("details");
-    details.hidden = interfaceRates || !keys.length;
+    details.hidden = !keys.length;
     const plot = card.el.querySelector(".diagPlot");
     if (!keys.length) {
       plot.textContent = tr("此接口未上报计数器", "No counters reported");
       return;
     }
-    if (interfaceRates) return renderRates(plot, card, current, delta);
-    const pair = [["rx_bytes", "tx_bytes"], ["rx_packets", "tx_packets"], ["RX_OK", "TX_OK"]]
-      .find((pair) => pair.some((key) => current[key] != null));
-    const shown = pair || [keys.find((key) => current[key] != null) || keys[0]];
-    const labels = shown.map((key, i) => {
-      const isBytes = key.endsWith("_bytes");
-      const label = pair ? (i ? "TX" : "RX") + (isBytes ? "" : tr(" 包", " packets")) : key;
-      return `<span class="series${i}">${esc(label)} Δ <b>${(isBytes ? bytes : format)(delta[key])}</b></span>`;
-    });
-    plot.innerHTML = `<div class="row">${labels.join("")}</div>` +
-      (trend(card.history, shown, true) || `<div class="diagEmpty">${tr("暂无增量", "No delta yet")}</div>`);
+    renderRates(plot, card, current, delta);
     details.querySelector("summary").textContent = tr(`计数器 · ${keys.length}`, `Counters · ${keys.length}`);
     const counters = details.querySelector(".counterRows");
     const renderTable = () => {
       if (!details.open) return;
+      const history = card.history.map(({ at, changes }) => ({ at, delta: changes }));
       liveTable(counters,
         [tr("计数器", "Counter"), tr("累计值", "Total"), tr("增量", "Delta"), tr("趋势", "Trend")],
-        keys.map(key => [esc(key), format(current[key]), format(delta[key]), trend(card.history, [key]) || "—"]),
+        keys.map(key => [esc(key), format(current[key]), format(changes[key]), trend(history, [key]) || "—"]),
       );
     };
     details.ontoggle = renderTable;
@@ -198,7 +219,7 @@ function mountDiagnostics(root, device, portNeighbors, signal, interfaceRates = 
     const date = new Date(sample.Time);
     const time = live ? date.getTime() : null;
     const ports = [...(sample.Interfaces || [])];
-    if (interfaceRates) ports.sort((a,b) => Number(!!b.RDMA) - Number(!!a.RDMA));
+    ports.sort((a,b) => Number(!!b.RDMA) - Number(!!a.RDMA));
     const names = new Set(ports.map((nic) => nic.Name));
     for (const [name, card] of cards) {
       if (names.has(name)) continue;
@@ -275,7 +296,7 @@ function mountHCATraffic(grid, device, signal) {
       if (intermediate) continue;
       if (ports.length > 1) total.innerHTML = tr("合计", "Total") + labels(sum);
       for (const port of ports) {
-        const chart = trend(port.history, keys, true, ceiling);
+        const chart = trend(port.history, keys, {showTime:true, ceiling});
         port.plot.innerHTML = `<div class="hcaRates">${labels(port.rates, port.invalid)}</div>` +
           (chart || `<div class="diagEmpty">${tr("暂无连续采样", "Waiting for consecutive samples")}</div>`);
       }

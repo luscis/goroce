@@ -178,6 +178,10 @@ class Operations:
         """POST /api/v1/devices/{id}/qos/check"""
         return self._request('POST', '/devices/{id}/qos/check'.format(id=self._segment(id, "id")), query=query, body=body)
 
+    def install_lossless_service(self, id, body, *, query=None):
+        """POST /api/v1/devices/{id}/lossless-service"""
+        return self._request('POST', '/devices/{id}/lossless-service'.format(id=self._segment(id, "id")), query=query, body=body)
+
     def apply_device_qos(self, id, body, *, query=None):
         """POST /api/v1/devices/{id}/qos/apply"""
         return self._request('POST', '/devices/{id}/qos/apply'.format(id=self._segment(id, "id")), query=query, body=body)

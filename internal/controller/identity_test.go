@@ -36,7 +36,7 @@ func testNodeBinaries() map[string]nodeBinary {
 	fixture := []byte(`#!/bin/sh
 case "$1" in
 version) echo 'GoRoCE test' ;;
-join) [ "$2" = "--local-only" ] || exit 1; echo 'Join diagnostics ran' ;;
+join) [ "$2" = "--local-only" ] && [ "$3" = "--install-service" ] || exit 1; echo 'Join diagnostics ran' ;;
 *) exit 1 ;;
 esac
 `)
@@ -87,6 +87,11 @@ func testControllerWithHTTPS(t *testing.T, https *http.Server, addr string) (inv
 // real SSH connection with a simulated Linux inventory as command output.
 func nodeSSH(t *testing.T, host ssh.Signer, controller ssh.PublicKey, installed bool, additional ...ssh.Signer) string {
 	t.Helper()
+	return nodeSSHWithInstall(t, host, controller, installed, nil, additional...)
+}
+
+func nodeSSHWithInstall(t *testing.T, host ssh.Signer, controller ssh.PublicKey, installed bool, handle func(ssh.Channel, string), additional ...ssh.Signer) string {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -131,13 +136,17 @@ func nodeSSH(t *testing.T, host ssh.Signer, controller ssh.PublicKey, installed 
 					for r := range reqs {
 						var cmd struct{ Command string }
 						if r.Type != "exec" || ssh.Unmarshal(r.Payload, &cmd) != nil ||
-							(installed && cmd.Command != `"$HOME/.local/bin/goroce" collect`) ||
-							(!installed && !strings.HasPrefix(cmd.Command, "python3 -c ")) {
+							(handle == nil && installed && cmd.Command != `"$HOME/.local/bin/goroce" collect`) ||
+							(handle == nil && !installed && !strings.HasPrefix(cmd.Command, "python3 -c ")) {
 							r.Reply(false, nil)
 							continue
 						}
 						r.Reply(true, nil)
-						fmt.Fprint(stream, `{"Interfaces":[{"Name":"enp1s0f0","State":"up","RDMA":{"Device":"mlx5_0","Port":"1"}}],"LLDP":"lldpcli","Neighbors":[{"Local":"enp1s0f0","Remote":"leaf1","Port":"Eth1/1"}]}`)
+						if handle != nil {
+							handle(stream, cmd.Command)
+						} else {
+							fmt.Fprint(stream, `{"Interfaces":[{"Name":"enp1s0f0","State":"up","RDMA":{"Device":"mlx5_0","Port":"1"}}],"LLDP":"lldpcli","Neighbors":[{"Local":"enp1s0f0","Remote":"leaf1","Port":"Eth1/1"}]}`)
+						}
 						stream.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 						return
 					}

@@ -382,7 +382,10 @@ const cards = Number(n),
         const snapshot = view.Devices.find(d => d.Name === "node-1").Snapshot;
         snapshot.NetworkServices = {
           NetworkManager: {ActiveState:"active", UnitFileState:"disabled"},
+          Network: {LoadState:"loaded", ActiveState:"active", SubState:"exited", UnitFileState:"generated"},
           LLDPD: {ActiveState:"active", UnitFileState:"enabled"},
+          Lossless: {Name:"roce-checker.service", ActiveState:"inactive", UnitFileState:"static", LastResult:"success",
+            Timer:{ActiveState:"active", SubState:"waiting", UnitFileState:"enabled"}},
           NMCLI: true, LLDPADActive: true,
         };
         snapshot.LLDP = "unavailable";
@@ -390,10 +393,93 @@ const cards = Number(n),
       await go("/servers?id=1");
       const overview = await page.innerText(".detailpage > .metrics + .networkServices");
       assert.match(overview, /NetworkManager\s*运行中 · 未开机启用 · nmcli 可读取/);
+      assert.doesNotMatch(overview, /network\.service/);
       assert.match(overview, /LLDP · lldpd\s*运行中 · 开机启用 · lldpcli 不可用/);
       assert.match(overview, /lldpad.*DCBX/s);
+      assert.match(overview, /roce-checker\.service\s*等待触发.*上次执行成功.*定时器运行中.*开机启用/);
+      await page.route("**/api/v1/devices/1/qos", route => route.fulfill({json:{Ports:[]}}), {times:1});
+      await page.click('.tabs [href*="tab=qos"]');
+      assert.match(await page.innerText(".qosCard .networkServices"), /roce-checker\.service\s*等待触发/);
       await page.click('.tabs [href*="tab=network"]');
       assert.match(await page.innerText(".netObserved .networkServices"), /NetworkManager.*nmcli 可读取.*lldpcli 不可用/s);
+      assert.equal(await loc("[data-install-service]").count(), 0);
+      // An incomplete systemd read must not be treated as a missing service.
+      await mockView(view => {
+        const node = view.Devices.find(d => d.Name === "node-1");
+        Object.assign(node, {Driver:"linux-ssh", AccessMethod:"join", ConnectionStatus:"connected"});
+        node.Snapshot.LLDP = "lldpcli";
+        node.Snapshot.NetworkServices = {Lossless:{Name:"",LoadState:"",ActiveState:"",UnitFileState:""}};
+      }, {times:1});
+      await go("/servers?id=1");
+      const unreadable = await loc(".losslessService").innerText();
+      assert.match(unreadable, /未能读取服务状态，请重新扫描/);
+      assert.doesNotMatch(unreadable, /运行状态未知|开机状态未知|未找到服务/);
+      assert.equal(await loc("[data-install-service]").count(), 0);
+      // Service installation is independent of RDMA and saved policy availability.
+      for (const mode of ["no-rdma", "only", "apply", "failed-restore"]) {
+        const failed = mode === "failed-restore";
+        const failure = {ID:901, Action:"config.installService", Target:"node-1 #1 · goroce.service · v4",
+          State:"failed", Created:1, Finished:2, Actor:"admin",
+          Error:"eth1 预检失败，缺少 /sys/class/net/eth1/ecn/roce_np/enable/3\n错误日志 · exit=1\ngoroce.service · Stage=NP Reason=missing <test>"};
+        let installed = false, writes = 0;
+        await mockView(view => {
+          const node = view.Devices.find(d => d.Name === "node-1");
+          Object.assign(node, {Driver:"linux-ssh", AccessMethod:"join", ConnectionStatus:"connected", Revision:9});
+          node.Snapshot.LLDP = "lldpcli";
+          if (mode === "no-rdma") node.Snapshot.Interfaces = [{Name:"eth0",State:"up"}];
+          node.Snapshot.NetworkServices = {Lossless: installed
+            ? {Name:"goroce.service", LoadState:"loaded", ActiveState:"active", SubState:"exited", UnitFileState:"enabled"}
+            : {Name:"goroce.service", LoadState:"not-found", ActiveState:"inactive"}};
+        }, {times:failed ? 1 : 2});
+        const digest = "a".repeat(64);
+        await page.route("**/api/v1/devices/1/lossless-service", async route => {
+          const request = route.request().postDataJSON();
+          assert.equal(request.DeviceRevision, 9);
+          if (request.Confirm) {
+            assert.equal(!!request.InstallOnly, mode !== "apply" && !failed);
+            assert.equal(request.Digest, digest);
+            writes++;
+            return route.fulfill({json:{ID:901, State:"queued"}});
+          }
+          return route.fulfill({json:{
+            Arch:"arm64", Digest:digest, ...(mode === "no-rdma" ? {Ports:[], QoS:null} :
+              {Revision:4, Ports:["eth1", "eth2"], QoS:{NP:true, RP:true, PFC:false}}),
+          }});
+        }, {times:3});
+        await page.route("**/api/v1/tasks/901", route => {
+          if (failed) return route.fulfill({json:failure});
+          installed = true;
+          return route.fulfill({json:{ID:901, State:"succeeded", Finished:1}});
+        }, {times:1});
+        await go("/servers?id=1" + (mode === "no-rdma" ? "&tab=qos" : ""));
+        const install = loc("[data-install-service]");
+        assert.match(await loc(".losslessService").innerText(), /goroce\.service\s*未找到服务/);
+        await install.click();
+        if (mode === "no-rdma") {
+          assert.match(await decision.innerText(), /空配置.*不修改网卡.*确认安装/s);
+          assert.doesNotMatch(await decision.innerText(), /PF ·|排空|保存目标|安装并下发/);
+        } else {
+          assert.match(await decision.innerText(), /Linux arm64.*libexec\/goroce.*goroce.service.*lossless.json.*v4.*NP 开启.*PFC 关闭.*eth1, eth2.*仅安装/s);
+        }
+        await decision.locator("[data-cancel]").click();
+        assert.equal(writes, 0);
+        await install.click();
+        if (mode === "only") await decision.locator("[data-secondary]").click();
+        else await accept.click();
+        if (failed) {
+          await loc(".losslessService small.failure").filter({hasText:"Stage=NP"}).waitFor();
+          assert.equal(await install.isEnabled(), true);
+          assert.equal(writes, 1);
+          await page.route("**/api/v1/tasks", route => route.fulfill({json:{Items:[failure]}}), {times:1});
+          await page.click("#openTasks");
+          assert.equal(await loc("#taskPanel .serviceLog").innerText(), failure.Error);
+          await page.click("#dismiss");
+          continue;
+        }
+        await loc(".losslessService").filter({hasText:"开机启用"}).waitFor();
+        assert.equal(writes, 1);
+        assert.equal(await install.count(), 0);
+      }
       await mockView(view => {
         const node = view.Devices.find(d => d.Name === "node-1");
         const snapshot = node.Snapshot;
@@ -411,6 +497,7 @@ const cards = Number(n),
           Network: {LoadState:"loaded", ActiveState:"active", SubState:"exited", UnitFileState:"generated", BootState:"enabled"},
           NetworkManager: {LoadState:"masked", ActiveState:"inactive", SubState:"dead"},
           LLDPD: {ActiveState:"active", UnitFileState:"enabled"}, NMCLI:false,
+          Lossless: {Name:"goroce.service", ActiveState:"active", SubState:"exited", UnitFileState:"enabled"},
           Ifcfg:[{Bond, Links, Ports:Members.map(Interface => ({...base,Interface}))}],
         };
         snapshot.LLDP = "lldpcli";
@@ -418,7 +505,8 @@ const cards = Number(n),
       await go("/servers?id=1&tab=network");
       const services = loc(".netObserved .networkServices");
       assert.match(await services.innerText(), /network\.service\s*已执行 \(active\/exited\).*开机启用/);
-      assert.match(await services.innerText(), /NetworkManager\s*未运行 · 已屏蔽/);
+      assert.doesNotMatch(await services.innerText(), /NetworkManager|nmcli|roce-checker/);
+      assert.match(await services.innerText(), /goroce\.service\s*已执行 .*开机启用/);
       assert.match(await services.innerText(), /LLDP · lldpd\s*运行中 · 开机启用 · lldpcli 可读取/);
       assert.equal(await services.locator(".diagState.free").count(), 0);
       await loc(".bondBox").filter({hasText:"可保存 Bond 目标"}).waitFor();
@@ -443,14 +531,23 @@ const cards = Number(n),
       await page.click("#metrics [data-port-trend]");
       await loc("dialog.portTrend .diagTrend").first().waitFor();
       assert.match(await page.innerText("dialog.portTrend"), /最近 5 分钟.*1 Gbit\/s.*2 Gbit\/s.*ECN/s);
+      const axes = loc("dialog.portTrend .trendAxes");
+      assert.match(await axes.first().locator(".trendY").innerText(), /Gbit\/s/);
+      assert.match(await axes.nth(1).locator(".trendY").innerText(), /包/);
+      assert.match(await axes.first().locator(".trendX").innerText(), /\d\d:\d\d:\d\d/);
       await page.click("dialog.portTrend button");
+      const trendStart = await page.evaluate(() => new Date(2026, 0, 1, 12, 0, 1).getTime());
       await page.route("**/api/v1/performance/trend?*", route => route.fulfill({json:[
-        {At:1000, Bytes:true, RX:1, TX:2}, {At:3000, Bytes:true, RX:30, RXOverLimit:true, TX:2},
+        {At:trendStart, Bytes:true, RX:1, TX:2},
+        {At:trendStart+300000, Bytes:true, RX:30, RXOverLimit:true, TX:2},
       ]}), {times:1});
       await page.click("#metrics [data-port-trend]");
       await loc("dialog.portTrend .rateFlag").waitFor();
       assert.match(await page.innerText("dialog.portTrend"), /30 Gbit\/s 异常.*2 Gbit\/s/s);
       assert.equal(await loc("dialog.portTrend .rateOutlier").count(),1);
+      assert.deepEqual(await axes.locator(".trendY span").allTextContents(), ["30 Gbit/s", "20", "10", "0"]);
+      const times = await axes.locator(".trendX span").allTextContents();
+      assert.deepEqual(times, ["12:00:01", "12:01:16", "12:02:31", "12:03:46", "12:05:01"]);
       assert.match(await loc("dialog.portTrend rect title").last().textContent(),/30 Gbit\/s（异常）/);
       await page.click("dialog.portTrend button");
       assert.match(await page.innerText("#metrics"), /HCA RX \+20 · 2\.50 pkt\/s · 20\.00%/);
@@ -945,6 +1042,7 @@ const cards = Number(n),
       assert.equal(await more.locator("svg").count(), 1);
       assert.match(await more.getAttribute("aria-label"), /更多操作/);
       await more.click();
+      assert.equal((await row.locator(".moreMenu [data-diag]").innerText()).trim(), "实时性能");
       await row.locator("[data-view]").click();
       await loc("#popup .rack").waitFor();
       await checkTitleIcons();
@@ -1192,7 +1290,6 @@ const cards = Number(n),
               route === "servers" ? "network" : "ports",
               "qos",
               "performance",
-              "diag",
             ]) {
               await page.click('.tabs a[href$="tab=' + tab + '"]');
               await loc(
@@ -1875,9 +1972,16 @@ const cards = Number(n),
       assert.equal(await rates.locator(".series0 b").first().innerText(), "—");
       await rates.locator(".diagTrend").waitFor();
       assert.equal(await rates.locator(".series0 b").first().innerText(), "1 Mbit/s");
+      assert.equal(await rates.locator(".trendY span").first().innerText(), "1 Mbit/s");
+      assert.equal(await rates.locator(".trendY span").last().innerText(), "0");
+      assert.match(await rates.locator(".trendX").innerText(), /\d\d:\d\d:\d\d/);
       assert.equal(await rates.locator(".series1 b").first().innerText(), "—");
       assert.match(await rates.innerText(), /CNP.*RP 处理.*—.*NP 发送.*2 \/s/s);
       assert.match(await rates.innerText(), /100 kbit\/s/);
+      await loc(".diagPort summary").click();
+      const counter = loc(".counterRows tbody tr").filter({hasText:"rx_bytes"});
+      assert.equal(await counter.locator("td").nth(2).innerText(), "312,500");
+      await counter.locator(".diagTrend").waitFor();
       // One physical HCA, only one RDMA marker, and an unrelated idle port.
       overview = true;
       tick = 0;
@@ -2676,7 +2780,8 @@ const cards = Number(n),
     assert.equal(await loc(".hardware .capacityBar").count(), 3);
     await page.click(".mounts summary");
     assert.match(await page.innerText(".mounts"), /128 GiB/);
-    assert.equal((await page.innerText('a[href$="tab=diag"]')).trim(), "诊断");
+    assert.equal(await loc('.tabs a[href$="tab=diag"]').count(), 0);
+    assert.equal((await loc('.tabs a[href$="tab=performance"]').innerText()).trim(), "实时性能");
     if (scenario === "eight") {
       const routePattern = "**/api/v1/devices/*/diagnostics";
       const samples = [];
@@ -2695,7 +2800,10 @@ const cards = Number(n),
         if (tick % 2) result.Interfaces.reverse();
         await route.fulfill({ json: result });
       });
-      await page.click('.tabs a[href$="tab=diag"]');
+      await page.click('.tabs a[href$="tab=performance"]');
+      await loc("#metrics tbody tr").first().waitFor();
+      assert.equal(samples.length, 0);
+      await page.click("#interfaceCounters > summary");
       const nic = loc(".diagPort").filter({ hasText: "enp1s0f0" });
       await loc("#diagStatus").filter({ hasText: "已建立基线" }).waitFor();
       assert.equal(await loc(".diagPort").count(), cards * ports + 1);
@@ -2726,6 +2834,9 @@ const cards = Number(n),
       await page.waitForTimeout(2150);
       assert.equal(samples.length, 3);
       await page.unroute(routePattern);
+      await go(page.url().replace("tab=network", "tab=diag"));
+      await loc('.tabs a[aria-current][href$="tab=performance"]').waitFor();
+      await loc("#interfaceCounters[open] .diagPort").first().waitFor();
       await page.click('.tabs a[href$="tab=overview"]');
       await loc(".hcaGrid").waitFor();
     }

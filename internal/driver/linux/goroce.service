@@ -1,0 +1,17 @@
+[Unit]
+Description=GoRoCE verified lossless settings
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/goroce restore-lossless
+RemainAfterExit=yes
+TimeoutStartSec=120
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
