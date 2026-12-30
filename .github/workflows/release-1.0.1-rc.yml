@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   publish:
-    if: github.event.created && github.repository == 'luscis/goroce'
+    if: github.event.deleted == false && github.repository == 'luscis/goroce'
+    concurrency: publish-1.0.1-rc
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -34,10 +35,20 @@ jobs:
           done
           test "$(node-binaries/goroce-linux-amd64 version)" = "GoRoCE $GITHUB_REF_NAME"
       - name: Publish the release candidate
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
-            --title "GoRoCE $GITHUB_REF_NAME" --notes-file docs/1.0.1-rc.md \
-            "dist/goroce-$GITHUB_REF_NAME-linux-amd64.tar.gz" \
-            "dist/goroce-$GITHUB_REF_NAME-linux-arm64.tar.gz" dist/SHA256SUMS
+          tag="$GITHUB_REF_NAME"
+          # A rerun of an older build must not overwrite a newer release.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$(git rev-parse HEAD)"
+          packages=("dist/goroce-$tag-linux-amd64.tar.gz" "dist/goroce-$tag-linux-arm64.tar.gz")
+          if gh release view "$tag" >/dev/null; then
+            gh release upload "$tag" "${packages[@]}" --clobber
+            gh release upload "$tag" dist/SHA256SUMS --clobber
+            gh release edit "$tag" --notes-file docs/1.0.1-rc.md
+          else
+            gh release create "$tag" --verify-tag --prerelease --latest=false \
+              --title "GoRoCE $tag" --notes-file docs/1.0.1-rc.md \
+              "${packages[@]}" dist/SHA256SUMS
+          fi
