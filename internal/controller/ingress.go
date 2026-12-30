@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"slices"
 	"time"
+
+	"github.com/luscis/goroce/internal/fabric"
 )
 
 const maxTraceDepth = 3 // Switches only. A host NIC terminates the branch.
@@ -218,7 +220,13 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 			continue
 		}
 		if nic, access := a.idx.access[src]; access && len(a.targets) > 0 && !slices.ContainsFunc(a.targets, func(dst pathAccess) bool {
-			return nic.rail == dst.rail && nic.plane == dst.plane && nic.host != dst.host
+			if nic.host == dst.host || !a.idx.compatible(nic, dst) {
+				return false
+			}
+			// Different rails may meet only after crossing a shared Core.
+			return nic.plane == dst.plane || slices.ContainsFunc(visited, func(name string) bool {
+				return a.idx.switches[name].Plane == fabric.SharedPlane
+			})
 		}) {
 			continue
 		}
@@ -431,7 +439,8 @@ func (idx *pathIndex) mayForward(name, in, out string) bool {
 			return false
 		}
 		if idx.switches[name].Role == "core" {
-			return true
+			cross := idx.switches[u.Leaf].Plane != idx.switches[v.Leaf].Plane
+			return cross == (idx.switches[name].Plane == fabric.SharedPlane)
 		}
 		for _, from := range idx.byLeaf[u.Leaf] {
 			for _, to := range idx.byLeaf[v.Leaf] {

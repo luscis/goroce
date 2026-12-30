@@ -85,6 +85,10 @@ func Parse(r io.Reader) (Plan, error) {
 var railID = regexp.MustCompile("^[A-Za-z0-9_-]{1,32}$")
 var planeID = regexp.MustCompile("^[A-Z]$")
 
+// SharedPlane marks a Core that explicitly permits inter-plane transit.
+// Its ports belong to the planes of their respective downstream Spines.
+const SharedPlane = "shared"
+
 func (p Plan) Validate() error {
 	if strings.TrimSpace(p.Name) == "" || len(p.Hosts) == 0 {
 		return fmt.Errorf("fabric name and hosts required")
@@ -93,7 +97,8 @@ func (p Plan) Validate() error {
 	names := map[string]bool{}
 	legacy := map[string]string{}
 	for i, s := range p.Switches {
-		if (s.Rail != "" && !railID.MatchString(s.Rail)) || !planeID.MatchString(s.Plane) {
+		shared := s.Role == "core" && s.Plane == SharedPlane
+		if (s.Rail != "" && !railID.MatchString(s.Rail)) || (!shared && !planeID.MatchString(s.Plane)) {
 			return fmt.Errorf("invalid rail/plane for %s", s.Name)
 		}
 		if s.Role == "leaf" {
@@ -149,6 +154,7 @@ func (p Plan) Validate() error {
 		return nil
 	}
 	connected := map[string]bool{}
+	corePlanes := map[string]map[string]bool{}
 	for _, u := range p.Uplinks {
 		lower, upper := "leaf", "spine"
 		if switches[u.Spine].Role == "core" {
@@ -160,10 +166,20 @@ func (p Plan) Validate() error {
 		if err := claim(u.Spine, u.SpinePort, upper); err != nil {
 			return err
 		}
-		if switches[u.Leaf].Plane != switches[u.Spine].Plane {
+		if switches[u.Spine].Plane == SharedPlane {
+			if corePlanes[u.Spine] == nil {
+				corePlanes[u.Spine] = map[string]bool{}
+			}
+			corePlanes[u.Spine][switches[u.Leaf].Plane] = true
+		} else if switches[u.Leaf].Plane != switches[u.Spine].Plane {
 			return fmt.Errorf("cross-plane uplink %s to %s", u.Leaf, u.Spine)
 		}
 		connected[u.Leaf] = true
+	}
+	for _, s := range p.Switches {
+		if s.Plane == SharedPlane && len(corePlanes[s.Name]) < 2 {
+			return fmt.Errorf("shared core %s must connect at least two planes", s.Name)
+		}
 	}
 	// Old plans identified an HCA path by its Leaf's (rail, plane) pair.
 	keys := make([]string, 0, len(legacy))

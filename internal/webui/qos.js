@@ -95,7 +95,7 @@ function mountQoS(
  <div class="row"><h2>${icon("tune")}${server ? tr("节点无损参数", "Server lossless settings") : tr("交换机无损参数", "Switch lossless settings")}${panelNote(rocePrioritySpec)}</h2><small>RoCEv2</small></div>
  ${service}
  <div class="qosRead"><div><small>${tr("适用范围", "Scope")}</small><div class="coverage"></div></div>${showReadback ? `<div><small>${switchRead ? tr("交换机回读 · 优先级 3", "Switch readback · priority 3") : tr("节点回读 · UP 3 · NP / RP / PFC", "Node readback · UP 3 · NP / RP / PFC")}</small><div class="nodeCurrent"></div><small class="nodeSource"></small></div>` : ""}<div><small>${tr("已保存的无损参数", "Saved lossless settings")}</small><div class="saved"></div>${showReadback ? `<button type="button" class="useSaved" hidden>${tr("载入已保存目标", "Load saved target")}</button>` : ""}</div></div>
- ${server ? '<div class="ecnWarning failure" role="alert" hidden></div>' : ""}
+ ${server ? '<div class="panel ecnWarning failure" role="alert" hidden></div>' : ""}
  <fieldset${server ? "" : ' class="portMask"'}><legend>${icon("overview")}${tr("RDMA 流量分类 / ECN", "RDMA traffic classification / ECN")}</legend>
  <div class="qosFields single"><label>${tr("RDMA 优先级（UP）", "RDMA user priority (UP)")}<input name="RDMAPriority" readonly value="3"></label>
  <small><span class="priorityHint">${tr("RDMA 数据 · DSCP 26 → UP 3 → 队列 3", "RDMA data · DSCP 26 → UP 3 → queue 3")}${server ? tr(" · RoCE ToS 106（ECN 位 2）", " · RoCE ToS 106 (ECN bits 2)") : ""}</span><br>

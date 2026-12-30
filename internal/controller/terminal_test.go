@@ -30,6 +30,8 @@ func TestCLIRecorder(t *testing.T) {
 		{"leaf (config) # ", "show version\n", "show version"},
 		{"Password: ", "never-record-me\r", ""},
 		{"ops@node:~$ ", "df -h\r", "df -h"},
+		{"ops@node:~$ ", "\x1b[200~systemctl -a | grep roce-cher\x1b[201~\r", "systemctl -a | grep roce-cher"},
+		{"ops@node:~$ ", "\x1b[200~echo password=private\x1b[201~\r", hiddenCLI},
 		{"<leaf>", "local-user admin password simple example\r", hiddenCLI},
 		{"# ", "curl -H 'Authorization: Bearer abc'\r", hiddenCLI},
 		{"# ", "\x1b[A\r", hiddenCLI},
@@ -47,6 +49,135 @@ func TestCLIRecorder(t *testing.T) {
 		if strings.Join(got, "|") != tc.want {
 			t.Errorf("prompt %q got %q want %q", tc.prompt, got, tc.want)
 		}
+	}
+}
+
+func TestCLIBashHistory(t *testing.T) {
+	const prompt = "\x1b[?2004h[ops@node-15-1 ~]$ "
+	const first = "systemctl -a | grep roce-cher"
+	const second = "systemctl status roce-checker"
+	var c cliRecorder
+	c.output([]byte(prompt))
+	c.input([]byte("\x1b[A"))
+	c.output([]byte(second))
+	c.input([]byte("\x1b[A"))
+	// Readline keeps the common prefix and rewrites the suffix in place.
+	for _, b := range []byte(strings.Repeat("\b", 19) + "-a | grep roce-cher") {
+		c.output([]byte{b})
+	}
+	if got := c.input([]byte("\r")); len(got) != 1 || got[0] != first {
+		t.Fatalf("first submission: %q", got)
+	}
+	c.output([]byte("\r\n" + prompt))
+	if got := c.input([]byte(second + "\r")); len(got) != 1 || got[0] != second {
+		t.Fatalf("second submission: %q", got)
+	}
+}
+
+func TestCLIBashHistoryDifferentLengths(t *testing.T) {
+	const status = "systemctl status roce-checker"
+	// Readline reuses the shared prefix. ICH and DCH adjust the display
+	// width at the cursor before the replacement text arrives.
+	for _, tc := range []struct{ name, edit, suffix string }{
+		{"insert", "\x1b[3@", "-a | grep roce-checker"},
+		{"delete", "\x1b[2P", "-a|grep roce-cher"},
+		{"one", "\x1b[P", "-a |grep roce-cher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c cliRecorder
+			c.output([]byte("\r\n\x1b[?2004h[ops@node ~]$ "))
+			c.input([]byte("\x1b[A"))
+			c.output([]byte(status))
+			c.input([]byte("\x1b[A"))
+			for _, b := range []byte(strings.Repeat("\b", 19) + tc.edit + tc.suffix) {
+				c.output([]byte{b})
+			}
+			if got := c.input([]byte("\r")); len(got) != 1 || got[0] != "systemctl "+tc.suffix {
+				t.Fatalf("up twice: %q", got)
+			}
+			c.output([]byte("\r\n\x1b[?2004h[ops@node ~]$ "))
+			c.input([]byte("\x1b[A"))
+			c.output([]byte(status))
+			if got := c.input([]byte("\r")); len(got) != 1 || got[0] != status {
+				t.Fatalf("next submission: %q", got)
+			}
+		})
+	}
+}
+
+func TestCLIReverseSearch(t *testing.T) {
+	const prompt = "[root@node001 ~]#"
+	const search = "(reverse-i-search)\x60"
+	var c cliRecorder
+	c.output([]byte("\x1b[?2004h" + prompt))
+	c.input([]byte{18})
+	c.output([]byte("\r" + search + "': "))
+	// Readline highlights the matching letters and returns to their start.
+	c.input([]byte("g"))
+	c.output([]byte("\b\b\bg': systemctl -a | \x1b[7mg\x1b[27mrep roce-cher" + strings.Repeat("\b", 14)))
+	for n, key := range []string{"r", "e", "p"} {
+		c.input([]byte(key))
+		c.output([]byte(strings.Repeat("\b", 18) + "\x1b[1@" + key + "': systemctl -a | \x1b[7m" + "grep"[:n+2] + "\x1b[27m" + strings.Repeat("\b", n+2)))
+	}
+	if got := c.input([]byte("\r")); len(got) != 1 || got[0] != "systemctl -a | grep roce-cher" {
+		t.Fatal(got)
+	}
+	// Repeated Ctrl-R can rewrite the middle and leave a shared suffix.
+	c.output([]byte("\r\n" + prompt))
+	c.input([]byte("\x12sys"))
+	c.output([]byte("\r" + search + "sys': systemctl status roce-checker" + strings.Repeat("\b", 29)))
+	c.input([]byte("\x12"))
+	c.output([]byte("\x1b[7msys\x1b[27mtemctl -a | grep roce-ch\r" + search + "sys': "))
+	if got := c.input([]byte("\r")); len(got) != 1 || got[0] != "systemctl -a | grep roce-cher" {
+		t.Fatal(got)
+	}
+	for _, tc := range []struct{ screen, want string }{
+		{search + "status': systemctl status roce-checker", "systemctl status roce-checker"},
+		{search + "token': echo token=private", hiddenCLI},
+		{"(failed reverse-i-search)\x60absent': pwd", hiddenCLI},
+		{search + "absent': ", hiddenCLI},
+		{search + "x': " + strings.Repeat("x", maxCLI+1), hiddenCLI},
+		{"Password: ", hiddenCLI},
+	} {
+		c.output([]byte("\r\n" + prompt))
+		c.input([]byte("\x12status"))
+		c.output([]byte("\r" + tc.screen + "\x1b[K"))
+		if got := c.input([]byte("\r")); len(got) != 1 || got[0] != tc.want {
+			t.Fatal(got)
+		}
+	}
+	c.output([]byte("\r\n" + prompt))
+	c.input([]byte("\x12private"))
+	c.output([]byte("\r" + search + "private': echo private"))
+	if got := c.input([]byte("\x07\r")); len(got) != 0 {
+		t.Fatal("canceled search recorded")
+	}
+}
+
+func TestCLIReadlineRedraw(t *testing.T) {
+	for _, tc := range []struct{ name, echo, suffix, want string }{
+		{"bell", "systemctl -a | grep roce\a", "-cher", "systemctl -a | grep roce-cher"},
+		{"erase", "ls -la\b\b\b\b\x1b[K", "", "ls"},
+		{"multiple", "ls\b\bip\b\bdf", " -h", "df -h"},
+		{"partial", "ls -la\b\b", "", hiddenCLI},
+		{"past-prompt", "x\b\bdate", "", hiddenCLI},
+		{"unknown-cursor", "ls\x1b[2Ddf", "", hiddenCLI},
+		{"oversize-insert", "ls\x1b[99999999999999999999@df", "", hiddenCLI},
+		{"delete-outside-line", "ls\b\x1b[2P", "", hiddenCLI},
+		{"secret-after-insert", "echo xxxx\b\b\b\b\x1b[9@token=private", "", hiddenCLI},
+		{"secret", "echo xxxx\b\b\b\btoken=private", "", hiddenCLI},
+		{"unknown-width", "界\bX", "", hiddenCLI},
+		{"no-echo", "\a", "", hiddenCLI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c cliRecorder
+			c.output([]byte("ops@node:~$ "))
+			c.input([]byte("\t"))
+			c.output([]byte(tc.echo))
+			if got := c.input([]byte(tc.suffix + "\r")); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -254,6 +385,12 @@ func TestConsoleHistory(t *testing.T) {
 	if err := a.begin(202); err != nil {
 		t.Fatal(err)
 	}
+	path := fmt.Sprintf("operations?console=%d", a.id)
+	var live commandPage
+	qosCall(t, h, "GET", path, scenarioToken, nil, 200, &live)
+	if live.Status != 202 || live.Target != a.target || len(live.Items) != 0 {
+		t.Fatal(live)
+	}
 	if err := a.commands(strings.Fields(strings.Repeat("display-clock ", 201))); err != nil {
 		t.Fatal(err)
 	}
@@ -275,9 +412,8 @@ func TestConsoleHistory(t *testing.T) {
 	if len(page.Items) != 2 || page.Items[0].Line != "display clock" || page.Items[1].Line != hiddenCLI {
 		t.Fatal(page)
 	}
-	path := fmt.Sprintf("operations?console=%d", a.id)
 	qosCall(t, h, "GET", path, scenarioToken, nil, 200, &page)
-	if len(page.Items) != 200 || page.After == 0 {
+	if len(page.Items) != 200 || page.After == 0 || page.Status != 200 || page.CommandCount != 201 || page.Target != a.target+" · 2s" {
 		t.Fatal(len(page.Items), page.After)
 	}
 	qosCall(t, h, "GET", fmt.Sprintf("%s&after=%d", path, page.After), scenarioToken, nil, 200, &page)
@@ -321,6 +457,7 @@ func TestTerminalAuditFailure(t *testing.T) {
 }
 
 func TestTerminalSSH(t *testing.T) {
+	const searchEcho = "\r(reverse-i-search)\x60grep': systemctl -a | grep roce-cher"
 	i, h := testController(t)
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -402,11 +539,27 @@ func TestTerminalSSH(t *testing.T) {
 				if ssh.Unmarshal(req.Payload, &size) != nil || size.Cols != 132 || size.Rows != 52 {
 					return
 				}
-				cmd, err := bufio.NewReader(ch).ReadString('\r')
+				reader := bufio.NewReader(ch)
+				cmd, err := reader.ReadString('\r')
 				if err != nil || cmd != "ip link\r" {
 					return
 				}
-				io.WriteString(ch, "ok\r\n")
+				io.WriteString(ch, "ok\r\nops@node:~$ ")
+				search := make([]byte, len("\x12grep"))
+				if _, err := io.ReadFull(reader, search); err != nil || string(search) != "\x12grep" {
+					return
+				}
+				// Enter must wait for the remote shell to select a line.
+				time.Sleep(20 * time.Millisecond)
+				io.WriteString(ch, searchEcho)
+				if enter, err := reader.ReadByte(); err != nil || enter != '\r' {
+					return
+				}
+				io.WriteString(ch, "\r\nops@node:~$ ")
+				// Close as soon as the last command arrives, without echoing it.
+				if last, err := reader.ReadString('\r'); err != nil || last != "exit\r" {
+					t.Errorf("missing final SSH command: %v", err)
+				}
 				return
 			}
 		}
@@ -466,8 +619,36 @@ func TestTerminalSSH(t *testing.T) {
 		if err := ws.WriteMessage(websocket.BinaryMessage, []byte("ip link\r")); err != nil {
 			t.Fatal(err)
 		}
-		terminalRead(t, ws, "ok\r\n")
+		terminalRead(t, ws, "ok\r\nops@node:~$ ")
+		frames := []string{"\x12grep\r"}
+		if mode == "join" {
+			frames = []string{"\x12", "grep\r"}
+		}
+		for _, frame := range frames {
+			if err := ws.WriteMessage(websocket.BinaryMessage, []byte(frame)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		terminalRead(t, ws, searchEcho+"\r\nops@node:~$ ")
+		for _, data := range []string{"exit", "\r"} {
+			if err := ws.WriteMessage(websocket.BinaryMessage, []byte(data)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err := ws.ReadMessage(); err == nil {
+			t.Fatal("expected SSH session to close")
+		}
 		ws.Close()
+		var opID int64
+		if err := i.db.QueryRow("SELECT max(id) FROM operations WHERE action='console.session'").Scan(&opID); err != nil {
+			t.Fatal(err)
+		}
+		var commands commandPage
+		qosCall(t, h, "GET", fmt.Sprintf("operations?console=%d", opID), scenarioToken, nil, 200, &commands)
+		if len(commands.Items) != 3 || commands.Items[0].Line != "ip link" ||
+			commands.Items[1].Line != "systemctl -a | grep roce-cher" || commands.Items[2].Line != "exit" {
+			t.Fatalf("%s final command missing: %+v", mode, commands)
+		}
 	}
 	if _, err := i.db.Exec("UPDATE managed_nodes SET host_key=? WHERE id=1", i.signer.PublicKey().Marshal()); err != nil {
 		t.Fatal(err)

@@ -875,6 +875,10 @@ const cards = Number(n),
         await loc(".ecnWarning").waitFor();
         assert.match(await page.innerText(".ecnWarning"), /\S+ \(NP\/RP\).*enable\/3.*PFC/);
         await loc(".ecnWarning").evaluate(warning => {
+          const style = getComputedStyle(warning);
+          if (!parseFloat(style.borderTopWidth) || !parseFloat(style.borderRadius) ||
+              !parseFloat(style.paddingTop) || style.backgroundColor === "rgba(0, 0, 0, 0)")
+            throw Error("ECN warning card is missing its border, padding or background");
           const form = warning.closest("form");
           const scope = form.querySelector(".coverage").getBoundingClientRect().left;
           const field = form.querySelector("[name=RDMAPriority]").getBoundingClientRect().left;
@@ -1049,6 +1053,27 @@ const cards = Number(n),
       await page.click("#close");
     }
     if (scenario === "dual") {
+      // Fully occupied switches still count as deployed. Two ports on
+      // one card, a virtual function and a pending node add no new HCAs.
+      await mockView(view => {
+        for (const d of view.Devices) {
+          if (!d.Driver.startsWith("linux"))
+            for (const port of d.Snapshot.Interfaces) port.State = "up";
+        }
+        const server = view.Devices.find(d => d.Name === "node-1");
+        const nic = server.Snapshot.Interfaces[0];
+        server.Snapshot.Interfaces.push(
+          {...nic, Name:"second-port", PCI:nic.PCI.replace(/\.0$/, ".1")},
+          {...nic, Name:"vf", PCI:"0000:ff:00.0", VirtualFunction:true},
+        );
+        view.Devices.push({...server, ID:1001, Name:"pending", ConnectionStatus:"pending"});
+      }, {times:1});
+      await go("/");
+      await loc(".accessNumbers").waitFor();
+      assert.deepEqual(await loc(".accessNumbers strong").allTextContents(), ["1","2","2","4"]);
+      assert(await loc(".expansionNumbers").isHidden());
+      await loc(".accessCapacity summary").click();
+      assert.deepEqual(await loc(".expansionNumbers strong").allTextContents(), ["0","0","0","0"]);
       // Adding a Leaf needs one port on A0 and two on A1. Reserve both
       // planned links even while down, and exclude unknown or busy ports.
       await mockView(view => {
@@ -1063,7 +1088,9 @@ const cards = Number(n),
       }, {times:1});
       await go("/");
       await loc(".accessNumbers").waitFor();
-      assert.deepEqual(await loc(".accessNumbers strong").allTextContents(), ["24", "6", "78", "102"]);
+      assert.deepEqual(await loc(".accessNumbers strong").allTextContents(), ["2", "2", "2", "4"]);
+      await loc(".accessCapacity summary").click();
+      assert.deepEqual(await loc(".expansionNumbers strong").allTextContents(), ["24", "6", "78", "102"]);
       await go("/");
       await loc("#assets .strip").waitFor();
       // Overview counts include unclassified switches and verified extra links.
@@ -1135,12 +1162,15 @@ const cards = Number(n),
       assert(await loc(".roceOverview").evaluate(el => el.scrollWidth <= el.clientWidth));
       await page.setViewportSize({width:1366, height:900});
       const capacityBox = loc(".inventoryOverview .accessCapacity");
-      const estimates = capacityBox.locator(".accessNumbers strong");
+      const deployed = capacityBox.locator(".accessNumbers strong");
+      assert.deepEqual(await deployed.allTextContents(), ["1", "2", "2", "4"]);
+      await capacityBox.locator("summary").click();
+      const estimates = capacityBox.locator(".expansionNumbers strong");
       // Two 16-port Leaves, three occupied ports each. Only A has a Spine.
       assert.deepEqual(await estimates.allTextContents(), ["26", "15", "225", "251"]);
       await capacityBox.locator("select").selectOption("2");
       assert.deepEqual(await estimates.allTextContents(), ["12", "15", "105", "117"]);
-      await capacityBox.locator("summary").click();
+      assert.deepEqual(await deployed.allTextContents(), ["1", "2", "2", "4"]);
       assert.match(await capacityBox.locator("tbody").innerText(), /SPINE-A0.*15.*1.*15.*15.*7/s);
       await capacityBox.locator("summary").click();
       assert.match(await loc(".switchUsage a").first().innerText(), /LEAF-A0.*19%/s);
@@ -1376,6 +1406,28 @@ const cards = Number(n),
           process.env.SCENARIO_TOKEN,
         ),
       );
+      // Simulate opening a stale zero-command row, then submitting the
+      // final command and closing SSH while the detail dialog stays open.
+      const op = { ID: 9001, Actor: "ops", At: 100, Action: "console.session", Target: "test", Status: 202 };
+      await page.route("**/api/v1/operations?*", route => route.fulfill({json:{Items:[op]}}), {times:1});
+      await page.selectOption("#auditFilters [name=group]", "console");
+      await page.click("#auditFilters [type=submit]");
+      const session = loc('#auditRows [aria-label*="#9001 "]');
+      await session.waitFor();
+      const cursors = [];
+      await page.route("**/api/v1/operations?console=9001&*", route => {
+        cursors.push(new URL(route.request().url()).searchParams.get("after"));
+        return route.fulfill({json:cursors.length === 1
+          ? {Status:202, Target:"test", Items:[{ID:41, At:101, Line:"pwd"}], After:0}
+          : {Status:200, Target:"test · 3s", Items:[{ID:45, At:103, Line:"exit"}], After:0}});
+      }, {times:2});
+      await session.click();
+      await loc(".cliAudit pre").filter({hasText:"exit"}).waitFor();
+      assert.deepEqual(cursors, ["0", "41"]);
+      assert.match(await page.innerText(".cliAudit pre"), /pwd\n.*exit/);
+      assert.match(await page.innerText(".cliAudit strong"), /操作命令 · 2/);
+      await page.click("#auditDetail button:not([hidden])");
+      assert.match(await page.innerText("#auditRows"), /操作命令 · 2/);
       await page.click("#dismiss");
       await page.click("#settings");
       await page.click("#openAccess");

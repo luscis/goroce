@@ -420,18 +420,19 @@ section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 .inventoryOverview summary { color:var(--warning) }
 .inventoryOverview>details>div { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));max-height:200px;overflow:auto }
 .accessCapacity { margin-top:15px;color:var(--secondary);font-size:13px }
-.accessNumbers { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px }
-.accessNumbers>div { border-left:2px solid var(--control);padding-left:12px }
-.accessNumbers>div:last-child { border-color:var(--blue) }
-.accessNumbers strong { display:block;font-size:21px;color:var(--heading);margin-top:3px;font-variant-numeric:tabular-nums }
-.accessNumbers>div:last-child strong,.accessCapacity summary { color:var(--blue) }
+.expansionNumbers { margin-top:14px }
+.capacityMetrics { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px }
+.capacityMetrics>div { border-left:2px solid var(--control);padding-left:12px }
+.capacityMetrics>div:last-child { border-color:var(--blue) }
+.capacityMetrics strong { display:block;font-size:21px;color:var(--heading);margin-top:3px;font-variant-numeric:tabular-nums }
+.capacityMetrics>div:last-child strong,.accessCapacity summary { color:var(--blue) }
 .accessOptions,.accessOptions label { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
 .accessOptions { margin-top:12px;gap:8px 18px }
 .accessOptions select { min-height:28px;font-size:12px;padding:3px 6px }
 .accessOptions small { font-size:12px;color:var(--muted) }
 .accessCapacity details p { margin:10px 0;line-height:1.6 }
 @media(max-width:1050px) {
-  .accessNumbers { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .capacityMetrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
 .inventoryOverview details a { min-width:0;padding:8px 0 }
 .inventoryOverview .deviceName,.switchUsage .deviceName { min-width:0;overflow:hidden;text-overflow:ellipsis }
@@ -499,6 +500,13 @@ section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 .qos label :is(input,select),#prefBody input:not([type=checkbox]) { background:#13161b;color:var(--heading) }
 .qos .saved,.qos [role=status] { color:var(--blue) }
 .qos .saved { white-space:pre-line }
+.qos .ecnWarning {
+  margin:0;
+  border-color:color-mix(in srgb,var(--danger) 35%,var(--panel));
+  background:color-mix(in srgb,var(--danger) 7%,var(--panel));
+  text-align:start;
+  overflow-wrap:anywhere;
+}
 dialog { background:var(--panel);border-color:var(--control);box-shadow:0 25px 85px #000c }
 dialog::backdrop { background:#000a;backdrop-filter:blur(4px) }
 dialog.actionDialog { width:min(480px,92vw);max-height:90dvh;overflow:auto }

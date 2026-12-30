@@ -237,7 +237,7 @@ With `audit` or administrator access, filter **Settings → Audit** by **Console
 
 List sessions with `GET /api/v1/operations?group=console`. Pass the numeric audit ID to `GET /api/v1/operations?console=<ID>` for up to 200 commands. If `After` is positive, pass it as `after` for the next page. Check the terminal for execution results. A command audit write failure terminates the connection.
 
-GoRoCE records recognizable submitted lines and discards terminal output. Login and password prompts are skipped. Common sensitive options, lines over 2048 bytes, unfamiliar prompts and ambiguous edits appear as `[redacted]`. Input reconstruction and masking are best effort. Keep passwords and tokens out of command lines.
+GoRoCE records recognizable submitted lines and discards terminal output. When you recall a command in Bash with the Up arrow or Ctrl+R and press Enter, GoRoCE uses the shell echo to reconstruct the submitted command. It does not record search terms separately. Login and password prompts are skipped. Common sensitive options, lines over 2048 bytes, unfamiliar prompts and ambiguous edits appear as `[redacted]`. Input reconstruction and masking are best effort. Keep passwords and tokens out of command lines.
 
 ### Token login and auditing
 
@@ -301,9 +301,11 @@ On the dashboard, expand **Needs review** to search by device, interface or reas
 
 ![A sends RDMA data on UP 3. After a switch marks congestion, B’s NP sends a CNP on UP 6 and A’s RP slows the affected UP 3 flow.](images/roce-priorities.en.png)
 
-**Device enrollment** estimates additional HCAs in the selected environment. Choose one port per card (default) or two on the same Leaf. Spare ports are counted separately on each Leaf, excluding known cabling, unknown states and failed scans. A plan with no enrolled switches uses unallocated planned ports.
+**Device enrollment** shows deployed Spines, Leaves, servers and physical HCAs in the selected environment. Counts use the last successful snapshots and identified switch roles. Pending and unscanned servers are excluded. Each dual-port card counts once and virtual functions are excluded. A plan without enrolled devices shows planned counts.
 
-Expand **Expansion estimates by Spine**. Each Spine can accept as many Leaves as its free ports allow after dividing by the uplinks per Leaf and rounding down. The lowest limit applies to the group. Independent groups add capacity. A new Leaf uses the smallest port count in its group, with all ports beyond the uplinks available for HCAs. Total additional HCAs include existing spare capacity. Groups with insufficient data are excluded. Check port speeds, optics and reservations before cabling.
+Expand **Expansion estimates** to see spare capacity. Choose one port per card (default) or two on the same Leaf. Spare ports are counted separately on each Leaf, excluding known cabling, unknown states and failed scans. A plan with no enrolled switches uses unallocated planned ports.
+
+The table lists estimates by Spine. Each Spine can accept as many Leaves as its free ports allow after dividing by the uplinks per Leaf and rounding down. The lowest limit applies to the group. Independent groups add capacity. A new Leaf uses the smallest port count in its group, with all ports beyond the uplinks available for HCAs. Total additional HCAs include existing spare capacity. Groups with insufficient data are excluded. Check port speeds, optics and reservations before cabling.
 
 **Switch port usage** uses the last successful scan of each switch in the selected environment, including switches without a plane. Usage is the number of ports with a link up divided by all reported ports. Down ports count as free but may still be cabled. Unknown states appear separately. Switches without port data do not affect the totals. Expand **View by switch** to compare usage, check for failed scans and open a switch’s ports. In a planned fabric with no enrolled switches, the panel uses planned cabling.
 
@@ -336,6 +338,7 @@ The Chinese interface uses **接线发现** for LLDP discovery. In either langua
 
 ### Docker integration lab
 
+- [Eight-rail, dual-plane lab on 167](../tests/lab/128x8.md) with 128 servers, eight HCAs per server and 50 switches including two shared Cores. [Open the console directly](https://192.168.236.167:8083/login). Enrollment and verification run on port 18083 on the controller host.
 - [Local enrollment on port 8080, LLDP topology discovery, and bonding checklist](deployment-checklist.md)
 - [Deployment and acceptance tests](../tests/lab/README.md) for 32 servers, 16 FakeNOS switches, and a dedicated lab database
 

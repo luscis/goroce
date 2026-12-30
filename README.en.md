@@ -101,6 +101,7 @@ just the two node programs. See the [release guide](docs/release.md).
 
 ## Lab validation
 
+- [Eight-rail, dual-plane lab on 167 (Chinese)](tests/lab/128x8.md) covers configuration, startup and verification for 128 servers with eight HCAs each, 32 Leaf switches, 16 Spine switches and two shared Core switches.
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.
 - **Congestion alerts.** Review three sampling intervals before the alert and two after it, typically six and four seconds respectively. Compare inputs at the exit peak, check for early throttling and competing exits, and trace up to three switch tiers to a physical NIC.
 

@@ -142,6 +142,15 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     ])
       el.hidden = true;
     $("#dest").selectedIndex = Math.floor(hosts.length / 2);
+    if (switches.some(sharedCore)) {
+      const mode = document.createElement("select");
+      mode.id = "routeScope";
+      mode.setAttribute("aria-label", tr("路径范围", "Path scope"));
+      mode.add(new Option(tr("同轨道", "Same rail"), "rail"));
+      mode.add(new Option(tr("跨平面 · 共享 Core", "Cross-plane · Shared Core"), "cross"));
+      mode.onchange = () => routes(true);
+      $("#dest").after(mode);
+    }
     $("#reverse").onclick = () => {
       const a = $("#source"),
         b = $("#dest");
@@ -775,7 +784,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     );
     const examples = Examples?.length
       ? table(
-          [tr("主机对示例", "Example host pairs"), tr("经过该端口 / 平面内总路径", "Via port / total in plane")],
+          [tr("主机对示例", "Example host pairs"), tr("经过该端口 / 涉及该平面的总路径", "Via port / total involving this plane")],
           Examples.map((p) => [esc(deviceLabel(p.A)) + " ↔ " + esc(deviceLabel(p.B)), p.Paths + " / " + p.PlanePaths]),
         )
       : tr("未找到经过该端口的活动主机间路径。", "No active host-to-host paths found through this port.");
@@ -1027,7 +1036,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
   const eventFilter = () => filters.find(b => b.getAttribute("aria-pressed") === "true")?.value || "";
   $("#eventSearch").closest(".liveSearch").prepend(...filters);
   const getPort = (n, p) => snapshot[n]?.find((x) => x.Port === p);
-  function routes() {
+  function routes(reset = false) {
+    const cross = $("#routeScope")?.value === "cross";
     const a = $("#source").value,
       b = $("#dest").value;
     if (a === b) {
@@ -1046,15 +1056,14 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       const targets = access.filter(
         (d) =>
           d.Name === b &&
-          d.Rail === c.Rail &&
-          d.Plane === c.Plane &&
+          (cross ? d.Plane !== c.Plane : d.Rail === c.Rail && d.Plane === c.Plane) &&
           (!d.Bond || d.MemberState === "active"),
       );
       if (!targets.length)
         rows.push([
           domain(c),
           esc(deviceLabel(a) + " → " + deviceLabel(b)),
-          tr("未发现同平面活动端口", "No active ports in this plane"),
+          cross ? tr("未发现其他平面活动端口", "No active ports in other planes") : tr("未发现同平面活动端口", "No active ports in this plane"),
         ]);
       for (const d of targets) {
         const starts = uplinks.filter((u) => u.Leaf === c.Leaf),
@@ -1067,31 +1076,31 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           ),
         ];
         // A Core may connect the two sets of Spines without a common Spine.
-        const viaCore = [];
+        const viaCore = new Set();
         const coreLinks = new Set();
         if (!common.length && c.Leaf !== d.Leaf && cores) {
-          const toward = (links) => uplinks.filter((u) => links.some((v) => v.Spine === u.Leaf));
+          const toward = (links) => uplinks.filter((u) =>
+            sharedCore(byName.get(u.Spine)) === cross && links.some((v) => v.Spine === u.Leaf));
           const right = toward(ends);
           for (const l of toward(starts)) {
             for (const r of right) {
               if (l.Spine !== r.Spine) continue;
-              viaCore.push([l.Leaf, l.Spine, r.Leaf].map(deviceLabel).join(" → "));
+              viaCore.add([l.Leaf, l.Spine, r.Leaf].map(deviceLabel).join(" → "));
               coreLinks.add(l);
               coreLinks.add(r);
             }
           }
         }
-        const hops = [
+        const middle = viaCore.size ? [...viaCore] : [
+          common.map(deviceLabel).join(" / ") ||
+            (cross ? tr("无共享 Core", "No shared Core") : tr("无共同 Spine", "No common spine")),
+        ];
+        const paths = middle.map((hop) => [
           endpointLabel(a, netdev(c)),
           deviceLabel(c.Leaf),
-          ...(c.Leaf === d.Leaf
-            ? []
-            : [
-                common.map(deviceLabel).join(" / ") || [...new Set(viaCore)].join(" / ") || tr("无共同 Spine", "No common spine"),
-                deviceLabel(d.Leaf),
-              ]),
+          ...(c.Leaf === d.Leaf ? [] : [hop, deviceLabel(d.Leaf)]),
           endpointLabel(b, netdev(d)),
-        ];
+        ].map(esc).join(" → "));
         const checks = [
           getPort(a, netdev(c)),
           getPort(b, netdev(d)),
@@ -1108,8 +1117,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
             );
         const bad = checks.filter((x) => !x || warn(x));
         rows.push([
-          domain(c),
-          hops.map(esc).join(" → "),
+          cross ? domain(c) + " → " + domain(d) : domain(c),
+          paths.join("<br>"),
           bad.length
             ? bad
                 .map((x) =>
@@ -1118,7 +1127,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
                     : tr("未知", "Unknown"),
                 )
                 .join("<br>")
-            : c.Leaf !== d.Leaf && !common.length && !viaCore.length
+            : c.Leaf !== d.Leaf && !common.length && !viaCore.size
               ? tr("不可达", "Unreachable")
               : tr("正常", "Healthy"),
         ]);
@@ -1135,6 +1144,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         tr("巡检", "Health"),
       ],
       rows,
+      reset,
     );
   }
   const subjects = new Set();

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -304,6 +305,21 @@ func relayTerminal(ctx context.Context, ws *websocket.Conn, term driver.Terminal
 			continue
 		}
 		ws.SetReadDeadline(time.Now().Add(idle))
+		if end := bytes.IndexAny(data, "\r\n"); end >= 0 {
+			// A client can coalesce a history key and Enter. Let the device
+			// echo the selection, but keep Enter behind the audit commit.
+			if end > 0 && lines.needsEcho(data[:end]) {
+				lines.input(data[:end])
+				if _, err := term.Write(data[:end]); err != nil {
+					return 502
+				}
+				data = data[end:]
+			}
+			lines.waitEcho(ctx)
+			if ctx.Err() != nil {
+				return 200
+			}
+		}
 		commands := lines.input(data)
 		if len(commands) > 128 {
 			return 413

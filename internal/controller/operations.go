@@ -235,8 +235,11 @@ type commandEntry struct {
 	Line   string
 }
 type commandPage struct {
-	Items []commandEntry
-	After int64
+	Items        []commandEntry
+	After        int64
+	Status       int    `json:",omitempty"`
+	Target       string `json:",omitempty"`
+	CommandCount int    `json:",omitempty"`
 }
 
 func (a accessControl) consoleHistory(w http.ResponseWriter, r *http.Request) {
@@ -245,6 +248,16 @@ func (a accessControl) consoleHistory(w http.ResponseWriter, r *http.Request) {
 	after, cursorErr := strconv.ParseInt(q.Get("after"), 10, 64)
 	if err != nil || id <= 0 || q.Has("after") && (cursorErr != nil || after < 0) {
 		http.Error(w, "无效的终端审计编号", 400)
+		return
+	}
+	// Read status first. A finished session has already committed its final
+	// command; a live one needs another read even if this page is empty.
+	page := commandPage{Items: []commandEntry{}}
+	err = a.db.QueryRowContext(r.Context(), `SELECT status,target,
+ (SELECT count(*) FROM console_commands WHERE operation=o.id)
+ FROM operations o WHERE id=? AND action='console.session'`, id).Scan(&page.Status, &page.Target, &page.CommandCount)
+	if err != nil && err != sql.ErrNoRows {
+		http.Error(w, "审计记录读取失败", 500)
 		return
 	}
 	const limit = 200
@@ -256,7 +269,6 @@ func (a accessControl) consoleHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	page := commandPage{Items: []commandEntry{}}
 	for rows.Next() {
 		if len(page.Items) == limit {
 			page.After = page.Items[limit-1].ID

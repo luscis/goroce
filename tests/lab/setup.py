@@ -1,9 +1,21 @@
-"""Generate a two-plane lab with a dual-port LACP example. Run on the Docker host from a private directory."""
+"""Generate a two-plane GoRoCE lab. Run on the Docker host from a private directory."""
 
 from pathlib import Path
-import json, secrets, subprocess, os
+import argparse, json, secrets, subprocess, os
 
 os.umask(0o077)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--profile", choices=("32x2", "128x8"), default="32x2",
+                    help="servers x single-rail HCAs per server (default: 32x2 with LACP)")
+parser.add_argument("--plan-only", action="store_true", help="print the inventory without writing files")
+args = parser.parse_args()
+large = args.profile == "128x8"
+project = "goroce128" if large else "goroce167"
+rails, downlinks, spines = (8, 32, 8) if large else (2, 8, 4)
+groups = 4
+leaves = groups * (rails // 2)
+parallel = downlinks // spines
+ssh_base, http_base = (29001, 30001) if large else (27001, 28001)
 
 
 def write(path, obj):
@@ -18,11 +30,6 @@ def key(path, kind):
     return " ".join(Path(path + ".pub").read_text().split()[:2])
 
 
-client = key("client", "ed25519")
-for role in ("auth", "operator", "reviewer"):
-    if not Path(role).exists():
-        Path(role).write_text(secrets.token_hex(24))
-secret = Path("auth").read_text()
 switches = []
 hosts = []
 links = []
@@ -35,7 +42,7 @@ known = []
 aliases = []
 for plane in "ab":
     for role in ("leaf", "spine"):
-        for i in range(4):
+        for i in range(leaves if role == "leaf" else spines):
             name = f"{role}-{plane}{i}"
             switches.append(
                 dict(
@@ -56,19 +63,20 @@ def cable(a, p, b, q):
     ports[b][q] = [a, p]
 
 
-for i in range(32):
+for i in range(groups * downlinks):
     name = f"node-{i+1:03}"
     ports[name] = {}
     rows = []
     nics[name] = {}
-    for r, plane in enumerate("ab"):
-        leaf = f"leaf-{plane}{i//8}"
-        bus = (65, 129)[r]
+    for r in range(rails):
+        plane = "ab"[r % 2]
+        leaf = f"leaf-{plane}{(r // 2) * groups + i // downlinks}"
+        bus = 17 + 32 * r if large else (65, 129)[r]
         # Both functions of the first HCA terminate on the same Leaf.
-        lacp = name == "node-004" and r == 0
+        lacp = not large and name == "node-004" and r == 0
         for fn in range(2 if lacp else 1):
             dev = f"enp{bus}s0f{fn}"
-            port = 9 if fn else i % 8 + 1
+            port = downlinks + 1 if fn else i % downlinks + 1
             row = dict(card=f"hca-{r}", rail=str(r), netdev=dev, port=fn + 1,
                        leaf=leaf, leafport=port)
             nic = dict(PCI=f"0000:{bus:02x}:00.{fn}")
@@ -84,22 +92,69 @@ for i in range(32):
             cable(name, dev, leaf, f"Eth1/{port}")
     hosts.append(dict(name=name, connections=rows))
 for plane in "ab":
-    for i in range(4):
-        for j in range(8):
-            a, b = f"leaf-{plane}{i}", f"spine-{plane}{j//2}"
-            p, q = 33 + j, 2 * i + j % 2 + 1
+    for i in range(leaves):
+        for j in range(downlinks):
+            a, b = f"leaf-{plane}{i}", f"spine-{plane}{j//parallel}"
+            p, q = 33 + j, parallel * i + j % parallel + 1
             links.append(dict(leaf=a, leafport=p, spine=b, spineport=q))
             cable(a, f"Eth1/{p}", b, f"Eth1/{q}")
-write(
-    "plan.yaml", dict(name="docker-167", switches=switches, hosts=hosts, uplinks=links,
-                      serverdefaults=dict(cpus=32, memorygib=128, diskgib=512, hcas=2))
+if large:
+    # Append after the hosts to preserve existing SSH and telemetry ports.
+    # Use disjoint gateway Spines so either Core can carry inter-plane traffic.
+    for i in range(2):
+        core = f"core-{i+1:02}"
+        switches.append(dict(name=core, plane="shared", role="core", ports=64, naming="nexus-nxos"))
+        ports[core] = {}
+        for number, plane in enumerate("ab", 1):
+            name = f"spine-{plane}{i}"
+            spine = next(s for s in switches if s["name"] == name)
+            spine["ports"] += 1
+            links.append(dict(leaf=name, leafport=spine["ports"], spine=core, spineport=number))
+            cable(name, f'Eth1/{spine["ports"]}', core, f"Eth1/{number}")
+
+switch_sizes = {s["name"]: s["ports"] for s in switches}
+plan = dict(name="docker-128x8" if large else "docker-167", switches=switches,
+            hosts=hosts, uplinks=links,
+            serverdefaults=dict(cpus=32, memorygib=128, diskgib=512, hcas=rails))
+if args.plan_only:
+    print(json.dumps(plan, indent=2))
+    raise SystemExit
+if Path("compose.json").exists() and json.loads(Path("compose.json").read_text())["name"] != project:
+    raise SystemExit("Use a separate lab directory for each profile")
+write("plan.yaml", plan)
+client = key("client", "ed25519")
+for role in ("auth", "operator", "reviewer"):
+    if not Path(role).exists():
+        Path(role).write_text(secrets.token_hex(24))
+secret = Path("auth").read_text()
+python = os.getenv("LAB_PYTHON", "/usr/local/bin/python")
+common = dict(
+    image=os.getenv("LAB_IMAGE", "python:3.13-slim"),
+    user="1001:1001",
+    environment={"PYTHONPATH": "/deps", "PYTHONDONTWRITEBYTECODE": "1"},
+    cap_drop=["ALL"],
+    restart="unless-stopped",
 )
+mounts = ["./vendor:/deps:ro", "./node.py:/lab/node.py:ro"]
+if large:
+    for group in ("switches", "servers"):
+        directory = Path("nodes") / group
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chown(directory, 1001, 1001)
+        services[group] = dict(
+            **common, entrypoint=[python, "-u", "/lab/node.py", "--group"],
+            volumes=mounts + [f"./{directory}:/nodes"],
+            network_mode="host", mem_limit="384m", pids_limit=512,
+            healthcheck=dict(test=["CMD-SHELL", "test -f /tmp/ready"],
+                             interval="5s", timeout="3s", retries=24),
+        )
 for i, (name, neighbors) in enumerate(ports.items()):
     server = name.startswith("node")
-    base = Path("nodes") / name
+    group = "servers" if server else "switches"
+    base = Path("nodes") / (group if large else "") / name
     base.mkdir(parents=True, exist_ok=True)
-    sshport = 27001 + i
-    public = key(str(base / "key"), "rsa")
+    sshport = ssh_base + i
+    public = key(str(base / "key"), "ed25519" if large and server else "rsa")
     known.append(f"[127.0.0.1]:{sshport} {public}")
     alias = "sim-" + name
     if server:
@@ -117,27 +172,24 @@ for i, (name, neighbors) in enumerate(ports.items()):
         base / "node.json",
         dict(
             name=name, neighbors=neighbors, server=server, client=client, secret=secret,
+            ssh_port=sshport, http_port=http_base+i,
+            port_count=switch_sizes.get(name, len(neighbors)),
             nics=nics.get(name, {}), switch_ports=switch_ports.get(name, {})
         ),
     )
-    services[name] = dict(
-        image=os.getenv("LAB_IMAGE", "python:3.13-slim"),
-        entrypoint=["/usr/local/bin/python", "-u", "/lab/node.py"],
-        user="1001:1001",
-        environment={"PYTHONPATH": "/deps", "PYTHONDONTWRITEBYTECODE": "1"},
-        volumes=["./vendor:/deps:ro", "./node.py:/lab/node.py:ro", f"./{base}:/node"],
-        ports=[f"127.0.0.1:{sshport}:2222", f"127.0.0.1:{28001+i}:8080"],
-        mem_limit="128m",
-        pids_limit=48,
-        cap_drop=["ALL"],
-        restart="unless-stopped",
-    )
+    if not large:
+        services[name] = dict(
+            **common, entrypoint=[python, "-u", "/lab/node.py"],
+            volumes=mounts + [f"./{base}:/node"],
+            ports=[f"127.0.0.1:{sshport}:2222", f"127.0.0.1:{http_base+i}:8080"],
+            mem_limit="128m", pids_limit=48,
+        )
     for f in base.iterdir():
         os.chown(f, 1001, 1001)
     os.chown(base, 1001, 1001)
-write("compose.json", dict(name="goroce167", services=services))
+write("compose.json", dict(name=project, services=services))
 write("devices.json", devices)
-write("endpoints.json", {d["Name"]: 28001 + i for i, d in enumerate(devices)})
+write("endpoints.json", {d["Name"]: http_base + i for i, d in enumerate(devices)})
 Path("known").write_text("\n".join(known) + "\n")
 Path("ssh_config").write_text(
     "\n".join(aliases)

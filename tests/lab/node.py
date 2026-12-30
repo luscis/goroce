@@ -1,20 +1,32 @@
 """Isolated lab endpoint. No received command is executed on the host."""
 
-import hmac, json, re, socket, sys, threading, time
+import hmac, json, re, runpy, socket, sys, threading, time
 from pathlib import Path
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import paramiko
 
-# A directory argument runs a standalone simulator on loopback outside Docker.
+# Keep a separate module namespace (including locks, counters and API handlers)
+# per device while sharing Python and its dependencies within a role.
+if __name__ == "__main__" and sys.argv[1:] == ["--group"]:
+    Path("/tmp/ready").unlink(missing_ok=True)
+    directories = sorted(Path("/nodes").glob("*/node.json"))
+    if not directories:
+        raise SystemExit("No node configurations in /nodes")
+    for config in directories:
+        runpy.run_path(__file__, init_globals={"node_dir": config.parent})
+    Path("/tmp/ready").touch()
+    print(f"Ready: {len(directories)} devices")
+    threading.Event().wait()
+
+# Both a standalone directory and grouped containers use loopback only.
 local = len(sys.argv) > 1
-root = Path(sys.argv[1]) if local else Path("/node")
+root = globals().get("node_dir") or (Path(sys.argv[1]) if local else Path("/node"))
 cfg = json.loads((root / "node.json").read_text())
 address = "127.0.0.1" if local else "0.0.0.0"
 ssh_port = cfg["ssh_port"] if local else 2222
 http_port = cfg["http_port"] if local else 8080
 name, links = cfg["name"], cfg["neighbors"]
 link_gbps = 100
-key = paramiko.RSAKey.from_private_key_file(str(root / "key"))
 state = root / "state.json"
 settings = json.loads(state.read_text()) if state.exists() else {}
 start = time.monotonic()
@@ -407,20 +419,26 @@ def serve(sock):
         if ch and ssh.ready.wait(8):
             ch.sendall(inventory().encode())
             ch.send_exit_status(0)
-            ch.shutdown_write()
-            ch.recv(1)
             ch.close()
+            # OpenSSH may have sent stdin EOF before reading the snapshot.
+            # Let it acknowledge channel close and disconnect before TCP teardown.
+            tr.join(timeout=8)
 
 
 threading.Thread(
     target=HTTPServer((address, http_port), API).serve_forever, daemon=True
 ).start()
+
+
+def accept_connections(listener):
+    while True:
+        threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+
+
 if cfg["server"]:
-    with socket.create_server((address, ssh_port)) as listener:
-        while True:
-            threading.Thread(
-                target=serve, args=(listener.accept()[0],), daemon=True
-            ).start()
+    key = paramiko.PKey.from_path(root / "key")
+    listener = socket.create_server((address, ssh_port))
+    threading.Thread(target=accept_connections, args=(listener,), daemon=True).start()
 else:
     from fakenos import FakeNOS
 
@@ -439,7 +457,7 @@ else:
     net.start()
     cmds = net.hosts[name].nos.commands
     status = ["Port       Status       Vlan Duplex Speed"]
-    for n in range(1, 65):
+    for n in range(1, cfg.get("port_count", 64) + 1):
         p = f"Eth1/{n}"
         status.append(
             f'{p:<11}{"connected" if p in links else "notconnect":<13}1 full {link_gbps}G'
@@ -470,4 +488,6 @@ else:
         **cmds["show interface status"],
         "output": telemetry,
     }
+
+if __name__ == "__main__":
     threading.Event().wait()

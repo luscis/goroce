@@ -1,0 +1,22 @@
+[Unit]
+Description=GoRoCE 128-server 8-rail simulation
+Requires=docker.service
+After=docker.service
+ConditionPathExists=/opt/goroce-lab-128/lab.db
+
+[Service]
+WorkingDirectory=/opt/goroce-lab-128
+EnvironmentFile=/opt/goroce-lab-128/env
+EnvironmentFile=-/opt/goroce-lab-128/https.env
+Environment=GOROCE_SSH_KNOWN_HOSTS=/opt/goroce-lab-128/known
+Environment=GOMAXPROCS=2
+ExecStart=/opt/goroce-lab-128/goroce serve -token-file /opt/goroce-lab-128/device.token -port 18083 \
+    -db file:lab.db?_pragma=synchronous(NORMAL) -controller-key lab.db.controller-key \
+    -lab-dir . -sync-interval 0 $GOROCE_LAB_HTTPS
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

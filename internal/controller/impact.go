@@ -30,6 +30,8 @@ type pathIndex struct {
 	byHost   map[string][]pathAccess
 	byLeaf   map[string][]pathAccess
 	byRail   map[string][]pathAccess
+	shared   bool
+	all      []pathAccess
 	parallel map[string]map[string]int // lower -> upper -> physical link count
 }
 
@@ -46,6 +48,11 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 	port := func(sw string, n int) endpoint {
 		return endpoint{sw, switches[sw].PortName(n)}
 	}
+	for _, sw := range plan.Switches {
+		if sw.Plane == fabric.SharedPlane {
+			idx.shared = true
+		}
+	}
 	for _, h := range plan.Hosts {
 		for _, c := range h.Connections {
 			if c.Bond != "" && c.MemberState != "active" {
@@ -59,7 +66,11 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 			idx.access[port(c.Leaf, c.LeafPort)] = a
 			idx.byHost[a.host] = append(idx.byHost[a.host], a)
 			idx.byLeaf[a.leaf] = append(idx.byLeaf[a.leaf], a)
-			idx.byRail[a.rail] = append(idx.byRail[a.rail], a)
+			if idx.shared {
+				idx.all = append(idx.all, a)
+			} else {
+				idx.byRail[a.rail] = append(idx.byRail[a.rail], a)
+			}
 		}
 	}
 	for _, u := range plan.Uplinks {
@@ -83,6 +94,7 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 		return 1
 	}
 	coreLink := idx.switches[fixed.Spine].Role == "core"
+	cross := idx.switches[a].Plane != idx.switches[b].Plane
 	n := 0
 	for spine, count := range idx.parallel[a] {
 		if coreLink {
@@ -99,6 +111,11 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 			n += count * idx.parallel[b][spine]
 		}
 		for core, up := range idx.parallel[spine] {
+			// Shared cores provide inter-plane transit only. A normal
+			// three-tier fabric retains its original same-plane paths.
+			if (idx.switches[core].Plane == fabric.SharedPlane) != cross {
+				continue
+			}
 			if coreLink {
 				if core != fixed.Spine {
 					continue
@@ -134,12 +151,23 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 	}
 	hosts := map[string]bool{}
 	pairs := map[[2]string]int{}
+	// All NICs on the same two leaves have the same physical choices.
+	counts := map[[2]string]int{}
 	for _, a := range local {
-		for _, b := range idx.byRail[a.rail] {
-			if a.host == b.host || a.plane != b.plane {
+		targets := idx.byRail[a.rail]
+		if idx.shared {
+			targets = idx.all
+		}
+		for _, b := range targets {
+			if a.host == b.host || !idx.compatible(a, b) {
 				continue
 			}
-			n := idx.branches(a.leaf, b.leaf, u)
+			leaves := [2]string{a.leaf, b.leaf}
+			n, ok := counts[leaves]
+			if !ok {
+				n = idx.branches(a.leaf, b.leaf, u)
+				counts[leaves] = n
+			}
 			if n == 0 {
 				continue
 			}
@@ -157,7 +185,7 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 		// Count the alternatives for this pair independently of the hot port.
 		for _, a := range idx.byHost[pair.A] {
 			for _, b := range idx.byHost[pair.B] {
-				if a.plane == local[0].plane && a.plane == b.plane && a.rail == b.rail {
+				if idx.compatible(a, b) && (a.plane == local[0].plane || b.plane == local[0].plane) {
 					out.Examples[i].PlanePaths += idx.branches(a.leaf, b.leaf, fabric.Uplink{})
 				}
 			}
@@ -167,8 +195,16 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 	return out
 }
 
-// Path counters identify hosts and their adjacent leaves. Match both ends
-// on the same rail. Multiple active members are not proof of which NIC sent.
+// Across planes a matching shared Core is still required by branches.
+func (idx *pathIndex) compatible(a, b pathAccess) bool {
+	if a.plane != b.plane {
+		return idx.shared
+	}
+	return a.rail == b.rail
+}
+
+// Path counters identify hosts and their adjacent leaves. Multiple active
+// members are not proof of which NIC sent.
 func (idx *pathIndex) resolveNICs(s *congestionSnapshot, plane, source string) {
 	if len(s.Ranking) == 0 || s.NICSource != "" {
 		return
@@ -182,11 +218,14 @@ func (idx *pathIndex) resolveNICs(s *congestionSnapshot, plane, source string) {
 		}
 		var tx, rx []pathAccess
 		for _, a := range idx.byHost[hops[0]] {
-			if a.plane != plane || a.leaf != hops[1] {
+			if a.leaf != hops[1] {
 				continue
 			}
 			for _, b := range idx.byHost[hops[len(hops)-1]] {
-				if b.plane != plane || b.leaf != hops[len(hops)-2] || a.rail != b.rail {
+				if b.leaf != hops[len(hops)-2] || (a.plane != plane && b.plane != plane) || !idx.compatible(a, b) {
+					continue
+				}
+				if a.plane != b.plane && idx.branches(a.leaf, b.leaf, fabric.Uplink{}) == 0 {
 					continue
 				}
 				tx = append(tx, a)

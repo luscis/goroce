@@ -162,7 +162,8 @@ const topologyRoles = {
   spine: { code: "S", name: "Spine" },
   core: { code: "C", name: "Core" },
 };
-const badge = (plane) => `<span class="${plane}">${plane}</span>`;
+const sharedCore = (s) => s?.Role === "core" && s.Plane === "shared";
+const badge = (plane) => plane === "shared" ? tr("共享 Core", "Shared Core") : `<span class="${plane}">${plane}</span>`;
 const railNames = (rs) =>
   [...rs]
     .sort()
@@ -204,7 +205,7 @@ function indexFabric() {
   cores = switches.filter((s) => s.Role === "core").length;
   leaves = switches.filter((s) => s.Role === "leaf").length;
   rails = [...new Set(access.map((s) => s.Rail))].sort();
-  planes = [...new Set(switches.map((s) => s.Plane))].sort();
+  planes = [...new Set(switches.filter(s => !sharedCore(s)).map((s) => s.Plane))].sort();
   served = new Map(switches.map((s) => [s.Name, new Set()]));
   railPlane = new Map();
   for (const c of access) {
@@ -384,7 +385,7 @@ function renderHeading(deviceCount, scope) {
         rails.length + " / " + planes.length,
       ],
       ["hca", tr("HCA 接入链路", "HCA access links"), access.length],
-      ["link", tr("Leaf 上联", "Leaf uplinks"), uplinks.length],
+      ["link", cores ? tr("交换机互联", "Switch links") : tr("Leaf 上联", "Leaf uplinks"), uplinks.length],
       ["overview", tr("设备总数", "Devices"), deviceCount],
     ],
   };
@@ -702,6 +703,7 @@ function topologyNodes(devices) {
 // have verified HCA peers but no entry in the planned Spine fabric.
 function accessCapacity(devices) {
   const planned = !discovered && !devices.some(d => !d.Driver.startsWith("linux"));
+  const deployed = {spines: 0, leaves: 0, servers: 0, hcas: 0};
   const reserved = new Map(), standalone = new Set();
   function reserve(name, port) {
     if (!reserved.has(name)) reserved.set(name, new Set());
@@ -711,7 +713,12 @@ function accessCapacity(devices) {
     for (const [port] of links) reserve(name, switchPort(name, port));
   for (const d of devices) {
     const host = d.Driver.startsWith("linux");
-    const hca = host && new Set(capacity.observed(d.Snapshot, true).items.flatMap(c => c.ports.map(p => p.name)));
+    const physical = host && capacity.observed(d.Snapshot, true).items;
+    const hca = host && new Set(physical.flatMap(c => c.ports.map(p => p.name)));
+    if (host && d.Snapshot && !d.Snapshot.BeforeJoin && d.ConnectionStatus !== "pending") {
+      deployed.servers++;
+      deployed.hcas += physical.length;
+    }
     for (const n of d.Snapshot?.Neighbors || []) {
       if (!host) reserve(d.Name, n.Local);
       const peer = d.LLDPPeers?.[n.Local];
@@ -724,13 +731,19 @@ function accessCapacity(devices) {
   for (const d of planned ? switches : devices) {
     if (!planned && (d.Driver.startsWith("linux") || nonFabricDevice(d))) continue;
     const sw = byName.get(d.Name);
+    const leaf = sw?.Role === "leaf" || (!sw && standalone.has(d.Name));
+    // A full switch or a failed rescan still belongs to the deployment.
+    if (!planned && d.Snapshot) {
+      if (leaf) deployed.leaves++;
+      if (sw?.Role === "spine") deployed.spines++;
+    }
     const ports = d.Snapshot?.Interfaces;
     if (!planned && (!ports?.length || d.Sync?.Failed)) continue;
     const count = planned ? d.Ports - connections.get(d.Name).length
       : ports.filter(p => capacity.state(p.State) === "free" && !reserved.get(d.Name)?.has(p.Name)).length;
     free.set(d.Name, count);
     sizes.set(d.Name, planned ? d.Ports : ports.length);
-    if (sw?.Role === "leaf" || (!sw && standalone.has(d.Name))) leafPorts.push(count);
+    if (leaf) leafPorts.push(count);
   }
 
   // A new Leaf consumes links on every Spine in its group. Never sum
@@ -766,38 +779,50 @@ function accessCapacity(devices) {
     const down = g.ports - g.spines.reduce((n,s) => n + s.links, 0);
     if (down >= 0) expansions.push({spines: g.spines, leaves, down});
   }
-  return {planned, leafPorts, expansions, incomplete: expansions.length !== groups.size};
+  return {planned, deployed, leafPorts, expansions, incomplete: expansions.length !== groups.size};
 }
 
 function mountAccessCapacity(panel, devices) {
-  const {planned, leafPorts, expansions, incomplete} = accessCapacity(devices);
-  if (!leafPorts.length) {
-    panel.textContent = tr("暂无可核实的 Leaf 端口数据，无法估算接入容量。", "No verified Leaf port data to estimate capacity.");
-    return;
-  }
+  const {planned, deployed, leafPorts, expansions, incomplete} = accessCapacity(devices);
+  const planOnly = planned && !devices.length;
+  const metrics = planOnly ? [
+    [tr("规划 Spine", "Planned Spines"), switches.length - leaves - cores],
+    [tr("规划 Leaf", "Planned Leaves"), leaves],
+    [tr("规划服务器", "Planned servers"), hosts.length],
+    [tr("规划 HCA", "Planned HCAs"), cards],
+  ] : [
+    [tr("已部署 Spine", "Deployed Spines"), deployed.spines],
+    [tr("已部署 Leaf", "Deployed Leaves"), deployed.leaves],
+    [tr("已部署服务器", "Deployed servers"), deployed.servers],
+    [tr("已部署 HCA", "Deployed HCAs"), deployed.hcas],
+  ];
+  const numbers = entries => entries.map(([label, value]) =>
+    `<div>${label}<strong>${value}</strong></div>`).join("");
+  panel.innerHTML = `<div class="accessNumbers capacityMetrics">${numbers(metrics)}</div>`;
+  if (!leafPorts.length) return;
   const leafCount = expansions.reduce((n,g) => n + g.leaves, 0);
-  panel.innerHTML = `<div class="accessNumbers" aria-live="polite"></div>
+  panel.insertAdjacentHTML("beforeend", `<details><summary>${icon("ports")}${tr("查看扩容估算", "Expansion estimates")}</summary>
+    <div class="expansionNumbers capacityMetrics" aria-live="polite"></div>
     <div class="accessOptions"><label>${tr("每张 HCA 占用", "Ports per HCA")}
       <select><option value="1">${tr("1 个端口", "1 port")}</option><option value="2">${tr("2 个端口", "2 ports")}</option></select></label>
       <small>${planned ? tr("按规划余量估算", "Estimated from the plan") : tr("按最近扫描的空闲端口估算，扣除已知接线", "Free ports from successful scans, excluding known cables")}
       ${incomplete ? tr(" · 上联不一致或数据不全的组未计入扩容", " · Incomplete or inconsistent groups excluded")
         : !expansions.length ? tr(" · 未识别到 Spine 上联", " · No Spine uplinks identified") : ""}</small></div>
-    ${expansions.length ? `<details><summary>${icon("ports")}${tr("按 Spine 查看扩容估算", "Expansion estimates by Spine")}</summary>
+    ${expansions.length ? `
       <p>${tr("新增 Leaf 沿用同组最小端口规格和现有上联方式。每组以余量最小的 Spine 为准，新 Leaf 扣除上联后其余端口均用于 HCA。", "Each new Leaf uses the smallest port count and the same uplinks in its group. The most constrained Spine sets the limit. Remaining Leaf ports serve HCAs.")}</p>
-      <div class="spineCapacity"></div></details>` : ""}`;
+      <div class="spineCapacity"></div>` : ""}</details>`);
   const selector = panel.querySelector("select");
   function update() {
     const cards = ports => Math.floor(ports / Number(selector.value));
     const current = leafPorts.reduce((n,p) => n + cards(p), 0);
     const extra = expansions.reduce((n,g) => n + g.leaves * cards(g.down), 0);
-    const metrics = [
+    const estimates = [
       [tr("现有 Leaf 可接入 HCA", "HCAs on existing Leaves"), current],
-      [tr("Spine 可再接入 Leaf", "Additional Leaves"), leafCount],
-      [tr("新增 Leaf 可扩展 HCA", "HCAs on new Leaves"), extra],
-      [tr("扩容后共可再接入 HCA", "Total additional HCAs"), current + extra],
+      [tr("Spine 可再接入 Leaf", "Additional Leaves"), expansions.length ? leafCount : "—"],
+      [tr("新增 Leaf 可扩展 HCA", "HCAs on new Leaves"), expansions.length ? extra : "—"],
+      [tr("扩容后共可再接入 HCA", "Total additional HCAs"), expansions.length ? current + extra : "—"],
     ];
-    panel.querySelector(".accessNumbers").innerHTML = metrics.map(([label,value],i) =>
-      `<div>${label}<strong>${i && !expansions.length ? "—" : value}</strong></div>`).join("");
+    panel.querySelector(".expansionNumbers").innerHTML = numbers(estimates);
     if (!expansions.length) return;
     panel.querySelector(".spineCapacity").innerHTML = table(
       english ? ["Spine", "Free ports", "Links per Leaf", "Leaf slots", "Group limit", "HCAs per new Leaf"]
@@ -866,17 +891,17 @@ function renderResources(content) {
     const used = connections.get(sw.Name).length;
     return {sw, used, ratio: sw.Ports ? used / sw.Ports : 0};
   }).sort((a,b) => b.ratio - a.ratio || b.used - a.used || a.sw.Name.localeCompare(b.sw.Name));
-  const allocation = planes.map(p => {
+  const allocation = [...new Set(switches.map(s => s.Plane))].sort().map(p => {
     const group = ranked.filter(({sw}) => sw.Plane === p);
     const total = group.reduce((sum, {sw}) => sum + sw.Ports, 0);
     const used = group.reduce((sum, row) => sum + row.used, 0);
     const n = access.filter(c => c.Plane === p).length;
-    const u = uplinks.filter(c => byName.get(c.Leaf).Plane === p).length;
+    const upPorts = used - n;
     return `<div class="planeAllocation">
       <div class="row"><div class="actions">${badge(p)}${tr(`${group.length} 台交换机`, `${group.length} switches`)}</div>
       <strong>${used} / ${total}　${percent(used, total)}</strong></div>
-      <div class="portBar" aria-hidden="true"><i style="width:${100*n/(total || 1)}%"></i><i style="width:${200*u/(total || 1)}%"></i></div>
-      <div class="portLegend"><span>${tr("接入", "Access")} ${n}</span><span>${tr("上联", "Uplinks")} ${u} × 2</span><span>${tr("剩余", "Free")} ${Math.max(0,total-used)}</span></div>
+      <div class="portBar" aria-hidden="true"><i style="width:${100*n/(total || 1)}%"></i><i style="width:${100*upPorts/(total || 1)}%"></i></div>
+      <div class="portLegend"><span>${tr("接入", "Access")} ${n}</span><span>${tr("互联端口", "Inter-switch ports")} ${upPorts}</span><span>${tr("剩余", "Free")} ${Math.max(0,total-used)}</span></div>
     </div>`;
   }).join("");
   content.classList.add("resources");
@@ -1293,7 +1318,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
           (s.Rail
             ? s.Rail === $("#rail").value
             : served.get(s.Name).has($("#rail").value))) &&
-        (!$("#plane").value || $("#plane").value === s.Plane);
+        (!$("#plane").value || $("#plane").value === s.Plane || sharedCore(s));
       const endpoints = n ? devicePorts(n, visible).filter(e=>inScope(e.target)) : [];
       if (n && showObserved) for (const [a,b,oneWay] of observedHere) {
         const [self,peer] = a.name === n ? [a,b] : [b,a];
@@ -1727,8 +1752,8 @@ function devicePorts(name, visible) {
           local: switchPort(name, p),
           target,
           remote: byName.has(target) ? switchPort(target, remote) : remote,
-          plane: sw.Plane,
-          device: c || (sw.Role === "leaf" ? sw : byName.get(target)),
+          plane: sharedCore(sw) ? byName.get(target).Plane : sw.Plane,
+          device: c || (sw.Role === "leaf" || sharedCore(byName.get(target)) ? sw : byName.get(target)),
         }))
     : access
         .filter((c) => c.Name === name && visible(c))
@@ -1771,7 +1796,8 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
   const switches = plan.Switches.filter(
     (s) =>
       connections.get(s.Name).length &&
-      visible.includes(s.Plane) &&
+      (visible.includes(s.Plane) || (sharedCore(s) && connections.get(s.Name).some(
+        ([, peer]) => visible.includes(byName.get(peer).Plane) && (!rail || served.get(peer).has(rail))))) &&
       (!rail || served.get(s.Name).has(rail)) &&
       (!focusHost || s.Role !== "leaf" || localLeaves.has(s.Name)),
   );
@@ -1829,14 +1855,18 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
   const coreGap = (vertical ? 234 : 106) * stretch;
   const before = layer("core", left).length ? coreGap : 0;
   const after = !singlePlane && layer("core", visible[1]).length ? coreGap : 0;
-  const width = vertical ? 1200 * stretch : overview ? 1200 : Math.max(1200, 120 + count * 155);
+  // Place each shared Core between the two Spine columns, ahead of
+  // the first host row. Draw each Core once in the two-plane view.
+  const bridges = switches.filter(sharedCore);
+  const bridgeSpace = bridges.length * (vertical ? 100 : 170);
+  const width = vertical ? 1200 * stretch : bridgeSpace + (overview ? 1200 : Math.max(1200, 120 + count * 155));
   const height = vertical
-    ? Math.max(
+    ? bridgeSpace + Math.max(
         540,
         88 + (overview ? columns * 76 : count * Math.max(88, (railPorts + 2) * 16 + 12)),
       )
     : (singlePlane ? Math.max(284, 250 + (railPorts + 2) * 7) : 488) * stretch;
-  const start = vertical ? 76 : 112;
+  const start = bridgeSpace + (vertical ? 76 : 112);
   const span = (vertical ? height : width) - start - 8;
   const hostLayer = (vertical ? (singlePlane ? 1000 : 600) : 244) * stretch;
   // Project the wiring axis independently of the text so labels stay upright.
@@ -1937,6 +1967,13 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
         .join("") +
       "</g>";
   }
+  bridges.forEach((s, i) => {
+    const title = tr("共享 Core", "Shared Core");
+    box([s], (vertical ? 76 : 112) + (i + 0.5) * bridgeSpace / bridges.length,
+        (vertical ? 600 : singlePlane ? 137 : 244) * stretch, 154, 64, "#f6b94c",
+        [deviceLabel(shorten(s.Name, 15)), title], title + " · " + deviceLabel(s.Name));
+    location.get(s.Name).shared = true;
+  });
   for (const p of planes) {
     const upper = p === left,
       color = shade[p];
@@ -2147,7 +2184,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       y = a.y + (dir * a.h) / 2,
       to = b.y - (dir * b.h) / 2,
       mid = (y + to) / 2;
-    const dense = kind === "uplink" && !overview && switchCount > columns;
+    const dense = !a.shared && kind === "uplink" && !overview && switchCount > columns;
     const opacity = hot
       ? 1
       : focus
@@ -2171,7 +2208,12 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
           : 1.4
         : 1;
     const mark = hot === "congestion" ? " congestedLink" : trace && hot ? (trace.branch ? " inferredLink" : " contributorLink") : "";
-    const path = `<path class="cable ${kind}${mark}" d="M${point(x, y)} C${point(x, mid)} ${point(end, mid)} ${point(end, to)}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
+    // Approach the Spine from the free edge so the Core cable does not
+    // disappear behind the first Leaf group or its parallel uplinks.
+    const curve = a.shared
+      ? `Q${point(x, b.y)} ${point(b.x - b.span / 2, b.y)}`
+      : `C${point(x, mid)} ${point(end, mid)} ${point(end, to)}`;
+    const path = `<path class="cable ${kind}${mark}" d="M${point(x, y)} ${curve}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
     if (hot) bright += path;
     else normal += path;
   }

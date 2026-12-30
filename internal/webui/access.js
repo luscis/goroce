@@ -721,7 +721,7 @@ const account = (() => {
     };
   }
 
-  function showAuditDetail(op) {
+  function showAuditDetail(op, row) {
     const detail = $("#auditDetail");
     const { time, actor, source, channel, action, target, result } = auditFields(op);
     const fields = [
@@ -732,8 +732,8 @@ const account = (() => {
       [tr("访问方式", "Channel"), channel || tr("未记录", "Not recorded")],
       [tr("操作", "Action"), action],
       [tr("操作标识", "Action code"), `<code>${esc(op.Action)}</code>`],
-      [tr("对象", "Target"), target],
-      [tr("结果 / HTTP", "Result / HTTP"), result],
+      [tr("对象", "Target"), `<span data-audit-target>${target}</span>`],
+      [tr("结果 / HTTP", "Result / HTTP"), `<span data-audit-result>${result}</span>`],
     ];
     detail.innerHTML = `<div class="row prefTop"><h2 id="auditDetailTitle">${icon("history")}${tr("审计详情", "Audit details")} #${op.ID}</h2><button type="button" aria-label="${tr("关闭", "Close")}">${glyph("close")}</button></div>
       <dl>${fields.map(([key, value]) => `<dt>${key}</dt><dd>${value}</dd>`).join("")}</dl>`;
@@ -743,31 +743,53 @@ const account = (() => {
       section.innerHTML = `<strong>${tr("操作命令", "Commands")} · ${op.CommandCount || 0}</strong><pre></pre><button type="button" hidden>${tr("显示更多", "Show more")}</button>`;
       detail.append(section);
       const history = section.querySelector("pre"), more = section.querySelector("button");
-      let after = 0;
+      let after = 0, loaded = 0, timer;
+      const closed = new AbortController();
+      detail.addEventListener("close", () => {
+        clearTimeout(timer);
+        closed.abort();
+      }, {once:true});
       async function loadCommands() {
+        if (!section.isConnected || closed.signal.aborted) return;
         more.hidden = true;
         try {
-          const response = await request(`/api/v1/operations?console=${op.ID}&after=${after}`, {cache: "no-store"});
+          const response = await request(`/api/v1/operations?console=${op.ID}&after=${after}`, {signal:closed.signal});
           if (!response.ok) throw Error();
-          const {Items, After} = await response.json();
-          if (!section.isConnected) return;
-          if (!after) history.textContent = "";
+          const {Items, After, Status, Target, CommandCount} = await response.json();
+          if (!section.isConnected || closed.signal.aborted) return;
+          if (!loaded) history.textContent = Items.length ? "" : tr("暂无操作命令", "No commands");
           for (const item of Items) {
             const stamp = new Date(item.At * 1000).toLocaleTimeString(uiLocale, {hour12:false});
             history.append(stamp + "  " + item.Line + "\n");
+            after = item.ID;
           }
-          after = After;
-          more.hidden = !after;
+          loaded += Items.length;
+          op.CommandCount = After ? Math.max(CommandCount || op.CommandCount || 0, loaded + 1) : loaded;
+          if (Status) {
+            op.Status = Status;
+            op.Target = Target;
+          }
+          const current = auditFields(op);
+          const count = tr("操作命令", "Commands") + " · " + op.CommandCount;
+          section.querySelector("strong").textContent = count;
+          detail.querySelector("[data-audit-target]").innerHTML = current.target;
+          detail.querySelector("[data-audit-result]").innerHTML = current.result;
+          row.querySelector("[data-audit-target]").innerHTML = current.target + (op.CommandCount ? `<br><small>${count}</small>` : "");
+          row.querySelector("[data-audit-result]").innerHTML = current.result;
+          more.textContent = tr("显示更多", "Show more");
+          more.hidden = !After;
+          // After is zero at the current end. Keep the last ID for live updates.
+          if (!After && Status === 202) timer = setTimeout(loadCommands, 3000);
         } catch {
+          if (closed.signal.aborted) return;
           more.textContent = tr("读取失败，重试", "Load failed. Retry");
           more.hidden = false;
         }
       }
       more.onclick = loadCommands;
-      if (op.CommandCount) {
-        history.textContent = tr("正在读取…","Loading…");
-        loadCommands();
-      } else history.textContent = tr("暂无操作命令", "No commands");
+      // The list may predate the first submitted command.
+      history.textContent = tr("正在读取…","Loading…");
+      loadCommands();
     }
     detail.querySelector("button").onclick = () => detail.close();
     detail.showModal();
@@ -835,8 +857,8 @@ const account = (() => {
                   actor,
                   channel ? `${source}<br><small>${channel}</small>` : source,
                   `<button type="button" class="auditAction" aria-haspopup="dialog" aria-label="${tr("查看详情", "View details")} #${op.ID} · ${action}">${action}${glyph("next")}</button>`,
-                  op.CommandCount ? target + `<br><small>${tr("操作命令", "Commands")} · ${op.CommandCount}</small>` : target,
-                  result,
+                  `<span data-audit-target>${target}${op.CommandCount ? `<br><small>${tr("操作命令", "Commands")} · ${op.CommandCount}</small>` : ""}</span>`,
+                  `<span data-audit-result>${result}</span>`,
                 ]);
               },
             ).join("")}</tbody></table>`
@@ -844,7 +866,7 @@ const account = (() => {
         $("#auditRows").onclick = (event) => {
           const row = event.target.closest("tbody tr");
           if (row && (event.target.closest("button") || !window.getSelection()?.toString()))
-            showAuditDetail(Items[row.sectionRowIndex]);
+            showAuditDetail(Items[row.sectionRowIndex], row);
         };
         $("#auditPage").textContent = tr(
           "第 " + stack.length + " 页",
