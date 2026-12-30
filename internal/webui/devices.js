@@ -1196,7 +1196,6 @@ function mountDevices(initial, signal, groups) {
     };
   }
   function devicePage(d) {
-    $("#stats").hidden = true;
     const live = $("#live");
     if (live) {
       assets.after(live);
@@ -1640,7 +1639,6 @@ function mountDevices(initial, signal, groups) {
         ? hosts.find((h) => h.Name === name)
         : byName.get(name);
       if (device) {
-        $("#stats").hidden = true;
         $("#content").hidden = true;
         $("h1").innerHTML =
           `<a href="${path}">← ${active.title}</a> ${icon(isServer ? 2 : 1)} ${esc(deviceLabel(name))}`;
@@ -1791,54 +1789,6 @@ function mountDevices(initial, signal, groups) {
             "<p>Scanning starts after registration or SSH connection.</p>",
           )) +
       "</div>";
-    if (discovered && list.length) {
-      const scans = list
-        .filter((d) => d.Snapshot?.Interfaces)
-        .map((d) => capacity.observed(d.Snapshot, isServer));
-      const sum = (key) =>
-        scans.length ? scans.reduce((n, c) => n + c[key], 0) : "—";
-      const note = tr(
-        list.length - scans.length + " 台待扫描",
-        "Pending scan: " + (list.length - scans.length),
-      );
-      const summary = [
-        [
-          isServer ? tr("服务器", "Servers") : tr("交换机", "Switches"),
-          list.length,
-          note,
-        ],
-        [
-          isServer
-            ? tr("HCA 总数", "Total HCAs")
-            : tr("端口总数", "Total ports"),
-          sum("total"),
-          tr("最近扫描", "Latest scan"),
-        ],
-        [
-          tr("已使用", "Used"),
-          sum("used"),
-          isServer
-            ? tr("至少一个端口在线", "At least one port up")
-            : tr("链路在线", "Link up"),
-        ],
-        [
-          tr("空闲", "Free"),
-          sum("free"),
-          scans.length
-            ? tr(
-                "另有 " + sum("unknown") + " 个状态未知",
-                "Unknown: " + sum("unknown"),
-              )
-            : tr("等待采集", "Awaiting scan"),
-        ],
-      ];
-      $("#stats").innerHTML = summary
-        .map(
-          ([label, n, note], i) =>
-            `<article><small>${icon([isServer ? 2 : 1, isServer ? "hca" : "ports", "link", "view"][i])}${label}</small><b>${n}</b><small>${note}</small></article>`,
-        )
-        .join("");
-    }
     if (!list.length && $(".planned")) $(".planned").open = true;
     const search = $("#deviceSearch");
     const enrolled = assets.querySelector("gr-pages"),

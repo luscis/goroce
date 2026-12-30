@@ -67,7 +67,8 @@ function mountEnvironment(groups, selected, signal) {
     const url = new URL(location.pathname, location.href);
     if (url.pathname === "/topology") {
       const params = new URLSearchParams(location.search);
-      if (params.get("view") === "3d") {
+      if (params.get("view") === "2d") url.searchParams.set("view", "2d");
+      else if (params.get("view") === "3d") {
         url.searchParams.set("view", "3d");
         if (params.get("expanded") === "1") url.searchParams.set("expanded", "1");
       }

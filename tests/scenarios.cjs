@@ -129,21 +129,65 @@ const cards = Number(n),
       );
     }
     if (scenario === "shared-core") {
-      await go("/topology?view=3d");
+      await go("/topology");
       await signIn();
       const map = loc('#detail svg[data-layout="3d"]');
       await map.waitFor();
+      const key = loc("#planeLegend");
+      assert.deepEqual(await key.locator("span").allTextContents(), ["平面 A· 16 Leaf", "平面 B· 16 Leaf"]);
+      assert.deepEqual(await key.locator("span").evaluateAll(items =>
+        items.map(el => getComputedStyle(el,"::before").backgroundColor)),
+        ["rgb(63, 216, 176)", "rgb(187, 154, 255)"]);
       const checkNodes = async () => {
-        const names = await map.locator('a[data-role="node"] text').allTextContents();
+        const names = await map.locator('a[data-role="node"] text:first-of-type').allTextContents();
         assert.deepEqual(names.sort(), Array.from({length:128}, (_,i) =>
           "node-" + String(i+1).padStart(3,"0")));
       };
       await checkNodes();
+      const cables = map.locator(".cable.access");
+      const titles = await cables.locator("title").allTextContents();
+      assert.equal(titles.length, 1024);
+      assert.equal(new Set(titles).size, 1024);
+      const controls = loc("#coreAngle > *, #nodeGroups > *");
+      assert(await controls.evaluateAll(items => {
+        const centers = items.map(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.top + rect.height/2;
+        });
+        return Math.max(...centers) - Math.min(...centers) <= 2;
+      }));
       const groups = loc("#nodeGroups button");
       const nodes = map.locator('a[data-role="node"]');
       assert.equal(await groups.count(), 4);
       await groups.first().click();
       assert.equal(await nodes.count(), 96);
+      await page.click("#orientation");
+      assert.equal(await map.getAttribute("data-orientation"), "horizontal");
+      assert.equal(await cables.count(), 1024);
+      const left = role => map.locator('[data-role="'+role+'"]').first().evaluate(el => el.getBBox().x);
+      assert(await left("core") < await left("spine"));
+      assert(await left("spine") < await left("leaf"));
+      assert(await left("leaf") < await left("node"));
+      for (const role of ["core", "spine", "leaf"]) {
+        assert(await map.locator('a[data-role="'+role+'"]').evaluateAll(devices =>
+          devices.every(device => {
+            const bottom = Math.max(...Array.from(device.querySelectorAll("polygon"), polygon => {
+              const box = polygon.getBBox();
+              return box.y + box.height;
+            }));
+            return [...device.querySelectorAll("text")].every(text => text.getBBox().y > bottom);
+          })), role + " descriptions must stay below the chassis");
+      }
+      assert(await map.locator("path.cable").evaluateAll(paths => paths.every(path =>
+        path.getPointAtLength(4).x > path.getPointAtLength(0).x
+      )), "horizontal cables must leave the right side of each switch");
+      assert.equal(await nodes.count(), 96);
+      await go("/topology");
+      await map.waitFor();
+      assert.equal(await nodes.count(), 96);
+      assert.equal(await map.getAttribute("data-orientation"), "horizontal");
+      await page.click("#orientation");
+      assert.equal(await map.getAttribute("data-orientation"), "vertical");
       await groups.nth(1).click();
       assert.equal(await nodes.count(), 64);
       await map.locator('a[data-role="node-group"]').first().click();
@@ -153,6 +197,9 @@ const cards = Number(n),
       await checkNodes();
       await page.click("#reset");
       await page.click("#flatView");
+      assert.equal(new URL(page.url()).searchParams.get("view"), "2d");
+      await go("/topology");
+      await loc('#detail svg[data-layout="vertical"]').waitFor();
       const hosts = loc('#detail svg a[href*="device=node-"] rect');
       assert.equal(await hosts.count(), 4);
       await groups.first().click();
@@ -165,9 +212,18 @@ const cards = Number(n),
       await checkNodes();
       await page.click("#grouping");
       assert.equal(await map.locator('a[data-role="leaf"]').count(), 32);
+      assert.equal(await cables.count(), 1024);
       assert.equal(await map.locator('.cable[data-count="16"]').count(), 64);
-      await page.reload();
+      await page.locator("#yaw").press("ArrowLeft");
+      await page.click("#plus");
+      const zoom = await loc("#zoom").textContent();
+      await go("/topology?view=2d");
+      await loc('#detail svg[data-layout="vertical"]').waitFor();
+      await go("/topology");
       await map.waitFor();
+      assert.equal(await map.getAttribute("data-orientation"), "vertical");
+      assert.equal(await loc("#yaw").inputValue(), "16");
+      assert.equal(await loc("#zoom").textContent(), zoom);
       assert.equal(await map.locator("a").count(), 166);
       await page.click("#toNodes");
       await map.locator('a[data-role="node"]').last().click();
@@ -180,6 +236,15 @@ const cards = Number(n),
       assert.equal(await map.locator('a[data-role="leaf"]').count(), 8);
       await page.selectOption("#rail", "0");
       await checkNodes();
+      assert.equal(await cables.count(), 128);
+      const leafGroups = map.locator('a[data-role="leaf"]');
+      assert.equal(await map.locator('a[data-role="spine"]').count(), 2);
+      assert.equal(await leafGroups.count(), 2);
+      assert.equal(await map.locator('.cable[data-count="32"]').count(), 4);
+      await leafGroups.first().click();
+      assert.equal(await leafGroups.count(), 4);
+      await page.click("#grouping");
+      assert.equal(await leafGroups.count(), 2);
       assert.deepEqual(errors, []);
       return;
     }
@@ -187,11 +252,11 @@ const cards = Number(n),
     await signIn();
     if (scenario === "same-hostname") {
       // The fixture uses real inventory scans. n is the switch ID and p the first server ID.
-      await go("/topology");
+      await go("/topology?view=2d");
       const wires = loc(".observedMap .cable");
       await wires.first().waitFor({state:"attached"});
       assert.equal(await wires.count(), 2);
-      assert.match(await loc("#topologyLegend").innerText(), /default pannel/);
+      assert.match(await loc("#planeLegend").innerText(), /default pannel/);
       assert.equal(await loc("#wires tbody td:first-child").filter({hasText:"default pannel"}).count(), 2);
       assert.equal(await loc(".observedMap .oneWay").getAttribute("stroke"), "#facc15");
       assert.equal(await loc(".observedMap .cable:not(.oneWay)").getAttribute("stroke"), "#49daba");
@@ -762,8 +827,9 @@ const cards = Number(n),
       const dialog = loc("dialog.snapshot");
       for (const branch of ["1", "1.1", "1.1.1", "1.1.1.1"])
         await dialog.locator('[data-branch="' + branch + '"] > summary').click();
-      await dialog.locator(".traceSupport").last().click();
-      assert.match(await dialog.innerText(), /已到物理网卡/);
+      const terminal = dialog.locator('.evidence').filter({has:loc('a[href*="branch=1.1.1.1.1"]')});
+      await terminal.locator(".traceSupport").click();
+      await terminal.locator(".traceStop").filter({hasText:"已到物理网卡"}).waitFor();
       await dialog.locator('a[href*="branch=1.1.1.1.1"]').click();
       await loc("#detail .congestedLink").waitFor();
       assert.equal(await loc("#detail .inferredLink").count(), 5);
@@ -828,6 +894,7 @@ const cards = Number(n),
       assert.equal(await loc("#detail .inferredLink").count(), 3);
       assert.equal(await loc("#wires tbody tr").count(), 4);
       assert.match(await loc("#portFocus").innerText(), /可能性 1\.1\.1/);
+      await page.click("#flatView");
       await page.click("#orientation");
       assert.equal(await loc("#detail .inferredLink").count(), 3);
       await page.click("#portFocus > a");
@@ -853,6 +920,7 @@ const cards = Number(n),
     assert.equal(await loc(".top #json").count(), 0);
     await loc(".top #reload").waitFor();
     await loc("#metrics table").first().waitFor();
+    assert(await loc("#stats").isHidden());
     assert((await loc(".liveSearch svg").first().boundingBox()).width <= 20);
     await page.fill("#metricsSearch", "[NODE-1] · enp1s0f0");
     assert((await loc("#metrics tbody tr").count()) > 0);
@@ -1183,6 +1251,7 @@ const cards = Number(n),
       await go("/");
       await loc("#assets .strip").waitFor();
       // Overview counts include unclassified switches and verified extra links.
+      assert(await loc("#stats").isVisible());
       const totals = await loc("#stats article b").allTextContents();
       assert.deepEqual([totals[0], totals[1], totals[3]], ["3", "2", "5"]);
       assert.match(await page.innerText(".discoveryIssues summary"), /× 2/);
@@ -1882,6 +1951,7 @@ const cards = Number(n),
       await loc('#deviceNav a[href="/switches"][aria-current]').waitFor();
       assert.equal(await loc("#assets [data-select]").count(), 0);
       await page.click('nav a[href="/topology"]');
+      await page.click("#flatView");
       await loc("#pendingNodes .isolatedNodes").waitFor();
       assert.equal(await loc(".brand #environment").getAttribute("value"), "label:Stage");
       assert.equal(await loc("#canvas [data-env-edit],#canvas #environment").count(),0);
@@ -1934,6 +2004,7 @@ const cards = Number(n),
         }
       }, {times: 1});
       await page.click('nav a[href="/topology"]');
+      await page.click("#flatView");
       const isolated = loc("#pendingNodes .isolatedNodes");
       await isolated.waitFor();
       assert.equal(await isolated.locator("a").count(), 2);
@@ -1988,7 +2059,10 @@ const cards = Number(n),
       await page.click("#coreView");
       const tier = role => loc('#detail a[data-role="'+role+'"]').first().evaluate(a => a.getBBox().y);
       assert(await tier("spine") < await tier("leaf"));
-      assert.match(await loc('#detail svg[data-layout="3d"]').textContent(), /default pannel/);
+      const spine = loc('#detail a[data-role="spine"][href*="device=spine-a0"]');
+      assert.match(await spine.locator("title").textContent(), /HUAWEI.*huawei-s5720s-28p-si-ac.*10\.10\.100\.103/);
+      assert((await spine.locator("text").allTextContents()).includes("10.10.100.103"));
+      assert.match(await loc("#planeLegend").textContent(), /default pannel/);
       assert.equal(await loc("#detail .cable.observed").count(), 6);
       await page.click("#flatView");
       await page.fill("#wires input[type=search]", "192.0.2.8");
@@ -2009,7 +2083,9 @@ const cards = Number(n),
       await loc("#detail .cable.access").first().waitFor({ state: "attached" });
       assert.equal(await isolated.locator("a").count(), 2);
       assert.match(await isolated.innerText(), /\[NODE-15-3\]\s+服务器 · 未扫描/);
-      assert.equal(await loc("#stats article:last-child b").innerText(), "7");
+      assert(await loc("#stats").isHidden());
+      assert(await loc("#openTasks").isVisible());
+      assert(await loc("#reload").isVisible());
       assert.equal(await loc("#detail .cable.observed").count(), 2);
       assert.equal(await loc("#detail .cable").count(), 5);
       await page.selectOption("#plane", "A");
@@ -2474,8 +2550,9 @@ const cards = Number(n),
       await loc("#detail svg").first().waitFor();
       assert.equal(await page.inputValue("#device"), target);
     }
-    await go("/topology");
-    await loc("#detail svg").first().waitFor();
+    await go("/topology?view=3d");
+    await loc('#detail svg[data-layout="3d"]').waitFor();
+    await page.click("#flatView");
     assert.equal(await loc("#pendingNodes .isolatedNodes").count(), 0);
     assert.equal(
       await loc("#neighborReports").evaluate((el) => el.open),
@@ -2607,8 +2684,8 @@ const cards = Number(n),
       ),
       true,
     );
-    assert.match(await page.innerText("#detail"), /Plane A/);
-    assert.match(await page.innerText("#detail"), /Plane B/);
+    assert.match(await page.innerText("#planeLegend"), /平面 A/);
+    assert.match(await page.innerText("#planeLegend"), /平面 B/);
     assert.equal(
       await loc("#detail svg").first().getAttribute("data-layout"),
       "vertical",
@@ -2652,6 +2729,8 @@ const cards = Number(n),
       assert.match(await page.innerText("#routes"), /主备 · 备用/);
     }
     await page.selectOption("#plane", "B");
+    assert.equal(await loc("#planeLegend span").count(), 1);
+    assert.match(await page.innerText("#planeLegend"), /平面 B/);
     assert.equal(await hostBoxes.count(), 2);
     assert.equal(await loc(".cable.access").count(), cards * ports);
     for (let r = 0; r < cards; r++) {
