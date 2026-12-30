@@ -11,10 +11,14 @@ parser.add_argument("--plan-only", action="store_true", help="print the inventor
 args = parser.parse_args()
 large = args.profile == "128x8"
 project = "goroce128" if large else "goroce167"
-rails, downlinks, spines = (8, 32, 8) if large else (2, 8, 4)
+rails, downlinks, spines = (8, 32, 2) if large else (2, 8, 4)
 groups = 4
 leaves = groups * (rails // 2)
 parallel = downlinks // spines
+cores = 2 if large else 0
+# Keep the original eight Spine address slots per plane on 167.
+plane_slots = leaves + (8 if large else spines)
+slots = {}
 ssh_base, http_base = (29001, 30001) if large else (27001, 28001)
 
 
@@ -44,12 +48,13 @@ for plane in "ab":
     for role in ("leaf", "spine"):
         for i in range(leaves if role == "leaf" else spines):
             name = f"{role}-{plane}{i}"
+            slots[name] = "ab".index(plane) * plane_slots + (leaves if role == "spine" else 0) + i
             switches.append(
                 dict(
                     name=name,
                     plane=plane.upper(),
                     role=role,
-                    ports=64,
+                    ports=leaves * parallel + cores if large and role == "spine" else 64,
                     naming="nexus-nxos",
                 )
             )
@@ -65,6 +70,7 @@ def cable(a, p, b, q):
 
 for i in range(groups * downlinks):
     name = f"node-{i+1:03}"
+    slots[name] = 2 * plane_slots + i
     ports[name] = {}
     rows = []
     nics[name] = {}
@@ -98,19 +104,18 @@ for plane in "ab":
             p, q = 33 + j, parallel * i + j % parallel + 1
             links.append(dict(leaf=a, leafport=p, spine=b, spineport=q))
             cable(a, f"Eth1/{p}", b, f"Eth1/{q}")
-if large:
-    # Append after the hosts to preserve existing SSH and telemetry ports.
-    # Use disjoint gateway Spines so either Core can carry inter-plane traffic.
-    for i in range(2):
-        core = f"core-{i+1:02}"
-        switches.append(dict(name=core, plane="shared", role="core", ports=64, naming="nexus-nxos"))
-        ports[core] = {}
-        for number, plane in enumerate("ab", 1):
-            name = f"spine-{plane}{i}"
-            spine = next(s for s in switches if s["name"] == name)
-            spine["ports"] += 1
-            links.append(dict(leaf=name, leafport=spine["ports"], spine=core, spineport=number))
-            cable(name, f'Eth1/{spine["ports"]}', core, f"Eth1/{number}")
+# Every Spine connects to both shared Cores. Core ports 1–2 face A, 3–4 face B.
+for i in range(cores):
+    core = f"core-{i+1:02}"
+    slots[core] = 2 * plane_slots + len(hosts) + i
+    switches.append(dict(name=core, plane="shared", role="core", ports=64, naming="nexus-nxos"))
+    ports[core] = {}
+    for side, plane in enumerate("ab"):
+        for j in range(spines):
+            name = f"spine-{plane}{j}"
+            p, q = leaves * parallel + i + 1, side * spines + j + 1
+            links.append(dict(leaf=name, leafport=p, spine=core, spineport=q))
+            cable(name, f"Eth1/{p}", core, f"Eth1/{q}")
 
 switch_sizes = {s["name"]: s["ports"] for s in switches}
 plan = dict(name="docker-128x8" if large else "docker-167", switches=switches,
@@ -121,6 +126,11 @@ if args.plan_only:
     raise SystemExit
 if Path("compose.json").exists() and json.loads(Path("compose.json").read_text())["name"] != project:
     raise SystemExit("Use a separate lab directory for each profile")
+if large:
+    stale = [str(p.parent) for p in Path("nodes/switches").glob("*/node.json")
+             if p.parent.name not in switch_sizes]
+    if stale:
+        raise SystemExit("Move retired switches out of nodes/switches before regenerating: " + ", ".join(stale))
 write("plan.yaml", plan)
 client = key("client", "ed25519")
 for role in ("auth", "operator", "reviewer"):
@@ -148,7 +158,8 @@ if large:
             healthcheck=dict(test=["CMD-SHELL", "test -f /tmp/ready"],
                              interval="5s", timeout="3s", retries=24),
         )
-for i, (name, neighbors) in enumerate(ports.items()):
+for name, neighbors in ports.items():
+    i = slots[name]
     server = name.startswith("node")
     group = "servers" if server else "switches"
     base = Path("nodes") / (group if large else "") / name
@@ -189,7 +200,7 @@ for i, (name, neighbors) in enumerate(ports.items()):
     os.chown(base, 1001, 1001)
 write("compose.json", dict(name=project, services=services))
 write("devices.json", devices)
-write("endpoints.json", {d["Name"]: http_base + i for i, d in enumerate(devices)})
+write("endpoints.json", {name: http_base + slot for name, slot in slots.items()})
 Path("known").write_text("\n".join(known) + "\n")
 Path("ssh_config").write_text(
     "\n".join(aliases)

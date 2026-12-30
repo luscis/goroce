@@ -18,22 +18,25 @@ func TestSharedCoreLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Hosts) != 128 || len(p.Switches) != 50 || len(p.Uplinks) != 1028 {
+	if len(p.Hosts) != 128 || len(p.Switches) != 38 || len(p.Uplinks) != 1032 {
 		t.Fatal("unexpected eight-rail lab size")
 	}
 	m := newMonitor(nil)
 	m.configure(p)
 	// Each unordered pair has 4x4 NIC choices in either orientation.
-	// Each Core independently reaches every pair through four links at each Leaf.
+	// A fixed Core port selects one local Spine and either remote Spine.
 	const pairs = 128 * 127 / 2
 	for _, core := range []string{"core-01", "core-02"} {
+		if m.paths.mayForward(core, "Eth1/1", "Eth1/2") || !m.paths.mayForward(core, "Eth1/1", "Eth1/3") {
+			t.Fatalf("%s must only forward between planes", core)
+		}
 		got := m.paths.impact(endpoint{core, "Eth1/1"})
-		if got.Pairs != pairs || got.Hosts != 128 || got.Paths != pairs*32*4*4 {
+		if got.Pairs != pairs || got.Hosts != 128 || got.Paths != pairs*32*16*2*16 {
 			t.Fatalf("%s missing cross-plane paths: %+v", core, got)
 		}
 	}
 	// Simulate removing either Core and its cables. Every A/B Leaf pair
-	// must retain one branch, with no change to same-plane forwarding.
+	// must retain four Spine combinations, with no change to same-plane forwarding.
 	for _, failed := range []string{"", "core-01", "core-02"} {
 		plan := p
 		plan.Switches = slices.DeleteFunc(slices.Clone(p.Switches), func(s fabric.Switch) bool { return s.Name == failed })
@@ -46,13 +49,13 @@ func TestSharedCoreLab(t *testing.T) {
 		idx := monitor.paths
 		for a := range idx.byLeaf {
 			for b := range idx.byLeaf {
-				want := 8 * 4 * 4
+				want := 2 * 16 * 16
 				if a == b {
 					want = 1
 				} else if idx.switches[a].Plane != idx.switches[b].Plane {
-					want = 2 * 4 * 4
+					want = 2 * 2 * 2 * 16 * 16
 					if failed != "" {
-						want = 4 * 4
+						want /= 2
 					}
 				}
 				if got := idx.branches(a, b, fabric.Uplink{}); got != want {

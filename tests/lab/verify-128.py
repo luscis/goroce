@@ -26,7 +26,7 @@ def check(ok, message):
 def expected_links(plan):
     switches = {s["Name"]: s for s in plan["Switches"]}
     counts = Counter((s["Plane"], s["Role"]) for s in switches.values())
-    expected = {(p, r): n for p in "AB" for r, n in [("leaf", 16), ("spine", 8)]}
+    expected = {(p, r): n for p in "AB" for r, n in [("leaf", 16), ("spine", 2)]}
     expected["shared", "core"] = 2
     check(counts == expected, f"Unexpected switches: {counts}")
     check(len(plan["Hosts"]) == 128 and plan["ServerDefaults"]["HCAs"] == 8,
@@ -54,24 +54,22 @@ def expected_links(plan):
         a, b = u["Leaf"], u["Spine"]
         plane = switches[a]["Plane"]
         if switches[b]["Plane"] == "shared":
-            check((b, plane) not in gateways and switches[a]["Role"] == "spine",
+            check((b, a) not in gateways and switches[a]["Role"] == "spine",
                   f"Unexpected Core uplink: {a} to {b}")
-            gateways[b, plane] = (a, u["LeafPort"], u["SpinePort"])
+            gateways[b, a] = (u["LeafPort"], u["SpinePort"])
         else:
             check(plane == switches[b]["Plane"], f"Cross-plane uplink: {a} to {b}")
             pairs[a, b] += 1
         connect(a, f'Eth1/{u["LeafPort"]}', b, f'Eth1/{u["SpinePort"]}', plane)
-    check(len(pairs) == 256 and set(pairs.values()) == {4}, "Expected four links per Leaf-Spine pair")
+    expected_pairs = {(f"leaf-{plane}{leaf}", f"spine-{plane}{spine}"): 16
+                      for plane in "ab" for leaf in range(16) for spine in range(2)}
+    check(pairs == expected_pairs, "Expected 16 links to each of the two local Spines per Leaf")
     expected_gateways = {
-        (core, plane): (f"spine-{plane.lower()}{i}", 65, port)
-        for i, core in enumerate(("core-01", "core-02"))
-        for port, plane in enumerate("AB", 1)
+        (core, spine): (port, number)
+        for port, core in enumerate(("core-01", "core-02"), 257)
+        for number, spine in enumerate(("spine-a0", "spine-a1", "spine-b0", "spine-b1"), 1)
     }
     check(gateways == expected_gateways, f"Unexpected shared Core wiring: {gateways}")
-    for (core, plane), (gateway, _, _) in gateways.items():
-        for sw in switches.values():
-            if sw["Role"] == "leaf" and sw["Plane"] == plane:
-                check(pairs[sw["Name"], gateway] == 4, f'{sw["Name"]}: no path to {core} via {gateway}')
     return links, {s["Name"]: s["Ports"] for s in switches.values()}
 
 
@@ -86,7 +84,7 @@ for attempt in range(30):
         time.sleep(1)
 
 devices = get("devices")
-check(len(devices) == 178, f"Expected 178 devices, found {len(devices)}")
+check(len(devices) == 166, f"Expected 166 devices, found {len(devices)}")
 seen = set()
 for device in devices:
     name, snap = device["Name"], device.get("Snapshot")
@@ -103,7 +101,7 @@ for device in devices:
               links[key][:2] == (entry["Remote"], entry["Port"]), f"{key}: LLDP mismatch")
         seen.add(key)
 check(seen == links.keys(), f"Missing LLDP reports: {len(links) - len(seen)}")
-print("PASS: 128 servers, 1024 HCAs, 32 Leaf, 16 Spine, 2 shared Cores, 2052 reciprocal LLDP links")
+print("PASS: 128 servers, 1024 HCAs, 32 Leaf, 4 Spine, 2 shared Cores, 2056 reciprocal LLDP links")
 
 # Allow startup to settle, then require three successive valid readings.
 consecutive = 0
@@ -113,10 +111,10 @@ for attempt in range(12):
     valid = {(name, r["Port"]): (r["Peer"], r["Remote"], r["Plane"])
              for name, rows in metrics.items() for r in rows
              if r["Valid"] and r.get("LinkGbps") == 100}
-    if valid == links and sum(map(len, metrics.values())) == 4104:
+    if valid == links and sum(map(len, metrics.values())) == 4112:
         consecutive += 1
         if consecutive == 3:
-            print("PASS: 4104 valid 100G endpoints on planes A and B")
+            print("PASS: 4112 valid 100G endpoints on planes A and B")
             break
     else:
         consecutive = 0
