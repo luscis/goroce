@@ -60,6 +60,7 @@ type congestionSnapshot struct {
 	Devices                  map[string][]portTraffic `json:",omitempty"`
 	Ports                    []portTraffic            `json:",omitempty"`
 	Options                  []ingressOption          `json:",omitempty"`
+	TraceLimited             bool                     `json:",omitempty"`
 	CandidateCount           int                      `json:",omitempty"`
 }
 

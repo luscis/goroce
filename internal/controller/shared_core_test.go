@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"os/exec"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/luscis/goroce/internal/fabric"
 )
@@ -23,6 +25,45 @@ func TestSharedCoreLab(t *testing.T) {
 	}
 	m := newMonitor(nil)
 	m.configure(p)
+	t.Run("dense trace", func(t *testing.T) {
+		// Simultaneous activity on every cable would otherwise generate
+		// a separate branch for every combination of parallel uplinks.
+		start := time.Unix(100, 0)
+		end := start.Add(time.Second)
+		for _, rows := range m.latest {
+			for i := range rows {
+				x := &rows[i]
+				x.Peer, x.Remote, _ = strings.Cut(x.Expected, " ")
+				x.Time = end
+				x.history = []trafficSample{{at: start, matched: true}, {at: end, matched: true, rx: 100, tx: 100}}
+			}
+		}
+		leaf := p.Hosts[0].Connections[0].Leaf
+		s := &congestionSnapshot{At: end, bounds: []time.Time{start, end}, BucketSeconds: 1}
+		m.paths.trace(s, m.latest, leaf, 0)
+		var count, limited int
+		var visit func([]ingressOption)
+		visit = func(options []ingressOption) {
+			count += len(options)
+			for _, o := range options {
+				if o.Stop == "limit" {
+					limited++
+				}
+				visit(o.Upstream)
+			}
+		}
+		visit(s.Options)
+		// Equal totals on all 32 uplinks and 32 access ports force every
+		// access RX byte up. Only the uplinks can feed the alert exit.
+		for _, o := range s.Options {
+			if _, ok := m.paths.uplinks[endpoint{leaf, o.Port}]; !ok {
+				t.Fatalf("unexpected local input %s", o.Port)
+			}
+		}
+		if !s.TraceLimited || limited == 0 || count > maxTraceOptions || len(s.Options) != 32 {
+			t.Fatalf("root=%d total=%d limited=%d", len(s.Options), count, limited)
+		}
+	})
 	// Each unordered pair has 4x4 NIC choices in either orientation.
 	// A fixed Core port selects one local Spine and either remote Spine.
 	const pairs = 128 * 127 / 2

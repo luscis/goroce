@@ -283,7 +283,7 @@ Three consecutive intervals with RDMA traffic and a gap of at least 100 Mbps and
 
 Inputs must overlap exit activity during the three intervals before the alert. To account for early throttling, compare input RX at the first pre-alert exit TX peak with RX in the first interval. Check for a joint rise and a joint decline. Compare the peak with the last pre-alert interval and the time-weighted post-alert mean, counting only the stronger joint decline. Missing intervals contribute no evidence.
 
-The snapshot shows up to three candidate paths per switch by default. Their numbers indicate investigation order, not probabilities. Click an evidence label to inspect overlapping activity, competing exits and contribution bounds. Click a path to locate it in the topology. Expand the port table or traffic trend for detailed counters.
+The snapshot shows up to three candidate paths per switch by default. Their numbers indicate investigation order, not probabilities. Click an evidence label to inspect overlapping activity, competing exits and contribution bounds. Follow the trace through up to five switches, including the alert switch. A branch limit notice means some upstream inputs were left unexplored. Click a path to locate it in the topology. Expand the port table or traffic trend for detailed counters.
 
 Choose **Full screen** in the top right to enlarge a snapshot. Where native full screen is unavailable, the snapshot fills the browser window. Choose **Exit full screen** or press Esc to return with your expanded details intact. Press Esc again to close the snapshot.
 

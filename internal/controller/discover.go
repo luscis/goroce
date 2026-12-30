@@ -99,7 +99,7 @@ func keys[V any](m map[string]V) []string {
 	return out
 }
 
-// infer builds a candidate two-tier topology. Only switch-to-switch links join planes.
+// infer builds a candidate Leaf/Spine/Core topology. Only switch-to-switch links join planes.
 func infer(list []asset) fabric.Plan {
 	return inferGraph(list, indexLLDP(list), false)
 }
@@ -111,12 +111,6 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 	// A modular chassis can have the same port number in multiple slots.
 	portNames := map[string][]string{}
 	indices := map[endpoint]int{}
-	number := func(e endpoint) int {
-		if profiles[e.name] == driver.H3CComware {
-			return indices[e]
-		}
-		return portNumber(e.port)
-	}
 	neighbors, conflict := g.neighbors, g.conflict
 	for _, a := range list {
 		if a.Snapshot == nil {
@@ -135,28 +129,36 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 				profiles[a.Name] = "nvidia-onyx"
 			}
 			for _, nic := range a.Snapshot.Interfaces {
+				e := endpoint{a.Name, nic.Name}
 				if a.Driver == driver.H3CComware {
 					portNames[a.Name] = append(portNames[a.Name], nic.Name)
-					indices[endpoint{a.Name, nic.Name}] = len(portNames[a.Name])
+					indices[e] = len(portNames[a.Name])
+				} else {
+					indices[e] = portNumber(nic.Name)
 				}
-				sw[a.Name] = max(sw[a.Name], number(endpoint{a.Name, nic.Name}))
+				sw[a.Name] = max(sw[a.Name], indices[e])
 			}
 		}
 	}
-	adj := map[string][]string{}
+	// Only inventoried port names can join components. Collapse parallel
+	// links for discovery, retaining individual cables in p.Uplinks.
+	adj := map[string]map[string]bool{}
 	for a, b := range neighbors {
-		if conflict[a] || conflict[b] || neighbors[b] != a || sw[a.name] == 0 || number(a) < 1 {
+		if conflict[a] || conflict[b] || neighbors[b] != a || indices[a] < 1 {
 			continue
 		}
-		if sw[b.name] == 0 || number(b) < 1 {
+		if indices[b] < 1 {
 			// A standalone Leaf can forward between local NICs. Never
 			// join two switch components through their shared host.
-			if allowStandalone && sw[b.name] == 0 && adj[a.name] == nil {
-				adj[a.name] = []string{}
+			if allowStandalone && profiles[b.name] == "" && adj[a.name] == nil {
+				adj[a.name] = map[string]bool{}
 			}
 			continue
 		}
-		adj[a.name] = append(adj[a.name], b.name)
+		if adj[a.name] == nil {
+			adj[a.name] = map[string]bool{}
+		}
+		adj[a.name][b.name] = true
 	}
 	planes := map[string]string{}
 	planeIndex := map[string]int{}
@@ -171,15 +173,17 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 		}
 		planeIndex[plane] = count
 		count++
+		planes[start] = plane
 		queue := []string{start}
 		for len(queue) > 0 {
 			n := queue[0]
 			queue = queue[1:]
-			if planes[n] != "" {
-				continue
+			for peer := range adj[n] {
+				if planes[peer] == "" {
+					planes[peer] = plane
+					queue = append(queue, peer)
+				}
 			}
-			planes[n] = plane
-			queue = append(queue, adj[n]...)
 		}
 	}
 	leaf := map[string]bool{}
@@ -193,7 +197,7 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 		cardBond := map[string]string{}
 		ports := map[string]int{}
 		for _, nic := range a.Snapshot.Interfaces {
-			if nic.RDMA == nil && nic.Bond == "" {
+			if nic.VirtualFunction || (nic.RDMA == nil && nic.Bond == "") {
 				continue
 			}
 			local := endpoint{a.Name, nic.Name}
@@ -205,15 +209,12 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 			}
 			plane := planes[peer.name]
 			reverse, seen := neighbors[peer]
-			port := number(peer)
-			if !ok || conflict[local] || conflict[peer] || seen && reverse != local || plane == "" || port < 1 || port > sw[peer.name] {
+			port := indices[peer]
+			if !ok || conflict[local] || conflict[peer] || seen && reverse != local || plane == "" || port < 1 {
 				p.Issues = append(p.Issues, a.Name+" / "+nic.Name+" 缺少可确认的 LLDP 接线")
 				continue
 			}
-			card := nic.Card
-			if card == "" {
-				card, _, _ = strings.Cut(nic.PCI, ".")
-			}
+			card := physicalCard(nic)
 			if card == "" && nic.RDMA != nil {
 				card = nic.RDMA.Device
 			}
@@ -245,11 +246,14 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 			}
 			perPlane[plane][card] = true
 		}
+		rails := map[string]string{}
+		for plane, cards := range perPlane {
+			for index, card := range keys(cards) {
+				rails[card] = strconv.Itoa(index*count + planeIndex[plane])
+			}
+		}
 		for i, c := range h.Connections {
-			plane := cardPlane[c.Card]
-			cards := keys(perPlane[plane])
-			index := sort.SearchStrings(cards, c.Card)
-			h.Connections[i].Rail = strconv.Itoa(index*count + planeIndex[plane])
+			h.Connections[i].Rail = rails[c.Card]
 		}
 		p.Hosts = append(p.Hosts, h)
 	}
@@ -257,7 +261,7 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 	// Never promote a switch with a host or Leaf neighbor.
 	spine, core := map[string]bool{}, map[string]bool{}
 	for name := range leaf {
-		for _, peer := range adj[name] {
+		for peer := range adj[name] {
 			if !leaf[peer] {
 				spine[peer] = true
 			}
@@ -273,18 +277,16 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 		}
 	}
 	for name, peers := range adj {
-		if leaf[name] || spine[name] || hostNeighbor[name] {
+		if leaf[name] || spine[name] || hostNeighbor[name] || len(peers) < 2 {
 			continue
 		}
-		down := map[string]bool{}
-		for _, peer := range peers {
+		core[name] = true
+		for peer := range peers {
 			if !spine[peer] {
-				down = nil
+				core[name] = false
 				break
 			}
-			down[peer] = true
 		}
-		core[name] = len(down) >= 2
 	}
 	for _, name := range keys(sw) {
 		if planes[name] == "" || len(adj[name]) == 0 && !leaf[name] {
@@ -304,13 +306,13 @@ func inferGraph(list []asset, g lldpGraph, allowStandalone bool) fabric.Plan {
 		p.Switches = append(p.Switches, fabric.Switch{Name: name, Plane: planes[name], Naming: profiles[name], Role: role, Ports: sw[name], PortPrefix: prefix, PortNames: portNames[name]})
 	}
 	for a, b := range neighbors {
-		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || number(a) < 1 || number(b) < 1 {
+		if planes[a.name] == "" || planes[b.name] == "" || neighbors[b] != a || conflict[a] || conflict[b] || indices[a] < 1 || indices[b] < 1 {
 			continue
 		}
 		if !(leaf[a.name] && spine[b.name] || spine[a.name] && core[b.name]) {
 			continue
 		}
-		p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: a.name, LeafPort: number(a), Spine: b.name, SpinePort: number(b)})
+		p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: a.name, LeafPort: indices[a], Spine: b.name, SpinePort: indices[b]})
 	}
 	sort.Slice(p.Uplinks, func(i, j int) bool {
 		a, b := p.Uplinks[i], p.Uplinks[j]

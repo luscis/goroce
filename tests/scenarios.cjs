@@ -693,6 +693,27 @@ const cards = Number(n),
       assert.deepEqual(errors, []);
       return;
     }
+    if (scenario === "trace-deep") {
+      await go("/performance?snapshot=" + n);
+      const dialog = loc("dialog.snapshot");
+      for (const branch of ["1", "1.1", "1.1.1", "1.1.1.1"])
+        await dialog.locator('[data-branch="' + branch + '"] > summary').click();
+      await dialog.locator(".traceSupport").last().click();
+      assert.match(await dialog.innerText(), /已到物理网卡/);
+      await dialog.locator('a[href*="branch=1.1.1.1.1"]').click();
+      await loc("#detail .congestedLink").waitFor();
+      assert.equal(await loc("#detail .inferredLink").count(), 5);
+      assert.equal(await loc("#wires tbody tr").count(), 6);
+      await page.selectOption("#source", "one");
+      await page.selectOption("#dest", "four");
+      await loc("#routes tbody tr").first().waitFor();
+      const routes = await loc("#routes").innerText();
+      assert.match(routes, /\[SPINE-X\] → \[LEAF-C\]/);
+      assert.match(routes, /\[SPINE-X\] → \[CORE\] → \[SPINE-Y\]/);
+      assert.doesNotMatch(routes, /\[SPINE-X\] → \[CORE\] → \[SPINE-X\]/);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (scenario === "trace") {
       const counts = "**/api/v1/performance/congestion";
       await page.route(counts, route => route.fulfill({

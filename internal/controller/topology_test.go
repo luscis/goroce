@@ -122,6 +122,29 @@ func fixtureAssets(devices map[string]*fixtureDevice) []asset {
 }
 
 func TestTopologyLLDP(t *testing.T) {
+	t.Run("unlisted switch ports cannot merge planes", func(t *testing.T) {
+		devices := scenario{cards: 2}.fixtures()
+		list := fixtureAssets(devices)
+		before := infer(list)
+		for _, port := range []string{"Eth1/99", "te0/2"} {
+			for name, peer := range map[string]string{"spine-a0": "spine-b0", "spine-b0": "spine-a0"} {
+				d := &devices[name].snap
+				d.Neighbors = append(d.Neighbors, driver.Neighbor{Local: port, Remote: peer, Port: port})
+			}
+			if got := infer(list); !reflect.DeepEqual(got, before) {
+				t.Fatalf("unlisted %s changed the physical topology: %+v", port, got)
+			}
+		}
+	})
+	t.Run("exclude virtual functions", func(t *testing.T) {
+		devices := scenario{cards: 2}.fixtures()
+		devices["node-1"].snap.Interfaces[0].VirtualFunction = true
+		p := infer(fixtureAssets(devices))
+		if len(p.Hosts) != 2 || len(p.Hosts[0].Connections) != 1 || p.Hosts[0].Connections[0].Leaf != "leaf-b0" {
+			t.Fatalf("virtual function inferred as an HCA: %+v", p.Hosts)
+		}
+	})
+
 	t.Run("one-way uplink and recovery", func(t *testing.T) {
 		devices := scenario{cards: 2}.fixtures()
 		list := fixtureAssets(devices)

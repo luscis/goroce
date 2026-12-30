@@ -54,12 +54,25 @@ func tracePlan(t *testing.T) fabric.Plan {
 // counters. The other ports provide RX/TX and peer data alone.
 func replayTrace(t *testing.T, route []string, alert endpoint, adjust func(string, int, *reading)) metric {
 	t.Helper()
+	p := tracePlan(t)
+	if alert.name == "leaf-c" {
+		// A shorter physical alternative exists, but only the Core path
+		// carries traffic. Both should be visible during path inspection.
+		p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: "leaf-c", LeafPort: 7, Spine: "spine-x", SpinePort: 3})
+		if err := p.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return replayTracePlan(t, p, route, alert, adjust)
+}
+
+func replayTracePlan(t *testing.T, p fabric.Plan, route []string, alert endpoint, adjust func(string, int, *reading)) metric {
+	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	p := tracePlan(t)
 	m := &monitor{db: db, expected: map[string]map[string]metric{}, latest: map[string][]metric{}, endpoints: map[string]int{}}
 	for _, sw := range p.Switches {
 		m.endpoints[sw.Name] = 1
@@ -125,12 +138,16 @@ func replayTrace(t *testing.T, route []string, alert endpoint, adjust func(strin
 	if !first.Snapshot.PostPending || first.Snapshot.Seconds != 6 || replay.Snapshot.PostPending || !reflect.DeepEqual(first.Snapshot.Buckets[:3], replay.Snapshot.Buckets[:3]) {
 		t.Fatal("post-alert update changed the initial three cycles")
 	}
-	if alert.name == "core" && os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
+	if (alert.name == "core" || alert.name == "leaf-c" && adjust == nil) && os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
 		ui, err := inventoryHandler(db, h, scenarioToken)
 		if err != nil {
 			t.Fatal(err)
 		}
-		scenarioBrowser(t, ui, "trace", fmt.Sprint(first.EventID), "0")
+		scenario := "trace"
+		if alert.name == "leaf-c" {
+			scenario = "trace-deep"
+		}
+		scenarioBrowser(t, ui, scenario, fmt.Sprint(first.EventID), "0")
 	}
 	return replay
 }
@@ -152,7 +169,8 @@ func TestCongestionTraceLocations(t *testing.T) {
 		{"LeafDownlinkLocal", local, endpoint{"leaf-a", "Eth1/2"}, 1, "nic"},
 		{"LeafDownlinkRemote", cross, endpoint{"leaf-b", "Eth1/1"}, 3, "nic"},
 		{"Core", core, endpoint{"core", "Eth1/2"}, 3, "nic"},
-		{"DepthLimit", core, endpoint{"leaf-c", "Eth1/1"}, 3, "depth"},
+		{"SpineAcrossCore", core, endpoint{"spine-y", "Eth1/1"}, 4, "nic"},
+		{"LeafAcrossCore", core, endpoint{"leaf-c", "Eth1/1"}, 5, "nic"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := replayTrace(t, tc.route, tc.hot, nil)
@@ -270,5 +288,84 @@ func TestTraceBranchStops(t *testing.T) {
 	a.follow(&option, endpoint{"spine", "Eth1/1"}, portTraffic{Peer: "leaf"}, []string{"leaf", "spine"}, 1)
 	if option.Stop != "cycle" || option.Upstream != nil {
 		t.Fatal(option)
+	}
+}
+
+func TestTraceSharedCore(t *testing.T) {
+	p := tracePlan(t)
+	for i, sw := range p.Switches {
+		switch sw.Name {
+		case "leaf-c", "spine-y":
+			p.Switches[i].Plane = "B"
+		case "core":
+			p.Switches[i].Plane = fabric.SharedPlane
+		}
+	}
+	// Every host has one HCA in each plane. Only one A → B flow is active.
+	for i := range p.Hosts {
+		h := &p.Hosts[i]
+		other := fabric.Connection{Card: "second", Port: 1, Netdev: "eth1", Leaf: "leaf-c", LeafPort: i + 2, Rail: "1"}
+		if h.Name == "four" {
+			h.Connections[0].Rail = "1"
+			other.Leaf, other.Rail = "leaf-a", "0"
+		}
+		h.Connections = append(h.Connections, other)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	route := []string{"one", "leaf-a", "spine-x", "core", "spine-y", "leaf-c", "four"}
+	for _, broken := range []bool{false, true} {
+		x := replayTracePlan(t, p, route, endpoint{"leaf-c", "Eth1/1"}, func(name string, tick int, r *reading) {
+			if broken && name == "leaf-a" && r.Port == "Eth1/8" {
+				r.Counters["tx_bytes"] = 0
+			}
+		})
+		s := x.Snapshot
+		opts, ports := s.Options, s.Ports
+		for i := 4; i >= 0; i-- {
+			if len(opts) != 1 {
+				t.Fatalf("expected one branch to %s, got %d", route[i], len(opts))
+			}
+			o := opts[0]
+			port := findPort(ports, o.Port)
+			if port == nil || port.Peer != route[i] {
+				t.Fatalf("expected peer %s, got %+v", route[i], port)
+			}
+			if broken && i == 1 {
+				if o.Stop != "disjoint" || o.Range != nil || len(o.Upstream) != 0 {
+					t.Fatalf("traced through missing upstream activity: %+v", o)
+				}
+				break
+			}
+			if o.Range == nil || *o.Range != (byteRange{975000, 975000}) || i == 0 && o.Stop != "nic" {
+				t.Fatalf("incorrect shared Core inference at %s: %+v", route[i], o)
+			}
+			opts, ports = o.Upstream, s.Devices[port.Peer]
+		}
+	}
+}
+
+func TestTraceCommonEndRequiresReciprocalPeer(t *testing.T) {
+	m := newMonitor(nil)
+	m.configure(tracePlan(t))
+	now := time.Unix(100, 0)
+	a := traceAnalysis{idx: m.paths, s: &congestionSnapshot{At: now, BucketSeconds: 2}, batch: m.latest, end: now}
+	for _, rows := range m.latest {
+		for i := range rows {
+			x := &rows[i]
+			x.Peer, x.Remote, _ = strings.Cut(x.Expected, " ")
+			x.Time, x.history = now, make([]trafficSample, 2)
+		}
+	}
+	src := &m.latest["one"][0]
+	src.Time = now.Add(-time.Second)
+	alert := endpoint{"leaf-c", "Eth1/1"}
+	if got := a.commonEnd(alert); got != src.Time {
+		t.Fatalf("missing fifth switch's NIC when aligning samples: %v", got)
+	}
+	src.Remote = "Eth1/7"
+	if got := a.commonEnd(alert); got != now {
+		t.Fatalf("unconfirmed peer shortened the window: %v", got)
 	}
 }

@@ -92,7 +92,7 @@ func (x *metric) checkArchivedRates() {
 		}
 	}
 	if s.TriggerIndex != preSlots || len(s.Buckets) < preSlots || exceedsLink(s.Buckets[:preSlots]) {
-		s.Options, s.CandidateCount = nil, 0
+		s.Options, s.CandidateCount, s.TraceLimited = nil, 0, false
 	} else if s.AnalysisAt.After(s.At) {
 		for i := range s.Options {
 			o := &s.Options[i]

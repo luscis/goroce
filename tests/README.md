@@ -33,7 +33,7 @@ npm --prefix tests test
 
 在 32 台服务器的示例中，8 台本地服务器有 9 个活动接入口。指定一条拥塞上联后，远端 24 台服务器各有两条连接同一 Spine 的上联，合计 9 × 24 × 2 = 432 条候选路径。仿真器在该端口生成 6 条有独立计数的发送路径，这些计数仅供对照，不参与候选入口推测。详见[仿真告警快照](lab/README.md#拥塞快照)。
 
-## 三级拥塞溯源
+## 跨交换机拥塞溯源
 
 运行 `go test -count=1 -v ./internal/controller -run 'TestCongestionTrace|TestTrace|TestTransfer|TestIngress'`。测试通过双向 LLDP 还原三层网络，错峰 250 毫秒采样。只有告警端口提供完整队列遥测，其余端口提供收发计数和接线。验证恢复后仍能读取相同的冻结分支。
 
@@ -45,7 +45,12 @@ npm --prefix tests test
 | LeafDownlinkLocal | 目的 Leaf → 同 Leaf 网卡 | 1 |
 | LeafDownlinkRemote | 目的 Leaf → Spine → 源 Leaf → 网卡 | 3 |
 | Core | Core → Spine → Leaf → 网卡 | 3 |
-| DepthLimit | Leaf → Spine → Core，停止在第三级 | 3 |
+| SpineAcrossCore | 目的 Spine → Core → 源 Spine → 源 Leaf → 网卡 | 4 |
+| LeafAcrossCore | 目的 Leaf → Spine → Core → Spine → 源 Leaf → 网卡 | 5 |
+
+`TestTraceSharedCore` 校验显式共享 Core 跨平面、跨轨道的回溯，以及远端发送中断时的停止位置。`TestSharedCoreLab/dense_trace` 在 128 台八卡服务器的规划中让所有端口同时收发，验证保留告警出口的完整候选集，并标记未展开的分支。
+
+浏览器还会核对 5 台交换机和两端网卡间的 6 条接线，并检查共同 Spine 和 Core 两类候选同时出现。
 
 同时覆盖非活动成员、并行上联、回环、接线变化、采样中断、不同时段的流量、不可行矩阵、共享链路贡献范围和超过三个候选入口的情形。浏览器回归还会在手机宽度依次展开 Core、Spine、Leaf，核对终止网卡、拓扑两种方向的路径高亮及返回快照。
 

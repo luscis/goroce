@@ -390,7 +390,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     }
     const stops = {
       nic: tr("已到物理网卡", "Physical NIC reached"),
-      depth: tr("已达三级上限，未定位到网卡", "Three-switch limit reached before a NIC"),
+      depth: tr("已达回溯深度上限，未定位到网卡", "Trace depth limit reached before a NIC"),
+      limit: tr("候选分支较多，未继续展开", "Branch limit reached, upstream not explored"),
       cycle: tr("重复设备，停止追溯", "Repeated device, trace stopped"),
       missing: tr("上游缺少同期计数", "Missing upstream counters for this window"),
       peer: tr("两端接线不一致", "Peer records disagree"),
@@ -470,6 +471,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       const count = prefix ? options.length : s.CandidateCount || options.length;
       let content = `<div class="windowTitle"><strong>${tr("可能的上游路径", "Possible upstream paths")} · ${count}</strong>
         ${count > 1 ? `<small>${tr("编号不代表概率", "Numbers do not indicate probability")}</small>` : ""}</div>`;
+      if (s.TraceLimited && !prefix)
+        content += `<small>${tr("候选较多，已按证据排序，部分上游分支未展开。", "Candidates ranked by evidence. Some upstream branches were not expanded.")}</small>`;
       if (recent && !prefix && !s.Buckets[3]?.Seconds)
         content += `<small>${waitingForCycles(s)
           ? tr("初判 · 等待告警后两个周期", "Preliminary · waiting for two follow-up intervals")
@@ -571,7 +574,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       el.insertAdjacentHTML("beforeend", device(peer.Peer, peer.Remote, rows, options, el.dataset.branch + "."));
     };
     dialog.addEventListener("toggle", dialog.branchToggle, true);
-    const note = tr("→ 表示流量方向，⇢ 表示推测转发。最多追溯三级交换机，到物理网卡停止。条件范围假设单播、无丢包且缓存总量不变，各分支不可相加。", "→ shows traffic direction and ⇢ indicates inferred forwarding. Trace up to three switches, stopping at a NIC. Bounds assume unicast, no loss and unchanged buffering. Do not add branch ranges.");
+    const note = tr("→ 表示流量方向，⇢ 表示推测转发。最多回溯 5 台交换机，到物理网卡停止。条件范围假设单播、无丢包且缓存总量不变，各分支不可相加。", "→ shows traffic direction and ⇢ indicates inferred forwarding. Trace up to five switches, stopping at a NIC. Bounds assume unicast, no loss and unchanged buffering. Do not add branch ranges.");
     const flow = device(x.Name, x.Port, s.Ports, s.Options || [], "");
     return flow + (x.IsSwitch && s.Options?.length && !s.Ports.some(p => p.Reconstructed)
       ? `<details class="modelNotes"><summary>${tr("推断方法与限制", "Inference assumptions")}</summary><p>${intro}</p><p>${note}</p></details>` : "");
@@ -1048,6 +1051,15 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       return;
     }
     const rows = [];
+    // Group physical cables by switch pair. Inspect each participating
+    // cable once, even if many parallel combinations use the same hop.
+    const up = new Map();
+    for (const u of uplinks) {
+      if (!up.has(u.Leaf)) up.set(u.Leaf, new Map());
+      const neighbors = up.get(u.Leaf);
+      if (!neighbors.has(u.Spine)) neighbors.set(u.Spine, []);
+      neighbors.get(u.Spine).push(u);
+    }
     for (const c of access.filter((c) => c.Name === a)) {
       if (c.Bond && c.MemberState !== "active") {
         rows.push([domain(c), esc(endpointLabel(a, netdev(c))), esc(bondLabel(c))]);
@@ -1066,35 +1078,34 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           cross ? tr("未发现其他平面活动端口", "No active ports in other planes") : tr("未发现同平面活动端口", "No active ports in this plane"),
         ]);
       for (const d of targets) {
-        const starts = uplinks.filter((u) => u.Leaf === c.Leaf),
-          ends = uplinks.filter((u) => u.Leaf === d.Leaf);
-        const common = [
-          ...new Set(
-            starts
-              .filter((u) => ends.some((v) => v.Spine === u.Spine))
-              .map((u) => u.Spine),
-          ),
-        ];
-        // A Core may connect the two sets of Spines without a common Spine.
-        const viaCore = new Set();
-        const coreLinks = new Set();
-        if (!common.length && c.Leaf !== d.Leaf && cores) {
-          const toward = (links) => uplinks.filter((u) =>
-            sharedCore(byName.get(u.Spine)) === cross && links.some((v) => v.Spine === u.Leaf));
-          const right = toward(ends);
-          for (const l of toward(starts)) {
-            for (const r of right) {
-              if (l.Spine !== r.Spine) continue;
-              viaCore.add([l.Leaf, l.Spine, r.Leaf].map(deviceLabel).join(" → "));
-              coreLinks.add(l);
-              coreLinks.add(r);
+        const middle = [], links = new Set();
+        const include = (...groups) => {
+          for (const group of groups) for (const u of group) links.add(u);
+        };
+        if (c.Leaf !== d.Leaf) {
+          const ends = up.get(d.Leaf) || new Map();
+          const common = [];
+          for (const [left, start] of up.get(c.Leaf) || []) {
+            if (!cross && ends.has(left)) {
+              common.push(deviceLabel(left));
+              include(start, ends.get(left));
+            }
+            // A common Spine and distinct Spine–Core–Spine routes may coexist.
+            for (const [core, ascent] of up.get(left) || []) {
+              if (sharedCore(byName.get(core)) !== cross) continue;
+              for (const [right, end] of ends) {
+                const descent = up.get(right)?.get(core);
+                if (left === right || !descent) continue;
+                middle.push([left, core, right].map(deviceLabel).join(" → "));
+                include(start, ascent, descent, end);
+              }
             }
           }
+          if (common.length) middle.unshift(common.join(" / "));
         }
-        const middle = viaCore.size ? [...viaCore] : [
-          common.map(deviceLabel).join(" / ") ||
-            (cross ? tr("无共享 Core", "No shared Core") : tr("无共同 Spine", "No common spine")),
-        ];
+        const unreachable = c.Leaf !== d.Leaf && !middle.length;
+        if (!middle.length)
+          middle.push(cross ? tr("无共享 Core", "No shared Core") : tr("无共同 Spine", "No common spine"));
         const paths = middle.map((hop) => [
           endpointLabel(a, netdev(c)),
           deviceLabel(c.Leaf),
@@ -1107,14 +1118,11 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           getPort(c.Leaf, switchPort(c.Leaf, c.LeafPort)),
           getPort(d.Leaf, switchPort(d.Leaf, d.LeafPort)),
         ];
-        if (c.Leaf !== d.Leaf)
-          for (const u of [...starts, ...ends, ...coreLinks].filter((u) =>
-            common.includes(u.Spine) || coreLinks.has(u) || [...coreLinks].some((v) => v.Leaf === u.Spine),
-          ))
-            checks.push(
-              getPort(u.Leaf, switchPort(u.Leaf, u.LeafPort)),
-              getPort(u.Spine, switchPort(u.Spine, u.SpinePort)),
-            );
+        for (const u of links)
+          checks.push(
+            getPort(u.Leaf, switchPort(u.Leaf, u.LeafPort)),
+            getPort(u.Spine, switchPort(u.Spine, u.SpinePort)),
+          );
         const bad = checks.filter((x) => !x || warn(x));
         rows.push([
           cross ? domain(c) + " → " + domain(d) : domain(c),
@@ -1127,7 +1135,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
                     : tr("未知", "Unknown"),
                 )
                 .join("<br>")
-            : c.Leaf !== d.Leaf && !common.length && !viaCore.size
+            : unreachable
               ? tr("不可达", "Unreachable")
               : tr("正常", "Healthy"),
         ]);

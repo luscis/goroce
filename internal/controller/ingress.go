@@ -8,7 +8,10 @@ import (
 	"github.com/luscis/goroce/internal/fabric"
 )
 
-const maxTraceDepth = 3 // Switches only. A host NIC terminates the branch.
+const (
+	maxTraceDepth   = 5    // Leaf → Spine → Core → Spine → Leaf, then a host NIC.
+	maxTraceOptions = 4096 // Bound the frozen tree across parallel paths.
+)
 
 type portTraffic struct {
 	Port, Peer, Remote    string
@@ -50,6 +53,8 @@ type traceAnalysis struct {
 	pre     int
 	targets []pathAccess
 	flows   map[string]*transferMatrix
+	hosts   map[string][]portTraffic
+	options int
 }
 
 // Pollers are staggered. Keep the alert's left boundary and clip the right
@@ -57,28 +62,25 @@ type traceAnalysis struct {
 // or let an offline device shorten the window for the other branches.
 func (a *traceAnalysis) commonEnd(output endpoint) time.Time {
 	end := a.end
-	seen := map[endpoint]bool{}
+	seen := map[endpoint]bool{output: true}
 	layer := []endpoint{output}
 	for depth := 1; depth <= maxTraceDepth; depth++ {
 		var next []endpoint
 		for _, out := range layer {
-			if seen[out] {
-				continue
-			}
-			seen[out] = true
 			for _, x := range a.batch[out.name] {
-				if !a.idx.mayForward(out.name, x.Port, out.port) || x.Remote == "" {
-					continue
-				}
-				if x.Peer+" "+x.Remote != x.Expected {
+				back := endpoint{x.Peer, x.Remote}
+				if x.Remote == "" || seen[back] || !a.idx.mayForward(out.name, x.Port, out.port) {
 					continue
 				}
 				_, sw := a.idx.switches[x.Peer]
-				if sw && depth == maxTraceDepth {
+				if sw && depth == maxTraceDepth || x.Peer+" "+x.Remote != x.Expected {
 					continue
 				}
 				for _, peer := range a.batch[x.Peer] {
 					if peer.Port != x.Remote || len(peer.history) < 2 || a.end.Sub(peer.Time).Seconds() > 1.8*a.s.BucketSeconds {
+						continue
+					}
+					if peer.Peer != out.name || peer.Remote != x.Port || peer.Expected != out.name+" "+x.Port {
 						continue
 					}
 					// A peer still behind the trigger cannot supply follow-up
@@ -89,8 +91,9 @@ func (a *traceAnalysis) commonEnd(output endpoint) time.Time {
 					if peer.Time.Before(end) {
 						end = peer.Time
 					}
+					seen[back] = true
 					if sw {
-						next = append(next, endpoint{x.Peer, x.Remote})
+						next = append(next, back)
 					}
 					break
 				}
@@ -108,7 +111,10 @@ func (idx *pathIndex) trace(s *congestionSnapshot, batch map[string][]metric, na
 		return
 	}
 	out := endpoint{name, x.Port}
-	a := traceAnalysis{idx: idx, s: s, batch: batch, root: name, flows: map[string]*transferMatrix{}}
+	a := traceAnalysis{
+		idx: idx, s: s, batch: batch, root: name,
+		flows: map[string]*transferMatrix{}, hosts: map[string][]portTraffic{},
+	}
 	a.end = s.bounds[len(s.bounds)-1]
 	a.pre = preSlots
 	s.AnalysisAt = a.end
@@ -135,6 +141,7 @@ func (idx *pathIndex) trace(s *congestionSnapshot, batch map[string][]metric, na
 			a.targets = idx.byLeaf[u.Leaf]
 		}
 	}
+	s.TraceLimited = false
 	s.Options = a.walk(out, []string{name}, 0xff, nil)
 	s.CandidateCount = len(s.Options)
 }
@@ -214,7 +221,13 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		a.flows[out.name] = matrix
 	}
 	var options []ingressOption
-	for _, in := range rows {
+	// Preserve each input's common time mask while ranking the local list.
+	type input struct {
+		row  int
+		mask uint8
+	}
+	inputs := make(map[string]input)
+	for row, in := range rows {
 		src := endpoint{out.name, in.Port}
 		if !in.Matched || in.RXBytes == 0 || !a.idx.mayForward(out.name, in.Port, out.port) {
 			continue
@@ -251,6 +264,12 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		if mask == 0 || (a.pre > 0 && mask&((1<<a.pre)-1) == 0) {
 			continue
 		}
+		if matrix != nil && (len(visited) == 1 || downstream != nil) {
+			option.Range = matrix.bounds(in.Port, out.port, downstream, hot.TXBytes)
+			if option.Range.Max == 0 {
+				continue
+			}
+		}
 		for _, other := range rows {
 			if other.Port == in.Port || other.Port == out.port {
 				continue
@@ -278,15 +297,16 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 				}
 			}
 		}
-		if matrix != nil && (len(visited) == 1 || downstream != nil) {
-			option.Range = matrix.bounds(in.Port, out.port, downstream, hot.TXBytes)
-			if option.Range.Max == 0 {
-				continue
-			}
-		}
-		a.follow(&option, src, in, visited, mask)
+		inputs[in.Port] = input{row, mask}
 		options = append(options, option)
 	}
+	// Always retain every candidate at the alert port. Expand better
+	// supported branches first and never present a partial sibling list.
+	if len(visited) > 1 && a.options+len(options) > maxTraceOptions {
+		a.s.TraceLimited = true
+		return nil
+	}
+	a.options += len(options)
 	slices.SortFunc(options, func(a, b ingressOption) int {
 		// An exit shared with other traffic weakens a timing match.
 		if (a.Uncontested > 0) != (b.Uncontested > 0) {
@@ -298,6 +318,11 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 			cmp.Compare(b.Uncontested, a.Uncontested), cmp.Compare(b.Overlap, a.Overlap), cmp.Compare(b.rx, a.rx),
 			cmp.Compare(portNumber(a.Port), portNumber(b.Port)), cmp.Compare(a.Port, b.Port))
 	})
+	for i := range options {
+		port := options[i].Port
+		in := inputs[port]
+		a.follow(&options[i], endpoint{out.name, port}, rows[in.row], visited, in.mask)
+	}
 	return options
 }
 
@@ -374,7 +399,12 @@ func (a *traceAnalysis) follow(o *ingressOption, src endpoint, in portTraffic, v
 	var peer *portTraffic
 	if nic {
 		// A NIC is a terminal observation, never another forwarding device.
-		peer = findPort(a.capture(in.Peer), in.Remote)
+		rows, ok := a.hosts[in.Peer]
+		if !ok {
+			rows = a.capture(in.Peer)
+			a.hosts[in.Peer] = rows
+		}
+		peer = findPort(rows, in.Remote)
 		o.Stop = "nic"
 	} else {
 		peer = findPort(a.device(in.Peer), in.Remote)
@@ -406,8 +436,14 @@ func (a *traceAnalysis) follow(o *ingressOption, src endpoint, in portTraffic, v
 		return
 	}
 	if !nic {
-		o.Upstream = a.walk(endpoint{in.Peer, in.Remote}, append(visited, in.Peer), mask, o.Range)
-		if len(o.Upstream) == 0 {
+		if !a.s.TraceLimited && a.options < maxTraceOptions {
+			o.Upstream = a.walk(endpoint{in.Peer, in.Remote}, append(visited, in.Peer), mask, o.Range)
+		} else {
+			a.s.TraceLimited = true
+		}
+		if len(o.Upstream) == 0 && a.s.TraceLimited {
+			o.Stop = "limit"
+		} else if len(o.Upstream) == 0 {
 			o.Stop = "noInput"
 		}
 	}
@@ -442,11 +478,14 @@ func (idx *pathIndex) mayForward(name, in, out string) bool {
 			cross := idx.switches[u.Leaf].Plane != idx.switches[v.Leaf].Plane
 			return cross == (idx.switches[name].Plane == fabric.SharedPlane)
 		}
-		for _, from := range idx.byLeaf[u.Leaf] {
-			for _, to := range idx.byLeaf[v.Leaf] {
-				if from.host != to.host && from.rail == to.rail && from.plane == to.plane {
-					return true
-				}
+		// Test rail membership once per rail, not once per pair of NICs
+		// on every parallel downlink.
+		if idx.switches[u.Leaf].Plane != idx.switches[v.Leaf].Plane {
+			return false
+		}
+		for rail, from := range idx.railHosts[u.Leaf] {
+			if to, ok := idx.railHosts[v.Leaf][rail]; ok && (from == "" || from != to) {
+				return true
 			}
 		}
 	}

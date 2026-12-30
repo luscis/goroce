@@ -30,20 +30,23 @@ type pathIndex struct {
 	byHost   map[string][]pathAccess
 	byLeaf   map[string][]pathAccess
 	byRail   map[string][]pathAccess
-	shared   bool
-	all      []pathAccess
-	parallel map[string]map[string]int // lower -> upper -> physical link count
+	// Leaf → rail → sole active host, or "" when several hosts share it.
+	railHosts map[string]map[string]string
+	shared    bool
+	all       []pathAccess
+	parallel  map[string]map[string]int // lower -> upper -> physical link count
 }
 
 func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathIndex {
 	idx := &pathIndex{
-		switches: switches,
-		access:   make(map[endpoint]pathAccess),
-		uplinks:  make(map[endpoint]fabric.Uplink),
-		byHost:   make(map[string][]pathAccess),
-		byLeaf:   make(map[string][]pathAccess),
-		byRail:   make(map[string][]pathAccess),
-		parallel: make(map[string]map[string]int),
+		switches:  switches,
+		access:    make(map[endpoint]pathAccess),
+		uplinks:   make(map[endpoint]fabric.Uplink),
+		byHost:    make(map[string][]pathAccess),
+		byLeaf:    make(map[string][]pathAccess),
+		byRail:    make(map[string][]pathAccess),
+		railHosts: make(map[string]map[string]string),
+		parallel:  make(map[string]map[string]int),
 	}
 	port := func(sw string, n int) endpoint {
 		return endpoint{sw, switches[sw].PortName(n)}
@@ -66,6 +69,16 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 			idx.access[port(c.Leaf, c.LeafPort)] = a
 			idx.byHost[a.host] = append(idx.byHost[a.host], a)
 			idx.byLeaf[a.leaf] = append(idx.byLeaf[a.leaf], a)
+			rails := idx.railHosts[a.leaf]
+			if rails == nil {
+				rails = map[string]string{}
+				idx.railHosts[a.leaf] = rails
+			}
+			if host, seen := rails[a.rail]; !seen {
+				rails[a.rail] = a.host
+			} else if host != a.host {
+				rails[a.rail] = ""
+			}
 			if idx.shared {
 				idx.all = append(idx.all, a)
 			} else {

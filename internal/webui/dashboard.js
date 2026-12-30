@@ -1654,7 +1654,7 @@ const cableKey = (c) => JSON.stringify([c.Leaf, c.LeafPort]);
 // Recheck every saved cable against today's topology before highlighting it.
 // A hypothesis ends at the alert port, with no inferred downstream segment.
 function traceBranch(event, number) {
-  if (!event?.Snapshot || !/^\d+(\.\d+){0,2}$/.test(number)) return null;
+  if (!event?.Snapshot || !/^\d+(\.\d+){0,4}$/.test(number)) return null;
   const s = event.Snapshot;
   const links = new Set(), participants = new Set();
   function attach(name, p) {
