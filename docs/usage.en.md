@@ -215,7 +215,7 @@ Only administrators can list, issue, change permissions on, rotate or revoke tok
 | `scan` | Scan devices. Grant both `devices` and `scan` to scan automatically after enrollment. |
 | `network` | Save desired interface, VLAN, and IP address settings. |
 | `qos` | Save lossless settings and preview simulated changes. |
-| `console` | Open interactive device terminals across all environments through the controller. |
+| `console` | Open interactive device terminals within the token’s device scope through the controller. |
 | `audit` | View audit records, including CLI commands. This permission grants no write access. |
 
 Administrators can manage tokens with the following API calls.
@@ -226,6 +226,16 @@ Administrators can manage tokens with the following API calls.
 - `DELETE /api/v1/tokens/{id}` revokes a token.
 
 Approving, executing, and rolling back lab changes require separate role tokens.
+
+#### Limit a token to switches or routers
+
+1. As administrator, filter **Switches** by environment, select devices and choose **Permission labels**. Enter comma-separated labels to replace the selection’s labels or explicitly clear them. Environment labels stay unchanged.
+2. Under **Settings → Tokens & permissions**, create or edit a token. Set **Device scope** to **Selected switches or routers**. Choose permission labels, individual devices or both. Search by environment, device, address or label and check the device count before saving.
+3. Selecting label `Ops` and device #12 covers all devices with the exact label `Ops` plus device #12. Labels work across environments. Use distinct labels or select devices directly to constrain access to one environment.
+
+LLDP and environment changes do not grant access. Scope and label changes take effect on the next request. Queued writes recheck access before execution and open terminals recheck every five seconds. Rotation preserves the scope. Existing tokens retain access to all devices by default.
+
+For scoped tokens, `devices` allows renaming and deleting existing records. Connection targets and credentials stay fixed. Scans, port configuration, QoS, apply and Console still require their respective permissions. Driver restrictions still apply. Global credentials, audit, lab controls and fabric monitoring are unavailable. Use `scan` for individual diagnostics.
 
 ### Device console and CLI audit
 

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -28,6 +27,7 @@ type accessKey struct {
 	Default                             bool `json:",omitempty"`
 	Name                                string
 	Permissions                         []string
+	DeviceScope                         *deviceScope `json:",omitempty"`
 	Created, Expires, LastUsed, Revoked int64
 	Token                               string `json:",omitempty"`
 }
@@ -145,13 +145,18 @@ func (a accessControl) rotate(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256([]byte(token))
 	now := time.Now().Unix()
 	key := accessKey{ID: id, Token: token, Created: now}
-	var permissions string
+	var permissions, scope string
 	err = a.db.QueryRowContext(r.Context(), `UPDATE access_tokens SET digest=?,created=?,expires=?+(expires-created),last_used=0
- WHERE id=? AND revoked=0 AND expires>? RETURNING name,permissions,expires`, digest[:], now, now, id, now).Scan(&key.Name, &permissions, &key.Expires)
+ WHERE id=? AND revoked=0 AND expires>? RETURNING name,permissions,device_scope,expires`, digest[:], now, now, id, now).Scan(&key.Name, &permissions, &scope, &key.Expires)
 	if err == sql.ErrNoRows {
 		http.Error(w, "令牌不存在或已失效", 409)
 		return
 	}
+	if err != nil {
+		http.Error(w, "令牌管理操作失败", 500)
+		return
+	}
+	key.DeviceScope, err = decodeScope(scope)
 	if err != nil {
 		http.Error(w, "令牌管理操作失败", 500)
 		return
@@ -166,7 +171,7 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := time.Now().Unix()
 	if r.Method == "GET" {
-		rows, err := a.db.QueryContext(ctx, "SELECT id,name,permissions,created,expires,last_used,revoked FROM access_tokens ORDER BY id DESC")
+		rows, err := a.db.QueryContext(ctx, "SELECT id,name,permissions,device_scope,created,expires,last_used,revoked FROM access_tokens ORDER BY id DESC")
 		if err != nil {
 			fail()
 			return
@@ -180,12 +185,17 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 		keys := []accessKey{admin}
 		for rows.Next() {
 			var key accessKey
-			var permissions string
-			if rows.Scan(&key.ID, &key.Name, &permissions, &key.Created, &key.Expires, &key.LastUsed, &key.Revoked) != nil {
+			var permissions, scope string
+			if rows.Scan(&key.ID, &key.Name, &permissions, &scope, &key.Created, &key.Expires, &key.LastUsed, &key.Revoked) != nil {
 				fail()
 				return
 			}
 			key.Permissions = strings.Split(permissions, ",")
+			key.DeviceScope, err = decodeScope(scope)
+			if err != nil {
+				fail()
+				return
+			}
 			keys = append(keys, key)
 		}
 		if rows.Err() != nil {
@@ -199,11 +209,13 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 		Name        string
 		Days        int
 		Permissions []string
+		DeviceScope *deviceScope
 	}
 	if r.Method != "DELETE" {
-		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-		d.DisallowUnknownFields()
-		if d.Decode(&input) != nil || d.Decode(new(any)) != io.EOF || len(input.Permissions) == 0 {
+		if !readInput(w, r, &input) {
+			return
+		}
+		if len(input.Permissions) == 0 {
 			http.Error(w, "请指定令牌权限", 400)
 			return
 		}
@@ -214,6 +226,61 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	var id int64
+	var err error
+	if r.Method != "POST" {
+		id, err = strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			http.Error(w, "无效令牌编号", 400)
+			return
+		}
+		auditEntry(r).Target = "Token #" + strconv.FormatInt(id, 10)
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		fail()
+		return
+	}
+	defer tx.Rollback()
+	scope := input.DeviceScope
+	if scope != nil {
+		empty := len(scope.IDs)+len(scope.PermissionLabels) == 0
+		if scope.All != empty || !normalizePermissionLabels(scope.PermissionLabels) || !validSwitchIDs(tx, scope.IDs) {
+			http.Error(w, "请指定有效的交换机、路由器或权限标签", 400)
+			return
+		}
+		if scope.All {
+			scope = nil
+		}
+	} else if r.Method == "PATCH" {
+		// A permissions-only edit from an older client must never widen access.
+		var raw string
+		err = tx.QueryRow("SELECT device_scope FROM access_tokens WHERE id=?", id).Scan(&raw)
+		if err == sql.ErrNoRows {
+			http.Error(w, "令牌不存在或已失效", 409)
+			return
+		}
+		if err != nil {
+			fail()
+			return
+		}
+		if scope, err = decodeScope(raw); err != nil {
+			fail()
+			return
+		}
+	}
+	grants := strings.Join(input.Permissions, ",")
+	if scope != nil {
+		for _, p := range input.Permissions {
+			if p == "credentials" || p == credentialExportPermission || p == "audit" {
+				http.Error(w, "指定设备的令牌不能授予全局凭据或审计权限", 400)
+				return
+			}
+		}
+		grants += " · " + scope.encode()
+	} else if input.DeviceScope != nil {
+		grants += " · All"
 	}
 	if r.Method == "POST" {
 		input.Name = strings.TrimSpace(input.Name)
@@ -226,39 +293,33 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
-		key := accessKey{Name: input.Name, Token: token, Permissions: input.Permissions, Created: now, Expires: now + int64(input.Days)*86400}
+		key := accessKey{Name: input.Name, Token: token, Permissions: input.Permissions, DeviceScope: scope, Created: now, Expires: now + int64(input.Days)*86400}
 		hash := sha256.Sum256([]byte(key.Token))
-		res, err := a.db.ExecContext(ctx, "INSERT INTO access_tokens(name,digest,permissions,created,expires) VALUES(?,?,?,?,?)", key.Name, hash[:], strings.Join(key.Permissions, ","), now, key.Expires)
+		res, err := tx.ExecContext(ctx, "INSERT INTO access_tokens(name,digest,permissions,device_scope,created,expires) VALUES(?,?,?,?,?,?)", key.Name, hash[:], strings.Join(key.Permissions, ","), scope.encode(), now, key.Expires)
 		if err != nil {
 			fail()
 			return
 		}
 		key.ID, err = res.LastInsertId()
-		if err != nil {
+		if err != nil || tx.Commit() != nil {
 			fail()
 			return
 		}
-		auditEntry(r).Target = "Token #" + strconv.FormatInt(key.ID, 10) + " · " + key.Name + " · " + strings.Join(input.Permissions, ",")
+		auditEntry(r).Target = "Token #" + strconv.FormatInt(key.ID, 10) + " · " + key.Name + " · " + grants
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(key)
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id < 1 {
-		http.Error(w, "无效令牌编号", 400)
-		return
-	}
-	auditEntry(r).Target = "Token #" + strconv.FormatInt(id, 10)
 	var res sql.Result
 	if r.Method == "DELETE" {
-		res, err = a.db.ExecContext(ctx, "UPDATE access_tokens SET revoked=? WHERE id=? AND revoked=0", now, id)
+		res, err = tx.ExecContext(ctx, "UPDATE access_tokens SET revoked=? WHERE id=? AND revoked=0", now, id)
 	} else {
 		if input.Days != 0 || input.Name != "" {
 			http.Error(w, "只能编辑权限", 400)
 			return
 		}
-		auditEntry(r).Target += " · " + strings.Join(input.Permissions, ",")
-		res, err = a.db.ExecContext(ctx, "UPDATE access_tokens SET permissions=? WHERE id=? AND revoked=0 AND expires>?", strings.Join(input.Permissions, ","), id, now)
+		auditEntry(r).Target += " · " + grants
+		res, err = tx.ExecContext(ctx, "UPDATE access_tokens SET permissions=?,device_scope=? WHERE id=? AND revoked=0 AND expires>?", strings.Join(input.Permissions, ","), scope.encode(), id, now)
 	}
 	if err != nil {
 		fail()
@@ -266,6 +327,10 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		http.Error(w, "令牌不存在或已失效", 409)
+		return
+	}
+	if tx.Commit() != nil {
+		fail()
 		return
 	}
 	w.WriteHeader(204)

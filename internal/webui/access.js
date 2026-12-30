@@ -120,6 +120,12 @@ const account = (() => {
     console: tr("Console · 通过控制器登录设备并执行任意命令", "Console · Sign in to devices and run arbitrary commands"),
     audit: tr("查看审计记录", "View audit records"),
   };
+  const limitedScopes = {
+    devices: tr("修改设备编号和删除设备", "Rename and delete devices"),
+    network: tr("保存交换机端口配置", "Save switch port settings"),
+    qos: tr("保存交换机无损参数", "Save switch QoS settings"),
+    apply: tr("下发端口或无损配置（另需扫描和对应配置权限）", "Apply port or QoS settings with scan and configuration permissions"),
+  };
   const endpoint = "/api/v1/tokens";
   const defaultName = tr("默认管理员令牌", "Default administrator token");
   const rotateDefaultPath = "/default/rotate";
@@ -181,7 +187,20 @@ const account = (() => {
       body.inert = false;
     }
   }
-  function edit(key) {
+  const scopeLabel = tr("设备范围", "Device scope");
+  const allDevices = tr("全部设备", "All devices");
+  const scopeSummary = scope => scope
+    ? [...(scope.PermissionLabels || []), ...(scope.IDs || []).map(id => "#" + id)].join(" · ")
+    : allDevices;
+  async function edit(key) {
+    const generation = epoch;
+    const response = await request("/api/v1/devices");
+    if (!response.ok) throw Error(await errorText(response));
+    const inventory = (await response.json()).filter(d => switchDrivers.includes(switchModel(d.Driver)));
+    if (generation !== epoch || !dialog.open) return;
+    const scope = key?.DeviceScope;
+    const labels = [...new Set([...inventory.flatMap(d => d.PermissionLabels || []), ...(scope?.PermissionLabels || [])])].sort();
+    const search = tr("搜索环境、设备、地址或权限标签", "Search environment, device, address or permission label");
     const body = $("#prefBody");
     body.innerHTML = `<form id="keyEditor">${
       key
@@ -194,24 +213,77 @@ const account = (() => {
   ${Object.entries(scopes)
     .map(
       ([s, label]) =>
-        `<label><input name="permission" type="checkbox" value="${s}" ${key?.Permissions.includes(s) ? "checked" : ""}>${label}</label>`,
+        `<label><input name="permission" type="checkbox" value="${s}" ${key?.Permissions.includes(s) ? "checked" : ""}><span>${label}</span></label>`,
     )
     .join("")}</fieldset>
   <small>${tr("仅授予勾选的权限。设备录入后自动扫描还需扫描权限。", "Only selected permissions are granted. Automatic scans also require scan access.")}</small>
+  <label>${scopeLabel}<select name="scope">
+    <option value="all">${allDevices}</option>
+    <option value="limited" ${scope ? "selected" : ""}>${tr("指定交换机或路由器", "Selected switches or routers")}</option>
+  </select></label>
+  <fieldset id="deviceScope" hidden>
+    <legend>${tr("权限标签与设备", "Permission labels and devices")}</legend>
+    <small>${tr("匹配任一标签或直接勾选即可授权。标签随设备更新。仅能管理已接入设备，不含全局凭据、审计和整网监控。", "Grant access by any matching label or by device. Label membership updates automatically. Global credentials, audit and fabric monitoring are excluded.")}</small>
+    <div class="scopeLabels">${labels.map(label =>
+      `<label><input type="checkbox" name="label" value="${esc(label)}" ${scope?.PermissionLabels?.includes(label) ? "checked" : ""}>${esc(label)}</label>`
+    ).join("") || `<small>${tr("可在交换机列表中添加权限标签。", "Add permission labels in the switch list.")}</small>`}</div>
+    <input type="search" placeholder="${search}" aria-label="${search}">
+    <div class="scopeDevices">${inventory.map(d =>
+      `<label><input type="checkbox" name="device" value="${d.ID}" ${scope?.IDs?.includes(d.ID) ? "checked" : ""}>
+      <span>${esc(deviceLabel(d.Name))} · #${d.ID}<small>${esc([d.Environment, d.Target, ...(d.PermissionLabels || [])].filter(Boolean).join(" · "))}</small></span></label>`
+    ).join("")}</div>
+    <small role="status"></small>
+  </fieldset>
   <div role="alert"></div><div class="actions"><button class="add" type="submit">${key ? tr("保存权限", "Save permissions") : tr("生成令牌", "Generate token")}</button><button id="cancelKey" type="button">${tr("取消", "Cancel")}</button></div></form>`;
     $("#cancelKey").onclick = () => run(list);
     const form = $("#keyEditor"), all = $("#allPermissions");
     const permissions = [...form.querySelectorAll("[name=permission]")];
     function syncAll() {
-      const count = permissions.filter(input => input.checked).length;
-      all.checked = count === permissions.length;
-      all.indeterminate = count > 0 && count < permissions.length;
+      const enabled = permissions.filter(input => !input.disabled);
+      const count = enabled.filter(input => input.checked).length;
+      all.checked = count === enabled.length;
+      all.indeterminate = count > 0 && count < enabled.length;
     }
     form.querySelector("fieldset").onchange = e => {
-      if (e.target === all) for (const input of permissions) input.checked = all.checked;
+      if (e.target === all) {
+        for (const input of permissions) if (!input.disabled) input.checked = all.checked;
+      }
       syncAll();
     };
-    syncAll();
+    const picker = $("#deviceScope");
+    const selectedScope = data => ({
+      IDs: data.getAll("device").map(Number),
+      PermissionLabels: data.getAll("label"),
+    });
+    const choices = [...picker.querySelectorAll("[name=device]")];
+    const filter = picker.querySelector("[type=search]");
+    function updateScope() {
+      const selected = selectedScope(new FormData(form));
+      const query = filter.value.trim().toLowerCase();
+      let count = 0;
+      choices.forEach((input, index) => {
+        const row = input.parentElement;
+        row.hidden = !row.textContent.toLowerCase().includes(query);
+        const matched = inventory[index].PermissionLabels?.some(label => selected.PermissionLabels.includes(label));
+        row.classList.toggle("matched", !!matched);
+        if (input.checked || matched) count++;
+      });
+      picker.querySelector("[role=status]").textContent = tr(`当前授权 ${count} 台设备`, `${count} devices currently covered`);
+    }
+    picker.onchange = filter.oninput = updateScope;
+    function changeScope() {
+      const limited = form.elements.scope.value === "limited";
+      picker.hidden = !limited;
+      for (const input of permissions) {
+        input.nextElementSibling.textContent = (limited && limitedScopes[input.value]) || scopes[input.value];
+        input.disabled = limited && ["credentials", "credential_export", "audit"].includes(input.value);
+        if (input.disabled) input.checked = false;
+      }
+      syncAll();
+      if (limited) updateScope();
+    }
+    form.elements.scope.onchange = changeScope;
+    changeScope();
     form.onsubmit = (e) => {
       e.preventDefault();
       const data = new FormData(e.target),
@@ -219,15 +291,18 @@ const account = (() => {
       run(async () => {
         if (!Permissions.length)
           throw Error(tr("至少选择一项权限", "Select at least one permission"));
+        const DeviceScope = data.get("scope") === "limited" ? selectedScope(data) : { All: true };
+        if (!DeviceScope.All && !DeviceScope.IDs.length && !DeviceScope.PermissionLabels.length)
+          throw Error(tr("请选择权限标签或设备", "Select a permission label or device"));
         if (key) {
-          await api("PATCH", "/" + key.ID, { Permissions });
+          await api("PATCH", "/" + key.ID, { Permissions, DeviceScope });
           await list();
           return;
         }
         const result = await api("POST", "", {
           Name: data.get("Name").trim(),
           Days: Number(data.get("Days")),
-          Permissions,
+          Permissions, DeviceScope,
         });
         showSecret(result);
       });
@@ -343,12 +418,12 @@ const account = (() => {
       for (const k of keys) {
         const status = k.Revoked ? "revoked" : k.Expires > now ? "active" : "expired";
         if (state.value && state.value !== status) continue;
-        const fields = [k.Name, k.Default ? defaultName + " default" : "#" + k.ID, ...k.Permissions.flatMap(p => [p, grants[p], scopes[p]])].join(" ").toLowerCase();
+        const fields = [k.Name, scopeSummary(k.DeviceScope), k.Default ? defaultName + " default" : "#" + k.ID, ...k.Permissions.flatMap(p => [p, grants[p], scopes[p]])].join(" ").toLowerCase();
         if (!terms.every(term => fields.includes(term))) continue;
         matches.push([
           k.Default ? `<strong>${defaultName}</strong>` : `${esc(k.Name)} <small>#${k.ID}</small>`,
           `<span class="keyStatus ${status}">${keyStates[status]}</span>`,
-          k.Permissions.map(p => `<span title="${esc(scopes[p] || p)}">${esc(grants[p] || p)}</span>`).join(" · "),
+          k.Permissions.map(p => `<span title="${esc(scopes[p] || p)}">${esc(grants[p] || p)}</span>`).join(" · ") + `<small>${scopeLabel} · ${esc(scopeSummary(k.DeviceScope))}</small>`,
           timestamp(k.Created), timestamp(k.Expires), timestamp(k.LastUsed),
           k.Default ? `<button data-default-rotate>${tr("轮转", "Rotate")}</button>` :
           status === "active" ? `<div class="actions">
@@ -373,14 +448,14 @@ const account = (() => {
       keyView.state = state.value;
       draw();
     };
-    $("#newKey").onclick = () => edit();
+    $("#newKey").onclick = () => run(() => edit());
     $("#refreshKeys").onclick = () => run(list);
     rows.onclick = async (event) => {
       if (event.target.closest("[data-default-rotate]")) return confirmDefaultRotation(keys.find(k => k.Default));
       const btn = event.target.closest("[data-grant],[data-rotate],[data-revoke]");
       if (!btn) return;
       const key = keys.find(k => k.ID === Number(btn.dataset.grant || btn.dataset.rotate || btn.dataset.revoke));
-      if (btn.dataset.grant) return edit(key);
+      if (btn.dataset.grant) return run(() => edit(key));
       if (btn.dataset.rotate) {
         const days = Math.round((key.Expires - key.Created) / 86400);
         const confirmed = await actionDialog({
@@ -415,7 +490,7 @@ const account = (() => {
     open("key", title, '<div role="alert"></div>');
     run(showAllKeys);
   };
-  const permissions = user.Permissions.map((p) => scopes[p] || p).join(" · ");
+  const permissions = user.Permissions.map((p) => (user.DeviceScope && limitedScopes[p]) || scopes[p] || p).join(" · ") + (user.DeviceScope ? " · " + scopeLabel + " · " + scopeSummary(user.DeviceScope) : "");
   $("#openLogin").innerHTML =
     svg("M10 4H4v16h6M9 12h12m-5-5 5 5-5 5") +
     tr("退出登录", "Sign out") +
@@ -479,6 +554,8 @@ const account = (() => {
     名称或管理地址已录入: "Name or management address already in use.",
     节点名称或管理地址无效或重复: "Invalid or duplicate node name or address.",
     设备名称或接入目标冲突: "Device name or target already in use.",
+    超出令牌的设备授权范围: "Outside the device scope of this token",
+    请选择设备并填写有效的权限标签: "Select devices and enter valid permission labels",
     令牌没有此操作的权限:
       "This token does not have permission for this action.",
     无法验证令牌: "Could not verify the token.",
@@ -604,6 +681,7 @@ const account = (() => {
       const now = await r.json();
       if (
         now.Name !== user.Name ||
+        JSON.stringify(now.DeviceScope) !== JSON.stringify(user.DeviceScope) ||
         now.Expires !== user.Expires ||
         String(now.Permissions) !== String(user.Permissions)
       )
@@ -627,6 +705,7 @@ const account = (() => {
     "session.logout": tr("退出登录", "Sign out"),
     "session.verify": tr("验证设备令牌", "Verify device token"),
     "device.add": tr("录入设备", "Add device"),
+    "device.permissions": tr("修改权限标签", "Edit permission labels"),
     "device.environment": tr("修改环境标签", "Edit environment label"),
     "device.plan": tr("修订网卡与接线规划", "Update NIC and cabling plan"),
     "device.edit": tr("编辑设备", "Edit device"),
@@ -890,6 +969,7 @@ const account = (() => {
     };
     loadPage([0], "");
   }
+  $("#openAudit").hidden = !!user.DeviceScope;
   $("#openAudit").onclick = showAudit;
   return {
     trackTask: mountTasks({ open, request, actions, when, auditTarget }),

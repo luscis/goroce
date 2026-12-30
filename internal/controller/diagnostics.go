@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,8 +42,24 @@ type diagnosticInterface struct {
 	Counters         map[string]*string
 }
 
+// Cached samples and their history are shared by all sessions.
+func (s diagnosticSample) withoutNeighbors() diagnosticSample {
+	s.Neighbors = nil
+	s.Previous = slices.Clone(s.Previous)
+	for j, previous := range s.Previous {
+		s.Previous[j] = previous.withoutNeighbors()
+	}
+	return s
+}
+
 // A live read must not replace the inventory snapshot or advance its revision.
 func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
+	respond := func(sample diagnosticSample) {
+		if requestScope(r) != nil {
+			sample = sample.withoutNeighbors()
+		}
+		json.NewEncoder(w).Encode(sample)
+	}
 	a, code, err := i.scanAsset(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), code)
@@ -55,7 +72,7 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 				period, _ := i.diagnosticTiming(a.Driver)
 				sample.Stale = sample.Stale || time.Since(sample.Time) > sample.expiry(period)
 				sample.Collection = i.syncer.switches.quality(a.ID, a.Revision)
-				json.NewEncoder(w).Encode(sample)
+				respond(sample)
 				return
 			}
 		}
@@ -65,7 +82,7 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 			sample := diagnosticFrom(snap, a.Revision)
 			sample.Stale = true
 			sample.Collection = i.syncer.switches.quality(a.ID, a.Revision)
-			json.NewEncoder(w).Encode(sample)
+			respond(sample)
 			return
 		}
 		http.Error(w, "Waiting for first sample", http.StatusServiceUnavailable)
@@ -81,7 +98,7 @@ func (i inventory) diagnostics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, connectionError(err).Error(), http.StatusBadGateway)
 		return
 	}
-	json.NewEncoder(w).Encode(sample)
+	respond(sample)
 }
 
 // Allow a complete batch and scheduler jitter, without accepting old data

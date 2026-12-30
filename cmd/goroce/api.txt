@@ -23,6 +23,7 @@ get-navigation          GET    /navigation
 list-environments       GET    /topology/labels
 create-environment      POST   /topology/labels            json
 update-environment      PUT    /topology/labels            json
+set-permission-labels   PUT    /devices/permission-labels  json
 list-devices            GET    /devices
 verify-access           POST   /devices/auth
 test-device             POST   /devices/test               json

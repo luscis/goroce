@@ -19,7 +19,18 @@ func serveView(p fabric.Plan, lab bool, db *sql.DB) http.Handler {
 	return consoleView(p, lab, db, lab)
 }
 func consoleView(p fabric.Plan, lab bool, db *sql.DB, monitoring bool) http.Handler {
-	current := func() (fabric.Plan, error) {
+	current := func(r *http.Request) (fabric.Plan, error) {
+		if scope := requestScope(r); scope != nil {
+			// Static plans may describe devices outside the grant. Navigation
+			// will supply a filtered fabric from the live inventory as well.
+			list, err := readAssets(db)
+			if err != nil {
+				return fabric.Plan{}, err
+			}
+			v := inventoryView{Devices: list}
+			v.restrict(scope)
+			return *v.Fabric, nil
+		}
 		if db == nil {
 			return p, nil
 		}
@@ -34,7 +45,7 @@ func consoleView(p fabric.Plan, lab bool, db *sql.DB, monitoring bool) http.Hand
 	webui.Register(m)
 	m.HandleFunc("GET /api/v1/topology", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		p, e := current()
+		p, e := current(r)
 		if e != nil {
 			http.Error(w, e.Error(), 500)
 			return
@@ -45,7 +56,7 @@ func consoleView(p fabric.Plan, lab bool, db *sql.DB, monitoring bool) http.Hand
 		m.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
-			p, e := current()
+			p, e := current(r)
 			if e != nil {
 				http.Error(w, e.Error(), 500)
 				return

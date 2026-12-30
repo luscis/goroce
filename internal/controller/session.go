@@ -56,6 +56,7 @@ type identity struct {
 	tokenID      int64
 	Name         string
 	Permissions  []string
+	DeviceScope  *deviceScope `json:",omitempty"`
 	Expires      int64
 	TokenExpires int64
 	Session      string `json:",omitempty"`
@@ -134,10 +135,10 @@ func (a accessControl) require(permission string, next http.HandlerFunc) http.Ha
 			op.Actor = "admin"
 		} else {
 			var id, exp int64
-			var perms string
+			var perms, scope string
 			err := a.db.QueryRowContext(r.Context(), `UPDATE access_tokens SET last_used=?
      WHERE digest=? AND expires>? AND revoked=0 AND (?='' OR instr(','||permissions||',', ','||?||',')>0)
-     RETURNING id,name,permissions,expires`, now, who.digest[:], now, permission, permission).Scan(&id, &who.Name, &perms, &exp)
+     RETURNING id,name,permissions,device_scope,expires`, now, who.digest[:], now, permission, permission).Scan(&id, &who.Name, &perms, &scope, &exp)
 			if err == sql.ErrNoRows {
 				err = a.db.QueryRowContext(r.Context(), "SELECT id,name FROM access_tokens WHERE digest=? AND expires>? AND revoked=0", who.digest[:], now).Scan(&id, &who.Name)
 				if err == sql.ErrNoRows {
@@ -158,6 +159,15 @@ func (a accessControl) require(permission string, next http.HandlerFunc) http.Ha
 			who.tokenID = id
 			who.Permissions = strings.Split(perms, ",")
 			who.TokenExpires = exp
+			who.DeviceScope, err = decodeScope(scope)
+			if err != nil {
+				http.Error(w, "无法验证令牌", 500)
+				return
+			}
+			if who.DeviceScope != nil && !who.DeviceScope.permits(a.db, r) {
+				http.Error(w, "超出令牌的设备授权范围", 403)
+				return
+			}
 		}
 		who.Expires = min(who.Expires, who.TokenExpires)
 		ctx := context.WithValue(r.Context(), identityKey{}, who)
@@ -165,7 +175,7 @@ func (a accessControl) require(permission string, next http.HandlerFunc) http.Ha
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, time.Unix(who.Expires, 0))
 			defer cancel()
-			go a.watchStream(ctx, who, permission, cancel)
+			go a.watchStream(ctx, who, permission, 0, cancel)
 		}
 		next(w, r.WithContext(ctx))
 	}
@@ -212,7 +222,7 @@ func (a accessControl) session(w http.ResponseWriter, r *http.Request) {
 }
 
 // Long-running responses must also stop after logout or revocation.
-func (a accessControl) watchStream(ctx context.Context, who identity, permission string, cancel context.CancelFunc) {
+func (a accessControl) watchStream(ctx context.Context, who identity, permission string, deviceID int64, cancel context.CancelFunc) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	defer cancel()
@@ -235,9 +245,13 @@ func (a accessControl) watchStream(ctx context.Context, who identity, permission
 					return
 				}
 			} else {
-				var id int64
-				if a.db.QueryRowContext(ctx, `SELECT id FROM access_tokens WHERE digest=? AND revoked=0 AND expires>?
- AND (?='' OR instr(','||permissions||',', ','||?||',')>0)`, who.digest[:], time.Now().Unix(), permission, permission).Scan(&id) != nil {
+				var raw string
+				err := a.db.QueryRowContext(ctx, `SELECT device_scope FROM access_tokens WHERE digest=? AND revoked=0 AND expires>?
+ AND (?='' OR instr(','||permissions||',', ','||?||',')>0)`, who.digest[:], time.Now().Unix(), permission, permission).Scan(&raw)
+				if err != nil || raw != who.DeviceScope.encode() {
+					return
+				}
+				if who.DeviceScope != nil && !who.DeviceScope.allows(ctx, a.db, deviceID) {
 					return
 				}
 			}

@@ -80,7 +80,8 @@ func (i inventory) submit(w http.ResponseWriter, r *http.Request, input any, exe
 		http.Error(w, "任务队列已满，请稍后重试", 429)
 		return
 	}
-	err = q.db.QueryRow(`INSERT INTO config_tasks(owner,actor,action,target,created,state) VALUES(?,?,?,?,?,?) RETURNING id`, who.tokenID, task.Actor, task.Action, task.Target, task.Created, task.State).Scan(&task.ID)
+	deviceID, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	err = q.db.QueryRow(`INSERT INTO config_tasks(device_id,owner,actor,action,target,created,state) VALUES(?,?,?,?,?,?,?) RETURNING id`, deviceID, who.tokenID, task.Actor, task.Action, task.Target, task.Created, task.State).Scan(&task.ID)
 	if err != nil {
 		http.Error(w, "无法创建配置任务", 500)
 		return
@@ -176,9 +177,9 @@ func (i inventory) executeTask(id int64, who identity, op operation, job *http.R
 			return
 		}
 	} else {
-		var permissions string
-		err := q.db.QueryRow("SELECT permissions FROM access_tokens WHERE id=? AND digest=? AND revoked=0 AND expires>unixepoch()", who.tokenID, who.digest[:]).Scan(&permissions)
-		if err != nil || permissions != strings.Join(who.Permissions, ",") {
+		var permissions, scope string
+		err := q.db.QueryRow("SELECT permissions,device_scope FROM access_tokens WHERE id=? AND digest=? AND revoked=0 AND expires>unixepoch()", who.tokenID, who.digest[:]).Scan(&permissions, &scope)
+		if err != nil || permissions != strings.Join(who.Permissions, ",") || scope != who.DeviceScope.encode() || who.DeviceScope != nil && !who.DeviceScope.permits(q.db, job) {
 			http.Error(out, "提交者权限已变化，请重新确认", 403)
 			return
 		}
@@ -205,6 +206,11 @@ func (q *taskQueue) list(w http.ResponseWriter, r *http.Request) {
 	if !permitted(r, "audit") {
 		query += " AND owner=?"
 		args = append(args, who.tokenID)
+	}
+	if who.DeviceScope != nil {
+		query += ` AND device_id IN (SELECT id FROM devices WHERE id IN (SELECT value FROM json_each(?, '$.IDs'))
+		 OR EXISTS (SELECT 1 FROM json_each(permission_labels) WHERE value IN (SELECT value FROM json_each(?, '$.PermissionLabels'))))`
+		args = append(args, who.DeviceScope.encode(), who.DeviceScope.encode())
 	}
 	if detail {
 		query += " AND id=?"

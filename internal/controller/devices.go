@@ -21,6 +21,7 @@ import (
 )
 
 type asset struct {
+	PermissionLabels     []string                   `json:",omitempty"`
 	QoSAlerts            map[string][]qosDifference `json:",omitempty"`
 	AccessMethod         string                     `json:",omitempty"`
 	ConnectionStatus     string                     `json:",omitempty"`
@@ -119,6 +120,9 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	if err != nil {
 		return nil, err
 	}
+	if err := migrateDeviceScope(tx); err != nil {
+		return nil, err
+	}
 	// Legacy scan credentials have no issue time. Give them one renewal
 	// window on upgrade, without extending their lifetime on restart.
 	var hasExpiry bool
@@ -168,7 +172,17 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 		}
 	}
 	// Default deny, including HTML with the embedded fabric and all monitoring endpoints.
-	mux.Handle("/", acl.require("", next.ServeHTTP))
+	// Keep scoped sessions out of the global plan, lab and monitor routers.
+	scopedConsole := sync.OnceValue(func() http.Handler {
+		return consoleView(fabric.Plan{}, false, db, false)
+	})
+	mux.Handle("/", acl.require("", func(w http.ResponseWriter, r *http.Request) {
+		if requestScope(r) != nil {
+			scopedConsole().ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("GET /login", inv.login.page)
 	mux.Handle("GET /logo.svg", next)
 	mux.Handle("GET /goroce.svg", next)
@@ -184,6 +198,7 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	inv.mailRoutes(mux, acl)
 	inv.hostKeys = &hostApprovals{}
 	inv.credentialRoutes(mux, acl)
+	mux.HandleFunc("PUT /api/v1/devices/permission-labels", record(db, "device.permissions", acl.require("admin", inv.permissionLabels)))
 	mux.HandleFunc("GET /api/v1/topology/labels", acl.require("", inv.environmentLabels))
 	mux.HandleFunc("POST /api/v1/topology/labels", record(db, "device.environment", acl.require("devices", inv.environmentLabels)))
 	mux.HandleFunc("PUT /api/v1/topology/labels", record(db, "device.environment", acl.require("devices", inv.environmentLabels)))
@@ -276,6 +291,7 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "read failed", 500)
 		return
 	}
+	view.restrict(requestScope(r))
 	if i.syncer != nil {
 		for k := range view.Devices {
 			period, _ := i.diagnosticTiming(view.Devices[k].Driver)
@@ -304,7 +320,7 @@ func (i inventory) list(w http.ResponseWriter, r *http.Request) {
 
 func readAssets(db inventoryQuery) ([]asset, error) {
 	rows, e := db.Query(`SELECT d.id,d.name,d.driver,d.target,d.snapshot,coalesce(c.credential,0),d.revision,p.body,
- coalesce(n.hostname,''),coalesce(s.attempted,0),coalesce(s.failed,0),d.access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=d.id),q.body FROM devices d
+ coalesce(n.hostname,''),coalesce(s.attempted,0),coalesce(s.failed,0),d.access_method,EXISTS(SELECT 1 FROM managed_nodes WHERE id=d.id),q.body,d.permission_labels FROM devices d
  LEFT JOIN switch_qos_alerts q ON q.device=d.id
  LEFT JOIN device_sync s ON s.device=d.id
  LEFT JOIN device_credentials c ON c.device=d.id LEFT JOIN node_plans p ON p.device=d.id
@@ -321,10 +337,11 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 	var payloads []payload
 	for rows.Next() {
 		var a asset
-		var b, plan, alerts []byte
+		var b, plan, alerts, labels []byte
 		var attempted int64
 		var failed, registered bool
-		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname, &attempted, &failed, &a.AccessMethod, &registered, &alerts) != nil ||
+		if rows.Scan(&a.ID, &a.Name, &a.Driver, &a.Target, &b, &a.CredentialID, &a.Revision, &plan, &a.Hostname, &attempted, &failed, &a.AccessMethod, &registered, &alerts, &labels) != nil ||
+			json.Unmarshal(labels, &a.PermissionLabels) != nil ||
 			len(alerts) > 0 && json.Unmarshal(alerts, &a.QoSAlerts) != nil {
 			return nil, fmt.Errorf("invalid asset")
 		}
@@ -365,6 +382,11 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	var a deviceInput
 	if !readInput(w, r, &a) {
+		return
+	}
+	scoped := requestScope(r) != nil
+	if scoped && (a.Environment != nil || a.Credential != nil || a.CredentialID != 0 || a.Plan != nil) {
+		http.Error(w, "仅可修改设备编号", 403)
 		return
 	}
 	keepMethod := a.AccessMethod == "" && driver.IsSwitch(a.Driver)
@@ -412,7 +434,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if old != 0 && !permitted(r, "credentials") {
+		if !scoped && old != 0 && !permitted(r, "credentials") {
 			http.Error(w, "令牌没有此操作的权限", 403)
 			return
 		}
@@ -425,7 +447,18 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			method, a.AccessMethod = previousMethod, previousMethod
 		}
 	}
-	if bound {
+	if scoped {
+		// The grant must not become a way to connect to a different target.
+		protocol := previousMethod
+		if protocol == "" {
+			protocol = driver.DefaultSwitchProtocol(previous)
+		}
+		if previous != a.Driver || target != a.Target || a.AccessMethod != protocol {
+			http.Error(w, "仅可修改设备编号", 403)
+			return
+		}
+		a.CredentialID, a.AccessMethod, method = old, previousMethod, previousMethod
+	} else if bound {
 		if err := a.validateDirect(); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
@@ -468,9 +501,11 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	} else if strings.HasPrefix(a.Driver, "linux-") && !i.legacy && (previousMethod != accessSSH || old != 0 || a.Target != target) {
 		http.Error(w, "请选择 SSH 凭据", 403)
 		return
-	} else if _, err := i.open(a.Driver, a.Target); err != nil {
-		http.Error(w, err.Error(), 400)
-		return
+	} else if !scoped {
+		if _, err := i.open(a.Driver, a.Target); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
 	}
 	if method == accessJoin || (bound && strings.HasPrefix(a.Driver, "linux-")) {
 		var conflict bool
@@ -595,6 +630,18 @@ func (i inventory) scan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		i.offerHostKey(w, r, err)
 		http.Error(w, err.Error(), code)
+		return
+	}
+	if requestScope(r) != nil {
+		// Raw neighbor reports can name devices outside the scope. Only
+		// navigation has the full LLDP index needed to resolve them safely.
+		var snap driver.Snapshot
+		if json.Unmarshal(b, &snap) != nil {
+			http.Error(w, "invalid snapshot", 500)
+			return
+		}
+		snap.Neighbors = nil
+		json.NewEncoder(w).Encode(snap)
 		return
 	}
 	w.Write(b)

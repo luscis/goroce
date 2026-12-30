@@ -37,7 +37,7 @@ function environmentPlan(fabric, members) {
 
 function mountEnvironment(groups, selected, signal) {
   $(".envBar")?.remove();
-  const canEdit = currentUser.Permissions.some(p => p === "admin" || p === "devices");
+  const canEdit = !currentUser.DeviceScope && currentUser.Permissions.some(p => p === "admin" || p === "devices");
   if (!groups.length && !canEdit) return;
   const all = tr("全部环境", "All environments");
   const add = tr("新增环境", "Add environment");

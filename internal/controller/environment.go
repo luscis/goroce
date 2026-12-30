@@ -202,6 +202,7 @@ func (i inventory) environmentLabels(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
+		view.restrict(requestScope(r))
 		json.NewEncoder(w).Encode(view.Environments)
 		return
 	}

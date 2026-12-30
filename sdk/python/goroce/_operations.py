@@ -102,6 +102,10 @@ class Operations:
         """PUT /api/v1/topology/labels"""
         return self._request('PUT', '/topology/labels', query=query, body=body)
 
+    def set_permission_labels(self, body, *, query=None):
+        """PUT /api/v1/devices/permission-labels"""
+        return self._request('PUT', '/devices/permission-labels', query=query, body=body)
+
     def list_devices(self, *, query=None):
         """GET /api/v1/devices"""
         return self._request('GET', '/devices', query=query)

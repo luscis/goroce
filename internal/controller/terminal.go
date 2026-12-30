@@ -192,7 +192,7 @@ func (i inventory) terminalHandler(acl accessControl) http.HandlerFunc {
 		defer ws.Close()
 		ctx, cancel := context.WithDeadline(r.Context(), time.Unix(who.Expires, 0))
 		defer cancel()
-		go acl.watchStream(ctx, who, "console", cancel)
+		go acl.watchStream(ctx, who, "console", id, cancel)
 		stop := context.AfterFunc(ctx, func() { ws.Close() })
 		defer stop()
 		ws.SetReadLimit(64 << 10)
