@@ -8,6 +8,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--profile", choices=("32x2", "128x8"), default="32x2",
                     help="servers x single-rail HCAs per server (default: 32x2 with LACP)")
 parser.add_argument("--plan-only", action="store_true", help="print the inventory without writing files")
+parser.add_argument("--model-only", action="store_true", help="print plan and simulated VLAN settings without starting services")
 args = parser.parse_args()
 large = args.profile == "128x8"
 project = "goroce128" if large else "goroce167"
@@ -15,7 +16,6 @@ rails, downlinks, spines = (8, 32, 2) if large else (2, 8, 4)
 groups = 4
 leaves = groups * (rails // 2)
 parallel = downlinks // spines
-cores = 2 if large else 0
 # Keep the original eight Spine address slots per plane on 167.
 plane_slots = leaves + (8 if large else spines)
 slots = {}
@@ -40,6 +40,12 @@ links = []
 ports = {}
 nics = {}
 switch_ports = {}
+networks = {}
+rail_networks = [
+    dict(pod="pod-01", rail=str(r), vlan=120+r, subnet=f"10.{120+r}.0.0/24", addresses={},
+         spines=[f"spine-{'ab'[r%2]}{j}" for j in range(spines)])
+    for r in range(rails)
+]
 devices = []
 services = {}
 known = []
@@ -53,8 +59,9 @@ for plane in "ab":
                 dict(
                     name=name,
                     plane=plane.upper(),
+                    pod="pod-01",
                     role=role,
-                    ports=leaves * parallel + cores if large and role == "spine" else 64,
+                    ports=leaves * parallel if large and role == "spine" else 64,
                     naming="nexus-nxos",
                 )
             )
@@ -74,22 +81,30 @@ for i in range(groups * downlinks):
     ports[name] = {}
     rows = []
     nics[name] = {}
+    networks[name] = []
     for r in range(rails):
         plane = "ab"[r % 2]
         leaf = f"leaf-{plane}{(r // 2) * groups + i // downlinks}"
         bus = 17 + 32 * r if large else (65, 129)[r]
         # Both functions of the first HCA terminate on the same Leaf.
         lacp = not large and name == "node-004" and r == 0
+        network = rail_networks[r]
+        tag = network["vlan"]
+        ip = f"10.{tag}.0.{i+1}"
+        network["addresses"][name] = ip
+        iface = "bond0" if lacp else f"enp{bus}s0f0"
+        networks[name].append(dict(Interface=iface, VLAN=tag, MTU=9000, Up=True,
+                                   Addresses=[ip+"/24"]))
         for fn in range(2 if lacp else 1):
             dev = f"enp{bus}s0f{fn}"
             port = downlinks + 1 if fn else i % downlinks + 1
             row = dict(card=f"hca-{r}", rail=str(r), netdev=dev, port=fn + 1,
                        leaf=leaf, leafport=port)
             nic = dict(PCI=f"0000:{bus:02x}:00.{fn}")
+            switch_ports.setdefault(leaf, {})[f"Eth1/{port}"] = dict(
+                LLDP="on", LACP="active" if lacp else "off",
+                Group=10 if lacp else 0, Mode="trunk", VLANs=str(tag))
             if lacp:
-                switch_ports.setdefault(leaf, {})[f"Eth1/{port}"] = dict(
-                    LLDP="on", LACP="active", Group=10, Mode="trunk", VLANs="120"
-                )
                 row.update(bond="bond0", bondmode="802.3ad", memberstate="active")
                 nic.update(Bond=row["bond"], BondMode=row["bondmode"],
                            MemberState=row["memberstate"])
@@ -104,23 +119,18 @@ for plane in "ab":
             p, q = 33 + j, parallel * i + j % parallel + 1
             links.append(dict(leaf=a, leafport=p, spine=b, spineport=q))
             cable(a, f"Eth1/{p}", b, f"Eth1/{q}")
-# Every Spine connects to both shared Cores. Core ports 1–2 face A, 3–4 face B.
-for i in range(cores):
-    core = f"core-{i+1:02}"
-    slots[core] = 2 * plane_slots + len(hosts) + i
-    switches.append(dict(name=core, plane="shared", role="core", ports=64, naming="nexus-nxos"))
-    ports[core] = {}
-    for side, plane in enumerate("ab"):
-        for j in range(spines):
-            name = f"spine-{plane}{j}"
-            p, q = leaves * parallel + i + 1, side * spines + j + 1
-            links.append(dict(leaf=name, leafport=p, spine=core, spineport=q))
-            cable(name, f"Eth1/{p}", core, f"Eth1/{q}")
-
+            network = rail_networks[2 * (i // groups) + "ab".index(plane)]
+            if b in network["spines"]:
+                for device, port in ((a, p), (b, q)):
+                    switch_ports.setdefault(device, {})[f"Eth1/{port}"] = dict(
+                        LLDP="on", LACP="off", Group=0, Mode="trunk", VLANs=str(network["vlan"]))
 switch_sizes = {s["name"]: s["ports"] for s in switches}
 plan = dict(name="docker-128x8" if large else "docker-167", switches=switches,
-            hosts=hosts, uplinks=links,
+            hosts=hosts, uplinks=links, railnetworks=rail_networks,
             serverdefaults=dict(cpus=32, memorygib=128, diskgib=512, hcas=rails))
+if args.model_only:
+    print(json.dumps(dict(plan=plan, networks=networks, ports=switch_ports)))
+    raise SystemExit
 if args.plan_only:
     print(json.dumps(plan, indent=2))
     raise SystemExit
@@ -185,7 +195,8 @@ for name, neighbors in ports.items():
             name=name, neighbors=neighbors, server=server, client=client, secret=secret,
             ssh_port=sshport, http_port=http_base+i,
             port_count=switch_sizes.get(name, len(neighbors)),
-            nics=nics.get(name, {}), switch_ports=switch_ports.get(name, {})
+            nics=nics.get(name, {}), switch_ports=switch_ports.get(name, {}),
+            networks=networks.get(name, [])
         ),
     )
     if not large:

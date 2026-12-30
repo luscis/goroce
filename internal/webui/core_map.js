@@ -69,7 +69,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
     const leaves = here.filter(s => s.Role === "leaf" || s.Role === "switch");
     const byEnvironment = new Map();
     function environment(item) {
-      const id = groupByName.get(item.Name);
+      const id = JSON.stringify([groupByName.get(item.Name), item.Pod]);
       if (!byEnvironment.has(id)) byEnvironment.set(id, {spines:0, rails:new Map()});
       return byEnvironment.get(id);
     }
@@ -253,7 +253,7 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
       const leaf = byDevice.get(c.Leaf);
       active.add(leaf);
       const title = c.Leaf + " " + switchPort(c.Leaf,c.LeafPort) +
-        " ↔ " + c.Name + " " + netdev(c) + " · R" + c.Rail;
+        " ↔ " + c.Name + " " + netdev(c) + " · R" + c.Rail + (railNetworks.size ? " · " + plannedAddress(c) : "");
       let d;
       const side = leaf.x < 0 ? -1 : 1;
       if (dense) {

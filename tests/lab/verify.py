@@ -75,7 +75,8 @@ def verify_lacp(devices, metrics):
     assert all(n["BondMode"] == "802.3ad" and n["MemberState"] == "active"
                for n in members)
     assert {n["Card"] for n in node["Interfaces"]} == {"0000:41:00", "0000:81:00"}
-    assert [(n["Interface"], n["VLAN"]) for n in node["Networks"]] == [("bond0", 120)]
+    assert [(n["Interface"], n["VLAN"], n["Addresses"]) for n in node["Networks"]] == [
+        ("bond0", 120, ["10.120.0.4/24"]), ("enp129s0f0", 121, ["10.121.0.4/24"])]
     for fn, port in enumerate(("Eth1/4", "Eth1/9")):
         dev = f"enp65s0f{fn}"
         assert any(n["Name"] == dev and n["PCI"].endswith(f".{fn}") for n in members)

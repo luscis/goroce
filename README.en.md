@@ -122,7 +122,8 @@ just the two node programs. See the [release guide](docs/release.md).
 
 ## Lab validation
 
-- [Eight-rail, dual-plane lab on 167 (Chinese)](tests/lab/128x8.md) covers configuration, startup and verification for 128 servers with eight HCAs each, 32 Leaf switches, four Spine switches (two per plane) and two shared Core switches.
+- [512, 2048 and 4096 HCA examples](examples/README.md) cover single-Pod and two-Pod deployments.
+- [Eight-rail, dual-plane lab (Chinese)](tests/lab/128x8.md) covers configuration, startup and verification for 128 servers with eight HCAs each, 32 Leaf switches and four Spine switches (two per plane).
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.
 - **Congestion alerts.** Review three sampling intervals before the alert and two after it, typically six and four seconds respectively. Compare inputs at the exit peak, check for early throttling and competing exits, and trace through up to five switches to a source NIC, including paths through a Core.
 
@@ -131,7 +132,7 @@ just the two node programs. See the [release guide](docs/release.md).
 ## Current release · 1.0.1-rc
 
 This release candidate adds device consoles with command auditing,
-cross-plane path checks and congestion tracing. Linux archives include
+inter-Pod path checks and congestion tracing. Linux archives include
 node binaries for both architectures, the CLI and the Python SDK.
 See the [release guide](docs/release.md) for upgrade instructions.
 

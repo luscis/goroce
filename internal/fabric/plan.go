@@ -14,6 +14,7 @@ import (
 
 type Switch struct {
 	Name, Role, Plane, Naming string
+	Pod                       string   `yaml:"pod,omitempty" json:",omitempty"`
 	Rail                      string   `yaml:"rail,omitempty" json:",omitempty"` // Legacy switch-based inventory only.
 	PortNames                 []string `yaml:"-" json:",omitempty"`              // Discovered modular chassis retain the full slot and port name.
 	PortPrefix                string   `yaml:"-"`
@@ -61,7 +62,8 @@ type Host struct {
 	Connections []Connection
 }
 type Plan struct {
-	ServerDefaults *ServerSpec `yaml:"serverdefaults,omitempty" json:",omitempty"`
+	RailNetworks   []RailNetwork `yaml:"railnetworks,omitempty" json:",omitempty"`
+	ServerDefaults *ServerSpec   `yaml:"serverdefaults,omitempty" json:",omitempty"`
 	Name           string
 	Issues         []string `yaml:"-" json:",omitempty"`
 	Switches       []Switch
@@ -85,7 +87,12 @@ func Parse(r io.Reader) (Plan, error) {
 var railID = regexp.MustCompile("^[A-Za-z0-9_-]{1,32}$")
 var planeID = regexp.MustCompile("^[A-Z]$")
 
-// SharedPlane marks a Core that explicitly permits inter-plane transit.
+// AcrossPods requires explicit routing boundaries. LLDP alone cannot establish them.
+func (s Switch) AcrossPods(other Switch) bool {
+	return s.Pod != "" && other.Pod != "" && s.Pod != other.Pod && s.Plane == other.Plane
+}
+
+// SharedPlane marks a physical Core serving independent routing domains.
 // Its ports belong to the planes of their respective downstream Spines.
 const SharedPlane = "shared"
 
@@ -97,6 +104,9 @@ func (p Plan) Validate() error {
 	names := map[string]bool{}
 	legacy := map[string]string{}
 	for i, s := range p.Switches {
+		if s.Pod != "" && (s.Role == "core" || !railID.MatchString(s.Pod)) {
+			return fmt.Errorf("invalid pod for %s", s.Name)
+		}
 		shared := s.Role == "core" && s.Plane == SharedPlane
 		if (s.Rail != "" && !railID.MatchString(s.Rail)) || (!shared && !planeID.MatchString(s.Plane)) {
 			return fmt.Errorf("invalid rail/plane for %s", s.Name)
@@ -166,6 +176,9 @@ func (p Plan) Validate() error {
 		if err := claim(u.Spine, u.SpinePort, upper); err != nil {
 			return err
 		}
+		if upper == "spine" && switches[u.Leaf].Pod != switches[u.Spine].Pod {
+			return fmt.Errorf("cross-pod Leaf-Spine link %s to %s", u.Leaf, u.Spine)
+		}
 		if switches[u.Spine].Plane == SharedPlane {
 			if corePlanes[u.Spine] == nil {
 				corePlanes[u.Spine] = map[string]bool{}
@@ -190,7 +203,8 @@ func (p Plan) Validate() error {
 	for i, key := range keys {
 		legacy[key] = strconv.Itoa(i)
 	}
-	railPlane := map[string]string{}
+	podRails := map[string]map[string]string{}
+	hostPods := map[string]string{}
 	hostRails := map[string]map[string]string{}
 	for _, h := range p.Hosts {
 		if strings.TrimSpace(h.Name) == "" || names[h.Name] {
@@ -219,6 +233,14 @@ func (p Plan) Validate() error {
 				return fmt.Errorf("no uplink for %s", c.Leaf)
 			}
 			leaf := switches[c.Leaf]
+			if leaf.Pod != switches[h.Connections[0].Leaf].Pod {
+				return fmt.Errorf("host %s spans pods", h.Name)
+			}
+			hostPods[h.Name] = leaf.Pod
+			if podRails[leaf.Pod] == nil {
+				podRails[leaf.Pod] = map[string]string{}
+			}
+			railPlane := podRails[leaf.Pod]
 			if c.Rail == "" {
 				c.Rail = legacy[leaf.Rail+"/"+leaf.Plane]
 				h.Connections[i].Rail = c.Rail
@@ -253,11 +275,11 @@ func (p Plan) Validate() error {
 		}
 	}
 	for host, rails := range hostRails {
-		for rail := range railPlane {
+		for rail := range podRails[hostPods[host]] {
 			if rails[rail] == "" {
 				return fmt.Errorf("%s missing rail %s", host, rail)
 			}
 		}
 	}
-	return nil
+	return p.validateNetworks(podRails, switches)
 }

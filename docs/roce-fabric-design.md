@@ -1,6 +1,6 @@
 # GoRoCE 独立部署与 RoCE 自动化架构设计
 
-评审稿 v0.19 · 2026-12-28 · 项目名称 **GoRoCE**
+评审稿 v0.20 · 2026-12-30 · 项目名称 **GoRoCE**
 
 ## 目录
 
@@ -120,6 +120,20 @@
 设 A、B 可分配端口为 FA、FB，每台新节点分别需要 a、b 个端口。端口预算允许新增的节点数为 `min(⌊FA/a⌋, ⌊FB/b⌋)`。例如 A 剩 96 口、B 剩 64 口，每台各需 2 口，最多新增 32 台。还须逐台验证机架可达性、独立 HCA、故障域和 1:1 带宽。
 
 优先在已投产套内分配。对可分散部署的同规格剩余节点，以单套可容纳的该规格节点数为除数，向上取整得到新增套数。混合规格按节点逐项分配并返回端口清单。需要同域通信的业务组必须整体落入一套，超出单套上限时返回容量冲突并提示重新规划互联。
+
+#### 部署边界与交换机职责
+
+一套独立运行的双平面 Fabric 称为一个 **Pod**。同一 Pod 的服务器通过相同轨道的网卡互通，同 Leaf 在本机转发，跨 Leaf 走共同 Spine。A、B 各自承载一组轨道。多轨通信由端系统选择可用网卡，不需要交换机在 A 与 B 之间转发。
+
+| 业务范围 | 路径 | 转发边界 |
+|---|---|---|
+| Pod 内 R0 | HCA → Leaf → 同平面 Spine → Leaf → HCA | 同 Leaf 时省略 Spine，始终不经过 Core |
+| 跨 Pod R0 | Pod 01 A 的 Spine → Core Switch → Pod 02 A 的 Spine | Core 提供跨 Pod 三层路由，B 平面也只对接 B |
+| 对外访问 | Spine → Border Switch → 外部网络，或 Core → Border Switch → 外部网络 | Border Switch 承担外部路由和边界策略，接入点取决于出口位置 |
+
+例如 128 台八卡服务器构成一个 **1,024 HCA** 的 Pod，A、B 各 512 张卡。再接入同规格的第二个 Pod 时，两套共 2,048 张 HCA，才需要规划跨 Pod Core。容量相同也可以采用单 Pod 的 256 台八卡方案，是否使用 Core 由 Pod 边界和互通需求决定。下文的 1,024 台双卡方案按服务器计数，每套有 2,048 张 HCA。
+
+[三套可导入示例](../examples/README.md)分别演示 512、2048 HCA 单 Pod 和 4096 HCA 双 Pod。Border 是独立的外部出口角色，示例没有配置外网。不要将外部出口填成提供 Pod 间转发的 Core。
 
 #### 有 Core 与无 Core 的组网选择
 
@@ -361,8 +375,8 @@ $$
 | 交换机 | 允许的本机转发关系 |
 |---|---|
 | Leaf | 不同主机的同平面、同 Rail 活动接入口之间，或接入口与上联之间。排除上联之间的转发 |
-| Spine | 不同 Leaf 之间须有同平面、同 Rail 的不同主机可配对。也允许 Leaf 侧与 Core 侧之间转发 |
-| Core | 不同 Spine 之间转发。排除沿并行链路返回同一 Spine |
+| Spine | 不同 Leaf 之间须有同平面、同 Rail 的不同主机可配对。仅在 Core 接入同平面其他 Pod 时允许 Leaf 侧与 Core 侧之间转发 |
+| Core | 只在明确属于不同 Pod 且同平面的 Spine 之间转发 |
 
 所有设备都排除原端口回送。非活动 Bond 成员不进入接入索引。若告警下联能限定目的主机或目的侧候选集合，追到源网卡时还要检查平面、Rail 和主机身份。接线规则只能约束可能转发的方向，无法确定 ECMP 哈希选择。
 
@@ -538,25 +552,26 @@ $$
 
 #### 5.2.3 主机对的候选路径数
 
-令 $m_{uv}$ 为交换机 $u,v$ 之间的物理线数，无连接时为零。对两个接入 Leaf $a,b$，令 $S$ 为两端平面的 Spine 并集。同平面时 $C$ 只包含该平面的普通 Core，跨平面时只包含显式配置为 `plane: shared` 的 Core。[路径索引](../internal/controller/impact.go)按下式计算中间段的物理选择数。
+只配对同平面同轨道的网卡。令 $m_{uv}$ 为交换机 $u,v$ 之间的物理线数，无连接时为零。$d_a,d_b$ 是两端 Leaf 的 Pod 标识，缺省为 $\varnothing$。$S$ 是该平面的 Spine 集合，$C$ 是接入该平面的 Core 集合。共享机箱的每个端口按对端 Spine 的平面归属。[路径索引](../internal/controller/impact.go)按下式计算中间段的物理选择数。
 
 $$
 B(a,b)=
 \begin{cases}
 1, & a=b,\\
-\displaystyle\sum_{s\in S}m_{as}m_{bs}
-+\displaystyle\sum_{c\in C}\sum_{\substack{s,t\in S\\s\ne t}}
-m_{as}m_{sc}m_{tc}m_{bt}, & a\ne b.
+\displaystyle\sum_{s\in S}m_{as}m_{bs}, & a\ne b,\ d_a=d_b,\\
+\displaystyle\sum_{c\in C}\sum_{s,t\in S}m_{as}m_{sc}m_{tc}m_{bt},
+ & d_a\ne d_b,\ d_a,d_b\ne\varnothing,\\
+0, & \text{otherwise}.
 \end{cases}
 $$
 
-同 Leaf 的两端直接通过本机转发。跨 Leaf 时，第一项经共同 Spine，第二项经两台不同的 Spine 和同一个 Core。沿途每段可独立选择物理线，因此各段相乘，不同分支相加。没有 Core 时第二项为零。这里枚举允许的层间组合，未读取 FIB、ECMP 哈希或实际流量。告警回溯的深度和分支限制不影响物理路径计数。
+同 Leaf 直接转发。同 Pod 跨 Leaf 仅经过共同 Spine。跨 Pod 必须显式设置两侧的 Pod，经过源 Spine、共同 Core 与目的 Spine。沿途每段可独立选择物理线，因此各段相乘，不同分支相加。没有 Core 时跨 Pod 项为零。这里枚举允许的层间组合，未读取 FIB、ECMP 哈希或实际流量。告警回溯的深度和分支限制不影响物理路径计数。
 
-令 $D_h$ 为主机 $h$ 的可用物理接入集合，$\ell_i,r_i,p_i$ 分别为接入 $i$ 的 Leaf、Rail、平面。对不同主机 $h,k$，同平面的接入必须同 Rail。跨平面允许不同 Rail，能否连通由 $B$ 中的共享 Core 接线确定。
+令 $D_h$ 为主机 $h$ 的可用物理接入集合，$\ell_i,r_i,p_i$ 分别为接入 $i$ 的 Leaf、Rail、平面。对不同主机 $h,k$，接入必须同时满足平面相同和 Rail 相同。
 
 $$
 N_{hk}=\sum_{i\in D_h}\sum_{j\in D_k}
-\mathbf{1}[p_i\ne p_j\ \lor\ r_i=r_j]B(\ell_i,\ell_j),
+\mathbf{1}[p_i=p_j\ \land\ r_i=r_j]B(\ell_i,\ell_j),
 \qquad
 N_{\rm all}=\sum_{h<k}N_{hk}.
 $$
@@ -827,7 +842,9 @@ ECN 拥塞首次触发后，按[第 5.1 节的数学模型](#51-跨交换机拥�
 ### 规划与验收
 
 - 在 hosts[].connections[] 填写 rail 和 card。双端口卡两个端口使用同一 card、同一 rail 及不同 port。每台服务器应覆盖清单中的全部轨道。不同服务器允许使用不同的物理卡编号。
-- [跨平面仿真](../tests/lab/128x8.md)可显式为共享 Core 填写 `role: core` 和 `plane: shared`，至少接入两个平面的 Spine。允许经该 Core 跨平面转发，每个端口沿用对端 Spine 的平面。共享 Core 不增加平面数。
+- Leaf、Spine 填写 `pod`。接入同一主机的 Leaf 和各自直连的 Spine 须属于同一个 Pod。省略 Pod 时可以核对共同 Spine，不能仅凭 LLDP 推定跨 Pod 路由。
+- 多个平面共用同一台 Core 时填写 `role: core`、`plane: shared`，至少连接两个平面的 Spine。机箱共享，路由域隔离。普通 Core 填写所服务的单个平面。
+- 可选 `railnetworks` 按 Pod 和 Rail 列出 `vlan`、IPv4 `subnet`、主机到地址的 `addresses` 和承载该 VLAN 的 `spines`。每个 Pod 内轨道覆盖完整，标签唯一，全部规划子网不重叠。Bond 的多个活动成员共用一个地址。规划拓扑据此推演接线，未读取实机路由表。
 - 普通交换机在 switches[] 填写 plane，取 A 到 Z 中的一个大写字母。单轨单平面和多轨单平面可用于验证，失去该平面会中断所有路径。生产双平面应使每个平面至少承载一条轨道。
 - 老清单省略轨道时按 Leaf 原有的轨道和平面组合排序，从 0 起自动分配。多卡共用同一平面时务必显式填写各自的 rail。导入时拒绝普通交换机之间的跨平面上联、同卡跨轨、同轨多卡、端口复用、服务器缺轨和同轨跨平面。
 - 上线前逐条核对 LLDP 邻居。分别断开单个平面和整条轨道，验证剩余路径吞吐及业务恢复时间。实际流量调度和故障切换取决于通信库与路由配置。

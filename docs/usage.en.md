@@ -354,7 +354,7 @@ The Chinese interface uses **接线发现** for LLDP discovery. In either langua
 
 ### Docker integration lab
 
-- [Eight-rail, dual-plane lab on 167](../tests/lab/128x8.md) with 128 servers, eight HCAs per server and 38 switches including two Spines per plane and two shared Cores. [Open the console directly](https://192.168.236.167:8083/login). Enrollment and verification run on port 18083 on the controller host.
+- [Eight-rail, dual-plane lab on 167](../tests/lab/128x8.md) with 128 servers, eight HCAs per server and 36 switches including two Spines per plane. The [planning console](https://192.168.236.167:8083/topology) now serves the three HCA examples. Run the lab separately. Enrollment and verification run on port 18083 on the controller host.
 - [Local enrollment on port 8080, LLDP topology discovery, and bonding checklist](deployment-checklist.md)
 - [Deployment and acceptance tests](../tests/lab/README.md) for 32 servers, 16 FakeNOS switches, and a dedicated lab database
 

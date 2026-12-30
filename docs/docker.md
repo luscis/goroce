@@ -59,18 +59,22 @@ docker exec goroce-mgmt cat /data/admin.token
 
 更新代码后执行 `docker compose up -d --build --wait`。用原令牌登录并核对设备。需要回退时，停止新容器，恢复匹配旧版本的卷备份，再启动旧镜像。不要让两个控制器同时写入同一数据库。不要执行 `docker compose down -v`，该命令会删除项目数据卷。
 
-## 167 仿真环境
+## 167 上的仿真与规划环境
 
-167 的两个控制器使用[独立 Compose 配置](../tests/lab/compose.controller.yaml)，保留现有的仿真服务、回环端口、设备清单和证书。此配置依赖两套已初始化的实验目录。为访问其中仅 root 可读的密钥，两个控制器使用 UID 0，移除全部 Linux capabilities，根文件系统只读。不要将这套配置用于普通发现模式。
+| 入口 | systemd 单元 | Compose 项目目录 | 用途 |
+|---|---|---|---|
+| 8082 | `goroce-lab` | `/opt/goroce-docker` 的 `lab` | 原双轨设备仿真 |
+| 8083 | `goroce-hca` | `/opt/goroce-hca` 的 `examples` | [三套 HCA 规划](../examples/README.md) |
 
-在 167 的 `/opt/goroce-docker` 中，`compose.yaml` 对应该配置，`.env` 设置 `GOROCE_IMAGE` 为本机镜像标签、`LAB_IP` 为管理 IP。原 systemd 单元通过 `zz-docker.conf` 调用 Compose。日常启停沿用 `systemctl`，运行状态以容器健康检查为准。
+8083 使用独立的 `examples.db`、`device.token`、`lab.db.controller-key` 和合并的 `plan.yaml`。控制器只加载已保存的规划，采集间隔设置为 0。三个环境共用登录和数据库，按接线分组。环境菜单支持在三套规划之间切换。该部署未启动 SSH 设备仿真器或端口采样。管理网 HTTPS 使用现有证书，回环接口为 18083。
 
 ```sh
+systemctl is-active goroce-lab goroce-hca
 cd /opt/goroce-docker
-docker compose ps
-docker compose logs --tail 30 lab lab128
-cd /opt/goroce-lab-128
-python3 verify-128.py
+docker compose ps lab
+cd /opt/goroce-hca
+docker compose ps examples
+python3 check.py
 ```
 
-升级时先完成备份和镜像构建，修改 `GOROCE_IMAGE` 后分别重启 `goroce-lab` 和 `goroce-lab-128`，逐套验收 8082 和 8083。若需恢复原生服务，先停止对应单元和容器，移出该单元的 `zz-docker.conf`，执行 `systemctl daemon-reload`，核对数据库与旧程序版本兼容后再启动该单元。
+原 `goroce-lab-128` 与 8083 规划共用端口，已停用。旧数据库和仿真器配置保留在 `/opt/goroce-lab-128`，切换时的备份在 `/opt/goroce-hca/backups`。仅回退时，在 167 先停止并禁用 `goroce-hca`，进入 `/opt/goroce-lab-128` 执行 `docker compose -f compose.json up -d --wait`，再启用并启动 `goroce-lab-128`。旧版验收脚本与旧接线配套。请勿对旧项目无选择地执行 `docker compose up`，以免同时启动两个监听 8083 的控制器。

@@ -142,15 +142,6 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     ])
       el.hidden = true;
     $("#dest").selectedIndex = Math.floor(hosts.length / 2);
-    if (switches.some(sharedCore)) {
-      const mode = document.createElement("select");
-      mode.id = "routeScope";
-      mode.setAttribute("aria-label", tr("路径范围", "Path scope"));
-      mode.add(new Option(tr("同轨道", "Same rail"), "rail"));
-      mode.add(new Option(tr("跨平面 · 共享 Core", "Cross-plane · Shared Core"), "cross"));
-      mode.onchange = () => routes(true);
-      $("#dest").after(mode);
-    }
     $("#reverse").onclick = () => {
       const a = $("#source"),
         b = $("#dest");
@@ -1055,7 +1046,6 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
   $("#eventSearch").closest(".liveSearch").prepend(...filters);
   const getPort = (n, p) => snapshot[n]?.find((x) => x.Port === p);
   function routes(reset = false) {
-    const cross = $("#routeScope")?.value === "cross";
     const a = $("#source").value,
       b = $("#dest").value;
     if (a === b) {
@@ -1083,17 +1073,18 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       const targets = access.filter(
         (d) =>
           d.Name === b &&
-          (cross ? d.Plane !== c.Plane : d.Rail === c.Rail && d.Plane === c.Plane) &&
+          d.Rail === c.Rail && d.Plane === c.Plane &&
           (!d.Bond || d.MemberState === "active"),
       );
       if (!targets.length)
         rows.push([
           domain(c),
           esc(deviceLabel(a) + " → " + deviceLabel(b)),
-          cross ? tr("未发现其他平面活动端口", "No active ports in other planes") : tr("未发现同平面活动端口", "No active ports in this plane"),
+          tr("未发现同轨道活动端口", "No active ports on this rail"),
         ]);
       for (const d of targets) {
         const middle = [], links = new Set();
+        const cross = acrossPods(c, d);
         const include = (...groups) => {
           for (const group of groups) for (const u of group) links.add(u);
         };
@@ -1105,9 +1096,9 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
               common.push(deviceLabel(left));
               include(start, ends.get(left));
             }
-            // A common Spine and distinct Spine–Core–Spine routes may coexist.
+            if (!cross) continue;
             for (const [core, ascent] of up.get(left) || []) {
-              if (sharedCore(byName.get(core)) !== cross) continue;
+              if (byName.get(core)?.Role !== "core") continue;
               for (const [right, end] of ends) {
                 const descent = up.get(right)?.get(core);
                 if (left === right || !descent) continue;
@@ -1120,7 +1111,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         }
         const unreachable = c.Leaf !== d.Leaf && !middle.length;
         if (!middle.length)
-          middle.push(cross ? tr("无共享 Core", "No shared Core") : tr("无共同 Spine", "No common spine"));
+          middle.push(cross ? tr("无跨 Pod 的 Core 路径", "No inter-Pod Core path") : tr("无共同 Spine", "No common spine"));
         const paths = middle.map((hop) => [
           endpointLabel(a, netdev(c)),
           deviceLabel(c.Leaf),
@@ -1140,9 +1131,9 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           );
         const bad = checks.filter((x) => !x || warn(x));
         rows.push([
-          cross ? domain(c) + " → " + domain(d) : domain(c),
-          paths.join("<br>"),
-          bad.length
+          domain(c),
+          paths.join("<br>") + (railNetworks.size ? `<br><small>${esc(plannedAddress(c))} → ${esc(plannedAddress(d))}</small>` : ""),
+          unreachable ? tr("不可达", "Unreachable") : bad.length
             ? bad
                 .map((x) =>
                   x
@@ -1150,9 +1141,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
                     : tr("未知", "Unknown"),
                 )
                 .join("<br>")
-            : unreachable
-              ? tr("不可达", "Unreachable")
-              : tr("正常", "Healthy"),
+            : cross ? tr("接线正常，需核实跨 Pod 路由", "Cabling healthy, verify inter-Pod routing") : tr("正常", "Healthy"),
         ]);
       }
     }

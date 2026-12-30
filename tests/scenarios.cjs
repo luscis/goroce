@@ -21,7 +21,7 @@ const cards = Number(n),
           "-v",
           "-count=1",
           "-run",
-          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SharedCoreLab)$",
+          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SinglePodLab|LabVLANPaths|HCAEnvironments)$",
           "./internal/controller",
         ],
         {
@@ -128,11 +128,53 @@ const cards = Number(n),
         false,
       );
     }
-    if (scenario === "shared-core") {
+    if (scenario === "hca-examples") {
+      await go("/topology?environment=plan:hca-examples/core-01");
+      await signIn();
+      const rows = loc("#vlanPaths tbody tr");
+      await rows.first().waitFor();
+      assert.equal(await loc("#vlanFrom option").count(), 512);
+      await page.selectOption("#vlanTo", "node-4096-257");
+      assert.equal(await rows.filter({hasText:"256 种 Spine 组合"}).count(), 8);
+      assert.match(await rows.first().innerText(), /10.120.6.1/);
+      for (const [prefix, count] of [["512",2], ["2048",8]]) {
+        await page.click("#environment");
+        await loc('[data-env-id="plan:hca-examples/leaf-a'+prefix+'01"]').click();
+        await loc('#vlanTo option[value="node-'+prefix+'-033"]').waitFor({state:"attached"});
+        assert.equal(await loc("#vlanFrom option").count(),256);
+        await page.selectOption("#vlanTo", "node-"+prefix+"-033");
+        assert.equal(await rows.count(),count);
+        assert.doesNotMatch(await loc("#vlanPaths").innerText(), /core/i);
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (scenario === "single-pod" || scenario === "dual-vlan") {
       await go("/topology");
       await signIn();
       const map = loc('#detail svg[data-layout="3d"]');
       await map.waitFor();
+      const vlan = loc("#vlanPaths");
+      await vlan.locator("tbody tr").first().waitFor();
+      assert.equal(await vlan.locator("tbody tr").count(), cards);
+      assert.equal(await vlan.locator("tbody tr").filter({hasText:"同 Leaf"}).count(), cards);
+      const target = cards === 2 ? "node-009" : "node-033";
+      await page.selectOption("#vlanTo", target);
+      const paths = await vlan.innerText();
+      for (let r=0; r<cards; r++) {
+        assert(paths.includes("VLAN " + (120+r)));
+        assert(paths.includes("10." + (120+r) + ".0." + Number(target.slice(-3))));
+      }
+      assert.match(paths, /spine-a0/i);
+      assert.match(paths, /spine-b0/i);
+      assert.doesNotMatch(paths, /core/i);
+      assert.equal(await map.locator('a[data-role="core"]').count(), 0);
+      if (scenario === "dual-vlan") {
+        await page.selectOption("#vlanTo", "node-004");
+        assert.match(await vlan.innerText(), /bond0/);
+        assert.deepEqual(errors, []);
+        return;
+      }
       const key = loc("#planeLegend");
       assert.deepEqual(await key.locator("span").allTextContents(), ["平面 A· 16 Leaf", "平面 B· 16 Leaf"]);
       assert.deepEqual(await key.locator("span").evaluateAll(items =>
@@ -165,10 +207,9 @@ const cards = Number(n),
       assert.equal(await map.getAttribute("data-orientation"), "horizontal");
       assert.equal(await cables.count(), 1024);
       const left = role => map.locator('[data-role="'+role+'"]').first().evaluate(el => el.getBBox().x);
-      assert(await left("core") < await left("spine"));
       assert(await left("spine") < await left("leaf"));
       assert(await left("leaf") < await left("node"));
-      for (const role of ["core", "spine", "leaf"]) {
+      for (const role of ["spine", "leaf"]) {
         assert(await map.locator('a[data-role="'+role+'"]').evaluateAll(devices =>
           devices.every(device => {
             const bottom = Math.max(...Array.from(device.querySelectorAll("polygon"), polygon => {
@@ -224,7 +265,7 @@ const cards = Number(n),
       assert.equal(await map.getAttribute("data-orientation"), "vertical");
       assert.equal(await loc("#yaw").inputValue(), "16");
       assert.equal(await loc("#zoom").textContent(), zoom);
-      assert.equal(await map.locator("a").count(), 166);
+      assert.equal(await map.locator("a").count(), 164);
       await page.click("#toNodes");
       await map.locator('a[data-role="node"]').last().click();
       assert.equal(await map.locator(".cable.access").count(), 8);
@@ -843,7 +884,7 @@ const cards = Number(n),
       await page.selectOption("#dest", "four");
       await loc("#routes tbody tr").first().waitFor();
       const routes = await loc("#routes").innerText();
-      assert.match(routes, /\[SPINE-X\] → \[LEAF-C\]/);
+      assert.doesNotMatch(routes, /\[SPINE-X\] → \[LEAF-C\]/);
       assert.match(routes, /\[SPINE-X\] → \[CORE\] → \[SPINE-Y\]/);
       assert.doesNotMatch(routes, /\[SPINE-X\] → \[CORE\] → \[SPINE-X\]/);
       assert.deepEqual(errors, []);

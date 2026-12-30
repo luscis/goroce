@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ import (
 	"github.com/luscis/goroce/internal/fabric"
 )
 
-func TestSharedCoreLab(t *testing.T) {
+func TestSinglePodLab(t *testing.T) {
 	raw, err := exec.Command("python3", "../../tests/lab/setup.py", "--profile", "128x8", "--plan-only").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +21,7 @@ func TestSharedCoreLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Hosts) != 128 || len(p.Switches) != 38 || len(p.Uplinks) != 1032 {
+	if len(p.Hosts) != 128 || len(p.Switches) != 36 || len(p.Uplinks) != 1024 {
 		t.Fatal("unexpected eight-rail lab size")
 	}
 	if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
@@ -36,7 +35,7 @@ func TestSharedCoreLab(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			scenarioBrowser(t, ui, "shared-core", "8", "1")
+			scenarioBrowser(t, ui, "single-pod", "8", "1")
 		})
 	}
 	m := newMonitor(nil)
@@ -80,48 +79,23 @@ func TestSharedCoreLab(t *testing.T) {
 			t.Fatalf("root=%d total=%d limited=%d", len(s.Options), count, limited)
 		}
 	})
-	// Each unordered pair has 4x4 NIC choices in either orientation.
-	// A fixed Core port selects one local Spine and either remote Spine.
-	const pairs = 128 * 127 / 2
-	for _, core := range []string{"core-01", "core-02"} {
-		if m.paths.mayForward(core, "Eth1/1", "Eth1/2") || !m.paths.mayForward(core, "Eth1/1", "Eth1/3") {
-			t.Fatalf("%s must only forward between planes", core)
-		}
-		got := m.paths.impact(endpoint{core, "Eth1/1"})
-		if got.Pairs != pairs || got.Hosts != 128 || got.Paths != pairs*32*16*2*16 {
-			t.Fatalf("%s missing cross-plane paths: %+v", core, got)
-		}
-	}
-	// Simulate removing either Core and its cables. Every A/B Leaf pair
-	// must retain four Spine combinations, with no change to same-plane forwarding.
-	for _, failed := range []string{"", "core-01", "core-02"} {
-		plan := p
-		plan.Switches = slices.DeleteFunc(slices.Clone(p.Switches), func(s fabric.Switch) bool { return s.Name == failed })
-		plan.Uplinks = slices.DeleteFunc(slices.Clone(p.Uplinks), func(u fabric.Uplink) bool { return u.Spine == failed })
-		if err := plan.Validate(); err != nil {
-			t.Fatal(err)
-		}
-		monitor := newMonitor(nil)
-		monitor.configure(plan)
-		idx := monitor.paths
-		for a := range idx.byLeaf {
-			for b := range idx.byLeaf {
-				want := 2 * 16 * 16
-				if a == b {
-					want = 1
-				} else if idx.switches[a].Plane != idx.switches[b].Plane {
-					want = 2 * 2 * 2 * 16 * 16
-					if failed != "" {
-						want /= 2
-					}
-				}
-				if got := idx.branches(a, b, fabric.Uplink{}); got != want {
-					t.Fatalf("failed=%q %s to %s: got %d paths, want %d", failed, a, b, got, want)
-				}
+	for a := range m.paths.byLeaf {
+		for b := range m.paths.byLeaf {
+			want := 2 * 16 * 16
+			if a == b {
+				want = 1
+			} else if m.paths.switches[a].Plane != m.paths.switches[b].Plane {
+				want = 0
+			}
+			if got := m.paths.branches(a, b, fabric.Uplink{}); got != want {
+				t.Fatalf("%s to %s: got %d paths, want %d", a, b, got, want)
 			}
 		}
 	}
 	for _, sw := range p.Switches {
+		if sw.Role == "core" || sw.Pod != "pod-01" || sw.Role == "spine" && sw.Ports != 256 {
+			t.Fatalf("unexpected switch in single Pod: %+v", sw)
+		}
 		if labelWarning("fakenos", sw.Name) != "" {
 			t.Fatalf("invalid enrollment label %q", sw.Name)
 		}
@@ -143,19 +117,17 @@ func TestSharedCore(t *testing.T) {
 	if m.expected["bridge"]["Eth1/1"].Plane != "A" || m.expected["bridge"]["Eth1/2"].Plane != "B" {
 		t.Fatal("shared Core lost per-port plane")
 	}
-	if !idx.mayForward("bridge", "Eth1/1", "Eth1/2") || !idx.mayForward("bridge", "Eth1/2", "Eth1/1") {
-		t.Fatal("missing inter-plane hop")
+	if idx.mayForward("bridge", "Eth1/1", "Eth1/2") || idx.mayForward("bridge", "Eth1/2", "Eth1/1") {
+		t.Fatal("unexpected inter-plane hop")
 	}
-	// Each pair of distinct hosts contributes 2x2 paths in each plane
-	// orientation. Both gateway links see all six unordered host pairs.
 	for _, point := range []endpoint{{"bridge", "Eth1/1"}, {"bridge", "Eth1/2"}, {"spine-a", "Eth1/3"}, {"spine-b", "Eth1/3"}} {
 		got := idx.impact(point)
-		if got.Pairs != 6 || got.Paths != 48 || got.Hosts != 4 {
+		if got.Pairs != 0 || got.Paths != 0 || got.Hosts != 0 {
 			t.Fatalf("%v: %+v", point, got)
 		}
 	}
-	// One local NIC has three same-rail peers and six across the bridge.
-	if got := idx.impact(endpoint{"node-001", "enp33s0f0"}); got.Paths != 9 {
+	// One local NIC has three same-rail peers.
+	if got := idx.impact(endpoint{"node-001", "enp33s0f0"}); got.Paths != 3 {
 		t.Fatalf("unexpected access paths: %+v", got)
 	}
 	p.Switches[len(p.Switches)-1].Plane = "A"

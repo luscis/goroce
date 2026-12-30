@@ -49,9 +49,9 @@ npm --prefix tests test
 | SpineAcrossCore | 目的 Spine → Core → 源 Spine → 源 Leaf → 网卡 | 4 |
 | LeafAcrossCore | 目的 Leaf → Spine → Core → Spine → 源 Leaf → 网卡 | 5 |
 
-`TestTraceSharedCore` 校验显式共享 Core 跨平面、跨轨道的回溯，以及远端发送中断时的停止位置。`TestSharedCoreLab/dense_trace` 在 128 台八卡服务器的规划中让所有端口同时收发，验证保留告警出口的完整候选集，并标记未展开的分支。
+`TestTraceSharedCore` 校验同平面同轨道经过共享 Core 跨 Pod 的回溯，以及远端发送中断时的停止位置。`TestSinglePodLab/dense_trace` 在 128 台八卡服务器的规划中让所有端口同时收发，验证保留告警出口的完整候选集，并标记未展开的分支。
 
-浏览器还会核对 5 台交换机和两端网卡间的 6 条接线，并检查共同 Spine 和 Core 两类候选同时出现。
+浏览器还会核对 5 台交换机和两端网卡间的 6 条接线，并确认跨 Pod 只展示经过 Core 的路径。
 
 同时覆盖非活动成员、并行上联、回环、接线变化、采样中断、不同时段的流量、不可行矩阵、共享链路贡献范围和超过三个候选入口的情形。浏览器回归还会在手机宽度依次展开 Core、Spine、Leaf，核对终止网卡、拓扑两种方向的路径高亮及返回快照。
 

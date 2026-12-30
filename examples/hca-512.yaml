@@ -1,53 +1,54 @@
 name: fabric-01-demo
+serverdefaults: {hcas: 2}
 switches:
-  - {name: spine-a01, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a02, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a03, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a04, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a05, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a06, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a07, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a08, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a09, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a10, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a11, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a12, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a13, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a14, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a15, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-a16, role: spine, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a01, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a02, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a03, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a04, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a05, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a06, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a07, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: leaf-a08, role: leaf, plane: A, ports: 64, naming: nexus-nxos}
-  - {name: spine-b01, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b02, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b03, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b04, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b05, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b06, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b07, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b08, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b09, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b10, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b11, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b12, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b13, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b14, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b15, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: spine-b16, role: spine, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b01, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b02, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b03, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b04, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b05, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b06, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b07, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
-  - {name: leaf-b08, role: leaf, plane: B, ports: 64, naming: nexus-nxos}
+  - {name: spine-a01, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a02, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a03, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a04, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a05, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a06, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a07, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a08, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a09, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a10, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a11, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a12, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a13, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a14, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a15, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a16, role: spine, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a01, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a02, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a03, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a04, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a05, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a06, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a07, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-a08, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b01, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b02, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b03, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b04, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b05, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b06, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b07, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b08, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b09, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b10, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b11, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b12, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b13, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b14, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b15, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b16, role: spine, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b01, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b02, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b03, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b04, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b05, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b06, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b07, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
+  - {name: leaf-b08, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
 uplinks:
   - {leaf: leaf-a01, leafport: 33, spine: spine-a01, spineport: 1}
   - {leaf: leaf-a01, leafport: 34, spine: spine-a01, spineport: 2}
@@ -1586,3 +1587,528 @@ hosts:
     connections:
       - {card: hca-a, rail: "0", netdev: enp65s0f0, port: 1, leaf: leaf-a08, leafport: 32}
       - {card: hca-b, rail: "1", netdev: enp129s0f0, port: 1, leaf: leaf-b08, leafport: 32}
+railnetworks:
+  - pod: pod-01
+    rail: "0"
+    vlan: 120
+    subnet: 10.120.0.0/23
+    spines: [spine-a01, spine-a02, spine-a03, spine-a04, spine-a05, spine-a06, spine-a07, spine-a08, spine-a09, spine-a10, spine-a11, spine-a12, spine-a13, spine-a14, spine-a15, spine-a16]
+    addresses:
+      node-001: 10.120.0.1
+      node-002: 10.120.0.2
+      node-003: 10.120.0.3
+      node-004: 10.120.0.4
+      node-005: 10.120.0.5
+      node-006: 10.120.0.6
+      node-007: 10.120.0.7
+      node-008: 10.120.0.8
+      node-009: 10.120.0.9
+      node-010: 10.120.0.10
+      node-011: 10.120.0.11
+      node-012: 10.120.0.12
+      node-013: 10.120.0.13
+      node-014: 10.120.0.14
+      node-015: 10.120.0.15
+      node-016: 10.120.0.16
+      node-017: 10.120.0.17
+      node-018: 10.120.0.18
+      node-019: 10.120.0.19
+      node-020: 10.120.0.20
+      node-021: 10.120.0.21
+      node-022: 10.120.0.22
+      node-023: 10.120.0.23
+      node-024: 10.120.0.24
+      node-025: 10.120.0.25
+      node-026: 10.120.0.26
+      node-027: 10.120.0.27
+      node-028: 10.120.0.28
+      node-029: 10.120.0.29
+      node-030: 10.120.0.30
+      node-031: 10.120.0.31
+      node-032: 10.120.0.32
+      node-033: 10.120.0.33
+      node-034: 10.120.0.34
+      node-035: 10.120.0.35
+      node-036: 10.120.0.36
+      node-037: 10.120.0.37
+      node-038: 10.120.0.38
+      node-039: 10.120.0.39
+      node-040: 10.120.0.40
+      node-041: 10.120.0.41
+      node-042: 10.120.0.42
+      node-043: 10.120.0.43
+      node-044: 10.120.0.44
+      node-045: 10.120.0.45
+      node-046: 10.120.0.46
+      node-047: 10.120.0.47
+      node-048: 10.120.0.48
+      node-049: 10.120.0.49
+      node-050: 10.120.0.50
+      node-051: 10.120.0.51
+      node-052: 10.120.0.52
+      node-053: 10.120.0.53
+      node-054: 10.120.0.54
+      node-055: 10.120.0.55
+      node-056: 10.120.0.56
+      node-057: 10.120.0.57
+      node-058: 10.120.0.58
+      node-059: 10.120.0.59
+      node-060: 10.120.0.60
+      node-061: 10.120.0.61
+      node-062: 10.120.0.62
+      node-063: 10.120.0.63
+      node-064: 10.120.0.64
+      node-065: 10.120.0.65
+      node-066: 10.120.0.66
+      node-067: 10.120.0.67
+      node-068: 10.120.0.68
+      node-069: 10.120.0.69
+      node-070: 10.120.0.70
+      node-071: 10.120.0.71
+      node-072: 10.120.0.72
+      node-073: 10.120.0.73
+      node-074: 10.120.0.74
+      node-075: 10.120.0.75
+      node-076: 10.120.0.76
+      node-077: 10.120.0.77
+      node-078: 10.120.0.78
+      node-079: 10.120.0.79
+      node-080: 10.120.0.80
+      node-081: 10.120.0.81
+      node-082: 10.120.0.82
+      node-083: 10.120.0.83
+      node-084: 10.120.0.84
+      node-085: 10.120.0.85
+      node-086: 10.120.0.86
+      node-087: 10.120.0.87
+      node-088: 10.120.0.88
+      node-089: 10.120.0.89
+      node-090: 10.120.0.90
+      node-091: 10.120.0.91
+      node-092: 10.120.0.92
+      node-093: 10.120.0.93
+      node-094: 10.120.0.94
+      node-095: 10.120.0.95
+      node-096: 10.120.0.96
+      node-097: 10.120.0.97
+      node-098: 10.120.0.98
+      node-099: 10.120.0.99
+      node-100: 10.120.0.100
+      node-101: 10.120.0.101
+      node-102: 10.120.0.102
+      node-103: 10.120.0.103
+      node-104: 10.120.0.104
+      node-105: 10.120.0.105
+      node-106: 10.120.0.106
+      node-107: 10.120.0.107
+      node-108: 10.120.0.108
+      node-109: 10.120.0.109
+      node-110: 10.120.0.110
+      node-111: 10.120.0.111
+      node-112: 10.120.0.112
+      node-113: 10.120.0.113
+      node-114: 10.120.0.114
+      node-115: 10.120.0.115
+      node-116: 10.120.0.116
+      node-117: 10.120.0.117
+      node-118: 10.120.0.118
+      node-119: 10.120.0.119
+      node-120: 10.120.0.120
+      node-121: 10.120.0.121
+      node-122: 10.120.0.122
+      node-123: 10.120.0.123
+      node-124: 10.120.0.124
+      node-125: 10.120.0.125
+      node-126: 10.120.0.126
+      node-127: 10.120.0.127
+      node-128: 10.120.0.128
+      node-129: 10.120.1.1
+      node-130: 10.120.1.2
+      node-131: 10.120.1.3
+      node-132: 10.120.1.4
+      node-133: 10.120.1.5
+      node-134: 10.120.1.6
+      node-135: 10.120.1.7
+      node-136: 10.120.1.8
+      node-137: 10.120.1.9
+      node-138: 10.120.1.10
+      node-139: 10.120.1.11
+      node-140: 10.120.1.12
+      node-141: 10.120.1.13
+      node-142: 10.120.1.14
+      node-143: 10.120.1.15
+      node-144: 10.120.1.16
+      node-145: 10.120.1.17
+      node-146: 10.120.1.18
+      node-147: 10.120.1.19
+      node-148: 10.120.1.20
+      node-149: 10.120.1.21
+      node-150: 10.120.1.22
+      node-151: 10.120.1.23
+      node-152: 10.120.1.24
+      node-153: 10.120.1.25
+      node-154: 10.120.1.26
+      node-155: 10.120.1.27
+      node-156: 10.120.1.28
+      node-157: 10.120.1.29
+      node-158: 10.120.1.30
+      node-159: 10.120.1.31
+      node-160: 10.120.1.32
+      node-161: 10.120.1.33
+      node-162: 10.120.1.34
+      node-163: 10.120.1.35
+      node-164: 10.120.1.36
+      node-165: 10.120.1.37
+      node-166: 10.120.1.38
+      node-167: 10.120.1.39
+      node-168: 10.120.1.40
+      node-169: 10.120.1.41
+      node-170: 10.120.1.42
+      node-171: 10.120.1.43
+      node-172: 10.120.1.44
+      node-173: 10.120.1.45
+      node-174: 10.120.1.46
+      node-175: 10.120.1.47
+      node-176: 10.120.1.48
+      node-177: 10.120.1.49
+      node-178: 10.120.1.50
+      node-179: 10.120.1.51
+      node-180: 10.120.1.52
+      node-181: 10.120.1.53
+      node-182: 10.120.1.54
+      node-183: 10.120.1.55
+      node-184: 10.120.1.56
+      node-185: 10.120.1.57
+      node-186: 10.120.1.58
+      node-187: 10.120.1.59
+      node-188: 10.120.1.60
+      node-189: 10.120.1.61
+      node-190: 10.120.1.62
+      node-191: 10.120.1.63
+      node-192: 10.120.1.64
+      node-193: 10.120.1.65
+      node-194: 10.120.1.66
+      node-195: 10.120.1.67
+      node-196: 10.120.1.68
+      node-197: 10.120.1.69
+      node-198: 10.120.1.70
+      node-199: 10.120.1.71
+      node-200: 10.120.1.72
+      node-201: 10.120.1.73
+      node-202: 10.120.1.74
+      node-203: 10.120.1.75
+      node-204: 10.120.1.76
+      node-205: 10.120.1.77
+      node-206: 10.120.1.78
+      node-207: 10.120.1.79
+      node-208: 10.120.1.80
+      node-209: 10.120.1.81
+      node-210: 10.120.1.82
+      node-211: 10.120.1.83
+      node-212: 10.120.1.84
+      node-213: 10.120.1.85
+      node-214: 10.120.1.86
+      node-215: 10.120.1.87
+      node-216: 10.120.1.88
+      node-217: 10.120.1.89
+      node-218: 10.120.1.90
+      node-219: 10.120.1.91
+      node-220: 10.120.1.92
+      node-221: 10.120.1.93
+      node-222: 10.120.1.94
+      node-223: 10.120.1.95
+      node-224: 10.120.1.96
+      node-225: 10.120.1.97
+      node-226: 10.120.1.98
+      node-227: 10.120.1.99
+      node-228: 10.120.1.100
+      node-229: 10.120.1.101
+      node-230: 10.120.1.102
+      node-231: 10.120.1.103
+      node-232: 10.120.1.104
+      node-233: 10.120.1.105
+      node-234: 10.120.1.106
+      node-235: 10.120.1.107
+      node-236: 10.120.1.108
+      node-237: 10.120.1.109
+      node-238: 10.120.1.110
+      node-239: 10.120.1.111
+      node-240: 10.120.1.112
+      node-241: 10.120.1.113
+      node-242: 10.120.1.114
+      node-243: 10.120.1.115
+      node-244: 10.120.1.116
+      node-245: 10.120.1.117
+      node-246: 10.120.1.118
+      node-247: 10.120.1.119
+      node-248: 10.120.1.120
+      node-249: 10.120.1.121
+      node-250: 10.120.1.122
+      node-251: 10.120.1.123
+      node-252: 10.120.1.124
+      node-253: 10.120.1.125
+      node-254: 10.120.1.126
+      node-255: 10.120.1.127
+      node-256: 10.120.1.128
+  - pod: pod-01
+    rail: "1"
+    vlan: 121
+    subnet: 10.121.0.0/23
+    spines: [spine-b01, spine-b02, spine-b03, spine-b04, spine-b05, spine-b06, spine-b07, spine-b08, spine-b09, spine-b10, spine-b11, spine-b12, spine-b13, spine-b14, spine-b15, spine-b16]
+    addresses:
+      node-001: 10.121.0.1
+      node-002: 10.121.0.2
+      node-003: 10.121.0.3
+      node-004: 10.121.0.4
+      node-005: 10.121.0.5
+      node-006: 10.121.0.6
+      node-007: 10.121.0.7
+      node-008: 10.121.0.8
+      node-009: 10.121.0.9
+      node-010: 10.121.0.10
+      node-011: 10.121.0.11
+      node-012: 10.121.0.12
+      node-013: 10.121.0.13
+      node-014: 10.121.0.14
+      node-015: 10.121.0.15
+      node-016: 10.121.0.16
+      node-017: 10.121.0.17
+      node-018: 10.121.0.18
+      node-019: 10.121.0.19
+      node-020: 10.121.0.20
+      node-021: 10.121.0.21
+      node-022: 10.121.0.22
+      node-023: 10.121.0.23
+      node-024: 10.121.0.24
+      node-025: 10.121.0.25
+      node-026: 10.121.0.26
+      node-027: 10.121.0.27
+      node-028: 10.121.0.28
+      node-029: 10.121.0.29
+      node-030: 10.121.0.30
+      node-031: 10.121.0.31
+      node-032: 10.121.0.32
+      node-033: 10.121.0.33
+      node-034: 10.121.0.34
+      node-035: 10.121.0.35
+      node-036: 10.121.0.36
+      node-037: 10.121.0.37
+      node-038: 10.121.0.38
+      node-039: 10.121.0.39
+      node-040: 10.121.0.40
+      node-041: 10.121.0.41
+      node-042: 10.121.0.42
+      node-043: 10.121.0.43
+      node-044: 10.121.0.44
+      node-045: 10.121.0.45
+      node-046: 10.121.0.46
+      node-047: 10.121.0.47
+      node-048: 10.121.0.48
+      node-049: 10.121.0.49
+      node-050: 10.121.0.50
+      node-051: 10.121.0.51
+      node-052: 10.121.0.52
+      node-053: 10.121.0.53
+      node-054: 10.121.0.54
+      node-055: 10.121.0.55
+      node-056: 10.121.0.56
+      node-057: 10.121.0.57
+      node-058: 10.121.0.58
+      node-059: 10.121.0.59
+      node-060: 10.121.0.60
+      node-061: 10.121.0.61
+      node-062: 10.121.0.62
+      node-063: 10.121.0.63
+      node-064: 10.121.0.64
+      node-065: 10.121.0.65
+      node-066: 10.121.0.66
+      node-067: 10.121.0.67
+      node-068: 10.121.0.68
+      node-069: 10.121.0.69
+      node-070: 10.121.0.70
+      node-071: 10.121.0.71
+      node-072: 10.121.0.72
+      node-073: 10.121.0.73
+      node-074: 10.121.0.74
+      node-075: 10.121.0.75
+      node-076: 10.121.0.76
+      node-077: 10.121.0.77
+      node-078: 10.121.0.78
+      node-079: 10.121.0.79
+      node-080: 10.121.0.80
+      node-081: 10.121.0.81
+      node-082: 10.121.0.82
+      node-083: 10.121.0.83
+      node-084: 10.121.0.84
+      node-085: 10.121.0.85
+      node-086: 10.121.0.86
+      node-087: 10.121.0.87
+      node-088: 10.121.0.88
+      node-089: 10.121.0.89
+      node-090: 10.121.0.90
+      node-091: 10.121.0.91
+      node-092: 10.121.0.92
+      node-093: 10.121.0.93
+      node-094: 10.121.0.94
+      node-095: 10.121.0.95
+      node-096: 10.121.0.96
+      node-097: 10.121.0.97
+      node-098: 10.121.0.98
+      node-099: 10.121.0.99
+      node-100: 10.121.0.100
+      node-101: 10.121.0.101
+      node-102: 10.121.0.102
+      node-103: 10.121.0.103
+      node-104: 10.121.0.104
+      node-105: 10.121.0.105
+      node-106: 10.121.0.106
+      node-107: 10.121.0.107
+      node-108: 10.121.0.108
+      node-109: 10.121.0.109
+      node-110: 10.121.0.110
+      node-111: 10.121.0.111
+      node-112: 10.121.0.112
+      node-113: 10.121.0.113
+      node-114: 10.121.0.114
+      node-115: 10.121.0.115
+      node-116: 10.121.0.116
+      node-117: 10.121.0.117
+      node-118: 10.121.0.118
+      node-119: 10.121.0.119
+      node-120: 10.121.0.120
+      node-121: 10.121.0.121
+      node-122: 10.121.0.122
+      node-123: 10.121.0.123
+      node-124: 10.121.0.124
+      node-125: 10.121.0.125
+      node-126: 10.121.0.126
+      node-127: 10.121.0.127
+      node-128: 10.121.0.128
+      node-129: 10.121.1.1
+      node-130: 10.121.1.2
+      node-131: 10.121.1.3
+      node-132: 10.121.1.4
+      node-133: 10.121.1.5
+      node-134: 10.121.1.6
+      node-135: 10.121.1.7
+      node-136: 10.121.1.8
+      node-137: 10.121.1.9
+      node-138: 10.121.1.10
+      node-139: 10.121.1.11
+      node-140: 10.121.1.12
+      node-141: 10.121.1.13
+      node-142: 10.121.1.14
+      node-143: 10.121.1.15
+      node-144: 10.121.1.16
+      node-145: 10.121.1.17
+      node-146: 10.121.1.18
+      node-147: 10.121.1.19
+      node-148: 10.121.1.20
+      node-149: 10.121.1.21
+      node-150: 10.121.1.22
+      node-151: 10.121.1.23
+      node-152: 10.121.1.24
+      node-153: 10.121.1.25
+      node-154: 10.121.1.26
+      node-155: 10.121.1.27
+      node-156: 10.121.1.28
+      node-157: 10.121.1.29
+      node-158: 10.121.1.30
+      node-159: 10.121.1.31
+      node-160: 10.121.1.32
+      node-161: 10.121.1.33
+      node-162: 10.121.1.34
+      node-163: 10.121.1.35
+      node-164: 10.121.1.36
+      node-165: 10.121.1.37
+      node-166: 10.121.1.38
+      node-167: 10.121.1.39
+      node-168: 10.121.1.40
+      node-169: 10.121.1.41
+      node-170: 10.121.1.42
+      node-171: 10.121.1.43
+      node-172: 10.121.1.44
+      node-173: 10.121.1.45
+      node-174: 10.121.1.46
+      node-175: 10.121.1.47
+      node-176: 10.121.1.48
+      node-177: 10.121.1.49
+      node-178: 10.121.1.50
+      node-179: 10.121.1.51
+      node-180: 10.121.1.52
+      node-181: 10.121.1.53
+      node-182: 10.121.1.54
+      node-183: 10.121.1.55
+      node-184: 10.121.1.56
+      node-185: 10.121.1.57
+      node-186: 10.121.1.58
+      node-187: 10.121.1.59
+      node-188: 10.121.1.60
+      node-189: 10.121.1.61
+      node-190: 10.121.1.62
+      node-191: 10.121.1.63
+      node-192: 10.121.1.64
+      node-193: 10.121.1.65
+      node-194: 10.121.1.66
+      node-195: 10.121.1.67
+      node-196: 10.121.1.68
+      node-197: 10.121.1.69
+      node-198: 10.121.1.70
+      node-199: 10.121.1.71
+      node-200: 10.121.1.72
+      node-201: 10.121.1.73
+      node-202: 10.121.1.74
+      node-203: 10.121.1.75
+      node-204: 10.121.1.76
+      node-205: 10.121.1.77
+      node-206: 10.121.1.78
+      node-207: 10.121.1.79
+      node-208: 10.121.1.80
+      node-209: 10.121.1.81
+      node-210: 10.121.1.82
+      node-211: 10.121.1.83
+      node-212: 10.121.1.84
+      node-213: 10.121.1.85
+      node-214: 10.121.1.86
+      node-215: 10.121.1.87
+      node-216: 10.121.1.88
+      node-217: 10.121.1.89
+      node-218: 10.121.1.90
+      node-219: 10.121.1.91
+      node-220: 10.121.1.92
+      node-221: 10.121.1.93
+      node-222: 10.121.1.94
+      node-223: 10.121.1.95
+      node-224: 10.121.1.96
+      node-225: 10.121.1.97
+      node-226: 10.121.1.98
+      node-227: 10.121.1.99
+      node-228: 10.121.1.100
+      node-229: 10.121.1.101
+      node-230: 10.121.1.102
+      node-231: 10.121.1.103
+      node-232: 10.121.1.104
+      node-233: 10.121.1.105
+      node-234: 10.121.1.106
+      node-235: 10.121.1.107
+      node-236: 10.121.1.108
+      node-237: 10.121.1.109
+      node-238: 10.121.1.110
+      node-239: 10.121.1.111
+      node-240: 10.121.1.112
+      node-241: 10.121.1.113
+      node-242: 10.121.1.114
+      node-243: 10.121.1.115
+      node-244: 10.121.1.116
+      node-245: 10.121.1.117
+      node-246: 10.121.1.118
+      node-247: 10.121.1.119
+      node-248: 10.121.1.120
+      node-249: 10.121.1.121
+      node-250: 10.121.1.122
+      node-251: 10.121.1.123
+      node-252: 10.121.1.124
+      node-253: 10.121.1.125
+      node-254: 10.121.1.126
+      node-255: 10.121.1.127
+      node-256: 10.121.1.128

@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"slices"
 	"time"
-
-	"github.com/luscis/goroce/internal/fabric"
 )
 
 const (
@@ -234,13 +232,7 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 			continue
 		}
 		if nic, access := a.idx.access[src]; access && len(a.targets) > 0 && !slices.ContainsFunc(a.targets, func(dst pathAccess) bool {
-			if nic.host == dst.host || !a.idx.compatible(nic, dst) {
-				return false
-			}
-			// Different rails may meet only after crossing a shared Core.
-			return nic.plane == dst.plane || slices.ContainsFunc(visited, func(name string) bool {
-				return a.idx.switches[name].Plane == fabric.SharedPlane
-			})
+			return nic.host != dst.host && a.idx.compatible(nic, dst)
 		}) {
 			continue
 		}
@@ -508,14 +500,25 @@ func (idx *pathIndex) mayForward(name, in, out string) bool {
 		return u.Leaf == name
 	case upIn && upOut:
 		if u.Leaf == name || v.Leaf == name {
-			return u.Leaf != v.Leaf && idx.switches[name].Role == "spine"
+			if u.Leaf == v.Leaf || idx.switches[name].Role != "spine" {
+				return false
+			}
+			core := u.Spine
+			if v.Leaf == name {
+				core = v.Spine
+			}
+			for other, up := range idx.parallel {
+				if up[core] > 0 && idx.switches[name].AcrossPods(idx.switches[other]) {
+					return true
+				}
+			}
+			return false
 		}
 		if u.Leaf == v.Leaf {
 			return false
 		}
 		if idx.switches[name].Role == "core" {
-			cross := idx.switches[u.Leaf].Plane != idx.switches[v.Leaf].Plane
-			return cross == (idx.switches[name].Plane == fabric.SharedPlane)
+			return idx.switches[u.Leaf].AcrossPods(idx.switches[v.Leaf])
 		}
 		// Test rail membership once per rail, not once per pair of NICs
 		// on every parallel downlink.

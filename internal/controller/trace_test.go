@@ -44,6 +44,15 @@ func tracePlan(t *testing.T) fabric.Plan {
 	if len(got.Uplinks) != 5 || got.Switches[0].Role != "core" {
 		t.Fatalf("third tier missing: %+v", got)
 	}
+	// Discovery recovers wiring. Add the deployment's explicit Pod boundaries.
+	for i, sw := range got.Switches {
+		switch sw.Name {
+		case "leaf-c", "spine-y":
+			got.Switches[i].Pod = "pod-02"
+		case "leaf-a", "leaf-b", "spine-x":
+			got.Switches[i].Pod = "pod-01"
+		}
+	}
 	if err := got.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -55,14 +64,6 @@ func tracePlan(t *testing.T) fabric.Plan {
 func replayTrace(t *testing.T, route []string, alert endpoint, adjust func(string, int, *reading)) metric {
 	t.Helper()
 	p := tracePlan(t)
-	if alert.name == "leaf-c" {
-		// A shorter physical alternative exists, but only the Core path
-		// carries traffic. Both should be visible during path inspection.
-		p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: "leaf-c", LeafPort: 7, Spine: "spine-x", SpinePort: 3})
-		if err := p.Validate(); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return replayTracePlan(t, p, route, alert, adjust)
 }
 
@@ -297,23 +298,13 @@ func TestTraceBranchStops(t *testing.T) {
 func TestTraceSharedCore(t *testing.T) {
 	p := tracePlan(t)
 	for i, sw := range p.Switches {
-		switch sw.Name {
-		case "leaf-c", "spine-y":
-			p.Switches[i].Plane = "B"
-		case "core":
+		if sw.Role == "core" {
 			p.Switches[i].Plane = fabric.SharedPlane
 		}
 	}
-	// Every host has one HCA in each plane. Only one A → B flow is active.
-	for i := range p.Hosts {
-		h := &p.Hosts[i]
-		other := fabric.Connection{Card: "second", Port: 1, Netdev: "eth1", Leaf: "leaf-c", LeafPort: i + 2, Rail: "1"}
-		if h.Name == "four" {
-			h.Connections[0].Rail = "1"
-			other.Leaf, other.Rail = "leaf-a", "0"
-		}
-		h.Connections = append(h.Connections, other)
-	}
+	// A shared chassis also terminates B, in a separate routing domain.
+	p.Switches = append(p.Switches, fabric.Switch{Name: "spine-b", Role: "spine", Plane: "B", Pod: "pod-02", Naming: "nexus-nxos", Ports: 8})
+	p.Uplinks = append(p.Uplinks, fabric.Uplink{Leaf: "spine-b", LeafPort: 8, Spine: "core", SpinePort: 3})
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}

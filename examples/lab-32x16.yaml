@@ -1,10 +1,105 @@
 {
   "name": "docker-167",
   "serverdefaults": {"cpus": 32, "memorygib": 128, "diskgib": 512, "hcas": 2},
+  "railnetworks": [
+    {
+      "pod": "pod-01",
+      "rail": "0",
+      "vlan": 120,
+      "subnet": "10.120.0.0/24",
+      "addresses": {
+        "node-001": "10.120.0.1",
+        "node-002": "10.120.0.2",
+        "node-003": "10.120.0.3",
+        "node-004": "10.120.0.4",
+        "node-005": "10.120.0.5",
+        "node-006": "10.120.0.6",
+        "node-007": "10.120.0.7",
+        "node-008": "10.120.0.8",
+        "node-009": "10.120.0.9",
+        "node-010": "10.120.0.10",
+        "node-011": "10.120.0.11",
+        "node-012": "10.120.0.12",
+        "node-013": "10.120.0.13",
+        "node-014": "10.120.0.14",
+        "node-015": "10.120.0.15",
+        "node-016": "10.120.0.16",
+        "node-017": "10.120.0.17",
+        "node-018": "10.120.0.18",
+        "node-019": "10.120.0.19",
+        "node-020": "10.120.0.20",
+        "node-021": "10.120.0.21",
+        "node-022": "10.120.0.22",
+        "node-023": "10.120.0.23",
+        "node-024": "10.120.0.24",
+        "node-025": "10.120.0.25",
+        "node-026": "10.120.0.26",
+        "node-027": "10.120.0.27",
+        "node-028": "10.120.0.28",
+        "node-029": "10.120.0.29",
+        "node-030": "10.120.0.30",
+        "node-031": "10.120.0.31",
+        "node-032": "10.120.0.32"
+      },
+      "spines": [
+        "spine-a0",
+        "spine-a1",
+        "spine-a2",
+        "spine-a3"
+      ]
+    },
+    {
+      "pod": "pod-01",
+      "rail": "1",
+      "vlan": 121,
+      "subnet": "10.121.0.0/24",
+      "addresses": {
+        "node-001": "10.121.0.1",
+        "node-002": "10.121.0.2",
+        "node-003": "10.121.0.3",
+        "node-004": "10.121.0.4",
+        "node-005": "10.121.0.5",
+        "node-006": "10.121.0.6",
+        "node-007": "10.121.0.7",
+        "node-008": "10.121.0.8",
+        "node-009": "10.121.0.9",
+        "node-010": "10.121.0.10",
+        "node-011": "10.121.0.11",
+        "node-012": "10.121.0.12",
+        "node-013": "10.121.0.13",
+        "node-014": "10.121.0.14",
+        "node-015": "10.121.0.15",
+        "node-016": "10.121.0.16",
+        "node-017": "10.121.0.17",
+        "node-018": "10.121.0.18",
+        "node-019": "10.121.0.19",
+        "node-020": "10.121.0.20",
+        "node-021": "10.121.0.21",
+        "node-022": "10.121.0.22",
+        "node-023": "10.121.0.23",
+        "node-024": "10.121.0.24",
+        "node-025": "10.121.0.25",
+        "node-026": "10.121.0.26",
+        "node-027": "10.121.0.27",
+        "node-028": "10.121.0.28",
+        "node-029": "10.121.0.29",
+        "node-030": "10.121.0.30",
+        "node-031": "10.121.0.31",
+        "node-032": "10.121.0.32"
+      },
+      "spines": [
+        "spine-b0",
+        "spine-b1",
+        "spine-b2",
+        "spine-b3"
+      ]
+    }
+  ],
   "switches": [
     {
       "name": "leaf-a0",
       "plane": "A",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -12,6 +107,7 @@
     {
       "name": "leaf-a1",
       "plane": "A",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -19,6 +115,7 @@
     {
       "name": "leaf-a2",
       "plane": "A",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -26,6 +123,7 @@
     {
       "name": "leaf-a3",
       "plane": "A",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -33,6 +131,7 @@
     {
       "name": "spine-a0",
       "plane": "A",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -40,6 +139,7 @@
     {
       "name": "spine-a1",
       "plane": "A",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -47,6 +147,7 @@
     {
       "name": "spine-a2",
       "plane": "A",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -54,6 +155,7 @@
     {
       "name": "spine-a3",
       "plane": "A",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -61,6 +163,7 @@
     {
       "name": "leaf-b0",
       "plane": "B",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -68,6 +171,7 @@
     {
       "name": "leaf-b1",
       "plane": "B",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -75,6 +179,7 @@
     {
       "name": "leaf-b2",
       "plane": "B",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -82,6 +187,7 @@
     {
       "name": "leaf-b3",
       "plane": "B",
+      "pod": "pod-01",
       "role": "leaf",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -89,6 +195,7 @@
     {
       "name": "spine-b0",
       "plane": "B",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -96,6 +203,7 @@
     {
       "name": "spine-b1",
       "plane": "B",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -103,6 +211,7 @@
     {
       "name": "spine-b2",
       "plane": "B",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"
@@ -110,6 +219,7 @@
     {
       "name": "spine-b3",
       "plane": "B",
+      "pod": "pod-01",
       "role": "spine",
       "ports": 64,
       "naming": "nexus-nxos"

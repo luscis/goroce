@@ -27,7 +27,7 @@ def expected_links(plan):
     switches = {s["Name"]: s for s in plan["Switches"]}
     counts = Counter((s["Plane"], s["Role"]) for s in switches.values())
     expected = {(p, r): n for p in "AB" for r, n in [("leaf", 16), ("spine", 2)]}
-    expected["shared", "core"] = 2
+    check(all(s.get("Pod") == "pod-01" for s in switches.values()), "Expected a single Pod")
     check(counts == expected, f"Unexpected switches: {counts}")
     check(len(plan["Hosts"]) == 128 and plan["ServerDefaults"]["HCAs"] == 8,
           "Expected 128 hosts with eight HCAs each")
@@ -49,27 +49,15 @@ def expected_links(plan):
             check(switches[leaf]["Plane"] == plane, f"{name}: wrong plane for {leaf}")
             connect(name, c["Netdev"], leaf, f'Eth1/{c["LeafPort"]}', plane)
     pairs = Counter()
-    gateways = {}
     for u in plan["Uplinks"]:
         a, b = u["Leaf"], u["Spine"]
         plane = switches[a]["Plane"]
-        if switches[b]["Plane"] == "shared":
-            check((b, a) not in gateways and switches[a]["Role"] == "spine",
-                  f"Unexpected Core uplink: {a} to {b}")
-            gateways[b, a] = (u["LeafPort"], u["SpinePort"])
-        else:
-            check(plane == switches[b]["Plane"], f"Cross-plane uplink: {a} to {b}")
-            pairs[a, b] += 1
+        check(plane == switches[b]["Plane"], f"Cross-plane uplink: {a} to {b}")
+        pairs[a, b] += 1
         connect(a, f'Eth1/{u["LeafPort"]}', b, f'Eth1/{u["SpinePort"]}', plane)
     expected_pairs = {(f"leaf-{plane}{leaf}", f"spine-{plane}{spine}"): 16
                       for plane in "ab" for leaf in range(16) for spine in range(2)}
     check(pairs == expected_pairs, "Expected 16 links to each of the two local Spines per Leaf")
-    expected_gateways = {
-        (core, spine): (port, number)
-        for port, core in enumerate(("core-01", "core-02"), 257)
-        for number, spine in enumerate(("spine-a0", "spine-a1", "spine-b0", "spine-b1"), 1)
-    }
-    check(gateways == expected_gateways, f"Unexpected shared Core wiring: {gateways}")
     return links, {s["Name"]: s["Ports"] for s in switches.values()}
 
 
@@ -84,13 +72,16 @@ for attempt in range(30):
         time.sleep(1)
 
 devices = get("devices")
-check(len(devices) == 166, f"Expected 166 devices, found {len(devices)}")
+check(len(devices) == 164, f"Expected 164 devices, found {len(devices)}")
 seen = set()
 for device in devices:
     name, snap = device["Name"], device.get("Snapshot")
     check(snap, f"{name}: missing scan")
     nics = snap["Interfaces"]
     if name.startswith("node-"):
+        expected = {(f"enp{17+32*r}s0f0", 120+r, f"10.{120+r}.0.{int(name[-3:])}/24") for r in range(8)}
+        actual = {(n["Interface"], n["VLAN"], ip) for n in snap["Networks"] for ip in n["Addresses"]}
+        check(actual == expected, f"{name}: unexpected VLAN or address")
         cards = {nic["Card"] for nic in nics if nic.get("RDMA") and nic["Card"]}
         check(len(nics) == len(cards) == 8, f"{name}: expected eight independent RDMA cards")
     else:
@@ -101,7 +92,7 @@ for device in devices:
               links[key][:2] == (entry["Remote"], entry["Port"]), f"{key}: LLDP mismatch")
         seen.add(key)
 check(seen == links.keys(), f"Missing LLDP reports: {len(links) - len(seen)}")
-print("PASS: 128 servers, 1024 HCAs, 32 Leaf, 4 Spine, 2 shared Cores, 2056 reciprocal LLDP links")
+print("PASS: 128 servers, 1024 HCAs, 32 Leaf, 4 Spine, 2048 reciprocal LLDP links")
 
 # Allow startup to settle, then require three successive valid readings.
 consecutive = 0
@@ -111,10 +102,10 @@ for attempt in range(12):
     valid = {(name, r["Port"]): (r["Peer"], r["Remote"], r["Plane"])
              for name, rows in metrics.items() for r in rows
              if r["Valid"] and r.get("LinkGbps") == 100}
-    if valid == links and sum(map(len, metrics.values())) == 4112:
+    if valid == links and sum(map(len, metrics.values())) == 4096:
         consecutive += 1
         if consecutive == 3:
-            print("PASS: 4112 valid 100G endpoints on planes A and B")
+            print("PASS: 4096 valid 100G endpoints on planes A and B")
             break
     else:
         consecutive = 0

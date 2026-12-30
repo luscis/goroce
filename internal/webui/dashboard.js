@@ -186,7 +186,107 @@ let switches,
   served,
   railPlane,
   connections;
+// Planned VLANs are independent of live counters and LLDP. A shared Core
+// is a physical path only, never implicit permission to bridge rail tags.
+let railNetworks;
+const podOf = c => byName.get(c.Leaf)?.Pod || "";
+const acrossPods = (a, b) => podOf(a) && podOf(b) && podOf(a) !== podOf(b);
+const networkOf = c => railNetworks.get(podOf(c) + "/" + c.Rail);
+function plannedAddress(c) {
+  const net = networkOf(c);
+  if (!net) return "";
+  return `VLAN ${net.VLAN} · ${net.Addresses[c.Name]}/${net.Subnet.split("/")[1]}`;
+}
+
+function mountRailNetworks(container, inScope) {
+  if (!railNetworks.size) return () => {};
+  const section = document.createElement("details");
+  section.className = "panel";
+  section.id = "railNetworks";
+  section.open = true;
+  section.innerHTML = `<summary>${icon("reverse")}${tr("VLAN 与地址规划", "VLAN and IP plan")}${panelNote(tr(
+    "同 Pod 核对同轨道 VLAN 与二层接线，跨 Pod 核对 Core 候选路径。未检查路由表或发包。",
+    "Check same-rail VLANs within a Pod and candidate Core paths between Pods. No routing tables or packets are checked."
+  ))}</summary><div class="actions">
+    <label>${tr("源服务器", "Source")} <select id="vlanFrom"></select></label>
+    <span>↔</span><label>${tr("目标服务器", "Destination")} <select id="vlanTo"></select></label>
+    </div><div id="vlanPaths"></div>`;
+  container.before(section);
+  const from = $("#vlanFrom"), to = $("#vlanTo"), output = $("#vlanPaths");
+  const neighbors = new Map();
+  for (const u of uplinks) {
+    if (!neighbors.has(u.Leaf)) neighbors.set(u.Leaf, new Set());
+    neighbors.get(u.Leaf).add(u.Spine);
+  }
+  let eligible;
+  function compare() {
+    if (from.value === to.value) {
+      output.textContent = tr("请选择不同的服务器", "Select two different servers");
+      return;
+    }
+    const endpoint = c => esc(c.Bond || netdev(c)) + "<br>" + esc(networkOf(c).Addresses[c.Name]);
+    const rows = [];
+    for (const rail of rails) {
+      const ports = eligible.filter(c => c.Rail === rail && (!c.Bond || c.MemberState === "active"));
+      const src = ports.filter(c => c.Name === from.value), dst = ports.filter(c => c.Name === to.value);
+      if (!src.length && !dst.length) continue;
+      const net = networkOf(src[0] || dst[0]);
+      const nets = [...new Set([...src, ...dst].map(networkOf))];
+      const via = new Set();
+      for (const a of src) for (const b of dst) {
+        if (acrossPods(a,b)) {
+          const gateways = c => {
+            const result = new Map();
+            for (const spine of networkOf(c).Spines || []) {
+              if (!inScope(spine) || !neighbors.get(c.Leaf)?.has(spine)) continue;
+              for (const core of neighbors.get(spine) || []) {
+                if (inScope(core) && byName.get(core)?.Role === "core")
+                  result.set(core, (result.get(core) || 0) + 1);
+              }
+            }
+            return result;
+          };
+          const ends = gateways(b);
+          for (const [core, count] of gateways(a)) {
+            if (!ends.has(core)) continue;
+            const n = count * ends.get(core);
+            via.add(deviceLabel(core) + tr(` · ${n} 种 Spine 组合，需核实跨 Pod 路由`,
+              ` · ${n} Spine pairs, verify inter-Pod routing`));
+          }
+          continue;
+        }
+        if (networkOf(a) !== networkOf(b)) continue;
+        if (a.Leaf === b.Leaf) via.add(tr("同 Leaf", "Same Leaf") + " · " + deviceLabel(a.Leaf));
+        else for (const spine of net.Spines || []) {
+          if (inScope(spine) && neighbors.get(a.Leaf)?.has(spine) && neighbors.get(b.Leaf)?.has(spine))
+            via.add([a.Leaf,spine,b.Leaf].map(deviceLabel).join(" ↔ "));
+        }
+      }
+      rows.push([domain(src[0] || dst[0]), nets.map(n => esc([n.Pod, "VLAN " + n.VLAN, n.Subnet].filter(Boolean).join(" · "))).join("<br>"),
+        src.length ? endpoint(src[0]) : "—", dst.length ? endpoint(dst[0]) : "—",
+        via.size ? [...via].map(esc).join("<br>") : tr("无可用规划路径", "No planned path")]);
+    }
+    output.innerHTML = rows.length ? table([tr("轨道 / 平面","Rail / plane"), tr("VLAN / 子网","VLAN / subnet"),
+      deviceHTML(from.value), deviceHTML(to.value), tr("双向规划路径","Planned paths in both directions")], rows)
+      : tr("当前范围内没有同轨道地址", "No rail addresses in this scope");
+  }
+  from.onchange = to.onchange = compare;
+  return (ports, focus) => {
+    eligible = ports;
+    const names = [...new Set(ports.map(c => c.Name))];
+    section.hidden = !names.length;
+    const source = names.includes(focus) ? focus : from.value;
+    const target = to.value;
+    const options = names.map(n => `<option value="${esc(n)}">${esc(deviceLabel(n))}</option>`).join("");
+    from.innerHTML = to.innerHTML = options;
+    if (names.includes(source)) from.value = source;
+    to.value = names.includes(target) && target !== from.value ? target : names.find(n => n !== from.value) || "";
+    compare();
+  };
+}
+
 function indexFabric() {
+  railNetworks = new Map((plan.RailNetworks || []).map(n => [(n.Pod || "") + "/" + n.Rail, n]));
   ({ Switches: switches, Hosts: hosts, Uplinks: uplinks } = plan);
   byName = new Map(switches.map((s) => [s.Name, s]));
   access = hosts.flatMap((h) =>
@@ -1139,6 +1239,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     // Keep the diagram above them and the long port table below them.
     $("#stats").after(canvas);
     content.append($("#wires"));
+    const showNetworks = mountRailNetworks($("#wires"), inScope);
     const query = new URLSearchParams(location.search);
     const envSelector = $("#environment");
     const isFullscreen = () => document.fullscreenElement === canvas || canvas.classList.contains("expanded");
@@ -1527,13 +1628,16 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         if (trace ? trace.links.has(cableKey(u)) : matchesUplink(u, n, focusPort))
           rows.push([
             domain(byName.get(u.Leaf)),
-            tr("上联", "Uplinks"),
+            tr("上联", "Uplinks") + [...railNetworks.values()]
+              .filter(net => served.get(u.Leaf).has(net.Rail) && net.Spines?.includes(u.Spine))
+              .map(net => "<br>VLAN " + net.VLAN).join(""),
             deviceCell(u.Leaf),
             portHTML(switchPort(u.Leaf, u.LeafPort)),
             deviceCell(u.Spine),
             portHTML(switchPort(u.Spine, u.SpinePort)),
           ]);
       const visibleAccess = access.filter(c => visible(c) && inScope(c.Leaf));
+      showNetworks(visibleAccess, n);
       for (const c of visibleAccess)
         if (trace ? trace.links.has(cableKey(c)) : matchesAccess(c, n, focusPort))
           rows.push([
@@ -1542,7 +1646,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
             deviceCell(c.Leaf),
             portHTML(switchPort(c.Leaf, c.LeafPort)),
             deviceCell(c.Name),
-            portCell(c.Name, netdev(c)),
+            portCell(c.Name, netdev(c)) + (railNetworks.size ? `<br><small>${esc(plannedAddress(c))}</small>` : ""),
           ]);
       const list = planes.filter((p) =>
         switches.some((s) => s.Plane === p && connections.get(s.Name).length && visible(s)),
@@ -1844,7 +1948,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
                     " · " +
                     netdev(c) +
                     " → " +
-                    endpointLabel(c.Leaf, switchPort(c.Leaf, c.LeafPort)),
+                    endpointLabel(c.Leaf, switchPort(c.Leaf, c.LeafPort)) +
+                    (railNetworks.size ? " · " + plannedAddress({...c,Name:h.Name}) : ""),
                 ),
               )
               .join("<br>"),
@@ -2240,7 +2345,15 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
               .filter((batch) => batch.length)
           : groupRows(list, sp && ids.length > 1 ? 4 : columns);
       if (role === "spine") spineCount = batches.length;
-      const row = sp ? batches : splitLeafBatches(batches, spineCount);
+      const byPod = batches.flatMap(items => {
+        const groups = new Map();
+        for (const item of items) {
+          if (!groups.has(item.Pod)) groups.set(item.Pod, []);
+          groups.get(item.Pod).push(item);
+        }
+        return [...groups.values()];
+      });
+      const row = sp ? byPod : splitLeafBatches(byPod, spineCount);
       row.forEach((items, i) => {
         const name = items[0].Name;
         const lanes = [...served.get(name)].filter((r) => ids.includes(r));
@@ -2460,7 +2573,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       hcaPositions.get(c) || location.get(c.Name),
       c.Plane,
       "access",
-      [tip, bondLabel(c), "R" + c.Rail].filter(Boolean).join(" · "),
+      [tip, bondLabel(c), "R" + c.Rail, plannedAddress(c)].filter(Boolean).join(" · "),
       hotAccess(c),
     );
   }

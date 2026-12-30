@@ -32,8 +32,6 @@ type pathIndex struct {
 	byRail   map[string][]pathAccess
 	// Leaf → rail → sole active host, or "" when several hosts share it.
 	railHosts map[string]map[string]string
-	shared    bool
-	all       []pathAccess
 	parallel  map[string]map[string]int // lower -> upper -> physical link count
 }
 
@@ -50,11 +48,6 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 	}
 	port := func(sw string, n int) endpoint {
 		return endpoint{sw, switches[sw].PortName(n)}
-	}
-	for _, sw := range plan.Switches {
-		if sw.Plane == fabric.SharedPlane {
-			idx.shared = true
-		}
 	}
 	for _, h := range plan.Hosts {
 		for _, c := range h.Connections {
@@ -79,11 +72,7 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 			} else if host != a.host {
 				rails[a.rail] = ""
 			}
-			if idx.shared {
-				idx.all = append(idx.all, a)
-			} else {
-				idx.byRail[a.rail] = append(idx.byRail[a.rail], a)
-			}
+			idx.byRail[a.rail] = append(idx.byRail[a.rail], a)
 		}
 	}
 	for _, u := range plan.Uplinks {
@@ -107,7 +96,10 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 		return 1
 	}
 	coreLink := idx.switches[fixed.Spine].Role == "core"
-	cross := idx.switches[a].Plane != idx.switches[b].Plane
+	if idx.switches[a].Plane != idx.switches[b].Plane {
+		return 0
+	}
+	cross := idx.switches[a].AcrossPods(idx.switches[b])
 	n := 0
 	for spine, count := range idx.parallel[a] {
 		if coreLink {
@@ -121,14 +113,14 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 				}
 				count = 1
 			}
-			n += count * idx.parallel[b][spine]
+			if !cross {
+				n += count * idx.parallel[b][spine]
+			}
+		}
+		if !cross {
+			continue
 		}
 		for core, up := range idx.parallel[spine] {
-			// Shared cores provide inter-plane transit only. A normal
-			// three-tier fabric retains its original same-plane paths.
-			if (idx.switches[core].Plane == fabric.SharedPlane) != cross {
-				continue
-			}
 			if coreLink {
 				if core != fixed.Spine {
 					continue
@@ -167,11 +159,7 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 	// All NICs on the same two leaves have the same physical choices.
 	counts := map[[2]string]int{}
 	for _, a := range local {
-		targets := idx.byRail[a.rail]
-		if idx.shared {
-			targets = idx.all
-		}
-		for _, b := range targets {
+		for _, b := range idx.byRail[a.rail] {
 			if a.host == b.host || !idx.compatible(a, b) {
 				continue
 			}
@@ -208,12 +196,8 @@ func (idx *pathIndex) impact(point endpoint) *pathImpact {
 	return out
 }
 
-// Across planes a matching shared Core is still required by branches.
 func (idx *pathIndex) compatible(a, b pathAccess) bool {
-	if a.plane != b.plane {
-		return idx.shared
-	}
-	return a.rail == b.rail
+	return a.plane == b.plane && a.rail == b.rail
 }
 
 // Path counters identify hosts and their adjacent leaves. Multiple active
@@ -238,7 +222,7 @@ func (idx *pathIndex) resolveNICs(s *congestionSnapshot, plane, source string) {
 				if b.leaf != hops[len(hops)-2] || (a.plane != plane && b.plane != plane) || !idx.compatible(a, b) {
 					continue
 				}
-				if a.plane != b.plane && idx.branches(a.leaf, b.leaf, fabric.Uplink{}) == 0 {
+				if idx.branches(a.leaf, b.leaf, fabric.Uplink{}) == 0 {
 					continue
 				}
 				tx = append(tx, a)

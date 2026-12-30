@@ -150,7 +150,8 @@ def initial_bonds():
         initial = dict(
             Bond=dict(Name=key, Mode=nic["BondMode"], Members=[], Hash="layer3+4",
                       Rate="fast", Primary="", MIIMon=100, Remove=False),
-            Links=[dict(Interface=key, VLAN=120, MTU=9000, Up=True, Addresses=None)],
+            Links=[n for n in cfg.get("networks", []) if n["Interface"] == key]
+                  or [dict(Interface=key, VLAN=120, MTU=9000, Up=True, Addresses=None)],
         )
         result.setdefault(key, initial)["Bond"]["Members"].append(port)
     return result
@@ -348,6 +349,8 @@ def inventory():
     networks = [n for state in states.values() for n in state["Links"] or []]
     bonds = [state["Bond"] for state in states.values()]
     members = {p: b for b in bonds for p in b["Members"]}
+    networks.extend(n for n in cfg.get("networks", [])
+                    if n["Interface"] in links and n["Interface"] not in members)
     for i, row in enumerate(sample()):
         dev = row["port"]
         nic = cfg.get("nics", {}).get(dev, {})

@@ -101,3 +101,27 @@ func TestPlannedCapacity(t *testing.T) {
 		t.Fatal("negative capacity")
 	}
 }
+
+func TestRailNetworkValidation(t *testing.T) {
+	for name, change := range map[string]func([]RailNetwork){
+		"duplicate IP":  func(n []RailNetwork) { n[0].Addresses["node-002"] = n[0].Addresses["node-001"] },
+		"wrong subnet":  func(n []RailNetwork) { n[0].Addresses["node-001"] = "10.121.0.1" },
+		"network":       func(n []RailNetwork) { n[0].Addresses["node-001"] = "10.120.0.0" },
+		"broadcast":     func(n []RailNetwork) { n[0].Addresses["node-001"] = "10.120.0.255" },
+		"overlap":       func(n []RailNetwork) { n[1].Subnet = n[0].Subnet },
+		"missing host":  func(n []RailNetwork) { delete(n[0].Addresses, "node-004") },
+		"duplicate tag": func(n []RailNetwork) { n[0].VLAN = n[1].VLAN },
+		"reserved tag":  func(n []RailNetwork) { n[0].VLAN = 4095 },
+		"wrong pod":     func(n []RailNetwork) { n[0].Pod = "pod-02" },
+		"wrong plane":   func(n []RailNetwork) { n[0].Spines[0] = "spine-b0" },
+		"missing rail":  func(n []RailNetwork) { n[1].Rail = "2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := example(t, "lab-32x16")
+			change(p.RailNetworks)
+			if err := p.Validate(); err == nil {
+				t.Fatal("invalid network accepted")
+			}
+		})
+	}
+}
