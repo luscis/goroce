@@ -21,7 +21,7 @@ const cards = Number(n),
           "-v",
           "-count=1",
           "-run",
-          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SinglePodLab|LabVLANPaths|HCAEnvironments)$",
+          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SinglePodLab|LabVLANPaths|HCAEnvironments|ServerDeviceScope)$",
           "./internal/controller",
         ],
         {
@@ -127,6 +127,74 @@ const cards = Number(n),
         await page.evaluate(() => document.cookie.includes("goroce_session")),
         false,
       );
+    }
+    if (scenario === "permission-labels") {
+      await go("/servers");
+      await signIn();
+      for (const clearing of [false, true, false]) {
+        await page.check('[data-select="2"]');
+        await page.check('[data-select="3"]');
+        await page.click("#tagPermissions");
+        const clear = loc("#permissionEditor [name=clear]");
+        assert(await clear.evaluate(input => {
+          const box = input.getBoundingClientRect();
+          const caption = input.nextElementSibling.getBoundingClientRect();
+          return box.width === 16 && box.right < caption.left &&
+            Math.abs(box.top + box.height / 2 - caption.top - caption.height / 2) < 2;
+        }));
+        const field = loc("#permissionEditor [name=labels]");
+        if (clearing) {
+          await loc("#permissionEditor .clearLabels span").click();
+          assert(await clear.isChecked());
+          assert(await field.isDisabled());
+        } else await field.fill("ops，server-only");
+        await page.click("#permissionEditor [type=submit]");
+        await loc("#permissionEditor").waitFor({state:"hidden"});
+        await loc("#tagPermissions:disabled").waitFor();
+        assert.equal(await loc("#assets .devicePermissions").count(), clearing ? 0 : 2);
+      }
+      await page.click("#settings");
+      await page.click("#openAccess");
+      await page.click("#newKey");
+      await page.fill("#keyEditor [name=Name]","server-ops");
+      await page.check("#keyEditor [value=scan]");
+      await page.check("#keyEditor [value=devices]");
+      const scope = loc('#keyEditor [name=scope]');
+      await scope.selectOption("server");
+      assert.equal(await loc("#deviceScope [name=device]").count(),3);
+      assert.equal(await loc('#deviceScope [value="switch-only"]').count(),0);
+      await page.check('#deviceScope [name=label][value=ops]');
+      assert.match(await loc("#deviceScope [role=status]").innerText(), /2 台/);
+      await scope.selectOption("switch");
+      assert.equal(await loc("#deviceScope [name=device]").count(),1);
+      assert.equal(await loc("#deviceScope :checked").count(),0);
+      await scope.selectOption("server");
+      assert(await loc('#deviceScope [name=label][value=ops]').isChecked());
+      await page.click("#keyEditor [type=submit]");
+      const issued = await page.inputValue("#issuedToken");
+      await page.click("#doneKey");
+      const row = loc("#keyRows tbody tr").filter({hasText:"server-ops"});
+      assert.match(await row.innerText(),/服务器 · ops/);
+      await row.locator("[data-grant]").click();
+      assert.equal(await scope.inputValue(),"server");
+      assert(await loc('#deviceScope [name=label][value=ops]').isChecked());
+      const scoped = await browser.newPage({baseURL:base});
+      try {
+        scoped.setDefaultTimeout(6000);
+        await scoped.goto("/servers");
+        await scoped.fill("#token",issued);
+        await scoped.click("#loginForm [type=submit]");
+        await scoped.locator('[data-select="2"]').waitFor();
+        assert.equal(await scoped.locator("[data-select]").count(),2);
+        assert.equal(await scoped.locator("#tagPermissions").count(),0);
+        await scoped.goto("/servers?id=2&tab=planning");
+        await scoped.locator(".nodePlan").waitFor();
+        assert.equal(await scoped.locator("#newPlanPort").count(),0);
+      } finally {
+        await scoped.close();
+      }
+      assert.deepEqual(errors, []);
+      return;
     }
     if (scenario === "hca-examples") {
       await go("/topology?environment=plan:hca-examples/core-01");

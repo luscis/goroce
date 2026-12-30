@@ -1454,7 +1454,7 @@ function mountDevices(initial, signal, groups) {
   function editPermissionLabels(picked) {
     const labels = d => (d.PermissionLabels || []).join(", ");
     const mixed = picked.some(d => labels(d) !== labels(picked[0]));
-    const choices = [...new Set(devices.flatMap(d => d.PermissionLabels || []))].sort();
+    const choices = [...new Set(devices.filter(d => d.Driver.startsWith("linux-") === isServer).flatMap(d => d.PermissionLabels || []))].sort();
     popup("key", permissionTitle, `<form id="permissionEditor">
       <strong>${tr(`已选 ${picked.length} 台设备`, `${picked.length} devices selected`)}</strong>
       <small>${esc(picked.slice(0, 4).map(d => deviceLabel(d.Name)).join(" · "))}${picked.length > 4 ? " …" : ""}</small>
@@ -1463,7 +1463,7 @@ function mountDevices(initial, signal, groups) {
         value="${esc(mixed ? "" : labels(picked[0]))}" placeholder="${mixed ? tr("多个不同的值", "Multiple values") : tr("例如 运维一组, 核心网", "e.g. Operations, Core")}"></label>
       <datalist id="permissionChoices">${choices.map(v => `<option value="${esc(v)}"></option>`).join("")}</datalist>
       <small>${tr("用逗号分隔，每个标签最多 48 个字符。", "Separate labels with commas. Up to 48 characters per label.")}</small>
-      <label><input type="checkbox" name="clear">${tr("清除所选设备的权限标签", "Clear permission labels on selected devices")}</label>
+      <label class="clearLabels"><input type="checkbox" name="clear"><span>${tr("清除所选设备的权限标签", "Clear permission labels on selected devices")}</span></label>
       <p role="alert" class="failure"></p>
       <div class="actions"><button type="button">${tr("取消", "Cancel")}</button><button type="submit" class="add">${tr("保存", "Save")}</button></div>
     </form>`);
@@ -1817,7 +1817,7 @@ function mountDevices(initial, signal, groups) {
     const priorPage = assets.querySelector("gr-pages")?.page ?? 0;
     const monitorTraffic = typeof mountDeviceTraffic === "function";
     assets.innerHTML =
-      `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("勾选待加入的服务器可批量下载 Join 脚本，也可使用 SSH 凭据直接接入。", "Select servers to download Join scripts, or connect directly.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons">${!scoped && currentUser.Permissions.some(p => ["devices","admin"].includes(p)) ? `<button id="tagDevices" disabled>${tr("环境标签","Environment label")}</button>` : ""}${!isServer && currentUser.Permissions.includes("admin") ? `<button id="tagPermissions" disabled>${permissionTitle}</button>` : ""}<button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button>${isServer && credentials.allowed ? `<button id="scripts">${glyph("key")}${tr("签发节点脚本", "Issue scripts")}</button>` : ""}<button id="add" class="add">${glyph("add")}${isServer ? tr("新增服务器", "Add server") : tr("新增交换机", "Add switch")}</button></div></div></div>
+      `<div class="panel"><div class="row"><h2>${icon(path === "/servers" ? 2 : 1)} ${tr("接入设备", "Enrolled devices")} · ${list.length}${panelNote(isServer ? tr("勾选待加入的服务器可批量下载 Join 脚本，也可使用 SSH 凭据直接接入。", "Select servers to download Join scripts, or connect directly.") : tr("管理交换机接入，核对端口使用量与最近扫描时间。", "Manage switches and review port usage and the latest scan."))}</h2><div class="actions"><small id="selection"></small><div class="buttons">${!scoped && currentUser.Permissions.some(p => ["devices","admin"].includes(p)) ? `<button id="tagDevices" disabled>${tr("环境标签","Environment label")}</button>` : ""}${currentUser.Permissions.includes("admin") ? `<button id="tagPermissions" disabled>${permissionTitle}</button>` : ""}<button id="batch" disabled>${glyph("batch")}${tr("批量扫描", "Batch scan")}</button>${isServer && credentials.allowed ? `<button id="scripts">${glyph("key")}${tr("签发节点脚本", "Issue scripts")}</button>` : ""}<button id="add" class="add">${glyph("add")}${isServer ? tr("新增服务器", "Add server") : tr("新增交换机", "Add switch")}</button></div></div></div>
       <div class="inventorySearch"><input id="deviceSearch" type="search" autocomplete="off" aria-label="${isServer ? tr("搜索服务器", "Search servers") : tr("搜索交换机", "Search switches")}" placeholder="${isServer ? tr("搜索环境、设备编号、主机名、VLAN 或 IP", "Search device label, hostname, VLAN or IP") : tr("搜索环境、名称、管理地址、接口或对端", "Search name, address, interface or peer")}"><small id="searchSummary" role="status"></small></div>` +
       (list.length
         ? table(

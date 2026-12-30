@@ -246,8 +246,9 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 	scope := input.DeviceScope
 	if scope != nil {
 		empty := len(scope.IDs)+len(scope.PermissionLabels) == 0
-		if scope.All != empty || !normalizePermissionLabels(scope.PermissionLabels) || !validSwitchIDs(tx, scope.IDs) {
-			http.Error(w, "请指定有效的交换机、路由器或权限标签", 400)
+		if scope.All != empty || scope.All && scope.Kind != "" || !scope.validKind() ||
+			!normalizePermissionLabels(scope.PermissionLabels) || !validDeviceIDs(tx, scope.IDs, scope.kind()) {
+			http.Error(w, "请检查设备类型、设备编号和权限标签", 400)
 			return
 		}
 		if scope.All {

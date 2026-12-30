@@ -16,6 +16,7 @@ import (
 // A nil scope retains the original inventory-wide access. Never derive grants
 // from environment membership, which can change through LLDP or cabling plans.
 type deviceScope struct {
+	Kind             string   `json:",omitempty"` // Empty keeps legacy grants switch-only.
 	All              bool     `json:",omitempty"`
 	IDs              []int64  `json:",omitempty"`
 	PermissionLabels []string `json:",omitempty"`
@@ -52,16 +53,45 @@ func normalizePermissionLabels(labels []string) bool {
 	return len(slices.Compact(labels)) == len(labels)
 }
 
-func validSwitchIDs(tx *sql.Tx, ids []int64) bool {
+func deviceKind(mode string) string {
+	if mode == driver.LinuxSSH {
+		return "server"
+	}
+	if driver.IsSwitch(mode) {
+		return "switch"
+	}
+	return ""
+}
+
+func (s *deviceScope) kind() string {
+	if s.Kind == "" {
+		return "switch"
+	}
+	return s.Kind
+}
+
+// Label edits infer the type from the first device. Token grants specify
+// one type even if there are no current matches for a selected label.
+func validDeviceIDs(tx *sql.Tx, ids []int64, kind string) bool {
 	slices.Sort(ids)
 	for j, id := range ids {
 		var mode string
 		if id <= 0 || j > 0 && id == ids[j-1] ||
-			tx.QueryRow("SELECT driver FROM devices WHERE id=?", id).Scan(&mode) != nil || !driver.IsSwitch(mode) {
+			tx.QueryRow("SELECT driver FROM devices WHERE id=?", id).Scan(&mode) != nil {
+			return false
+		}
+		if kind == "" {
+			kind = deviceKind(mode)
+		}
+		if kind == "" || deviceKind(mode) != kind {
 			return false
 		}
 	}
 	return true
+}
+
+func (s *deviceScope) validKind() bool {
+	return s.kind() == "switch" || s.kind() == "server"
 }
 
 func (s *deviceScope) encode() string {
@@ -77,14 +107,14 @@ func decodeScope(raw string) (*deviceScope, error) {
 		return nil, nil
 	}
 	var s deviceScope
-	if json.Unmarshal([]byte(raw), &s) != nil || s.All || len(s.IDs)+len(s.PermissionLabels) == 0 {
+	if json.Unmarshal([]byte(raw), &s) != nil || !s.validKind() || s.All || len(s.IDs)+len(s.PermissionLabels) == 0 {
 		return nil, fmt.Errorf("invalid stored device scope")
 	}
 	return &s, nil
 }
 
 func (s *deviceScope) matches(d asset) bool {
-	if !driver.IsSwitch(d.Driver) {
+	if deviceKind(d.Driver) != s.kind() {
 		return false
 	}
 	if slices.Contains(s.IDs, d.ID) {
@@ -116,10 +146,12 @@ func requestScope(r *http.Request) *deviceScope {
 func (s *deviceScope) permits(db *sql.DB, r *http.Request) bool {
 	_, path, _ := strings.Cut(r.Pattern, " ")
 	switch {
+	case path == "/api/v1/devices/{id}/plan":
+		return false // Plans can reference devices beyond the token's scope.
 	case strings.HasPrefix(path, "/api/v1/devices/{id}"), path == "/console/devices/{id}":
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		return err == nil && s.allows(r.Context(), db, id)
-	case path == "/api/v1/qos":
+	case path == "/api/v1/qos" || s.kind() == "server" && (path == "/api/v1/network" || path == "/api/v1/network/bond" || path == "/api/v1/qos/apply"):
 		id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
 		return err == nil && s.allows(r.Context(), db, id)
 	case path == "/api/v1/session", path == "/api/v1/devices/auth":
@@ -152,6 +184,11 @@ func (v *inventoryView) restrict(s *deviceScope) {
 			if !visible[peer.Name] {
 				delete(d.LLDPPeers, port)
 			}
+		}
+		if d.Plan != nil {
+			d.Plan.Connections = slices.DeleteFunc(d.Plan.Connections, func(n driver.Neighbor) bool {
+				return !visible[n.Remote]
+			})
 		}
 		if d.Snapshot != nil {
 			d.Snapshot.Neighbors = slices.DeleteFunc(d.Snapshot.Neighbors, func(n driver.Neighbor) bool {
@@ -187,8 +224,8 @@ func (i inventory) permissionLabels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if !validSwitchIDs(tx, in.Devices) {
-		http.Error(w, "请选择有效且不重复的交换机或路由器", 400)
+	if !validDeviceIDs(tx, in.Devices, "") {
+		http.Error(w, "请选择有效且不重复的同类设备", 400)
 		return
 	}
 	raw, _ := json.Marshal(in.PermissionLabels)

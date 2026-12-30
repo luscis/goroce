@@ -31,11 +31,12 @@
   "Name": "一组巡检",
   "Days": 30,
   "Permissions": ["scan"],
-  "DeviceScope": {"IDs": [12], "PermissionLabels": ["一组"]}
+  "DeviceScope": {"Kind": "server", "IDs": [12], "PermissionLabels": ["一组"]}
 }
 ```
 
-- `IDs` 使用已接入的交换机或路由器记录 ID。`PermissionLabels` 按标签名精确匹配，区分大小写。可单独指定其中一项，同时指定时取并集。上例覆盖设备 12 以及当前带有「一组」标签的设备。
+- `Kind` 选择设备类型。使用 `server` 授权服务器（含 SSH 和 Join 节点），使用 `switch` 授权交换机或路由器。省略 `Kind` 的旧受限令牌仍只匹配交换机和路由器。相同标签在两类设备间独立生效。
+- `IDs` 使用已接入且符合所选类型的设备记录 ID。`PermissionLabels` 按标签名精确匹配，区分大小写。可单独指定其中一项，同时指定时取并集。上例覆盖服务器 12 以及当前带有「一组」标签的服务器。
 - 权限标签去除首尾空白后须为 1–48 个字符，不能含逗号、控制字符或重复值。设备的 `PermissionLabels` 可从 `GET /devices` 或 `GET /navigation` 读取。环境归属和 LLDP 自动分组不参与授权。
 - 新建时省略 `DeviceScope` 表示全部设备。编辑时显式发送 `"DeviceScope":{"All":true}` 可恢复全部设备。空对象和空选择会被拒绝。仅指定无人使用的标签时可见设备为零。令牌列表、轮转结果和会话返回受限范围。
 - 受限令牌只能在指定设备上使用所授操作权限。越界请求返回 403。`devices` 只允许修改设备编号和删除记录，修改编号时提交 Name、原 Driver 和原 Target。不能授予 `credentials`、`credential_export` 或 `audit`。全局监控、事件、仿真、节点注册管理、环境和权限标签修改均不可用。任务仅可查看自己提交且设备仍在范围内的记录。
@@ -73,7 +74,7 @@
 | `GET /topology/labels` | `list-environments` | `list_environments()` | 已认证 | 列出现有环境 |
 | `POST /topology/labels` | `create-environment -file FILE` | `create_environment(body)` | devices | 用 Label 创建环境 |
 | `PUT /topology/labels` | `update-environment -file FILE` | `update_environment(body)` | devices | Label 配合 ID 或 Devices，二者择一 |
-| `PUT /devices/permission-labels` | `set-permission-labels -file FILE` | `set_permission_labels(body)` | admin | 用 PermissionLabels 数组批量替换 Devices 中每台交换机或路由器的权限标签，空数组清除，整批生效 |
+| `PUT /devices/permission-labels` | `set-permission-labels -file FILE` | `set_permission_labels(body)` | admin | 用 PermissionLabels 数组批量替换 Devices 中同类设备（服务器或交换机及路由器）的权限标签，空数组清除，整批生效 |
 | `GET /devices` | `list-devices` | `list_devices()` | 已认证 | 获取设备、快照和设备 Revision |
 | `POST /devices/auth` | `verify-access` | `verify_access()` | 已认证 | 验证当前凭据，成功返回 204 |
 | `POST /devices/test` | `test-device -file FILE` | `test_device(body)` | scan + devices | 测试连接，使用凭据另需 credentials。交换机返回 Interfaces 及可用的 Hostname、ProductModel、ProductVersion，DriverMatch 为 matched、mismatch、unknown 或 generic。型号校验失败保留 HTTP 502，返回 Error 和 ExpectedModel |

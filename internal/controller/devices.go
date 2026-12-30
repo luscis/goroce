@@ -389,7 +389,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "仅可修改设备编号", 403)
 		return
 	}
-	keepMethod := a.AccessMethod == "" && driver.IsSwitch(a.Driver)
+	keepMethod := a.AccessMethod == "" && (driver.IsSwitch(a.Driver) || scoped && a.Driver == driver.LinuxSSH)
 	mode, method, err := normalizeAccess(a.Driver, a.AccessMethod)
 	if err != nil || (method == accessJoin && (a.CredentialID != 0 || a.Credential != nil)) {
 		http.Error(w, "无效的接入方式或凭据", 400)
@@ -498,7 +498,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-	} else if strings.HasPrefix(a.Driver, "linux-") && !i.legacy && (previousMethod != accessSSH || old != 0 || a.Target != target) {
+	} else if strings.HasPrefix(a.Driver, "linux-") && !scoped && !i.legacy && (previousMethod != accessSSH || old != 0 || a.Target != target) {
 		http.Error(w, "请选择 SSH 凭据", 403)
 		return
 	} else if !scoped {

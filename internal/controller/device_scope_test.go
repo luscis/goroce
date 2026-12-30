@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -200,4 +201,82 @@ func TestScopedDiagnosticHistory(t *testing.T) {
 	if len(filtered.Neighbors) != 0 || len(filtered.Previous[0].Neighbors) != 0 || len(cached.Previous[0].Neighbors) != 1 {
 		t.Fatal("diagnostic history exposed neighbors or modified the shared sample")
 	}
+}
+
+func TestServerDeviceScope(t *testing.T) {
+	i, h := testController(t)
+	if _, err := i.db.Exec(`INSERT INTO devices(name,driver,target,access_method,snapshot) VALUES
+    ('leaf-1','fakenos','switch','ssh',NULL),
+    ('node-1','linux-ssh','192.0.2.3','join','{"Interfaces":[{"Name":"eth0"}]}'),
+    ('node-2','linux-ssh','second','ssh',NULL),
+    ('node-3','linux-ssh','third','ssh',NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	tag := func(ids []int, labels []string) {
+		t.Helper()
+		qosCall(t, h, "PUT", "devices/permission-labels", scenarioToken, map[string]any{"Devices": ids, "PermissionLabels": labels}, 204, nil)
+	}
+	tag([]int{1}, []string{"ops", "switch-only"})
+	if os.Getenv("GOROCE_TEST_BROWSER_WS") != "" {
+		ui, err := i.handler(handler(topologyExample(t, "pilot")), scenarioToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scenarioBrowser(t, ui, "permission-labels", "2", "1")
+	}
+	tag([]int{2, 3}, []string{"ops"})
+	permissions := []string{"devices", "network", "scan", "qos", "apply"}
+	issue := func(s deviceScope, code int) accessKey {
+		t.Helper()
+		var k accessKey
+		var out any
+		if code == 201 {
+			out = &k
+		}
+		qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "scope", "Days": 7, "Permissions": permissions, "DeviceScope": s}, code, out)
+		return k
+	}
+	for _, scope := range []deviceScope{
+		{Kind: "server", IDs: []int64{1}}, {Kind: "switch", IDs: []int64{2}},
+		{Kind: "server", All: true}, {Kind: "invalid", PermissionLabels: []string{"ops"}},
+	} {
+		issue(scope, 400)
+	}
+	legacy := issue(deviceScope{PermissionLabels: []string{"ops"}}, 201)
+	key := issue(deviceScope{Kind: "server", PermissionLabels: []string{"ops"}, IDs: []int64{4}}, 201)
+	check := func(token string, ids ...int64) {
+		t.Helper()
+		var assets []asset
+		qosCall(t, h, "GET", "devices", token, nil, 200, &assets)
+		got := []int64{}
+		for _, d := range assets {
+			got = append(got, d.ID)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, ids) {
+			t.Fatalf("got %v want %v", got, ids)
+		}
+	}
+	check(legacy.Token, 1)
+	check(key.Token, 2, 3, 4)
+	qosCall(t, h, "GET", "network?id=2&name=node-1", key.Token, nil, 200, nil)
+	qosCall(t, h, "GET", "network?id=1&name=leaf-1", key.Token, nil, 403, nil)
+	qosCall(t, h, "POST", "qos/apply?id=1", key.Token, nil, 403, nil)
+	qosCall(t, h, "PUT", "devices/2/plan", key.Token, nil, 403, nil)
+	qosCall(t, h, "PUT", "devices/permission-labels", key.Token, nil, 403, nil)
+	qosCall(t, h, "PUT", "devices/2", key.Token, deviceInput{Name: "node-12", Driver: "linux-ssh", Target: "192.0.2.3"}, 200, nil)
+	var method string
+	if err := i.db.QueryRow("SELECT access_method FROM devices WHERE id=2").Scan(&method); err != nil || method != "join" {
+		t.Fatal(method, err)
+	}
+	if _, err := i.db.Exec(`INSERT INTO config_tasks(owner,actor,action,target,state,created,device_id) VALUES
+    (?,'scope','config.apply','leaf-1','succeeded',1,1),(?,'scope','config.apply','node-12','succeeded',1,2)`, key.ID, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	qosCall(t, h, "GET", "tasks/1", key.Token, nil, 404, nil)
+	qosCall(t, h, "GET", "tasks/2", key.Token, nil, 200, nil)
+	tag([]int{2, 3}, []string{})
+	check(key.Token, 4)
+	qosCall(t, h, "GET", "tasks/2", key.Token, nil, 404, nil)
+	qosCall(t, h, "POST", "devices/2/scan", key.Token, nil, 403, nil)
 }

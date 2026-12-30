@@ -727,13 +727,15 @@ dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radi
 .publicKey pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
 #permissionEditor { display:grid;gap:12px;max-width:480px }
 #permissionEditor p { margin:0 }
+#permissionEditor .clearLabels { display:flex;align-items:center;cursor:pointer }
+#body #permissionEditor input[name=clear] { flex:none;width:16px;height:16px;padding:0 }
 #permissionEditor input[name=labels] { display:block;width:100%;margin-top:6px }
 .devicePermissions { color:var(--accent);white-space:normal;overflow-wrap:anywhere }
 #deviceScope { min-width:0 }
 #deviceScope .scopeLabels { display:flex;gap:0 14px;flex-wrap:wrap;margin:6px 0;max-height:14vh;overflow:auto }
 #deviceScope .scopeDevices { max-height:22vh;overflow:auto;margin:8px 0 }
 #deviceScope .scopeDevices label { padding:6px;margin:0;border-radius:5px }
-#deviceScope .scopeDevices label[hidden] { display:none }
+#prefBody #deviceScope .scopeDevices label[hidden] { display:none }
 #deviceScope .scopeDevices small { display:block }
 #deviceScope .matched,#deviceScope label:has(:checked) { color:var(--accent);background:var(--selected) }
 #keyEditor label:has(input:disabled) { opacity:.55 }

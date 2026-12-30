@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luscis/goroce/internal/driver"
 )
 
 // Persist outcomes, never credentials or requests. Interrupted writes are
@@ -80,7 +82,11 @@ func (i inventory) submit(w http.ResponseWriter, r *http.Request, input any, exe
 		http.Error(w, "任务队列已满，请稍后重试", 429)
 		return
 	}
-	deviceID, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	rawID := r.PathValue("id")
+	if rawID == "" {
+		rawID = r.URL.Query().Get("id")
+	}
+	deviceID, _ := strconv.ParseInt(rawID, 10, 64)
 	err = q.db.QueryRow(`INSERT INTO config_tasks(device_id,owner,actor,action,target,created,state) VALUES(?,?,?,?,?,?,?) RETURNING id`, deviceID, who.tokenID, task.Actor, task.Action, task.Target, task.Created, task.State).Scan(&task.ID)
 	if err != nil {
 		http.Error(w, "无法创建配置任务", 500)
@@ -208,9 +214,9 @@ func (q *taskQueue) list(w http.ResponseWriter, r *http.Request) {
 		args = append(args, who.tokenID)
 	}
 	if who.DeviceScope != nil {
-		query += ` AND device_id IN (SELECT id FROM devices WHERE id IN (SELECT value FROM json_each(?, '$.IDs'))
-		 OR EXISTS (SELECT 1 FROM json_each(permission_labels) WHERE value IN (SELECT value FROM json_each(?, '$.PermissionLabels'))))`
-		args = append(args, who.DeviceScope.encode(), who.DeviceScope.encode())
+		query += ` AND device_id IN (SELECT id FROM devices WHERE (driver=?)=? AND (id IN (SELECT value FROM json_each(?, '$.IDs'))
+		 OR EXISTS (SELECT 1 FROM json_each(permission_labels) WHERE value IN (SELECT value FROM json_each(?, '$.PermissionLabels')))))`
+		args = append(args, driver.LinuxSSH, who.DeviceScope.kind() == "server", who.DeviceScope.encode(), who.DeviceScope.encode())
 	}
 	if detail {
 		query += " AND id=?"

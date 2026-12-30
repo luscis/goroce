@@ -115,7 +115,7 @@ function planPicker(input, options) {
 
 function mountNodePlan(root, device, devices, request, popup, modal, refresh) {
   const { nics, links, snap, expected, targets, observed, peers, names, details, hardware, peer, results, conflicts } = reviewNodePlan(device);
-  const canEdit = currentUser.Permissions.some((p) => ["devices", "admin"].includes(p));
+  const canEdit = !currentUser.DeviceScope && currentUser.Permissions.some((p) => ["devices", "admin"].includes(p));
   const note = device.Snapshot?.BeforeJoin
     ? tr("当前仅有托管前的快照，请重新扫描。", "Only a pre-registration snapshot is available. Rescan to compare.")
     : snap ? tr("最近采集 ", "Last scan ") + new Date(snap.Time).toLocaleString(uiLocale)
