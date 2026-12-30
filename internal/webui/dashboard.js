@@ -1245,10 +1245,12 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     const isFullscreen = () => document.fullscreenElement === canvas || canvas.classList.contains("expanded");
     const rail = $("#rail"), plane = $("#plane");
     const railOptions = rail.innerHTML, planeOptions = plane.innerHTML;
-    let observedHere, activeSwitches, changedInFullscreen = false;
+    let observedHere, activeSwitches, compactNodes, changedInFullscreen = false;
     function scopeControls() {
       observedHere = observed.filter(([a,b]) => inScope(a.name) && inScope(b.name));
       activeSwitches = switches.filter(d => inScope(d.Name));
+      // Keep small 3D scenes fully visible, fold large server grids.
+      compactNodes = hosts.filter(h => inScope(h.Name)).length > 128;
       select.innerHTML = `<option value="">${tr("全部设备", "All devices")}</option>` + deviceOptions();
       plane.innerHTML = planeOptions;
       rail.innerHTML = railOptions;
@@ -1470,7 +1472,12 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       if (spatial) {
         spatialExpanded = !spatialExpanded;
         remember({spatialExpanded});
-        if (!spatialExpanded && byName.get(select.value)?.Role === "leaf") choose("");
+        if (compactNodes) {
+          for (const group of nodeGroups.groups)
+            if (inScope(group.names[0])) delete group.override;
+          rememberGroups();
+        }
+        if (!spatialExpanded && (compactNodes || ["leaf","spine"].includes(byName.get(select.value)?.Role))) choose("");
         else render();
         return;
       }
@@ -1664,6 +1671,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
           Object.values(rows).filter(row => row.length).map(row => `<div>${row.join("")}</div>`).join("")
         }</div>`;
       }
+      if (spatial && (["leaf","spine"].includes(byName.get(n)?.Role) || trace)) spatialExpanded = true;
       const focusGroup = nodeGroups.membership.get(n);
       const visibleHosts = new Set(visibleAccess.map(c => c.Name));
       const visibleGroups = nodeGroups.groups.filter(group => {
@@ -1677,9 +1685,10 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       for (const group of nodeGroups.groups) {
         const planned = linked.has(group.names[0]);
         group.open = !!trace || group === focusGroup ||
-          (group.override ?? (spatial || !planned || devicesExpanded()));
+          (group.override ?? (spatial ? !compactNodes || spatialExpanded : !planned || devicesExpanded()));
       }
       nodeBar.hidden = !visibleGroups.length;
+      nodeBar.classList.toggle("many", visibleGroups.length > 4);
       nodeBar.innerHTML = visibleGroups.length ? '<strong>Node</strong>' + visibleGroups.map(group => {
         const action = group.open ? tr("收起","Collapse") : tr("展开","Expand");
         const title = action+" "+group.label+" · "+group.names.length+" Node";
@@ -1723,12 +1732,12 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       $("#coreAngle").hidden = !spatial;
       $(".roleKey").hidden = spatial || !activeSwitches.length;
       if (spatial) {
-        if (byName.get(n)?.Role === "leaf" || trace) spatialExpanded = true;
         // Use the whole active scope so a switch, shared host or LLDP
         // neighbor has just one position across all visible environments.
         const scope = {
           Switches: activeSwitches.filter(visible),
           Hosts: hosts.filter(h => inScope(h.Name)),
+          compactNodes,
           Uplinks: uplinks,
           Devices: devices.filter(d => inScope(d.Name) && (showObserved || d.Driver.startsWith("linux"))),
         };

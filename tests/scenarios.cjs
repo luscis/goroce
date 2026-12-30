@@ -201,17 +201,72 @@ const cards = Number(n),
     if (scenario === "hca-examples") {
       await go("/topology?environment=plan:hca-examples/core-01");
       await signIn();
+      const map = loc('#detail svg[data-layout="3d"]');
+      const count = role => map.locator(`a[data-role="${role}"]`).count();
+      const cables = kind => map.locator(".cable."+kind).evaluateAll(paths =>
+        paths.reduce((n,path) => n + Number(path.dataset.count), 0));
+      async function checkOverview(cards, pods) {
+        const cores = pods === 2 ? 2 : 0;
+        const hosts = 256 * pods;
+        const access = cards * hosts;
+        const uplinks = access + cores * 32 * pods;
+        const overview = async () => {
+          assert.equal(await count("core"), cores);
+          assert.equal(await count("spine"), 2 * pods);
+          assert.equal(await count("leaf"), cards * pods);
+          assert.equal(await count("node-group"), 8 * pods);
+          assert.equal(await count("node"), 0);
+          assert.equal(await cables("access"), access);
+          assert.equal(await cables("uplink"), uplinks);
+          assert(await loc("#grouping").isVisible());
+          assert(await loc("#topologyControls").evaluate(el => el.scrollWidth <= el.clientWidth));
+        };
+        await overview();
+        const stacks = map.locator('a[data-group] title');
+        const members = (await stacks.allTextContents()).map(text => text.split("\n"));
+        assert.equal(new Set(members.flat()).size, pods * (32 + 8*cards));
+        for (const group of members) {
+          assert.equal(group.length, group[0].startsWith("spine-") ? 16 : 8);
+          assert(group.every(name => name.slice(0,-2) === group[0].slice(0,-2)), "mixed Pod or plane");
+        }
+        await loc("#nodeGroups button").last().click();
+        assert.equal(await count("node"), 32);
+        assert.equal(await cables("access"), access);
+        await page.click("#grouping");
+        assert.equal(await count("node"), hosts);
+        assert.equal(await count("node-group"), 0);
+        assert.equal(await count("leaf"), 8 * cards * pods);
+        assert.equal(await count("spine"), 32 * pods);
+        assert.equal(await cables("uplink"), uplinks);
+        assert.equal(await map.locator(".cable.access").count(), access);
+        await page.click("#grouping");
+        await overview();
+        await page.selectOption("#rail","0");
+        assert.equal(await count("leaf"), pods);
+        assert.equal(await count("spine"), pods);
+        assert.equal(await cables("access"), hosts);
+        assert.equal(await cables("uplink"), hosts + cores * 16 * pods);
+        await map.locator('a[data-role="spine"]').first().click();
+        assert.equal(await count("spine"), 16 * pods);
+        await page.click("#grouping");
+        assert.equal(await count("leaf"), pods);
+        await page.click("#reset");
+        await overview();
+      }
       const rows = loc("#vlanPaths tbody tr");
       await rows.first().waitFor();
       assert.equal(await loc("#vlanFrom option").count(), 512);
+      await checkOverview(8,2);
       await page.selectOption("#vlanTo", "node-4096-257");
-      assert.equal(await rows.filter({hasText:"256 种 Spine 组合"}).count(), 8);
+      for (const core of ["core-01","core-02"])
+        assert.equal(await rows.filter({hasText:"["+core+"] · 256 种 Spine 组合"}).count(), 8);
       assert.match(await rows.first().innerText(), /10.120.6.1/);
       for (const [prefix, count] of [["512",2], ["2048",8]]) {
         await page.click("#environment");
         await loc('[data-env-id="plan:hca-examples/leaf-a'+prefix+'01"]').click();
         await loc('#vlanTo option[value="node-'+prefix+'-033"]').waitFor({state:"attached"});
         assert.equal(await loc("#vlanFrom option").count(),256);
+        await checkOverview(count,1);
         await page.selectOption("#vlanTo", "node-"+prefix+"-033");
         assert.equal(await rows.count(),count);
         assert.doesNotMatch(await loc("#vlanPaths").innerText(), /core/i);

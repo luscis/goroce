@@ -23,7 +23,7 @@ function splitLeafBatches(batches, spineCount) {
 // Build one scene for the selected scope. A shared Core or server appears
 // once even when it has links to multiple planes or LLDP-only devices.
 function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, nodeGroups, vertical) {
-  const {Switches, Hosts, Uplinks, Devices} = scope;
+  const {Switches, Hosts, Uplinks, Devices, compactNodes} = scope;
   const nodes = [], byDevice = new Map(), planeCounts = new Map();
   const servers = Hosts.map(host => ({host, ports:[]}));
   const known = new Set([...Switches, ...Hosts].map(d => d.Name));
@@ -34,6 +34,8 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
     else other.push({Name:device.Name, Role:displaySwitchRole(device.Name)});
   }
   const shared = Switches.filter(sharedCore);
+  const pods = [...new Set(Switches.map(s => s.Pod).filter(Boolean))].sort();
+  const podPrefix = item => pods.length > 1 && item.Pod ? "P"+(pods.indexOf(item.Pod)+1)+" · " : "";
   const domains = [...new Set(Switches.filter(s => !sharedCore(s)).map(s => s.Plane))].sort();
   // Name-based tiers affect placement only. Keep these devices unassigned.
   if (other.length) domains.push(null);
@@ -41,7 +43,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
   const center = (i, count, span) => ((i + .5) / count - .5) * span;
   const columns = domains.length === 1 ? 8 : 4;
   const rows = [0, 0, 0];
-  let groupable = false;
+  let groupable = compactNodes && Hosts.some(h => nodeGroups.has(h.Name));
   function add(items, level, x, color, label, lane, row = 0) {
     const node = {items, level, x, color, label, lane, row, edges:new Map()};
     rows[level] = Math.max(rows[level], row+1);
@@ -65,19 +67,18 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
     const perRow = columns/2;
     switchesAt(here.filter(s => s.Role === "core"), 0, x, span, perRow, plane === null ? "#f6b94c" : color, sharedRows);
     const spines = here.filter(s => s.Role === "spine");
-    switchesAt(spines, 1, x, span, perRow, color);
     const leaves = here.filter(s => s.Role === "leaf" || s.Role === "switch");
     const byEnvironment = new Map();
     function environment(item) {
       const id = JSON.stringify([groupByName.get(item.Name), item.Pod]);
-      if (!byEnvironment.has(id)) byEnvironment.set(id, {spines:0, rails:new Map()});
+      if (!byEnvironment.has(id)) byEnvironment.set(id, {spines:[], rails:new Map()});
       return byEnvironment.get(id);
     }
     function laneOf(leaf) {
       const ids = served.get(leaf.Name);
       return rail || (ids?.size === 1 ? [...ids][0] : "");
     }
-    for (const spine of spines) environment(spine).spines++;
+    for (const spine of spines) environment(spine).spines.push(spine);
     for (const leaf of leaves) {
       const groups = environment(leaf).rails;
       // Without a known rail a switch remains its own group.
@@ -85,22 +86,42 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(leaf);
     }
-    const display = [];
+    const display = [], spineRows = [];
     for (const env of byEnvironment.values()) {
-      const batches = splitLeafBatches([...env.rails.values()], env.spines);
+      // Only stack dense, equivalent Spines. Compare the full set of
+      // physical neighbors, including parallel links and Core uplinks.
+      const stacks = new Map();
+      for (const spine of env.spines) {
+        const peers = connections.get(spine.Name);
+        const key = env.spines.length > 4 && peers?.length
+          ? JSON.stringify(peers.map(([,name]) => name).sort()) : spine;
+        if (!stacks.has(key)) stacks.set(key, []);
+        stacks.get(key).push(spine);
+      }
+      if (stacks.size < env.spines.length) groupable = true;
+      if (expanded) spineRows.push(...env.spines.map(s => [s]));
+      else spineRows.push(...stacks.values());
+      // The lower bound is the number of displayed stacks, not chassis.
+      const batches = splitLeafBatches([...env.rails.values()], stacks.size);
       if (batches.some(items => items.length > 1)) groupable = true;
       const ordinal = new Map();
       for (const items of batches) {
         const lane = laneOf(items[0]);
         const split = lane && env.rails.get(lane).length > items.length;
         ordinal.set(lane, (ordinal.get(lane) || 0) + 1);
-        const label = "R" + lane + (split ? "·" + ordinal.get(lane) : "");
+        const label = podPrefix(items[0]) + "R" + lane + (split ? "·" + ordinal.get(lane) : "");
         if (expanded && env.rails.size === 1)
           for (const item of items) display.push({lane, items:[item]});
         else display.push({lane, items, label});
       }
     }
-    display.sort((a,b) => a.lane.localeCompare(b.lane, undefined, {numeric:true}));
+    for (let i=0; i<spineRows.length; i+=perRow) {
+      const row = spineRows.slice(i,i+perRow);
+      row.forEach((items,j) => add(items, 1, x+center(j,row.length,span), color,
+        items.length === 1 ? items[0].Name : podPrefix(items[0])+"Spine × "+items.length, "", i/perRow));
+    }
+    display.sort((a,b) => (a.items[0].Pod || "").localeCompare(b.items[0].Pod || "") ||
+      a.lane.localeCompare(b.lane, undefined, {numeric:true}));
     let first = 0;
     for (let start=0; start<display.length; start+=columns) {
       const row = display.slice(start, start+columns);
@@ -149,7 +170,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
       folded.get(group).members.push(server);
     } else tiles.push({group, members:[server]});
   }
-  return {nodes, planeCounts, servers, tiles, byDevice, expanded, groupable, width, levels,
+  return {nodes, planeCounts, servers, tiles, byDevice, expanded, groupable, compactNodes, width, levels,
     inventory, vertical, step, bandY:nodes.length ? top : 0, observed};
 }
 
@@ -249,10 +270,25 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     for (const member of members) positions.set(member.host.Name, [x,y]);
     const related = focus ? ports.filter(c => trace ? traced(c) : matchesAccess(c, focus, focusPort)) : [];
     const shown = focus ? related : ports;
-    for (const [j,c] of shown.entries()) {
+    // Collapsed server and Leaf groups can share hundreds of identical
+    // paths. Retain individual port paths for focus and tracing.
+    const bundles = new Map();
+    if (layout.compactNodes && !focus && members.length > 1) {
+      for (const c of shown) {
+        const leaf = byDevice.get(c.Leaf);
+        const bundle = bundles.get(leaf);
+        if (bundle) bundle.count++;
+        else bundles.set(leaf, {port:c, count:1});
+      }
+    }
+    const paths = bundles.size ? [...bundles.values()].map(b => b.port) : shown;
+    for (const [j,c] of paths.entries()) {
       const leaf = byDevice.get(c.Leaf);
       active.add(leaf);
-      const title = c.Leaf + " " + switchPort(c.Leaf,c.LeafPort) +
+      const count = bundles.get(leaf)?.count || 1;
+      const title = count > 1
+        ? leaf.label+" ↔ "+group.label+" · "+count+tr(" 条链路"," links")
+        : c.Leaf + " " + switchPort(c.Leaf,c.LeafPort) +
         " ↔ " + c.Name + " " + netdev(c) + " · R" + c.Rail + (railNetworks.size ? " · " + plannedAddress(c) : "");
       let d;
       const side = leaf.x < 0 ? -1 : 1;
@@ -273,20 +309,21 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
       } else if (vertical) {
         const [a,b] = point(leaf, side*40, 12, 7);
         const via = middle + cos*leaf.x + side*60;
-        const end = x + (j-(shown.length-1)/2)*Math.min(11,94/shown.length);
+        const end = x + (j-(paths.length-1)/2)*Math.min(11,94/paths.length);
         const gutter = x + (a < x ? -72 : 72);
         d = `M${a},${b} Q${via},${b} ${via},${b+20} V${bandY-18} C${via},${bandY+28} ${gutter},${bandY+46} ${gutter},${hostStart-24} V${y-22} Q${gutter},${y-12} ${end},${y-12} V${y}`;
       } else {
         const [u,v] = point(leaf,42,12,6);
         const lane = y-16;
-        const endY = y+20+(j-(shown.length-1)/2)*Math.min(6,32/shown.length);
+        const endY = y+20+(j-(paths.length-1)/2)*Math.min(6,32/paths.length);
         d = `M${u},${v} Q${u+18},${v} ${u+18},${v-42} H${bandY-82} C${bandY-40},${v-42} ${bandY-40},${lane} ${bandY},${lane} H${x-76} Q${x-69},${lane} ${x-69},${endY} H${x-60}`;
       }
-      accessLines += `<path class="cable access${mark(c)}" d="${d}" data-count="1" stroke="${leaf.color}"><title>${esc(title)}</title></path>`;
+      accessLines += `<path class="cable access${mark(c)}" d="${d}" data-count="${count}" stroke="${leaf.color}"><title>${esc(title)}</title></path>`;
     }
     const highlighted = related.length || members.some(m => peers.has(m.host.Name));
     if (members.length > 1) {
-      const caption = group.label.length > 15 ? group.label.slice(0,14)+"…" : group.label;
+      const range = group.label.replace(/^node-(?=\d)/i,"");
+      const caption = trim(range,15);
       boxes += `<a href="#nodeGroups" data-role="node-group" data-node-group="${group.id}" data-node-start="${group.id}">
         <title>${esc(tr("展开 ", "Expand ")+group.label+" · "+members.length+" Node")}</title>
         <rect x="${x-64}" y="${y-8}" width="128" height="44" rx="6" stroke="${highlighted ? "#ffce73" : "#76baff"}" fill="#17324a"/>` +
@@ -294,7 +331,7 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
       return;
     }
     const color = selected ? "#ffce73" : highlighted ? "#80c7ff" : "#849eb9";
-    const name = trim(host.Name,12);
+    const name = trim(host.Name.length > 12 ? host.Name.replace(/^node-(?=\d)/i,"") : host.Name,12);
     const ip = managementIP(inventory.get(host.Name));
     const detail = ip || (ports.length ? ports.length + tr(" 个接入口", " ports") : spatialDescription(inventory.get(host.Name)));
     const dx = -sin*16;
@@ -321,13 +358,14 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     const offset = tilt*Math.abs(sin)*half + .38*cos*depth;
     const grouped = n.items.length > 1;
     const lane = leaf && !grouped && n.lane && !n.row ? "R"+n.lane : "";
-    const caption = lane && !vertical ? trim(lane+" · "+n.label,14) : trim(n.label,leaf ? 11 : 18);
+    const name = leaf && !grouped && n.label.length > 11 ? n.label.replace(/^leaf-/i,"") : n.label;
+    const caption = lane && !vertical ? trim(lane+" · "+name,14) : trim(name,leaf ? 11 : 18);
     const cy = y+offset+count*(h+2)+20;
     const device = inventory.get(item.Name);
     const model = spatialModel(device);
     const commonModel = model && n.items.every(s => spatialModel(inventory.get(s.Name)) === model);
     const details = [
-      commonModel ? model : (grouped ? "Leaf" : ""),
+      commonModel ? model : (grouped && leaf ? "Leaf" : ""),
       grouped ? "" : managementIP(device),
     ].filter(Boolean);
     const href = "/topology?device=" + encodeURIComponent(item.Name) + "&amp;view=3d" +

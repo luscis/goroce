@@ -6,7 +6,7 @@
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | [512 HCA](hca-512.yaml) | 1 | 256 | 2 | 16 | 32 | 0 | 512 | 0 |
 | [2048 HCA](hca-2048.yaml) | 1 | 256 | 8 | 64 | 32 | 0 | 2048 | 0 |
-| [4096 HCA](hca-4096.yaml) | 2 | 256 | 8 | 128 | 64 | 1 | 4096 | 64 |
+| [4096 HCA](hca-4096.yaml) | 2 | 256 | 8 | 128 | 64 | 2 | 4096 | 128 |
 
 ## 导入和切换
 
@@ -41,8 +41,8 @@ python3 examples/hca-plans.py --combined > /tmp/hca-environments.yaml
 |---|---|---:|
 | node-001 ↔ node-002 | 同 Leaf | 1 |
 | node-001 ↔ node-033 | 同 Pod，经共同 Spine | 16 × 2 × 2 = 64 |
-| node-001 ↔ node-257（4096） | 跨 Pod，经源 Spine、Core、目的 Spine | 16 × 16 × 2 × 2 = 1,024 |
+| node-001 ↔ node-257（4096） | 跨 Pod，经源 Spine、Core、目的 Spine | 16 × 16 × 2 × 2 × 2 = 2,048 |
 
-4096 方案中，每台 Spine 另需第 65 口或等效独立上联。Core 的 1–16、17–32、33–48、49–64 口依次接 Pod 01 A、Pod 01 B、Pod 02 A、Pod 02 B。Core 只做同平面跨 Pod 三层路由。单 Core 是跨 Pod 单点，生产部署应另核对冗余和带宽。Border Switch 负责外部网络出口，可上接 Spine 或 Core，本例不含外网接线。
+4096 方案中，每台 Spine 的第 65、66 口分别接 core-01 和 core-02，或使用等效独立上联。每台 Core 的 1–16、17–32、33–48、49–64 口依次接 Pod 01 A、Pod 01 B、Pod 02 A、Pod 02 B。Core 只做同平面跨 Pod 三层路由。跨 Pod 至少部署两台 Core。任一台下线后每轨还有 1,024 种物理路径组合。同 Pod 转发不经过 Core。Border Switch 负责外部网络出口，可上接 Spine 或 Core，本例不含外网接线。
 
 规划检查覆盖物理候选和 VLAN 配置。投产前仍需检查二层防环或覆盖网、三层路由、回程、MTU 和实际 RDMA 流量。参见[部署架构](../docs/roce-fabric-design.md)与[仿真检查](../tests/lab/README.md)。

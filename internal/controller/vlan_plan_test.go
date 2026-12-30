@@ -190,7 +190,7 @@ func TestLabVLANPaths(t *testing.T) {
 
 func TestHCAEnvironments(t *testing.T) {
 	for _, tc := range []struct{ total, hosts, switches, uplinks, networks int }{
-		{512, 256, 48, 512, 2}, {2048, 256, 96, 2048, 8}, {4096, 512, 193, 4160, 16},
+		{512, 256, 48, 512, 2}, {2048, 256, 96, 2048, 8}, {4096, 512, 194, 4224, 16},
 	} {
 		plan := topologyExample(t, fmt.Sprintf("hca-%d", tc.total))
 		if len(plan.Hosts) != tc.hosts || len(plan.Switches) != tc.switches || len(plan.Uplinks) != tc.uplinks || len(plan.RailNetworks) != tc.networks {
@@ -205,7 +205,7 @@ func TestHCAEnvironments(t *testing.T) {
 			}
 		}
 		for r, c := range plan.Hosts[0].Connections {
-			for _, check := range []struct{ dst, want int }{{1, 1}, {32, 64}, {256, 1024}} {
+			for _, check := range []struct{ dst, want int }{{1, 1}, {32, 64}, {256, 2048}} {
 				if check.dst >= tc.hosts {
 					continue
 				}
@@ -218,36 +218,48 @@ func TestHCAEnvironments(t *testing.T) {
 		if tc.total != 4096 {
 			continue
 		}
-		// One chassis, four independent banks of sixteen Spine ports.
-		for i := 1; i <= 64; i++ {
-			for j := 1; j <= 64; j++ {
-				want := (i-1)/32 != (j-1)/32 && (i-1)/16%2 == (j-1)/16%2
-				if idx.mayForward("core-01", fmt.Sprintf("Eth1/%d", i), fmt.Sprintf("Eth1/%d", j)) != want {
-					t.Fatalf("unexpected Core forwarding %d to %d", i, j)
+		// Both Cores independently serve the same four Pod/plane banks.
+		for _, core := range []string{"core-01", "core-02"} {
+			for i := 1; i <= 64; i++ {
+				for j := 1; j <= 64; j++ {
+					want := (i-1)/32 != (j-1)/32 && (i-1)/16%2 == (j-1)/16%2
+					if idx.mayForward(core, fmt.Sprintf("Eth1/%d", i), fmt.Sprintf("Eth1/%d", j)) != want {
+						t.Fatalf("unexpected %s forwarding %d to %d", core, i, j)
+					}
 				}
 			}
 		}
-		// Removing the sole Core must isolate the Pods without changing local paths.
-		cut := plan
-		cut.Uplinks = nil
-		cut.Switches = nil
-		for _, sw := range plan.Switches {
-			if sw.Role != "core" {
-				cut.Switches = append(cut.Switches, sw)
+		// Exercise either single failure and complete loss of inter-Pod routing.
+		for _, surviving := range []string{"core-01", "core-02", ""} {
+			cut := plan
+			cut.Uplinks, cut.Switches = nil, nil
+			for _, sw := range plan.Switches {
+				if sw.Role != "core" || sw.Name == surviving {
+					cut.Switches = append(cut.Switches, sw)
+				}
 			}
-		}
-		for _, u := range plan.Uplinks {
-			if u.Spine != "core-01" {
-				cut.Uplinks = append(cut.Uplinks, u)
+			for _, u := range plan.Uplinks {
+				if idx.switches[u.Spine].Role != "core" || u.Spine == surviving {
+					cut.Uplinks = append(cut.Uplinks, u)
+				}
 			}
-		}
-		if err := cut.Validate(); err != nil {
-			t.Fatal(err)
-		}
-		m = newMonitor(nil)
-		m.configure(cut)
-		if m.paths.branches("leaf-a101", "leaf-a201", fabric.Uplink{}) != 0 || m.paths.branches("leaf-a101", "leaf-a102", fabric.Uplink{}) != 64 {
-			t.Fatal("unexpected failure domain after Core removal")
+			if err := cut.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			m = newMonitor(nil)
+			m.configure(cut)
+			want := 1024
+			if surviving == "" {
+				want = 0
+			}
+			for rail, c := range cut.Hosts[0].Connections {
+				for _, pair := range []struct{ dst, paths int }{{32, 64}, {256, want}} {
+					dst := cut.Hosts[pair.dst].Connections[rail].Leaf
+					if got := m.paths.branches(c.Leaf, dst, fabric.Uplink{}); got != pair.paths {
+						t.Fatalf("surviving Core %q R%d %s to %s: %d paths, want %d", surviving, rail, c.Leaf, dst, got, pair.paths)
+					}
+				}
+			}
 		}
 		for i := range plan.Switches {
 			plan.Switches[i].Pod = ""
@@ -268,7 +280,7 @@ func TestHCAEnvironments(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := environments(nil, &p, nil)
-	sizes := map[int]bool{304: true, 352: true, 705: true}
+	sizes := map[int]bool{304: true, 352: true, 706: true}
 	for _, g := range groups {
 		if !sizes[len(g.Members)] {
 			t.Fatal(g.ID, len(g.Members))

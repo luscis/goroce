@@ -2,22 +2,23 @@ name: hca-4096
 serverdefaults: {hcas: 8}
 switches:
   - {name: core-01, role: core, plane: shared, ports: 64, naming: nexus-nxos}
-  - {name: spine-a101, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a102, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a103, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a104, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a105, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a106, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a107, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a108, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a109, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a110, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a111, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a112, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a113, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a114, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a115, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a116, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-01}
+  - {name: core-02, role: core, plane: shared, ports: 64, naming: nexus-nxos}
+  - {name: spine-a101, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a102, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a103, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a104, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a105, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a106, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a107, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a108, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a109, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a110, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a111, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a112, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a113, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a114, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a115, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-a116, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-a101, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-a102, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-a103, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
@@ -50,22 +51,22 @@ switches:
   - {name: leaf-a130, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-a131, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-a132, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b101, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b102, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b103, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b104, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b105, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b106, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b107, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b108, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b109, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b110, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b111, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b112, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b113, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b114, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b115, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-b116, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b101, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b102, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b103, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b104, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b105, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b106, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b107, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b108, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b109, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b110, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b111, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b112, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b113, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b114, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b115, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
+  - {name: spine-b116, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-b101, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-b102, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-b103, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
@@ -98,22 +99,22 @@ switches:
   - {name: leaf-b130, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-b131, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
   - {name: leaf-b132, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-01}
-  - {name: spine-a201, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a202, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a203, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a204, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a205, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a206, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a207, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a208, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a209, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a210, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a211, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a212, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a213, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a214, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a215, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-a216, role: spine, plane: A, ports: 65, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a201, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a202, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a203, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a204, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a205, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a206, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a207, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a208, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a209, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a210, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a211, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a212, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a213, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a214, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a215, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-a216, role: spine, plane: A, ports: 66, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-a201, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-a202, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-a203, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-02}
@@ -146,22 +147,22 @@ switches:
   - {name: leaf-a230, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-a231, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-a232, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b201, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b202, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b203, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b204, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b205, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b206, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b207, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b208, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b209, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b210, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b211, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b212, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b213, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b214, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b215, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
-  - {name: spine-b216, role: spine, plane: B, ports: 65, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b201, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b202, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b203, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b204, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b205, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b206, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b207, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b208, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b209, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b210, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b211, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b212, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b213, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b214, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b215, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
+  - {name: spine-b216, role: spine, plane: B, ports: 66, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-b201, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-b202, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-02}
   - {name: leaf-b203, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-02}
@@ -196,21 +197,37 @@ switches:
   - {name: leaf-b232, role: leaf, plane: B, ports: 64, naming: nexus-nxos, pod: pod-02}
 uplinks:
   - {leaf: spine-a101, leafport: 65, spine: core-01, spineport: 1}
+  - {leaf: spine-a101, leafport: 66, spine: core-02, spineport: 1}
   - {leaf: spine-a102, leafport: 65, spine: core-01, spineport: 2}
+  - {leaf: spine-a102, leafport: 66, spine: core-02, spineport: 2}
   - {leaf: spine-a103, leafport: 65, spine: core-01, spineport: 3}
+  - {leaf: spine-a103, leafport: 66, spine: core-02, spineport: 3}
   - {leaf: spine-a104, leafport: 65, spine: core-01, spineport: 4}
+  - {leaf: spine-a104, leafport: 66, spine: core-02, spineport: 4}
   - {leaf: spine-a105, leafport: 65, spine: core-01, spineport: 5}
+  - {leaf: spine-a105, leafport: 66, spine: core-02, spineport: 5}
   - {leaf: spine-a106, leafport: 65, spine: core-01, spineport: 6}
+  - {leaf: spine-a106, leafport: 66, spine: core-02, spineport: 6}
   - {leaf: spine-a107, leafport: 65, spine: core-01, spineport: 7}
+  - {leaf: spine-a107, leafport: 66, spine: core-02, spineport: 7}
   - {leaf: spine-a108, leafport: 65, spine: core-01, spineport: 8}
+  - {leaf: spine-a108, leafport: 66, spine: core-02, spineport: 8}
   - {leaf: spine-a109, leafport: 65, spine: core-01, spineport: 9}
+  - {leaf: spine-a109, leafport: 66, spine: core-02, spineport: 9}
   - {leaf: spine-a110, leafport: 65, spine: core-01, spineport: 10}
+  - {leaf: spine-a110, leafport: 66, spine: core-02, spineport: 10}
   - {leaf: spine-a111, leafport: 65, spine: core-01, spineport: 11}
+  - {leaf: spine-a111, leafport: 66, spine: core-02, spineport: 11}
   - {leaf: spine-a112, leafport: 65, spine: core-01, spineport: 12}
+  - {leaf: spine-a112, leafport: 66, spine: core-02, spineport: 12}
   - {leaf: spine-a113, leafport: 65, spine: core-01, spineport: 13}
+  - {leaf: spine-a113, leafport: 66, spine: core-02, spineport: 13}
   - {leaf: spine-a114, leafport: 65, spine: core-01, spineport: 14}
+  - {leaf: spine-a114, leafport: 66, spine: core-02, spineport: 14}
   - {leaf: spine-a115, leafport: 65, spine: core-01, spineport: 15}
+  - {leaf: spine-a115, leafport: 66, spine: core-02, spineport: 15}
   - {leaf: spine-a116, leafport: 65, spine: core-01, spineport: 16}
+  - {leaf: spine-a116, leafport: 66, spine: core-02, spineport: 16}
   - {leaf: leaf-a101, leafport: 33, spine: spine-a101, spineport: 1}
   - {leaf: leaf-a101, leafport: 34, spine: spine-a101, spineport: 2}
   - {leaf: leaf-a101, leafport: 35, spine: spine-a102, spineport: 1}
@@ -1236,21 +1253,37 @@ uplinks:
   - {leaf: leaf-a132, leafport: 63, spine: spine-a116, spineport: 63}
   - {leaf: leaf-a132, leafport: 64, spine: spine-a116, spineport: 64}
   - {leaf: spine-b101, leafport: 65, spine: core-01, spineport: 17}
+  - {leaf: spine-b101, leafport: 66, spine: core-02, spineport: 17}
   - {leaf: spine-b102, leafport: 65, spine: core-01, spineport: 18}
+  - {leaf: spine-b102, leafport: 66, spine: core-02, spineport: 18}
   - {leaf: spine-b103, leafport: 65, spine: core-01, spineport: 19}
+  - {leaf: spine-b103, leafport: 66, spine: core-02, spineport: 19}
   - {leaf: spine-b104, leafport: 65, spine: core-01, spineport: 20}
+  - {leaf: spine-b104, leafport: 66, spine: core-02, spineport: 20}
   - {leaf: spine-b105, leafport: 65, spine: core-01, spineport: 21}
+  - {leaf: spine-b105, leafport: 66, spine: core-02, spineport: 21}
   - {leaf: spine-b106, leafport: 65, spine: core-01, spineport: 22}
+  - {leaf: spine-b106, leafport: 66, spine: core-02, spineport: 22}
   - {leaf: spine-b107, leafport: 65, spine: core-01, spineport: 23}
+  - {leaf: spine-b107, leafport: 66, spine: core-02, spineport: 23}
   - {leaf: spine-b108, leafport: 65, spine: core-01, spineport: 24}
+  - {leaf: spine-b108, leafport: 66, spine: core-02, spineport: 24}
   - {leaf: spine-b109, leafport: 65, spine: core-01, spineport: 25}
+  - {leaf: spine-b109, leafport: 66, spine: core-02, spineport: 25}
   - {leaf: spine-b110, leafport: 65, spine: core-01, spineport: 26}
+  - {leaf: spine-b110, leafport: 66, spine: core-02, spineport: 26}
   - {leaf: spine-b111, leafport: 65, spine: core-01, spineport: 27}
+  - {leaf: spine-b111, leafport: 66, spine: core-02, spineport: 27}
   - {leaf: spine-b112, leafport: 65, spine: core-01, spineport: 28}
+  - {leaf: spine-b112, leafport: 66, spine: core-02, spineport: 28}
   - {leaf: spine-b113, leafport: 65, spine: core-01, spineport: 29}
+  - {leaf: spine-b113, leafport: 66, spine: core-02, spineport: 29}
   - {leaf: spine-b114, leafport: 65, spine: core-01, spineport: 30}
+  - {leaf: spine-b114, leafport: 66, spine: core-02, spineport: 30}
   - {leaf: spine-b115, leafport: 65, spine: core-01, spineport: 31}
+  - {leaf: spine-b115, leafport: 66, spine: core-02, spineport: 31}
   - {leaf: spine-b116, leafport: 65, spine: core-01, spineport: 32}
+  - {leaf: spine-b116, leafport: 66, spine: core-02, spineport: 32}
   - {leaf: leaf-b101, leafport: 33, spine: spine-b101, spineport: 1}
   - {leaf: leaf-b101, leafport: 34, spine: spine-b101, spineport: 2}
   - {leaf: leaf-b101, leafport: 35, spine: spine-b102, spineport: 1}
@@ -2276,21 +2309,37 @@ uplinks:
   - {leaf: leaf-b132, leafport: 63, spine: spine-b116, spineport: 63}
   - {leaf: leaf-b132, leafport: 64, spine: spine-b116, spineport: 64}
   - {leaf: spine-a201, leafport: 65, spine: core-01, spineport: 33}
+  - {leaf: spine-a201, leafport: 66, spine: core-02, spineport: 33}
   - {leaf: spine-a202, leafport: 65, spine: core-01, spineport: 34}
+  - {leaf: spine-a202, leafport: 66, spine: core-02, spineport: 34}
   - {leaf: spine-a203, leafport: 65, spine: core-01, spineport: 35}
+  - {leaf: spine-a203, leafport: 66, spine: core-02, spineport: 35}
   - {leaf: spine-a204, leafport: 65, spine: core-01, spineport: 36}
+  - {leaf: spine-a204, leafport: 66, spine: core-02, spineport: 36}
   - {leaf: spine-a205, leafport: 65, spine: core-01, spineport: 37}
+  - {leaf: spine-a205, leafport: 66, spine: core-02, spineport: 37}
   - {leaf: spine-a206, leafport: 65, spine: core-01, spineport: 38}
+  - {leaf: spine-a206, leafport: 66, spine: core-02, spineport: 38}
   - {leaf: spine-a207, leafport: 65, spine: core-01, spineport: 39}
+  - {leaf: spine-a207, leafport: 66, spine: core-02, spineport: 39}
   - {leaf: spine-a208, leafport: 65, spine: core-01, spineport: 40}
+  - {leaf: spine-a208, leafport: 66, spine: core-02, spineport: 40}
   - {leaf: spine-a209, leafport: 65, spine: core-01, spineport: 41}
+  - {leaf: spine-a209, leafport: 66, spine: core-02, spineport: 41}
   - {leaf: spine-a210, leafport: 65, spine: core-01, spineport: 42}
+  - {leaf: spine-a210, leafport: 66, spine: core-02, spineport: 42}
   - {leaf: spine-a211, leafport: 65, spine: core-01, spineport: 43}
+  - {leaf: spine-a211, leafport: 66, spine: core-02, spineport: 43}
   - {leaf: spine-a212, leafport: 65, spine: core-01, spineport: 44}
+  - {leaf: spine-a212, leafport: 66, spine: core-02, spineport: 44}
   - {leaf: spine-a213, leafport: 65, spine: core-01, spineport: 45}
+  - {leaf: spine-a213, leafport: 66, spine: core-02, spineport: 45}
   - {leaf: spine-a214, leafport: 65, spine: core-01, spineport: 46}
+  - {leaf: spine-a214, leafport: 66, spine: core-02, spineport: 46}
   - {leaf: spine-a215, leafport: 65, spine: core-01, spineport: 47}
+  - {leaf: spine-a215, leafport: 66, spine: core-02, spineport: 47}
   - {leaf: spine-a216, leafport: 65, spine: core-01, spineport: 48}
+  - {leaf: spine-a216, leafport: 66, spine: core-02, spineport: 48}
   - {leaf: leaf-a201, leafport: 33, spine: spine-a201, spineport: 1}
   - {leaf: leaf-a201, leafport: 34, spine: spine-a201, spineport: 2}
   - {leaf: leaf-a201, leafport: 35, spine: spine-a202, spineport: 1}
@@ -3316,21 +3365,37 @@ uplinks:
   - {leaf: leaf-a232, leafport: 63, spine: spine-a216, spineport: 63}
   - {leaf: leaf-a232, leafport: 64, spine: spine-a216, spineport: 64}
   - {leaf: spine-b201, leafport: 65, spine: core-01, spineport: 49}
+  - {leaf: spine-b201, leafport: 66, spine: core-02, spineport: 49}
   - {leaf: spine-b202, leafport: 65, spine: core-01, spineport: 50}
+  - {leaf: spine-b202, leafport: 66, spine: core-02, spineport: 50}
   - {leaf: spine-b203, leafport: 65, spine: core-01, spineport: 51}
+  - {leaf: spine-b203, leafport: 66, spine: core-02, spineport: 51}
   - {leaf: spine-b204, leafport: 65, spine: core-01, spineport: 52}
+  - {leaf: spine-b204, leafport: 66, spine: core-02, spineport: 52}
   - {leaf: spine-b205, leafport: 65, spine: core-01, spineport: 53}
+  - {leaf: spine-b205, leafport: 66, spine: core-02, spineport: 53}
   - {leaf: spine-b206, leafport: 65, spine: core-01, spineport: 54}
+  - {leaf: spine-b206, leafport: 66, spine: core-02, spineport: 54}
   - {leaf: spine-b207, leafport: 65, spine: core-01, spineport: 55}
+  - {leaf: spine-b207, leafport: 66, spine: core-02, spineport: 55}
   - {leaf: spine-b208, leafport: 65, spine: core-01, spineport: 56}
+  - {leaf: spine-b208, leafport: 66, spine: core-02, spineport: 56}
   - {leaf: spine-b209, leafport: 65, spine: core-01, spineport: 57}
+  - {leaf: spine-b209, leafport: 66, spine: core-02, spineport: 57}
   - {leaf: spine-b210, leafport: 65, spine: core-01, spineport: 58}
+  - {leaf: spine-b210, leafport: 66, spine: core-02, spineport: 58}
   - {leaf: spine-b211, leafport: 65, spine: core-01, spineport: 59}
+  - {leaf: spine-b211, leafport: 66, spine: core-02, spineport: 59}
   - {leaf: spine-b212, leafport: 65, spine: core-01, spineport: 60}
+  - {leaf: spine-b212, leafport: 66, spine: core-02, spineport: 60}
   - {leaf: spine-b213, leafport: 65, spine: core-01, spineport: 61}
+  - {leaf: spine-b213, leafport: 66, spine: core-02, spineport: 61}
   - {leaf: spine-b214, leafport: 65, spine: core-01, spineport: 62}
+  - {leaf: spine-b214, leafport: 66, spine: core-02, spineport: 62}
   - {leaf: spine-b215, leafport: 65, spine: core-01, spineport: 63}
+  - {leaf: spine-b215, leafport: 66, spine: core-02, spineport: 63}
   - {leaf: spine-b216, leafport: 65, spine: core-01, spineport: 64}
+  - {leaf: spine-b216, leafport: 66, spine: core-02, spineport: 64}
   - {leaf: leaf-b201, leafport: 33, spine: spine-b201, spineport: 1}
   - {leaf: leaf-b201, leafport: 34, spine: spine-b201, spineport: 2}
   - {leaf: leaf-b201, leafport: 35, spine: spine-b202, spineport: 1}

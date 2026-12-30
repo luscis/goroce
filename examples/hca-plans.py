@@ -16,8 +16,9 @@ def sections(cards, pods, combined=False):
     def link(lower, port, upper, remote):
         links.append(f"  - {{leaf: {lower}, leafport: {port}, spine: {upper}, spineport: {remote}}}")
 
-    if pods == 2:
-        switch("core-01", "core", "shared", 64)
+    cores = ("core-01", "core-02") if pods == 2 else ()
+    for core in cores:
+        switch(core, "core", "shared", 64)
     for p in range(pods):
         pod = f"pod-{p+1:02}" if not combined else f"hca-{total}-pod-{p+1:02}"
         number = prefix + (str(p+1) if pods == 2 else "")
@@ -26,10 +27,9 @@ def sections(cards, pods, combined=False):
         for side, plane in enumerate("ab"):
             spines = [f"spine-{plane}{number}{j+1:02}" for j in range(16)]
             for j, spine in enumerate(spines):
-                # In the two-Pod plan each Spine needs a dedicated 65th port.
-                switch(spine, "spine", plane.upper(), 65 if pods == 2 else 64, pod)
-                if pods == 2:
-                    link(spine, 65, "core-01", p*32 + side*16 + j+1)
+                switch(spine, "spine", plane.upper(), 64 + len(cores), pod)
+                for port, core in enumerate(cores, start=65):
+                    link(spine, port, core, p*32 + side*16 + j+1)
             for i in range(8 * (cards // 2)):
                 leaf = f"leaf-{plane}{number}{i+1:02}"
                 switch(leaf, "leaf", plane.upper(), 64, pod)
