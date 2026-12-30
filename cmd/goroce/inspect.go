@@ -13,6 +13,7 @@ import (
 
 func inspect(fs *flag.FlagSet, args []string) error {
 	mode := fs.String("driver", "", "linux-ssh, fakenos, nvidia-msn2010-cb2f, cisco-93180yc-fx3, maipu-nss5820-54xqfp, huawei-s5720s-28p-si-ac, h3c-comware7, networkos-e550-24t16x or sonic-ssh")
+	protocol := fs.String("protocol", "", "Switch connection protocol (ssh or telnet)")
 	target := fs.String("target", "", "SSH host or alias, host:port for FakeNOS, or Telnet host[:port]")
 	if e := fs.Parse(args); e != nil {
 		return e
@@ -22,10 +23,16 @@ func inspect(fs *flag.FlagSet, args []string) error {
 	}
 	var d driver.Driver
 	var e error
-	if *mode == driver.HuaweiS5720S {
+	if *protocol == "" {
+		*protocol = driver.DefaultSwitchProtocol(*mode)
+	}
+	switch *protocol {
+	case "telnet":
 		d, e = driver.WithTelnet(*mode, *target, os.Getenv("GOROCE_TELNET_USER"), os.Getenv("GOROCE_TELNET_PASSWORD"))
-	} else {
+	case "ssh":
 		d, e = driver.Open(*mode, *target)
+	default:
+		return fmt.Errorf("expected -protocol ssh or telnet")
 	}
 	if e != nil {
 		return e

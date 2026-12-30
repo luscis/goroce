@@ -82,7 +82,7 @@ func portChanges(from, to model.PortSettings) ([]string, error) {
 }
 
 func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.PortPlan, error) {
-	profile := portcfg.SSHProfile{Join: joinVLAN, ReadPorts: readPorts, EnableLLDP: "lldp run", Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Changes: portChanges,
+	profile := portcfg.CLIProfile{Join: joinVLAN, ReadPorts: readPorts, EnableLLDP: "lldp run", Start: startCLI, Valid: physical.MatchString, Global: globalLLDP, Changes: portChanges,
 		Interface: func(name string) string { return strings.Replace(name, "te0/", "tengigabitethernet0/", 1) },
 		Prompt: func(name string) string {
 			if strings.HasPrefix(name, "link-aggregation ") {

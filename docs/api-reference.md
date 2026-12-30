@@ -58,8 +58,8 @@
 | `GET /devices` | `list-devices` | `list_devices()` | 已认证 | 获取设备、快照和设备 Revision |
 | `POST /devices/auth` | `verify-access` | `verify_access()` | 已认证 | 验证当前凭据，成功返回 204 |
 | `POST /devices/test` | `test-device -file FILE` | `test_device(body)` | scan + devices | 测试连接，使用凭据另需 credentials。交换机返回 Interfaces 及可用的 Hostname、ProductModel、ProductVersion，DriverMatch 为 matched、mismatch、unknown 或 generic。型号校验失败保留 HTTP 502，返回 Error 和 ExpectedModel |
-| `POST /devices` | `create-device -file FILE` | `create_device(body)` | devices | Name、Driver、Target、AccessMethod，按接入方式提供凭据或规划 |
-| `PUT /devices/{id}` | `update-device ID -file FILE` | `update_device(id, body)` | devices | 提交完整设备参数。使用或更换凭据需 credentials |
+| `POST /devices` | `create-device -file FILE` | `create_device(body)` | devices | Name、Driver、Target、AccessMethod，按接入方式提供凭据或规划。交换机的 AccessMethod 可选 `ssh`（默认端口 22）或 `telnet`（默认端口 23，须传密码凭据 CredentialID）。Target 可带端口。省略协议时华为 S5720S 沿用 Telnet，其他交换机沿用 SSH。测试连接使用相同参数 |
+| `PUT /devices/{id}` | `update-device ID -file FILE` | `update_device(id, body)` | devices | 提交完整设备参数。同一交换机驱动省略 AccessMethod 时保留原协议。使用或更换凭据需 credentials |
 | `DELETE /devices/{id}` | `delete-device ID` | `delete_device(id)` | devices | 按设备 ID 删除资产 |
 | `POST /devices/{id}/scan` | `scan-device ID` | `scan_device(id)` | scan | 扫描单台设备并更新快照 |
 | `GET /devices/{id}/diagnostics` | `get-diagnostics ID` | `get_diagnostics(id)` | scan | 查询设备诊断 |

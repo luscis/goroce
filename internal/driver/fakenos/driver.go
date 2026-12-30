@@ -21,10 +21,10 @@ import (
 
 type fakeNOS struct {
 	addr   string
-	config *ssh.ClientConfig
+	config transport.SwitchConfig
 }
 
-func New(address string, config *ssh.ClientConfig) model.Driver { return fakeNOS{address, config} }
+func New(address string, config transport.SwitchConfig) model.Driver { return fakeNOS{address, config} }
 
 func (f fakeNOS) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapshot, error), error) {
 	session, err := f.connect(ctx)
@@ -49,11 +49,11 @@ func Open(addr string) (model.Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fakeNOS{addr, &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.Password(password)}, HostKeyCallback: verify}}, nil
+	return fakeNOS{addr, transport.SwitchConfig{SSH: &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.Password(password)}, HostKeyCallback: verify}}}, nil
 }
 
 func (f fakeNOS) Capabilities() model.Capabilities {
-	return model.Capabilities{Kind: "switch", Transport: "ssh"}
+	return model.Capabilities{Kind: "switch", Transport: f.config.Protocol()}
 }
 
 var prompt = regexp.MustCompile(`^[A-Za-z0-9_.-]+[>#]$`)
@@ -98,7 +98,7 @@ func (n *NXSession) LabTelemetry(deadline time.Time) ([]byte, error) {
 	if err := n.conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
-	// The SSH reader stays active while idle between samples.
+	// The terminal reader stays active while idle between samples.
 	defer n.conn.SetDeadline(time.Time{})
 	data, err := n.run("show goroce telemetry")
 	if err != nil {
@@ -113,7 +113,7 @@ func (n *NXSession) LabTelemetry(deadline time.Time) ([]byte, error) {
 }
 
 func (f fakeNOS) connect(ctx context.Context) (*NXSession, error) {
-	conn, in, out, err := transport.SSHStream(ctx, f.addr, f.config, "")
+	conn, in, out, err := f.config.Stream(ctx, f.addr)
 	if err != nil {
 		return nil, err
 	}

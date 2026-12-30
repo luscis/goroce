@@ -1,4 +1,4 @@
-// Package h3c implements the Comware 7 SSH driver. The chassis is
+// Package h3c implements the Comware 7 driver. The chassis is
 // identified on every connection before any model-specific operations.
 package h3c
 
@@ -14,7 +14,6 @@ import (
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -30,7 +29,7 @@ func ReadOnly(chassis string) bool { return chassis == MSR3640 || chassis == WX2
 
 type device struct {
 	address string
-	config  *ssh.ClientConfig
+	config  transport.SwitchConfig
 }
 
 type session struct {
@@ -40,12 +39,12 @@ type session struct {
 	prompt, chassis, version string
 }
 
-func New(address string, config *ssh.ClientConfig) model.Driver {
+func New(address string, config transport.SwitchConfig) model.Driver {
 	return device{address: address, config: config}
 }
 
-func (device) Capabilities() model.Capabilities {
-	return model.Capabilities{Kind: "switch", Transport: "ssh"}
+func (d device) Capabilities() model.Capabilities {
+	return model.Capabilities{Kind: "switch", Transport: d.config.Protocol()}
 }
 
 var product = regexp.MustCompile(`(?m)^H3C (\S+) uptime is `)

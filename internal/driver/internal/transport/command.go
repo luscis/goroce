@@ -13,6 +13,7 @@ import (
 // Shell executes fixed collector commands over an SSH alias or a bound host.
 type Shell struct {
 	publicKeyOnly bool
+	telnet        *telnetLogin
 	Target        string
 	Address       string
 	Config        *ssh.ClientConfig
@@ -23,8 +24,28 @@ func NewShell(target, address string, config *ssh.ClientConfig) Shell {
 	return newShell(target, address, config, false)
 }
 
-func NewSwitchShell(target, address string, config *ssh.ClientConfig) Shell {
-	return newShell(target, address, config, true)
+func NewSwitchShell(target, address string, config SwitchConfig) Shell {
+	if config.telnet == nil {
+		return newShell(target, address, config.SSH, true)
+	}
+	s := Shell{Target: target, Address: address, telnet: config.telnet}
+	s.Run = func(ctx context.Context, _ string, command string) ([]byte, error) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		run, err := s.OpenSampler(ctx, command)
+		if err != nil {
+			return nil, err
+		}
+		return run()
+	}
+	return s
+}
+
+func (s Shell) Protocol() string {
+	if s.telnet != nil {
+		return "telnet"
+	}
+	return "ssh"
 }
 
 func newShell(target, address string, config *ssh.ClientConfig, publicKeyOnly bool) Shell {

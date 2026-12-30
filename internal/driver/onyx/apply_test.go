@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
 )
@@ -25,7 +26,7 @@ func TestSwitchQoS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	d := device{address: l.Addr().String(), config: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}
+	d := device{address: l.Addr().String(), config: transport.SwitchConfig{SSH: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}}
 	on := true
 	targets := map[string]model.QoS{"Eth1/2": {Marking: &on, MinKiB: 3000, MaxKiB: 4000, Probability: 40, PFC: &on}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

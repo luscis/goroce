@@ -46,7 +46,7 @@ func (i inventory) switchQoS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if driver.ModelDriver(a.Driver) != driver.NvidiaSN2010 || a.CredentialID == 0 {
-		http.Error(w, "仅支持已绑定 SSH 凭据的 Onyx 交换机", 400)
+		http.Error(w, "仅支持已绑定凭据的 Onyx 交换机", 400)
 		return
 	}
 	if a.Revision != req.DeviceRevision {

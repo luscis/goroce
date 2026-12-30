@@ -241,7 +241,7 @@ func TestMigrationRetiresOnlyVerifiedVLANs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO devices(name,driver,target,snapshot,revision) VALUES('leaf','huawei-s5720s-28p-si-ac','leaf','{"Interfaces":[{"Name":"GigabitEthernet0/0/3"},{"Name":"GigabitEthernet0/0/4"}]}',5)`); err != nil {
+	if _, err = db.Exec(`INSERT INTO devices(name,driver,access_method,target,snapshot,revision) VALUES('leaf','huawei-s5720s-28p-si-ac','ssh','leaf','{"Interfaces":[{"Name":"GigabitEthernet0/0/3"},{"Name":"GigabitEthernet0/0/4"}]}',5)`); err != nil {
 		t.Fatal(err)
 	}
 	const path = "devices/1/ports"

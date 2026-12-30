@@ -59,11 +59,13 @@ go build -o ./goroce ./cmd/goroce
 
 ### 交换机
 
+所有交换机驱动都支持 SSH 和 Telnet。新增或编辑交换机时，在「连接与认证」选择管理协议。推荐使用 SSH。Telnet 明文传输用户名、密码和命令，仅限隔离管理网。
+
 | 驱动 | 适配平台 | LLDP | 端口与无损参数 |
 | --- | --- | --- | --- |
-| `h3c-comware7` | H3C S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40、WX2510H | 需开启 | SSH 自动识别型号，采集物理口、速率、MAC、收发、错误和暂停帧。路由器和无线控制器只读 |
-| `networkos-e550-24t16x` | NetworkOS E550 24T16X · 7.2.5.r1 | 需开启 | SSH 只读采集 40 个物理口、MAC、收发、错误、暂停帧、VLAN 和聚合状态 |
-| `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | 支持 | Telnet 采集 28 个千兆端口的状态、速率、收发、丢弃、错误和暂停帧。明文传输，仅限隔离管理网 |
+| `h3c-comware7` | H3C S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40、WX2510H | 需开启 | 自动识别型号，采集物理口、速率、MAC、收发、错误和暂停帧。路由器和无线控制器只读 |
+| `networkos-e550-24t16x` | NetworkOS E550 24T16X · 7.2.5.r1 | 需开启 | 只读采集 40 个物理口、MAC、收发、错误、暂停帧、VLAN 和聚合状态 |
+| `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | 支持 | 采集 28 个千兆端口的状态、速率、收发、丢弃、错误和暂停帧 |
 | `maipu-nss5820-54xqfp` | 迈普 NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | 需开启 | 状态、速率、累计收发、丢弃和错误。只读核对 CoS 3 的 PFC 和全局 ECN |
 | `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | 支持 | 状态、速率、收发计数器（含设备上报的 ECN 标记包数）、优先级 3 的 PFC 和对应流量类别的 ECN 配置。账号需能执行 `enable` 和 `show inventory` |
 | `cisco-93180yc-fx3` | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式 | 支持 | 状态、速率、计数器、CoS 3 的 PFC 和 QoS 组 3 的出口 ECN。需支持 JSON 输出并允许查看 QoS 策略 |

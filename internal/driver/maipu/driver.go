@@ -14,20 +14,19 @@ import (
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
-	"golang.org/x/crypto/ssh"
 )
 
 const chassis = "NSS5820-54XQFP(V1)"
 
 type device struct {
 	address string
-	config  *ssh.ClientConfig
+	config  transport.SwitchConfig
 }
 
-func New(address string, config *ssh.ClientConfig) model.Driver { return device{address, config} }
+func New(address string, config transport.SwitchConfig) model.Driver { return device{address, config} }
 
-func (device) Capabilities() model.Capabilities {
-	return model.Capabilities{Kind: "switch", Transport: "ssh"}
+func (d device) Capabilities() model.Capabilities {
+	return model.Capabilities{Kind: "switch", Transport: d.config.Protocol()}
 }
 
 func (d device) Snapshot(ctx context.Context) (model.Snapshot, error) {

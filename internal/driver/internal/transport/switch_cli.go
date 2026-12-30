@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/model"
-	"golang.org/x/crypto/ssh"
 )
 
 type CLI struct {
@@ -52,7 +51,7 @@ func (cli *CLI) read(pageBatch int) (string, string, error) {
 			return "", "", errors.New("switch enable requires a separate password")
 		}
 		// MyPower accepts queued spaces. Count actual markers since a
-		// single SSH read can contain multiple pages or a partial page.
+		// single terminal read can contain multiple pages or a partial page.
 		if tail == "---MORE---" && strings.Count(s, "---MORE---") > sent {
 			if _, e := io.WriteString(cli.in, strings.Repeat(" ", pageBatch)); e != nil {
 				return "", "", e
@@ -161,7 +160,7 @@ func (cli *CLI) ConfigHelp(prefix string) (io.Reader, error) {
 	return io.LimitReader(cli.out, 8192), nil
 }
 
-func ConnectSwitch(ctx context.Context, address string, config *ssh.ClientConfig) (*CLI, func(), error) {
+func ConnectSwitch(ctx context.Context, address string, config SwitchConfig) (*CLI, func(), error) {
 	in, out, closeStream, err := OpenSwitchTerminal(ctx, address, config)
 	if err != nil {
 		return nil, nil, err
@@ -171,9 +170,9 @@ func ConnectSwitch(ctx context.Context, address string, config *ssh.ClientConfig
 
 // OpenSwitchTerminal shares host verification and authentication across
 // privileged CLI and Comware user-view prompt formats.
-func OpenSwitchTerminal(ctx context.Context, address string, config *ssh.ClientConfig) (io.Writer, io.Reader, func(), error) {
-	if config != nil {
-		conn, in, out, err := SSHStream(ctx, address, config, "")
+func OpenSwitchTerminal(ctx context.Context, address string, config SwitchConfig) (io.Writer, io.Reader, func(), error) {
+	if config.SSH != nil || config.telnet != nil {
+		conn, in, out, err := config.Stream(ctx, address)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -196,7 +195,7 @@ const (
 )
 
 // OpenSwitchSampler reuses the same terminal until its owner cancels ctx.
-func OpenSwitchSampler(ctx context.Context, address string, config *ssh.ClientConfig, collect func(*CLI, string, ReadMode) (model.Snapshot, error)) (func() (model.Snapshot, error), error) {
+func OpenSwitchSampler(ctx context.Context, address string, config SwitchConfig, collect func(*CLI, string, ReadMode) (model.Snapshot, error)) (func() (model.Snapshot, error), error) {
 	cli, closeCLI, err := ConnectSwitch(ctx, address, config)
 	if err != nil {
 		return nil, err

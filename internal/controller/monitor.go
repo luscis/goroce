@@ -205,10 +205,11 @@ func (m *monitor) poll(name string, target string, inv inventory) {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			var credentialID int64
-			if err := m.db.QueryRow("SELECT coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE name=? AND target=? AND driver='fakenos'", name, target).Scan(&credentialID); err != nil {
+			var method string
+			if err := m.db.QueryRow("SELECT access_method,coalesce(credential,0) FROM devices LEFT JOIN device_credentials ON device=id WHERE name=? AND target=? AND driver='fakenos'", name, target).Scan(&method, &credentialID); err != nil {
 				return sample{}
 			}
-			d, err := inv.openDevice("fakenos", target, credentialID)
+			d, err := inv.openDevice("fakenos", method, target, credentialID)
 			if err != nil {
 				return sample{}
 			}

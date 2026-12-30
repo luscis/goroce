@@ -59,11 +59,13 @@ Use [Join scripts](docs/usage.en.md#enroll-devices-and-discover-lldp-neighbors) 
 
 ### Switches
 
+All switch drivers support SSH and Telnet. Choose **Management protocol** under **Connection and authentication** when adding or editing a switch. Prefer SSH. Telnet sends credentials and commands in plaintext. Use it only on an isolated management network.
+
 | Driver | Platform | LLDP | Ports and lossless settings |
 | --- | --- | --- | --- |
-| `h3c-comware7` | H3C S6520-24S-SI, S7503E-M, S5560X-54C-EI, MSR36-40 and WX2510H | When enabled | SSH model detection, physical ports, speed, MAC, RX/TX, errors and pause frames. Router and wireless controller access is read-only |
-| `networkos-e550-24t16x` | NetworkOS E550 24T16X · 7.2.5.r1 | When enabled | Read-only SSH access to 40 ports, MAC, RX/TX, errors, pause frames, VLANs and aggregation |
-| `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | Yes | Telnet for 28 GE ports, speed, RX/TX totals, drops, errors and pause frames. Use only on an isolated management network due to plaintext credentials |
+| `h3c-comware7` | H3C S6520-24S-SI, S7503E-M, S5560X-54C-EI, MSR36-40 and WX2510H | When enabled | Model detection, physical ports, speed, MAC, RX/TX, errors and pause frames. Router and wireless controller access is read-only |
+| `networkos-e550-24t16x` | NetworkOS E550 24T16X · 7.2.5.r1 | When enabled | Read-only access to 40 ports, MAC, RX/TX, errors, pause frames, VLANs and aggregation |
+| `huawei-s5720s-28p-si-ac` | Huawei S5720S-28P-SI-AC · VRP 5.170 | Yes | 28 GE ports, speed, RX/TX totals, drops, errors and pause frames |
 | `maipu-nss5820-54xqfp` | Maipu NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | When enabled | State, speed, RX/TX totals, drops and errors. Read-only checks for CoS 3 PFC and global ECN |
 | `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | Yes | State, speed, RX and TX counters including ECN marked packets when available, priority 3 PFC and ECN settings for the mapped traffic class. Requires `enable` and `show inventory` |
 | `cisco-93180yc-fx3` | Cisco Nexus 93180YC-FX3 in standalone NX-OS mode | Yes | State, speed, counters, PFC for CoS 3, and egress ECN for QoS group 3. Requires JSON output and access to QoS policies |

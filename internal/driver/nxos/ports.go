@@ -90,7 +90,7 @@ func portSettings(feature string, lines []string) (model.PortSettings, error) {
 }
 
 func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.PortPlan, error) {
-	profile := portcfg.SSHProfile{Join: joinVLAN, EnableLLDP: "feature lldp", Start: startCLI, Valid: ethernet.Valid, Global: globalLLDP, Parse: portSettings,
+	profile := portcfg.CLIProfile{Join: joinVLAN, EnableLLDP: "feature lldp", Start: startCLI, Valid: ethernet.Valid, Global: globalLLDP, Parse: portSettings,
 		Interface: func(name string) string { return "Ethernet" + strings.TrimPrefix(ethernet.Short(name), "Eth") },
 		Prompt:    func(string) string { return "(config-if)#" },
 		Changes: func(from, to model.PortSettings) ([]string, error) {

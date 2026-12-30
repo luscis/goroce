@@ -48,7 +48,7 @@ goroce/
 | --- | --- | --- |
 | `linux-ssh` | [linux/](../internal/driver/linux) | SSH 直连和主动加入共用的 Linux 采集逻辑，包含硬件、网卡、RDMA、Bond 和无损配置脚本 |
 | `sonic-ssh` | [sonic/](../internal/driver/sonic) | SONiC 端口计数器和 QoS 表解析 |
-| `huawei-s5720s-28p-si-ac` | [huawei/](../internal/driver/huawei) | VRP 型号校验、Telnet 只读采集千兆端口、计数和 LLDP |
+| `huawei-s5720s-28p-si-ac` | [huawei/](../internal/driver/huawei) | VRP 型号校验、千兆端口、计数和 LLDP |
 | `maipu-nss5820-54xqfp` | [maipu/](../internal/driver/maipu) | MyPower 端口状态、累计计数、LLDP 和只读 QoS 核对 |
 | `nvidia-msn2010-cb2f` | [onyx/](../internal/driver/onyx) | Onyx 端口状态、收发计数器、LLDP 和 QoS |
 | `cisco-93180yc-fx3` | [nxos/](../internal/driver/nxos) | NX-OS 接口、LLDP、PFC 和出口队列策略解析 |

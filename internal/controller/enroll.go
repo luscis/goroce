@@ -24,7 +24,7 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 	file := fs.String("file", "", "JSON device inventory file")
 	port := fs.Int("port", 8080, "Local controller API port")
 	parallel := fs.Int("parallel", 6, "Concurrent scans, from 1 to 6")
-	scan := fs.Bool("scan", false, "Scan SSH devices, skipping servers awaiting join")
+	scan := fs.Bool("scan", false, "Scan connected devices, skipping servers awaiting join")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -84,12 +84,12 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 			}
 		}
 		a.Driver, a.AccessMethod, err = normalizeAccess(a.Driver, a.AccessMethod)
-		if err != nil || a.AccessMethod == accessJoin && a.CredentialID != 0 {
+		if err != nil || a.AccessMethod == accessJoin && a.CredentialID != 0 || a.AccessMethod == accessTelnet && a.CredentialID <= 0 {
 			return fmt.Errorf("invalid access method or credential for %s", a.Name)
 		}
 		pending := a.AccessMethod == accessJoin
 		if a.CredentialID > 0 || pending {
-			a.Target, err = deviceAddress(a.Driver,a.Target)
+			a.Target, err = deviceAddress(a.AccessMethod, a.Target)
 			if err != nil {
 				return err
 			}

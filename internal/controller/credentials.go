@@ -34,8 +34,8 @@ func credentialKind(kind string) string {
 	return kind
 }
 
-func (c credentialInput) validateFor(mode string) error {
-	if mode == driver.HuaweiS5720S {
+func (c credentialInput) validateFor(method string) error {
+	if method == accessTelnet {
 		if c.Kind != "password" {
 			return errors.New("Telnet 仅支持用户名和密码凭据")
 		}
@@ -46,6 +46,8 @@ func (c credentialInput) validateFor(mode string) error {
 	}
 	return nil
 }
+
+var errTelnetCredential = errors.New("Telnet 请选择已保存的用户名和密码凭据")
 
 type credentialInput struct{ Name, User, Kind, Secret string }
 type managedIdentity struct {
@@ -154,18 +156,22 @@ func (i inventory) writeCredential(tx *sql.Tx, id int64, c credentialInput) (int
 			c.Secret = old.Secret
 		}
 		// A shared profile must remain usable by every linked transport.
-		rows, err := tx.Query(`SELECT DISTINCT d.driver FROM device_credentials b
+		rows, err := tx.Query(`SELECT DISTINCT d.driver,d.access_method FROM device_credentials b
  JOIN devices d ON d.id=b.device WHERE b.credential=?`, id)
 		if err != nil {
 			return 0, errCredential
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var mode string
-			if rows.Scan(&mode) != nil {
+			var mode, method string
+			if rows.Scan(&mode, &method) != nil {
 				return 0, errCredential
 			}
-			if err := c.validateFor(mode); err != nil {
+			_, method, err := normalizeAccess(mode, method)
+			if err != nil {
+				return 0, err
+			}
+			if err := c.validateFor(method); err != nil {
 				return 0, err
 			}
 		}
@@ -373,12 +379,12 @@ func (i inventory) credentials(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]int64{"ID": id})
 }
 
-func (i inventory) direct(mode, target string, c credentialInput) (driver.Driver, error) {
+func (i inventory) direct(mode, method, target string, c credentialInput) (driver.Driver, error) {
 	c.Kind = credentialKind(c.Kind)
-	if err := c.validateFor(mode); err != nil {
+	if err := c.validateFor(method); err != nil {
 		return nil, err
 	}
-	if mode == driver.HuaweiS5720S {
+	if method == accessTelnet {
 		return driver.WithTelnet(mode, target, c.User, c.Secret)
 	}
 	auth, err := i.auth(c)
@@ -391,15 +397,22 @@ func (i inventory) direct(mode, target string, c credentialInput) (driver.Driver
 	return driver.WithSSH(mode, target, c.User, auth)
 }
 
-func (i inventory) openDevice(mode, target string, id int64) (driver.Driver, error) {
+func (i inventory) openDevice(mode, method, target string, id int64) (driver.Driver, error) {
+	_, method, err := normalizeAccess(mode, method)
+	if err != nil {
+		return nil, err
+	}
 	if id == 0 {
+		if method == accessTelnet {
+			return nil, errTelnetCredential
+		}
 		return i.open(mode, target)
 	}
 	c, err := i.readCredential(i.db, id)
 	if err != nil {
 		return nil, err
 	}
-	return i.direct(mode, target, c)
+	return i.direct(mode, method, target, c)
 }
 
 func (a *deviceInput) validateDirect() error {
@@ -409,7 +422,7 @@ func (a *deviceInput) validateDirect() error {
 	if a.CredentialID < 0 || (a.CredentialID != 0 && a.Credential != nil) || (a.Driver != driver.LinuxSSH && !driver.IsSwitch(a.Driver)) {
 		return errors.New("无效的驱动或凭据")
 	}
-	addr, err := deviceAddress(a.Driver, a.Target)
+	addr, err := deviceAddress(a.AccessMethod, a.Target)
 	if err != nil {
 		return errors.New("请填写有效的管理地址和端口")
 	}
@@ -482,7 +495,7 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	mode, method, err := normalizeAccess(a.Driver, a.AccessMethod)
 	if err != nil || method == accessJoin {
-		http.Error(w, "请选择 SSH 直连并填写凭据", 400)
+		http.Error(w, "请选择有效的直连协议和凭据", 400)
 		return
 	}
 	a.Driver, a.AccessMethod = mode, method
@@ -497,16 +510,16 @@ func (i inventory) testDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if a.Credential != nil {
-			d, err = i.direct(a.Driver, a.Target, *a.Credential)
+			d, err = i.direct(a.Driver, a.AccessMethod, a.Target, *a.Credential)
 		} else {
-			d, err = i.openDevice(a.Driver, a.Target, a.CredentialID)
+			d, err = i.openDevice(a.Driver, a.AccessMethod, a.Target, a.CredentialID)
 		}
 	} else {
 		if !driver.IsSwitch(a.Driver) && !(i.legacy && a.Driver == driver.LinuxSSH) {
 			http.Error(w, "请选择 SSH 凭据", 400)
 			return
 		}
-		d, err = i.open(a.Driver, a.Target)
+		d, err = i.openDevice(a.Driver, a.AccessMethod, a.Target, 0)
 	}
 	auditEntry(r).Target = a.Name
 	if err != nil {

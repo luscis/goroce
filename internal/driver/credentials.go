@@ -34,7 +34,7 @@ func WithSSH(mode, address, user string, auth ...ssh.AuthMethod) (Driver, error)
 	if err != nil {
 		return nil, err
 	}
-	return newDriver(mode, address, config)
+	return newDriver(mode, address, transport.SwitchConfig{SSH: config})
 }
 
 func OnyxPassword(password string) ssh.AuthMethod { return onyx.OnyxPassword(password) }

@@ -61,13 +61,22 @@ func TestHuaweiCredentials(t *testing.T) {
 	if err := inv.db.QueryRow("SELECT target,credential FROM devices JOIN device_credentials ON id=device WHERE id=?", saved.ID).Scan(&target, &id); err != nil || target != "leaf:23" {
 		t.Fatal(target, err)
 	}
-	d, err := inv.openDevice(a.Driver, target, id)
+	// Older controllers left access_method empty for all switches.
+	if _, err := inv.db.Exec("UPDATE devices SET access_method='' WHERE id=?", saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	var devices []asset
+	qosCall(t, h, "GET", "devices", scenarioToken, nil, 200, &devices)
+	if len(devices) != 1 || devices[0].AccessMethod != accessTelnet {
+		t.Fatal(devices)
+	}
+	d, err := inv.openDevice(a.Driver, a.AccessMethod, target, id)
 	if err != nil || d.Capabilities().Transport != "telnet" || driver.HasSwitchQoS(a.Driver) {
 		t.Fatal(err)
 	}
 	a.Name, a.Target, a.Driver = "leaf-2", "leaf2", driver.MaipuNSS5820
 	qosCall(t, h, "POST", "devices", scenarioToken, a, 200, nil)
-	d, err = inv.openDevice(a.Driver, "leaf2:22", id)
+	d, err = inv.openDevice(a.Driver, a.AccessMethod, "leaf2:22", id)
 	if err != nil || d.Capabilities().Transport != "ssh" {
 		t.Fatal("shared password did not select SSH", err)
 	}
@@ -91,10 +100,10 @@ func TestHuaweiCredentials(t *testing.T) {
 	a.Name, a.Target, a.Driver, a.CredentialID = "leaf-3", "leaf3", driver.HuaweiS5720S, profile.ID
 	qosCall(t, h, "POST", "devices", scenarioToken, a, 400, nil)
 	qosCall(t, h, "POST", "devices/test", scenarioToken, a, 400, nil)
-	if _, err = driver.Open(driver.HuaweiS5720S, "leaf"); err == nil {
-		t.Fatal("accepted SSH alias")
+	if _, err = driver.Open(driver.HuaweiS5720S, "leaf"); err != nil {
+		t.Fatal("refused SSH alias", err)
 	}
-	if v, err := deviceAddress(driver.HuaweiS5720S, "leaf:2323"); err != nil || v != "leaf:2323" {
+	if v, err := deviceAddress(accessTelnet, "leaf:2323"); err != nil || v != "leaf:2323" {
 		t.Fatal(v, err)
 	}
 	prefix, err := driver.PortPrefix(driver.HuaweiS5720S)
@@ -120,7 +129,7 @@ func TestLegacyTelnetPassword(t *testing.T) {
 		t.Fatal(list)
 	}
 	for _, mode := range []string{driver.HuaweiS5720S, driver.MaipuNSS5820} {
-		if _, err := inv.openDevice(mode, "leaf:23", 17); err != nil {
+		if _, err := inv.openDevice(mode, "", "leaf:23", 17); err != nil {
 			t.Fatal(mode, err)
 		}
 	}
@@ -188,5 +197,58 @@ func TestSwitchConnectionIdentity(t *testing.T) {
 				t.Fatal(err, n)
 			}
 		})
+	}
+}
+
+func TestSwitchAccessMethods(t *testing.T) {
+	inv, h := testController(t)
+	var password, key, saved struct{ ID int64 }
+	qosCall(t, h, "POST", "credentials", scenarioToken, credentialInput{Name: "shared", User: "reader", Kind: "password", Secret: "example"}, 201, &password)
+	qosCall(t, h, "POST", "credentials", scenarioToken, credentialInput{Name: "key", User: "reader", Kind: "controller"}, 201, &key)
+	a := deviceInput{Name: "leaf-1", Driver: driver.H3CComware, Target: "leaf", AccessMethod: accessTelnet, CredentialID: password.ID}
+	qosCall(t, h, "POST", "devices", scenarioToken, a, 200, &saved)
+	path := fmt.Sprintf("devices/%d", saved.ID)
+	check := func(want, target string) {
+		t.Helper()
+		got, _, err := inv.scanAsset(fmt.Sprint(saved.ID))
+		if err != nil || got.Target != target || got.AccessMethod != want {
+			t.Fatal(got, err)
+		}
+		d, err := inv.scanDriver(got)
+		if err != nil || d.Capabilities().Transport != want {
+			t.Fatal(want, err)
+		}
+		var list []asset
+		qosCall(t, h, "GET", "devices", scenarioToken, nil, 200, &list)
+		if len(list) != 1 || list[0].AccessMethod != want {
+			t.Fatal(list)
+		}
+	}
+	check(accessTelnet, "leaf:23")
+	// An old editor omitting AccessMethod must not change an explicit choice.
+	a.AccessMethod = ""
+	a.Target = "leaf:2222"
+	qosCall(t, h, "PUT", path, scenarioToken, a, 200, nil)
+	check(accessTelnet, "leaf:2222")
+	qosCall(t, h, "PUT", fmt.Sprintf("credentials/%d", password.ID), scenarioToken, credentialInput{Name: "shared", User: "reader", Kind: "controller"}, 400, nil)
+	a.AccessMethod = accessSSH
+	qosCall(t, h, "PUT", path, scenarioToken, a, 200, nil)
+	check(accessSSH, "leaf:2222")
+	a.Driver, a.Target, a.CredentialID = driver.HuaweiS5720S, "leaf", key.ID
+	qosCall(t, h, "PUT", path, scenarioToken, a, 200, nil)
+	check(accessSSH, "leaf:22")
+	a.CredentialID = 0
+	qosCall(t, h, "PUT", path, scenarioToken, a, 200, nil)
+	check(accessSSH, "leaf")
+	for _, bad := range []deviceInput{
+		{Driver: driver.H3CComware, AccessMethod: accessTelnet, Target: "leaf"},
+		{Driver: driver.H3CComware, AccessMethod: accessTelnet, Target: "leaf", CredentialID: key.ID},
+		{Driver: driver.H3CComware, AccessMethod: "join", Target: "leaf"},
+		{Driver: driver.H3CComware, AccessMethod: "other", Target: "leaf"},
+		{Driver: driver.LinuxSSH, AccessMethod: accessTelnet, Target: "node", CredentialID: password.ID},
+	} {
+		for _, endpoint := range []string{"devices", "devices/test"} {
+			qosCall(t, h, "POST", endpoint, scenarioToken, bad, 400, nil)
+		}
 	}
 }

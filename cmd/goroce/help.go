@@ -100,12 +100,12 @@ var topics = map[string]commandHelp{
 	},
 	"enroll": {
 		"enroll -file FILE [options]",
-		"Use a JSON array of Name and Target to prepare Linux nodes without SSH credentials.\nOptionally include Plan.Interfaces and Plan.Connections for comparison only.\nReview conflicting plans per port under Servers > Plan review.\nDownload Join scripts in Servers or run invite with the same file. Registration\ntriggers the first scan for RoCE ports and LLDP neighbors. For direct SSH access,\nspecify Driver and optionally CredentialID. Use -scan to scan connected devices.",
+		"Use a JSON array of Name and Target to prepare Linux nodes without SSH credentials.\nOptionally include Plan.Interfaces and Plan.Connections for comparison only.\nReview conflicting plans per port under Servers > Plan review.\nDownload Join scripts in Servers or run invite with the same file. Registration\ntriggers the first scan for RoCE ports and LLDP neighbors. For direct SSH access,\nspecify Driver and optionally CredentialID. For switches, set AccessMethod to\nssh or telnet. Telnet requires a password CredentialID. Use -scan to scan connected devices.",
 		"goroce enroll -file examples/enroll-nodes.json\n  goroce invite -file examples/enroll-nodes.json\n  goroce enroll -file switches.json -scan -parallel 4",
 	},
 	"inspect": {
-		"inspect -driver DRIVER -target TARGET",
-		"Print device capabilities and a JSON snapshot without changing the inventory.\nFor huawei-s5720s-28p-si-ac only, set GOROCE_TELNET_USER and\nGOROCE_TELNET_PASSWORD. Telnet sends credentials in plaintext.",
+		"inspect -driver DRIVER -target TARGET [-protocol ssh|telnet]",
+		"Print device capabilities and a JSON snapshot without changing the inventory.\nSwitches default to SSH except for legacy Huawei Telnet.\nFor Telnet, set GOROCE_TELNET_USER and\nGOROCE_TELNET_PASSWORD. Telnet sends credentials in plaintext.",
 		"goroce inspect -driver linux-ssh -target collector@node-001\n  goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0",
 	},
 	"join": {

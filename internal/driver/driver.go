@@ -18,7 +18,6 @@ import (
 	"github.com/luscis/goroce/internal/driver/nxos"
 	"github.com/luscis/goroce/internal/driver/onyx"
 	"github.com/luscis/goroce/internal/driver/sonic"
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -51,6 +50,15 @@ func SupportsPVID(mode string) bool {
 	return false
 }
 
+// DefaultSwitchProtocol preserves the transport of legacy inventories
+// and inspect commands that did not specify a protocol.
+func DefaultSwitchProtocol(mode string) string {
+	if mode == HuaweiS5720S {
+		return "telnet"
+	}
+	return "ssh"
+}
+
 func IsSwitch(mode string) bool {
 	switch ModelDriver(mode) {
 	case NetworkOSE550, H3CComware, HuaweiS5720S, MaipuNSS5820, Cisco93180, NvidiaSN2010, "sonic-ssh", "fakenos":
@@ -79,9 +87,6 @@ var alias = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*@)?[a-zA-Z0-9][a-zA-
 
 // Open uses an OpenSSH alias except for the FakeNOS lab endpoint.
 func Open(mode, target string) (Driver, error) {
-	if mode == HuaweiS5720S {
-		return nil, errors.New("Telnet 请选择用户名和密码凭据")
-	}
 	if mode == "linux-inventory" {
 		mode = LinuxSSH
 	}
@@ -91,19 +96,21 @@ func Open(mode, target string) (Driver, error) {
 	if !alias.MatchString(target) {
 		return nil, fmt.Errorf("expected SSH config alias or hostname")
 	}
-	return newDriver(mode, target, nil)
+	return newDriver(mode, target, transport.SwitchConfig{})
 }
 
-func newDriver(mode, target string, config *ssh.ClientConfig) (Driver, error) {
+func newDriver(mode, target string, config transport.SwitchConfig) (Driver, error) {
 	switch ModelDriver(mode) {
 	case NetworkOSE550:
 		return networkos.New(target, config), nil
+	case HuaweiS5720S:
+		return huawei.New(target, config), nil
 	case H3CComware:
 		return h3c.New(target, config), nil
 	case MaipuNSS5820:
 		return maipu.New(target, config), nil
 	case LinuxSSH:
-		return linux.New(transport.NewShell(target, target, config)), nil
+		return linux.New(transport.NewShell(target, target, config.SSH)), nil
 	case "sonic-ssh":
 		return sonic.New(transport.NewSwitchShell(target, target, config)), nil
 	case Cisco93180:
@@ -113,7 +120,7 @@ func newDriver(mode, target string, config *ssh.ClientConfig) (Driver, error) {
 	case "fakenos":
 		return fakenos.New(target, config), nil
 	default:
-		if config != nil {
+		if config.SSH != nil {
 			return nil, errors.New("unsupported SSH driver")
 		}
 		return nil, fmt.Errorf("unknown driver %q", mode)
@@ -122,7 +129,7 @@ func newDriver(mode, target string, config *ssh.ClientConfig) (Driver, error) {
 
 // WithTelnet requires an explicit model and credentials. Never fall back from SSH.
 func WithTelnet(mode, target, user, password string) (Driver, error) {
-	if mode != HuaweiS5720S {
+	if !IsSwitch(mode) {
 		return nil, errors.New("unsupported Telnet driver")
 	}
 	if err := ValidateTelnetLogin(user, password); err != nil {
@@ -131,7 +138,7 @@ func WithTelnet(mode, target, user, password string) (Driver, error) {
 	if !strings.Contains(target, ":") || net.ParseIP(target) != nil {
 		target = net.JoinHostPort(target, "23")
 	}
-	return huawei.New(target, user, password), nil
+	return newDriver(mode, target, transport.TelnetConfig(user, password))
 }
 
 func ValidateTelnetLogin(user, password string) error {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
+	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
@@ -286,11 +287,11 @@ func (s *session) configure(commands []string) error {
 		if line == "return" {
 			want = s.prompt
 		}
-		if err := s.WriteLine(line); err != nil {
+		if err := s.writeLine(line); err != nil {
 			return errors.New("配置连接已断开，请回读核对")
 		}
 		short := strings.Replace(want, "-GigabitEthernet", "-GE", 1)
-		raw, got, err := s.ReadUntil(func(b []byte) bool {
+		raw, got, err := transport.ReadUntil(s.out, func(b []byte) bool {
 			return string(b) == want || string(b) == short || strings.HasSuffix(strings.ToLower(string(b)), "[y/n]")
 		})
 		if err != nil || got != want && got != short {
@@ -312,9 +313,8 @@ func (d device) SwitchPorts(ctx context.Context, req model.PortRequest) (model.P
 		return model.PortPlan{}, errors.New("无法连接交换机或确认华为 S5720S 型号")
 	}
 	defer s.Close()
-	if err := s.SetDeadline(time.Now().Add(40 * time.Second)); err != nil {
-		return model.PortPlan{}, err
-	}
+	timer := time.AfterFunc(40*time.Second, s.Close)
+	defer timer.Stop()
 	return d.portSession(s).Run(req)
 }
 

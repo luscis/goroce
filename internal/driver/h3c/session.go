@@ -12,7 +12,7 @@ import (
 var userPrompt = regexp.MustCompile(`^<[A-Za-z0-9_.-]{1,128}>$`)
 var escape = regexp.MustCompile("\x1b" + `\[[0-9;?]*[a-zA-Z~]`)
 
-// Only the initial SSH banner may establish the hostname. Every subsequent
+// Only the initial login banner may establish the hostname. Every subsequent
 // command must end at its expected view on the same switch.
 func (s *session) receive(want string) (string, error) {
 	var text strings.Builder

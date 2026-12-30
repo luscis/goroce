@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	accessJoin = "join"
-	accessSSH  = "ssh"
+	accessJoin   = "join"
+	accessSSH    = "ssh"
+	accessTelnet = "telnet"
 )
 
 // The only proof of a completed Join is the server-side SSH host binding.
@@ -35,7 +36,14 @@ func normalizeAccess(mode, method string) (string, string, error) {
 			return mode, method, nil
 		}
 	default:
-		if method == "" {
+		if driver.IsSwitch(mode) {
+			if method == "" {
+				method = driver.DefaultSwitchProtocol(mode)
+			}
+			if method == accessSSH || method == accessTelnet {
+				return mode, method, nil
+			}
+		} else if method == "" {
 			return mode, "", nil
 		}
 	}

@@ -95,9 +95,9 @@ func managementAddress(target string) (string, error) {
 	return deviceAddress("", target)
 }
 
-func deviceAddress(mode, target string) (string, error) {
+func deviceAddress(method, target string) (string, error) {
 	host, port := target, "22"
-	if mode == driver.HuaweiS5720S {
+	if method == accessTelnet {
 		port = "23"
 	}
 	if strings.Contains(target, ":") {

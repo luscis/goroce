@@ -20,10 +20,10 @@ import (
 
 type device struct {
 	address string
-	config  *ssh.ClientConfig
+	config  transport.SwitchConfig
 }
 
-func New(address string, config *ssh.ClientConfig) model.Driver { return device{address, config} }
+func New(address string, config transport.SwitchConfig) model.Driver { return device{address, config} }
 
 func (d device) SampleInterfaces(ctx context.Context) (model.Snapshot, error) {
 	return d.snapshot(ctx, transport.Sample)
@@ -85,7 +85,7 @@ func (d device) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapsho
 }
 
 func (o device) Capabilities() model.Capabilities {
-	return model.Capabilities{Kind: "switch", Transport: "ssh"}
+	return model.Capabilities{Kind: "switch", Transport: o.config.Protocol()}
 }
 
 var onyxPasswordPrompt = regexp.MustCompile(`(?i)^(?:\([^()]+\)\s*)?password:\s*$`)

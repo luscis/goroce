@@ -325,6 +325,9 @@ func readAssets(db inventoryQuery) ([]asset, error) {
 			len(alerts) > 0 && json.Unmarshal(alerts, &a.QoSAlerts) != nil {
 			return nil, fmt.Errorf("invalid asset")
 		}
+		if a.AccessMethod == "" && driver.IsSwitch(a.Driver) {
+			a.AccessMethod = driver.DefaultSwitchProtocol(a.Driver)
+		}
 		if attempted > 0 {
 			a.Sync = &syncStatus{Attempted: time.UnixMilli(attempted).UTC(), Failed: failed}
 		}
@@ -361,6 +364,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	if !readInput(w, r, &a) {
 		return
 	}
+	keepMethod := a.AccessMethod == "" && driver.IsSwitch(a.Driver)
 	mode, method, err := normalizeAccess(a.Driver, a.AccessMethod)
 	if err != nil || (method == accessJoin && (a.CredentialID != 0 || a.Credential != nil)) {
 		http.Error(w, "无效的接入方式或凭据", 400)
@@ -384,15 +388,9 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	bound := a.CredentialID != 0 || a.Credential != nil
-	if bound {
-		if !permitted(r, "credentials") {
-			http.Error(w, "令牌没有此操作的权限", 403)
-			return
-		}
-		if err := a.validateDirect(); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
+	if bound && !permitted(r, "credentials") {
+		http.Error(w, "令牌没有此操作的权限", 403)
+		return
 	}
 	tx, err := i.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -420,6 +418,18 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 	// existing key so an edit cannot detach policies or clear a snapshot.
 	if previous != "" && driver.ModelDriver(previous) == driver.ModelDriver(a.Driver) {
 		a.Driver = previous
+		if keepMethod && previousMethod != "" {
+			method, a.AccessMethod = previousMethod, previousMethod
+		}
+	}
+	if bound {
+		if err := a.validateDirect(); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+	} else if method == accessTelnet {
+		http.Error(w, errTelnetCredential.Error(), 400)
+		return
 	}
 	if previous != "" && previousMethod != method && (previousMethod == accessJoin || method == accessJoin) {
 		http.Error(w, "请通过 Join 脚本切换接入方式", 403)
@@ -446,7 +456,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			c, err = i.readCredential(tx, a.CredentialID)
 		}
 		if err == nil {
-			err = c.validateFor(a.Driver)
+			err = c.validateFor(method)
 		}
 		if err != nil {
 			http.Error(w, err.Error(), 400)
@@ -514,7 +524,7 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 			_, err = tx.Exec("INSERT INTO device_credentials(device,credential) VALUES(?,?)", id, a.CredentialID)
 		}
 	}
-	if err == nil && (previous != a.Driver || target != a.Target || old != a.CredentialID) {
+	if err == nil && (previous != a.Driver || previousMethod != method || target != a.Target || old != a.CredentialID) {
 		err = setSyncTarget(tx, id, method != accessJoin && permitted(r, "scan"))
 	}
 	if err == nil && a.Environment != nil {
@@ -538,7 +548,11 @@ func (i inventory) save(w http.ResponseWriter, r *http.Request) {
 		auditEntry(r).Target += a.Plan.summary()
 	}
 	if old != 0 || bound {
-		auditEntry(r).Target += fmt.Sprintf(" · SSH #%d → #%d", old, a.CredentialID)
+		protocol := "SSH"
+		if method == accessTelnet {
+			protocol = "Telnet"
+		}
+		auditEntry(r).Target += fmt.Sprintf(" · %s #%d → #%d", protocol, old, a.CredentialID)
 		if a.Credential != nil {
 			auditEntry(r).Target += " · " + a.Credential.Name
 		}
@@ -603,7 +617,7 @@ func (i inventory) scanDriver(a asset) (driver.Driver, error) {
 	if a.AccessMethod == accessJoin {
 		return i.openManaged(strconv.FormatInt(a.ID, 10), a.Target)
 	}
-	return i.openDevice(a.Driver, a.Target, a.CredentialID)
+	return i.openDevice(a.Driver, a.AccessMethod, a.Target, a.CredentialID)
 }
 
 func (i inventory) snapshot(parent context.Context, id string) ([]byte, int, error) {

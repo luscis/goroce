@@ -473,7 +473,8 @@ touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
       if (telnet && !allowed) throw Error(tr("需要凭据管理权限", "Credentials permission required"));
       const data = {
         Name,
-        ...(server ? {Driver: "linux-ssh", AccessMethod: "ssh"} : {Driver: f.Driver.value}),
+        Driver: server ? "linux-ssh" : f.Driver.value,
+        AccessMethod: telnet ? "telnet" : "ssh",
         Target: host.value.trim(),
       };
       if (f.Kind.value !== "local") {

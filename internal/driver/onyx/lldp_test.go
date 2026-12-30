@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 	"golang.org/x/crypto/ssh"
 )
@@ -51,7 +52,7 @@ func TestOnyxLLDPSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	d := device{address: l.Addr().String(), config: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}
+	d := device{address: l.Addr().String(), config: transport.SwitchConfig{SSH: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}}
 	var digest string
 	for _, phase := range []string{"read", "preview", "disabled", "stale", "apply", "failed-verification", "already-on", "global-read", "global-preview", "global-apply", "global-failed"} {
 		t.Run(phase, func(t *testing.T) {
@@ -220,7 +221,7 @@ func TestReadOnyxLACP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	d := device{address: l.Addr().String(), config: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}
+	d := device{address: l.Addr().String(), config: transport.SwitchConfig{SSH: &ssh.ClientConfig{User: "fixture", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())}}}
 	done := make(chan error, 1)
 	go func() {
 		done <- serveOnyx(l, cfg, func(ch ssh.Channel) error {

@@ -8,11 +8,10 @@ import (
 
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
-	"golang.org/x/crypto/ssh"
 )
 
-// SSHProfile describes the two platforms with a running-config interface view.
-type SSHProfile struct {
+// CLIProfile describes the two platforms with a running-config interface view.
+type CLIProfile struct {
 	Join       func(*transport.CLI, *Session)
 	EnableLLDP string
 	ReadPorts  func(*transport.CLI, string, []string) (model.PortPlan, error)
@@ -25,7 +24,7 @@ type SSHProfile struct {
 	Changes    func(model.PortSettings, model.PortSettings) ([]string, error)
 }
 
-func (p SSHProfile) Run(ctx context.Context, address string, config *ssh.ClientConfig, req model.PortRequest) (model.PortPlan, error) {
+func (p CLIProfile) Run(ctx context.Context, address string, config transport.SwitchConfig, req model.PortRequest) (model.PortPlan, error) {
 	cli, closeCLI, err := transport.ConnectSwitch(ctx, address, config)
 	if err != nil {
 		return model.PortPlan{}, errors.New("交换机连接失败")

@@ -129,7 +129,7 @@ func TestNXOSSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := New(addr, config)
+	d := New(addr, transport.SwitchConfig{SSH: config})
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	scan, err := d.Snapshot(ctx)

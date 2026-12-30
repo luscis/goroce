@@ -19,6 +19,9 @@ done`
 }
 
 func (d Shell) OpenSampler(ctx context.Context, collector string) (func() ([]byte, error), error) {
+	if d.telnet != nil {
+		return d.telnet.openShell(ctx, d.Address, collector)
+	}
 	return d.OpenFramedSampler(ctx, SamplingCommand(collector))
 }
 
@@ -62,12 +65,12 @@ func readSample(r *bufio.Reader) ([]byte, error) {
 			return nil, err
 		}
 		if bytes.HasPrefix(line, []byte("__GOROCE_END__")) {
-			if !bytes.Equal(line, []byte("__GOROCE_END__0\n")) {
+			if !bytes.Equal(line, []byte("__GOROCE_END__0\n")) && !bytes.Equal(line, []byte("__GOROCE_END__0\r\n")) {
 				return nil, errors.New("remote collector failed")
 			}
 			return result.Bytes(), nil
 		}
 		result.Write(line)
 	}
-	return nil, errors.New("SSH output exceeds 8 MiB")
+	return nil, errors.New("collector output exceeds 8 MiB")
 }

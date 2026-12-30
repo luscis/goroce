@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/luscis/goroce/internal/driver/model"
-	"golang.org/x/crypto/ssh"
 )
 
 var cliFailure = regexp.MustCompile(`(?im)^\s*(?:%\s*(?:invalid|error|incomplete|ambiguous|unrecognized|authorization|access|permission|unknown|failed|not allowed)|error:|permission denied|access denied|you may not be authorized)`)
@@ -36,7 +35,7 @@ func RunChecks(commands []string, run func(string) (string, error)) []model.Comm
 	return out
 }
 
-func CheckSwitch(ctx context.Context, address string, config *ssh.ClientConfig, start func(*CLI) error, commands []string) ([]model.CommandResult, error) {
+func CheckSwitch(ctx context.Context, address string, config SwitchConfig, start func(*CLI) error, commands []string) ([]model.CommandResult, error) {
 	cli, closeCLI, err := ConnectSwitch(ctx, address, config)
 	if err != nil {
 		return nil, err

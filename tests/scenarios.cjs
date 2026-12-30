@@ -2063,15 +2063,18 @@ const cards = Number(n),
       const driverChoices = await loc("#popup [name=Driver] option").allTextContents();
       assert(!driverChoices.some(label => /[\u4e00-\u9fff]/.test(label)));
       await page.selectOption("#popup [name=Driver]", "networkos-e550-24t16x");
-      assert.match(await page.innerText("#popup #hint"), /E550 24T16X.*SSH.*只读.*40/);
+      assert.match(await page.innerText("#popup #hint"), /E550 24T16X.*只读.*40/);
       await page.selectOption("#popup [name=Driver]", "h3c-comware7");
-      assert.match(await page.innerText("#popup #hint"), /SSH.*S6520.*S7503.*S5560X.*MSR36-40.*WX2510H/);
+      assert.match(await page.innerText("#popup #hint"), /S6520.*S7503.*S5560X.*MSR36-40.*WX2510H/);
       assert.deepEqual(await loc("#popup [name=Kind] option").evaluateAll(opts => opts.map(o => o.value)), ["local", "saved"]);
       await page.selectOption("#popup [name=Kind]", "saved");
       assert.equal(await loc("#popup [name=Port]").inputValue(), "22");
       assert.equal(await loc("#popup [name=Secret]").count(), 0);
       await page.selectOption("#popup [name=Driver]", "huawei-s5720s-28p-si-ac");
-      assert.match(await page.innerText("#popup #hint"), /Telnet.*明文/);
+      const switchProtocol = loc("#popup [name=AccessMethod]");
+      assert.equal(await switchProtocol.inputValue(), "ssh");
+      assert.deepEqual(await switchProtocol.locator("option").allTextContents(), ["SSH", "Telnet"]);
+      await switchProtocol.selectOption("telnet");
       assert.equal(await loc("#popup [name=Port]").inputValue(), "23");
       assert.equal(await loc("#popup [name=Kind]").inputValue(), "saved");
       assert.equal(await loc("#popup [name=Kind] option").count(), 1);
@@ -2084,6 +2087,21 @@ const cards = Number(n),
       assert.match(await loc("#popup .authHint").innerText(), /SSH.*明文/);
       await page.selectOption("#popup [name=CredentialID]", sharedID);
       await page.selectOption("#popup [name=Driver]", "maipu-nss5820-54xqfp");
+      assert.equal(await switchProtocol.inputValue(), "telnet");
+      await page.fill("#popup [name=Target]", "leaf-test");
+      await page.fill("#popup [name=Port]", "2323");
+      await page.route("**/api/v1/devices/test", async route => {
+        const input = route.request().postDataJSON();
+        assert.equal(input.AccessMethod, "telnet");
+        assert.equal(input.Driver, "maipu-nss5820-54xqfp");
+        assert.equal(input.Target, "leaf-test:2323");
+        assert.equal(input.CredentialID, Number(sharedID));
+        await route.fulfill({json: {Interfaces: 12, DriverMatch: "matched"}});
+      }, {times:1});
+      await page.click("#testConnection");
+      await loc('#popup .driverMatch[data-match="matched"]').waitFor();
+      await switchProtocol.selectOption("ssh");
+      assert.equal(await loc("#popup .driverMatch").count(), 0);
       assert.equal(await loc("#popup [name=Kind]").inputValue(), "local");
       assert.deepEqual(await loc("#popup [name=Kind] option").evaluateAll(opts => opts.map(o => o.value)), ["local", "saved"]);
       await page.selectOption("#popup [name=Kind]", "saved");
@@ -2112,7 +2130,8 @@ const cards = Number(n),
       assert.equal(await page.innerText("#labelHint"), "[CORE-15-3]");
       await page.fill("#popup [name=Target]", "switch-test");
       await page.route("**/api/v1/devices/test", async (route) => {
-        const { Credential, CredentialID, Name, Driver } = route.request().postDataJSON();
+        const { Credential, CredentialID, Name, Driver, AccessMethod } = route.request().postDataJSON();
+        assert.equal(AccessMethod, "ssh");
         assert.equal(Driver, "cisco-93180yc-fx3");
         assert.equal(Name, "core-15-3");
         assert.equal(Credential, undefined);
@@ -3410,10 +3429,13 @@ const cards = Number(n),
         assert.equal(await loc("#portEditor [type=submit]").count(), 0);
         assert.equal(await loc("[data-edit-port=vlan]").count(), model === "MSR36-40" ? 0 : 1);
       }
-      // Protocol comes from the driver even before the first scan on a custom port.
+      // The saved protocol overrides the legacy model default, even on a custom port.
       sw.Driver = "huawei-s5720s-28p-si-ac";
       sw.Target = "192.0.2.10:2323";
       sw.Snapshot = null;
+      sw.AccessMethod = "ssh";
+      await checkProtocol("SSH");
+      sw.AccessMethod = "telnet";
       await checkProtocol("Telnet");
     }
     assert.deepEqual(errors, []);

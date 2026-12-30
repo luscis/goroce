@@ -20,8 +20,8 @@ function switchModel(mode) {
   if (mode === "onyx-ssh") return "nvidia-msn2010-cb2f";
   return mode;
 }
-function usesTelnet(mode) {
-  return mode === huaweiDriver;
+function usesTelnet(d) {
+  return d.AccessMethod ? d.AccessMethod === "telnet" : d.Driver === huaweiDriver;
 }
 function usesScanNeighbors(mode) {
   return ["cisco-93180yc-fx3", "nvidia-msn2010-cb2f", "maipu-nss5820-54xqfp", huaweiDriver, comwareDriver, e550Driver].includes(switchModel(mode));
@@ -216,6 +216,7 @@ function mountDevices(initial, signal, groups) {
     join: tr("主动加入", "Join"),
     ssh: tr("SSH 直连", "Direct SSH"),
   }[mode] || switchModel(mode));
+  const deviceMethod = (d) => methodName(isServer ? d.AccessMethod || d.Driver : d.Driver);
   const canJoin = (d) => isServer && credentials.allowed &&
     (d.AccessMethod === "join" || (d.AccessMethod === "ssh" && !!d.CredentialID));
   const joinLabel = (nodes) => nodes.every(joinedNode)
@@ -238,7 +239,8 @@ function mountDevices(initial, signal, groups) {
     if (waiting(d)) return tr("已录入 · 待加入", "Enrolled · Awaiting join");
     if (d.ConnectionStatus === "offline") return tr("离线 · 最近扫描失败", "Offline · Last scan failed");
     if (d.Snapshot?.LLDP === "simulated") return tr("Linux · 仿真示例", "Linux · Simulated");
-    if (!d.AccessMethod) return isServer ? methodName(d.Driver) : "";
+    if (!isServer) return usesTelnet(d) ? "Telnet" : "SSH";
+    if (!d.AccessMethod) return methodName(d.Driver);
     return methodName(d.AccessMethod) + " · " + (d.ConnectionStatus === "connected"
       ? tr("已连接", "Connected")
       : joinedNode(d) ? tr("待回连", "Awaiting SSH") : tr("待扫描", "Pending scan"));
@@ -399,9 +401,9 @@ function mountDevices(initial, signal, groups) {
       if (mode === "cisco-93180yc-fx3") return "Cisco Nexus 93180YC-FX3 · NX-OS";
       if (mode === "nvidia-msn2010-cb2f") return "NVIDIA MSN2010-CB2F · Onyx";
       if (mode === "maipu-nss5820-54xqfp") return "Maipu NSS5820-54XQFP(V1) · MyPower";
-      if (mode === e550Driver) return "NetworkOS E550 24T16X · SSH";
-      if (mode === comwareDriver) return "H3C Comware 7 · SSH";
-      if (mode === huaweiDriver) return "Huawei S5720S-28P-SI-AC · VRP · Telnet";
+      if (mode === e550Driver) return "NetworkOS E550 24T16X";
+      if (mode === comwareDriver) return "H3C Comware 7";
+      if (mode === huaweiDriver) return "Huawei S5720S-28P-SI-AC · VRP";
       return methodName(mode);
     };
     const label = device ? d.Environment : groups.find(g => g.ID === params.get("environment"))?.Label;
@@ -426,10 +428,14 @@ function mountDevices(initial, signal, groups) {
   ${environmentField(label, groups)}
   ${d.Hostname ? `<small class="setupHostname">${tr("主机名", "Hostname")} · ${esc(d.Hostname)}</small>` : ""}
   <label class="setupDriver">${isServer ? accessLabel : tr("驱动", "Driver")}<select name="${isServer ? "AccessMethod" : "Driver"}" aria-describedby="hint" ${device && isServer ? "disabled" : ""}>${modes
-    .map((m) => `<option value="${m}" ${m === (d.AccessMethod || switchModel(d.Driver)) ? "selected" : ""}>${optionName(m)}</option>`)
+    .map((m) => `<option value="${m}" ${m === (isServer ? d.AccessMethod : switchModel(d.Driver)) ? "selected" : ""}>${optionName(m)}</option>`)
     .join("")}</select></label>
   ${isServer ? "" : `<p id="hint"></p></section>
-  <section class="switchSetupCard"><h3>${icon("key")}${tr("连接与认证", "Connection and authentication")}</h3>`}
+  <section class="switchSetupCard"><h3>${icon("key")}${tr("连接与认证", "Connection and authentication")}</h3>
+  <label>${tr("管理协议", "Management protocol")}<select name="AccessMethod">
+    <option value="ssh">SSH</option>
+    <option value="telnet" ${usesTelnet(d) ? "selected" : ""} ${credentials.allowed ? "" : "disabled"}>Telnet${credentials.allowed ? "" : tr("（需要凭据管理权限）", " (requires Credentials permission)")}</option>
+  </select></label>`}
   <label>${tr("接入目标", "Management target")}<input required name="Target" ${joined ? "readonly" : ""} value="${esc(d.Target || "")}" placeholder="${tr("SSH 别名或 user@host，FakeNOS 使用 host:port", "SSH alias or user@host, host:port for FakeNOS")}"></label>
   ${joined ? "" : '<div class="authFields"></div>'}
   ${isServer ? '<p id="hint"></p>' : '</section>'}
@@ -438,7 +444,7 @@ function mountDevices(initial, signal, groups) {
     );
     const form = body.querySelector("form");
     const deviceName = bindDeviceLabel(form, d);
-    const selection = form.elements.AccessMethod || form.elements.Driver;
+    const selection = isServer ? form.elements.AccessMethod : form.elements.Driver;
     const preparing = () => !joined && selection.value === "join";
     let direct, telnet, simulated;
     const data = () => {
@@ -491,7 +497,7 @@ function mountDevices(initial, signal, groups) {
     const hint = () => {
       if (!joined) {
         const fields = form.querySelector(".authFields");
-        const nextTelnet = usesTelnet(selection.value);
+        const nextTelnet = form.elements.AccessMethod.value === "telnet";
         fields.hidden = preparing();
         $("#testConnection").hidden = preparing();
         form.querySelector("[type=submit]").innerHTML = glyph("save") +
@@ -509,8 +515,8 @@ function mountDevices(initial, signal, groups) {
       }
       const h3c = selection.value === comwareDriver;
       $("#hint").textContent = h3c ? tr(
-        "SSH 自动识别 S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40 和 WX2510H。采集物理口、速率、计数器、MAC 和 LLDP 邻居。路由器和无线控制器仅支持读取。",
-        "SSH detects S6520-24S-SI, S7503E-M, S5560X-54C-EI, MSR36-40 and WX2510H. Read physical ports, speeds, counters, MAC addresses and LLDP neighbors. Routers and wireless controllers are read-only.",
+        "自动识别 S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40 和 WX2510H。采集物理口、速率、计数器、MAC 和 LLDP 邻居。路由器和无线控制器仅支持读取。",
+        "Detects S6520-24S-SI, S7503E-M, S5560X-54C-EI, MSR36-40 and WX2510H. Read physical ports, speeds, counters, MAC addresses and LLDP neighbors. Routers and wireless controllers are read-only.",
       ) : {
         join: tr(
           "适合批量部署和长期管理。保存后下载 Join 脚本，在节点执行，注册成功后自动扫描。",
@@ -525,32 +531,32 @@ function mountDevices(initial, signal, groups) {
           "For existing servers with SSH access and Python 3. No GoRoCE installation required. Test the connection before saving and scanning.",
         ),
         [huaweiDriver]: tr(
-          "华为 S5720S-28P-SI-AC · VRP · 采集 28 个千兆物理端口的状态、速率、累计计数和 LLDP 邻居。Telnet 明文传输用户名和密码，请仅在隔离管理网使用。",
-          "Huawei S5720S-28P-SI-AC · VRP · Read status, speeds, counters and LLDP neighbors for 28 GE ports. Telnet sends credentials in plaintext. Use only on an isolated management network.",
+          "华为 S5720S-28P-SI-AC · VRP · 采集 28 个千兆物理端口的状态、速率、累计计数和 LLDP 邻居。",
+          "Huawei S5720S-28P-SI-AC · VRP · Read status, speeds, counters and LLDP neighbors for 28 GE ports.",
         ),
         "maipu-nss5820-54xqfp": tr(
-          "迈普 NSS5820-54XQFP(V1) · 通过 SSH 采集物理端口、速率、累计计数和 LLDP。可核对 CoS 3 的 PFC 和全局 ECN。登录后需直接进入 # 提示符。",
-          "Maipu NSS5820-54XQFP(V1) · Read physical ports, link speeds, counters and LLDP over SSH. Verify CoS 3 PFC and global ECN. Login must open at a # prompt.",
+          "迈普 NSS5820-54XQFP(V1) · 采集物理端口、速率、累计计数和 LLDP。可核对 CoS 3 的 PFC 和全局 ECN。登录后需直接进入 # 提示符。",
+          "Maipu NSS5820-54XQFP(V1) · Read physical ports, link speeds, counters and LLDP. Verify CoS 3 PFC and global ECN. Login must open at a # prompt.",
         ),
         "cisco-93180yc-fx3": tr(
-          "Cisco Nexus 93180YC-FX3 · 通过 SSH 采集端口、计数器、LLDP、PFC 和队列策略。需要 NX-OS JSON 输出和查看 QoS 配置的权限。",
-          "Cisco Nexus 93180YC-FX3 · Read ports, counters, LLDP, PFC and queuing policies over SSH. Requires NX-OS JSON output and access to QoS settings.",
+          "Cisco Nexus 93180YC-FX3 · 采集端口、计数器、LLDP、PFC 和队列策略。需要 NX-OS JSON 输出和查看 QoS 配置的权限。",
+          "Cisco Nexus 93180YC-FX3 · Read ports, counters, LLDP, PFC and queuing policies. Requires NX-OS JSON output and access to QoS settings.",
         ),
         "nvidia-msn2010-cb2f": tr(
-          "NVIDIA MSN2010-CB2F · Onyx · 通过 SSH 采集端口状态、速率、累计计数、优先级 3 的 ECN / PFC 配置和 LLDP 邻居。账号需能执行 enable 和 show inventory。",
-          "NVIDIA MSN2010-CB2F · Onyx · Read port status, speed, counters, priority 3 ECN/PFC settings and LLDP neighbors over SSH. Requires enable and show inventory.",
+          "NVIDIA MSN2010-CB2F · Onyx · 采集端口状态、速率、累计计数、优先级 3 的 ECN / PFC 配置和 LLDP 邻居。账号需能执行 enable 和 show inventory。",
+          "NVIDIA MSN2010-CB2F · Onyx · Read port status, speed, counters, priority 3 ECN/PFC settings and LLDP neighbors. Requires enable and show inventory.",
         ),
         [e550Driver]: tr(
-          "NetworkOS E550 24T16X · SSH 只读采集 40 个物理口、速率、MAC、计数器、LLDP、VLAN 和聚合状态。",
-          "NetworkOS E550 24T16X · Read-only SSH access to 40 ports, speed, MAC addresses, counters, LLDP, VLANs and aggregation.",
+          "NetworkOS E550 24T16X · 只读采集 40 个物理口、速率、MAC、计数器、LLDP、VLAN 和聚合状态。",
+          "NetworkOS E550 24T16X · Read-only access to 40 ports, speed, MAC addresses, counters, LLDP, VLANs and aggregation.",
         ),
         "sonic-ssh": tr(
           "读取 SONiC 接口计数，暂不提供接线发现。",
           "Read SONiC interface counters. LLDP discovery is unavailable.",
         ),
         fakenos: tr(
-          "FakeNOS cisco_nxos 模拟器。可选择凭据或使用服务端环境变量。",
-          "FakeNOS cisco_nxos simulator. Select credentials or use the controller environment.",
+          "FakeNOS cisco_nxos 模拟器。请确认实例已启用所选协议。",
+          "FakeNOS cisco_nxos simulator. Enable the selected protocol on the simulator.",
         ),
       }[joined ? "registered" : switchModel(selection.value)];
       if (!joined && !h3c && supportsPortApply(selection.value)) {
@@ -558,6 +564,7 @@ function mountDevices(initial, signal, groups) {
       }
     };
     selection.onchange = hint;
+    if (!isServer) form.elements.AccessMethod.onchange = hint;
     hint();
     $("#cancel").onclick = () => modal.close();
     form.onsubmit = async (e) => {
@@ -1093,13 +1100,13 @@ function mountDevices(initial, signal, groups) {
     const interfaceRates = tab === "performance" &&
       (!live || (!hosts.some(h => h.Name === d.Name) && !byName.has(d.Name)));
     const url = (key) => path + "?id=" + d.ID + "&tab=" + key;
-    const protocol = isServer ? "" : usesTelnet(d.Driver) ? "Telnet" : "SSH";
+    const protocol = isServer ? "" : usesTelnet(d) ? "Telnet" : "SSH";
     $("h1").innerHTML =
       `<a href="${path}">← ${active.title}</a> ${icon(path === "/servers" ? 2 : 1)} ${esc(deviceLabel(d.Name))}`;
     $("#pageDesc").textContent =
       (labelNote(d) ? labelNote(d) + " · " : "") +
       (d.Hostname ? tr("主机名 ", "Hostname ") + d.Hostname + " · " : "") +
-      methodName(d.AccessMethod || d.Driver) +
+      deviceMethod(d) +
       " · " +
       (protocol ? protocol + " · " : "") +
       d.Target +
@@ -1172,7 +1179,7 @@ function mountDevices(initial, signal, groups) {
                   .join(" / "),
               ],
             ),
-            [isServer ? accessLabel : tr("驱动", "Driver"), methodName(d.AccessMethod || d.Driver)],
+            [isServer ? accessLabel : tr("驱动", "Driver"), deviceMethod(d)],
             ...(s?.ProductVersion ? [[tr("系统版本", "OS version"), ({ "cisco-93180yc-fx3": "NX-OS ", "nvidia-msn2010-cb2f": "Onyx ", "maipu-nss5820-54xqfp": "MyPower ", [huaweiDriver]: "VRP ", [comwareDriver]: "Comware ", [e550Driver]: "NetworkOS " }[switchModel(d.Driver)] || "") + s.ProductVersion]] : []),
             ...(s?.ProductModel ? [[tr("产品型号", "Product model"), s.ProductModel]] : []),
             ...(isServer ? [[tr("驱动", "Driver"), d.Driver], [tr("连接状态", "Connection status"), statusLabel(d)]] : []),
@@ -1627,7 +1634,7 @@ function mountDevices(initial, signal, groups) {
             ],
             list.map((d) => [
               `<input type="checkbox" data-select="${d.ID}" aria-label="${tr("选择", "Select")} ${esc(deviceLabel(d.Name))}">`,
-              `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}${statusLabel(d) ? `<small title="${esc(methodName(d.AccessMethod || d.Driver))}">${esc(statusLabel(d))}</small>` : ""}${planLink(d)}`,
+              `<a href="${path}?id=${d.ID}">${d.PendingHostname ? tr("待定", "Pending") : deviceHTML(d.Name)}</a><small>${esc(d.Target)}</small>${labelNote(d) ? `<small class="conflictNote">${esc(labelNote(d))}</small>` : ""}${statusLabel(d) ? `<small title="${esc(deviceMethod(d))}">${esc(statusLabel(d))}</small>` : ""}${planLink(d)}`,
               ...(monitorTraffic ? [deviceTrafficCell(d.Name)] : []),
               esc(d.Hostname || "—"),
               ...(isServer ? [] : [esc(switchModel(d.Driver))]),
@@ -1711,7 +1718,7 @@ function mountDevices(initial, signal, groups) {
         d.Hostname,
         d.Environment,
         d.Driver,
-        methodName(d.AccessMethod || d.Driver),
+        deviceMethod(d),
         statusLabel(d),
         d.Target,
         ...(d.Plan?.Interfaces || []).flatMap((n) => [n.Name, n.MAC, n.PCI, n.RDMA]),

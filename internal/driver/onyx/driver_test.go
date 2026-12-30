@@ -82,7 +82,7 @@ func TestOnyxSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := New(addr, config)
+	d := New(addr, transport.SwitchConfig{SSH: config})
 	for _, mode := range []string{"inventory", "sample", "scheduled"} {
 		sample := mode != "inventory"
 		cmds := []string{"no cli session paging enable", "show inventory", "show interfaces ethernet counters", "show interfaces ethernet status", "show interfaces ethernet counters pfc prio 3"}

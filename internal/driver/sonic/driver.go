@@ -23,7 +23,7 @@ type device struct{ shell transport.Shell }
 func New(shell transport.Shell) model.Driver { return device{shell: shell} }
 
 func (d device) Capabilities() model.Capabilities {
-	return model.Capabilities{Kind: "switch", Transport: "ssh"}
+	return model.Capabilities{Kind: "switch", Transport: d.shell.Protocol()}
 }
 
 func (d device) Snapshot(ctx context.Context) (model.Snapshot, error) {

@@ -66,7 +66,7 @@ python3 examples/servers-2048.py --rails 8 > /tmp/goroce-2048.yaml
 
 `inspect` 必须指定 `-driver` 和 `-target`。以上示例使用本机 OpenSSH 配置中的主机别名。预先验证主机密钥，使用只读账号和非交互认证。`linux-ssh` 通过 Python 3 采集，无需在节点安装 GoRoCE。SONiC 适配器使用 `show interfaces counters` 并按列解析物理端口。
 
-Huawei S5720S-28P-SI-AC 使用 Telnet 明文传输凭据，仅限隔离管理网。将专用账号和密码通过环境变量 `GOROCE_TELNET_USER` 和 `GOROCE_TELNET_PASSWORD` 传给 `./goroce inspect -driver huawei-s5720s-28p-si-ac -target 192.0.2.10:23`。端口默认为 23。控制器可在 [SSH 和 Telnet 设备](device-onboarding.md#交换机准备)间共用同一条用户名和密码凭据，连接协议由设备驱动决定。
+所有交换机驱动都可通过 `inspect -protocol ssh` 或 `inspect -protocol telnet` 检查。省略参数时，华为 S5720S 沿用 Telnet，其他驱动沿用 SSH。Telnet 明文传输凭据，仅限隔离管理网。在环境变量 `GOROCE_TELNET_USER` 和 `GOROCE_TELNET_PASSWORD` 中设置账号和密码，再执行 `./goroce inspect -driver h3c-comware7 -protocol telnet -target 192.0.2.10:23`。
 
 CLI 输出统一的能力声明与端口快照。Web 页面将接入设备及其快照与规划清单分开展示。
 
@@ -77,7 +77,7 @@ CLI 输出统一的能力声明与端口快照。Web 页面将接入设备及其
 实网使用 `./goroce serve -discover -db direct.db -https-addr 10.20.0.10:8082 -tls-cert console.crt -tls-key console.key`，替换为控制器管理 IP。Linux 同架构节点可直接拉取控制器自身程序。macOS 控制器或混合架构集群须按[上线手册](device-onboarding.md)准备 Linux 程序，并指定 `-node-bin-dir ./node-binaries`。
 
 1. **接入服务器**。在「服务器 → 新增服务器」选择「主动加入（推荐）」，保存管理地址后下载 Join 脚本。已有 SSH 凭据时也可选择「SSH 直连」，测试连接后保存并扫描。如需通过命令行签发 Join 脚本，在控制器执行 `./goroce invite -name node-001 -target 10.20.0.21`。将生成的 `node-001.py` 安全送达目标节点，以采集账号执行 `python3 ./node-001.py`。批量签发使用 `./goroce invite -file nodes.json`，每台节点独立脚本。
-2. **交换机注册**。在「交换机 → 新增交换机」填写名称、驱动和目标。SSH 交换机选择已有凭据或控制器的 SSH 证书 / 密钥免密登录。Huawei Telnet 选择已保存的「用户名和密码（SSH / Telnet）」。原有 Telnet 密码凭据保留编号及绑定关系，无需重新录入。需要创建凭据时先到「设置 → 凭据管理」。点击「测试连接」核对设备型号、系统版本和驱动匹配结果。若显示不匹配，请核对接入目标和驱动。批量方式在控制器执行 `./goroce enroll -file switches.json -scan`。
+2. **交换机注册**。在「交换机 → 新增交换机」填写名称、驱动和目标，选择管理协议。所有交换机默认选中 SSH（22），也可选择 Telnet（23）。SSH 可使用已有凭据或控制器的 SSH 证书 / 密钥免密登录。Telnet 只能选择已保存的「用户名和密码（SSH / Telnet）」。原有 Telnet 密码凭据保留编号及绑定关系，无需重新录入。需要创建凭据时先到「设置 → 凭据管理」。点击「测试连接」核对设备型号、系统版本和驱动匹配结果。若显示不匹配，请核对接入目标和驱动。批量方式在清单中设置 `AccessMethod` 为 `ssh` 或 `telnet`，在控制器执行 `./goroce enroll -file switches.json -scan`。
 3. **核对接线**。在设备详情核对接口和 LLDP 邻居，改线后重扫两端，在「拓扑」点击「重新计算」。
 
 新增服务器选择「SSH 直连」时，若已有凭据，默认显示凭据列表。按名称、用户名和认证方式核对后选择，无需再填密码。要另建账号，在「认证方式」中选择「新建凭据」下的类型。没有已保存的凭据时直接显示新建表单。

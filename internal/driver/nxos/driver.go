@@ -14,17 +14,16 @@ import (
 	"github.com/luscis/goroce/internal/driver/internal/portcfg"
 	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
-	"golang.org/x/crypto/ssh"
 )
 
 // Nexus 93180YC-FX3, standalone NX-OS. All CLI commands are fixed and
 // read-only. The lab's FakeNOS telemetry protocol is never used here.
 type device struct {
 	address string
-	config  *ssh.ClientConfig
+	config  transport.SwitchConfig
 }
 
-func New(address string, config *ssh.ClientConfig) model.Driver { return device{address, config} }
+func New(address string, config transport.SwitchConfig) model.Driver { return device{address, config} }
 
 func (d device) SampleInterfaces(ctx context.Context) (model.Snapshot, error) {
 	return d.snapshot(ctx, transport.Sample)
@@ -35,7 +34,7 @@ func (d device) OpenInterfaceSampler(ctx context.Context) (func() (model.Snapsho
 }
 
 func (n device) Capabilities() model.Capabilities {
-	return model.Capabilities{Kind: "switch", Transport: "ssh"}
+	return model.Capabilities{Kind: "switch", Transport: n.config.Protocol()}
 }
 
 func (n device) Snapshot(ctx context.Context) (model.Snapshot, error) {

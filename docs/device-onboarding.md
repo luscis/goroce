@@ -200,22 +200,28 @@ enp129s0f0  mlx5_1/1  down  02:00:00:00:01:02  -  no neighbor
 
 ### 交换机准备
 
-在「设备信息」选择驱动，在「连接与认证」填写接入目标并选择认证方式。点击「测试连接」后，结果卡片显示设备报告的型号、系统版本、主机名和接口数。驱动匹配以各驱动的机型和版本校验为准。型号不匹配时可核对识别结果与驱动支持范围。设备未返回可识别的型号时，页面显示「无法确认驱动匹配」。SONiC 和 FakeNOS 使用通用驱动，不核对固定机型。测试不会将设备写入清单。
+在「设备信息」选择驱动，在「连接与认证」选择管理协议、填写接入目标并选择认证方式。所有交换机驱动均支持 SSH 和 Telnet，设备端需开启所选服务。新增表单默认选择 SSH，编辑时显示已保存的协议。连接失败时不会切换协议。
+
+- SSH 默认端口为 22。Telnet 默认端口为 23，仅支持已保存的用户名和密码凭据。Telnet 明文传输，请仅在隔离管理网使用。
+- 批量录入、测试连接和设备 API 使用 `AccessMethod` 指定协议。例如 `[{"Name":"leaf-1","Driver":"h3c-comware7","AccessMethod":"telnet","Target":"192.0.2.10:2323","CredentialID":1}]`。旧清单省略协议时，华为 S5720S 沿用 Telnet，其他型号沿用 SSH。
+- 单台检查可使用 `inspect -protocol ssh` 或 `inspect -protocol telnet`。Telnet 账号和密码由环境变量 `GOROCE_TELNET_USER` 和 `GOROCE_TELNET_PASSWORD` 提供。
+
+点击「测试连接」后，结果卡片显示设备报告的型号、系统版本、主机名和接口数。驱动匹配以各驱动的机型和版本校验为准。型号不匹配时可核对识别结果与驱动支持范围。设备未返回可识别的型号时，页面显示「无法确认驱动匹配」。SONiC 和 FakeNOS 使用通用驱动，不核对固定机型。测试不会将设备写入清单。
 
 SSH 交换机只能选择已有凭据，或使用控制器已配置的 SSH 证书或密钥免密登录。密码、私钥和控制器密钥凭据请先在「设置 → 凭据管理」中创建。选择已有凭据时填写管理 IP 和 SSH 端口，点击「测试连接」。直连主机信任要求见 2.1。下列 SSH 别名示例适用于选择「SSH 证书 / 密钥免密」的交换机。在控制器服务账户下选择对应驱动，先用 `inspect` 验证只读访问。此命令只输出快照，不写入清单。
 
 | 驱动 | 接入目标 | 当前可验收范围 |
 |---|---|---|
-| `h3c-comware7` | SSH 别名或地址，默认 22 | 自动识别 S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40 和 WX2510H。路由器和无线控制器只读 |
-| `networkos-e550-24t16x` | SSH 别名或地址，默认 22 | E550 24T16X，NetworkOS 7.2.5.r1。40 个物理口，只读 |
-| `huawei-s5720s-28p-si-ac` | 管理 IP 和 Telnet 端口（默认 23） | Huawei S5720S-28P-SI-AC，VRP 5.170。物理端口、累计计数和 LLDP |
+| `h3c-comware7` | 管理地址和端口，或 SSH 别名 | 自动识别 S6520-24S-SI、S7503E-M、S5560X-54C-EI、MSR36-40 和 WX2510H。路由器和无线控制器只读 |
+| `networkos-e550-24t16x` | 管理地址和端口，或 SSH 别名 | E550 24T16X，NetworkOS 7.2.5.r1。40 个物理口，只读 |
+| `huawei-s5720s-28p-si-ac` | 管理地址和端口，或 SSH 别名 | Huawei S5720S-28P-SI-AC，VRP 5.170。物理端口、累计计数和 LLDP |
 | `maipu-nss5820-54xqfp` | 管理 IP 和端口，或 OpenSSH 别名 | 迈普 NSS5820-54XQFP(V1)，MyPower 9.7.1.11。采集端口状态、实际速率、计数器、LLDP 和可确认的 QoS 数据 |
 | `cisco-93180yc-fx3` | 管理 IP 和端口，或 OpenSSH 别名 | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式。版本、端口、速率、累计计数、LLDP、CoS 3 的 PFC 和 QoS 组 3 的 ECN。已用模拟 SSH 会话验证，待实机验收 |
 | `nvidia-msn2010-cb2f` | 管理 IP 和端口，或 OpenSSH 别名 | NVIDIA MSN2010-CB2F，Onyx 3.10.4006。主机名、版本、端口状态和速率、收发计数、丢弃、错误、暂停帧、ECN 标记、优先级 3 的 PFC 和 ECN 配置及 LLDP 邻居 |
-| `sonic-ssh` | OpenSSH 别名 `leaf-a0` 或 `user@host` | SONiC 接口状态、计数及可用的 QoS 数据。当前驱动未采集 LLDP，无法单靠此驱动推导完整交换机互联 |
+| `sonic-ssh` | 管理地址和端口，或 SSH 别名 | SONiC 需提供 POSIX Shell。采集接口状态、计数及可用的 QoS 数据。当前驱动未采集 LLDP，无法单靠此驱动推导完整交换机互联 |
 | `fakenos` | `127.0.0.1:27001` | 167 实验隧道下的 NX-OS 模拟设备。支持接口和 LLDP 验证，不能代表真实交换机调优能力 |
 
-迈普、Cisco 和 NVIDIA 三款硬件驱动在每个 SSH 会话首次采集、核对或下发前校验型号。迈普读取 `show version` 的 Hardware Model，Cisco 读取 `show version | json` 的 chassis_id，NVIDIA 读取 `show inventory` 的 CHASSIS 料号。Onyx 的 `x86onie` 无法区分机型。旧名称 `nxos-ssh`、`onyx-ssh` 分别兼容上述 Cisco 和 NVIDIA 型号，也执行型号校验。无需重建已有设备。
+迈普、Cisco 和 NVIDIA 三款硬件驱动在每个会话首次采集、核对或下发前校验型号。迈普读取 `show version` 的 Hardware Model，Cisco 读取 `show version | json` 的 chassis_id，NVIDIA 读取 `show inventory` 的 CHASSIS 料号。Onyx 的 `x86onie` 无法区分机型。旧名称 `nxos-ssh`、`onyx-ssh` 分别兼容上述 Cisco 和 NVIDIA 型号，也执行型号校验。无需重建已有设备。
 
 完整扫描会尝试读取本端物理接口 MAC。H3C、NetworkOS、Huawei 和 Cisco 使用已有的接口输出。Onyx 另读 `show interfaces ethernet`，迈普另读 `show interface switchport`，SONiC 另读 `ip -j link show`。这些附加查询不用于周期采样。设备不支持、命令权限不足或无法识别时，MAC 留空。迈普的地址字段仍需按实际固件输出核对。
 
@@ -232,7 +238,7 @@ H3C 的三款交换机以及 Huawei、迈普、Onyx 和 Cisco 支持[端口 LLDP
 
 **H3C Comware 7 与 NetworkOS E550 接入**
 
-1. 在「交换机 → 新增交换机」选择「H3C Comware 7 · SSH」或「NetworkOS E550 24T16X · SSH」。选择已有凭据或使用服务账户的 SSH 密钥，核对主机指纹并测试连接。H3C 仅使用 SSH。
+1. 在「交换机 → 新增交换机」选择「H3C Comware 7」或「NetworkOS E550 24T16X」。选择管理协议和凭据后测试连接。使用 SSH 时请核对主机指纹。
 2. 扫描后在「端口」查看物理口和 LLDP 邻接。H3C 通过 `display version` 识别机型，保留完整的槽位和端口名称。E550 通过 `show version` 同时核对平台和硬件类型，端口为 `eth-0-1` 到 `eth-0-40`。
 3. 点击相应端口的 LLDP、VLAN 或 LACP 即时回读。以下为实机只读验证范围。端口数量来自测试设备的现有板卡。
 
@@ -249,7 +255,7 @@ H3C 下发命令通过模拟 SSH 会话验证，实机验证仅执行读取。�
 
 **Huawei S5720S-28P-SI-AC 接入**
 
-1. 在「交换机 → 新增交换机」选择「Huawei S5720S-28P-SI-AC · VRP · Telnet」。填写管理地址和端口，选择已保存的「用户名和密码（SSH / Telnet）」凭据。可以和 SSH 设备选择同一条凭据，更新密码会影响所有绑定设备。Telnet 明文传输用户名和密码，仅在隔离管理网使用。SSH 私钥、控制器密钥和别名不能用于 Telnet。
+1. 在「交换机 → 新增交换机」选择「Huawei S5720S-28P-SI-AC · VRP」。填写管理地址和端口。使用 Telnet 时选择已保存的「用户名和密码（SSH / Telnet）」凭据。可以和 SSH 设备选择同一条凭据，更新密码会影响所有绑定设备。Telnet 明文传输用户名和密码，仅在隔离管理网使用。SSH 私钥、控制器密钥和别名不能用于 Telnet。
 2. 点击「测试连接」。驱动在用户视图用 `display version` 核对完整机型。通过后执行 `screen-length 0 temporary` 关闭本次会话的分页，再读取 `display interface` 和 `display lldp neighbor`。已在 VRP 5.170（V200R011C10SPC600）验证。
 3. 保存并扫描。物理端口范围为 `GigabitEthernet0/0/1` 至 `GigabitEthernet0/0/28`。诊断读取收发字节、包数、丢弃、错误、CRC 和普通暂停帧。此驱动不提供 PFC、ECN 核对或无损参数下发。
 
@@ -277,7 +283,7 @@ H3C 下发命令通过模拟 SSH 会话验证，实机验证仅执行读取。�
 **NVIDIA Onyx 接入**
 
 1. 在控制器服务账户的 `known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 文件中固定已核验的交换机主机公钥。选择「交换机 → 新增交换机 → NVIDIA MSN2010-CB2F · Onyx」。使用管理 IP、SSH 端口和凭据管理中的账号。密码凭据支持键盘交互式登录。使用 `inspect` 时需配置可免交互登录的 OpenSSH 别名。
-2. 账号需要有权进入 `enable`，不支持单独的二次提权口令。驱动通过 SSH 终端在当前会话关闭分页，执行 `show version`、`show interfaces ethernet status`、`show interfaces ethernet counters` 和 `show lldp remote`。无需获取运行配置。
+2. 账号需要有权进入 `enable`，不支持单独的二次提权口令。驱动在当前会话关闭分页，执行 `show version`、`show interfaces ethernet status`、`show interfaces ethernet counters` 和 `show lldp remote`。无需获取运行配置。
 3. 如果 LLDP 端口 ID 为 MAC 地址，驱动通过 `show lldp interfaces ethernet 1/17 remote` 等逐端口查询补充物理网卡名。仅在远端系统名和端口 ID 匹配，且端口描述为唯一接口名时采用，否则保留原端口 ID。接线发现支持按唯一主机名匹配设备编号。发现单台交换机和服务器的接线不会凭空生成 Spine 或平面。
 4. 扫描和「无损参数」回读还需允许 `show dcb priority-flow-control`、`show qos` 和按端口范围执行的 [`show interfaces ethernet 1/1-1/22 congestion-control`](https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=495)。控制器根据各端口优先级 3 的实际 TC 映射读取 ECN，按全局 PFC、优先级列表和每个端口的运行状态判断 PFC。保留端口管理模式、运行状态及原始阈值。未读到的概率留空。
 5. 「诊断」默认每 2 秒读取接口状态和计数器，邻居来自最近一次扫描。累计暂停帧不等于某优先级的 PFC 帧，缺失的数据不填零。诊断和定时扫描不会修改交换机配置。
@@ -346,14 +352,14 @@ CLI 打印各设备 ID 和名称。重复执行会复用同名且驱动、目标
 
 ## 4. 联合验收、重试和下线
 
-### 诊断页的 SSH 长连接
+### 诊断页的长连接
 
-同一控制器上，多人查看同一设备的「诊断」时，共享一条 SSH 连接和一个只读采集会话。每次请求仍需扫描权限。Linux、SONiC、NX-OS 和 Onyx 默认约每 2 秒采样一次。并发请求返回同一份数据和采样时间，重复样本不计入速率。实时读数不会覆盖资产快照。
+同一控制器上，多人查看同一设备的「诊断」时，共享一条连接和一个只读采集会话。每次请求仍需扫描权限。Linux、SONiC、NX-OS 和 Onyx 默认约每 2 秒采样一次。并发请求返回同一份数据和采样时间，重复样本不计入速率。实时读数不会覆盖资产快照。
 
 - Linux 和 SONiC 使用固定的远端命令循环。两种 Linux 接入方式均通过 SSH 运行 Python 3 采集接口计数器，无需在节点新增常驻服务。Onyx 和 NX-OS 在同一终端内反复读取状态和计数器。
 - 页面隐藏或关闭后，该页面停止请求。没有其他查看者时，控制器停止采样，最后一次请求 60 秒后关闭会话。连接每 30 秒尝试保活。
 - 采集超时或断线后，控制器丢弃会话。后续请求按 1、2、4、8、16、30 秒退避重连，最长等待 30 秒后允许再次尝试。保存设备、删除设备或修改关联凭据时，控制器释放已有会话。
-- 手动扫描、Join 回调扫描、凭据测试和配置下发独立建立连接，仍会产生 SSH 登录记录。排查时可对比同一设备连续采样期间的 SSH 源端口和节点审计日志中的登录次数。
+- 手动扫描、Join 回调扫描、凭据测试和配置下发独立建立连接，仍会产生登录记录。排查时可对比同一设备连续采样期间的 SSH 源端口和节点审计日志中的登录次数。
 
 ### Dashboard 核对顺序
 

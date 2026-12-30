@@ -6,10 +6,13 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/luscis/goroce/internal/driver/internal/transport"
 	"github.com/luscis/goroce/internal/driver/model"
 )
 
@@ -104,7 +107,7 @@ func scriptedTerminal(t *testing.T, modelName string, reply func(string) string,
 			t.Errorf("expected connection close, got %x %v", b, e)
 		}
 	}()
-	return device{ln.Addr().String(), "collector", "example"}
+	return device{ln.Addr().String(), transport.TelnetConfig("collector", "example")}
 }
 
 func TestSnapshot(t *testing.T) {
@@ -159,5 +162,40 @@ func TestFailClosed(t *testing.T) {
 	}
 	if _, err := ports("GigabitEthernet0/0/1 current state : UP\nInput: 0 packets, 0 bytes"); err == nil {
 		t.Fatal("accepted truncated counters")
+	}
+}
+
+func TestSSHSampler(t *testing.T) {
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+printf '<leaf>'
+while IFS= read -r cmd; do
+  printf '%s\r\n' "$cmd"
+  case "$cmd" in
+  'display version') echo 'HUAWEI S5720S-28P-SI-AC Routing Switch uptime is 2 weeks';;
+  'screen-length 0 temporary') ;;
+  'display interface') printf '%s' "$PORTS";;
+  *) exit 2;;
+  esac
+  printf '<leaf>'
+done
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("PORTS", counters)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	d := device{address: "leaf"}
+	read, err := d.OpenInterfaceSampler(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s, err := read()
+		if err != nil || s.Hostname != "leaf" || len(s.Interfaces) != 2 {
+			t.Fatal(s, err)
+		}
 	}
 }
