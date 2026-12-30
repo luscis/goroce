@@ -1,0 +1,43 @@
+name: Publish GoRoCE 1.0.1-rc
+
+on:
+  push:
+    tags:
+      - '1.0.1-rc'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.event.created && github.repository == 'luscis/goroce'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Build and check Linux packages
+        shell: bash
+        run: |
+          make test-sdk
+          make release
+          make verify
+          for arch in amd64 arm64; do
+            name="goroce-${GITHUB_REF_NAME}-linux-${arch}"
+            tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+            (cd "$RUNNER_TEMP/$name" && sha256sum -c SHA256SUMS && cmp goroce "node-binaries/goroce-linux-$arch")
+          done
+          test "$(node-binaries/goroce-linux-amd64 version)" = "GoRoCE $GITHUB_REF_NAME"
+      - name: Publish the release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+            --title "GoRoCE $GITHUB_REF_NAME" --notes-file docs/1.0.1-rc.md \
+            "dist/goroce-$GITHUB_REF_NAME-linux-amd64.tar.gz" \
+            "dist/goroce-$GITHUB_REF_NAME-linux-arm64.tar.gz" dist/SHA256SUMS
