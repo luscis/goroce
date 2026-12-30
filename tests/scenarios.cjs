@@ -682,6 +682,7 @@ const cards = Number(n),
       assert.match(await page.innerText("#metrics"), /HCA RX \+20 · 2\.50 pkt\/s · 20\.00%/);
       await page.click("#log [data-impact]");
       await loc("dialog.snapshot .alertReason").filter({hasText: "新增 ECN 标记"}).waitFor();
+      assert.match(await page.innerText("dialog.snapshot .incidentState"), /L3 严重/);
       assert.match(await page.innerText("dialog.snapshot .alertRates"), /HCA RX · ECN\s*20\.00%/);
       assert.equal(await loc(".sampleData").isVisible(), false);
       await loc(".sampleDetails summary").click();
@@ -694,9 +695,9 @@ const cards = Number(n),
       assert.match(await page.innerText("#log"), /交换机 TX \+20 · 2\.50 pkt\/s · 20\.00%/);
       await page.click("#log [data-impact]");
       await loc("dialog.snapshot .alertRates").filter({hasText:"交换机 TX · ECN"}).waitFor();
-      assert.doesNotMatch(await page.innerText("dialog.snapshot"), /累计 60|P99 —/);
+      assert.doesNotMatch(await page.innerText("dialog.snapshot"), /累计 20|P99 —/);
       await loc(".sampleDetails summary").click();
-      assert.match(await page.innerText("dialog.snapshot"), /累计 60/);
+      assert.match(await page.innerText("dialog.snapshot"), /累计 20/);
       assert.equal(await loc(".counterConflict").count(), 0);
       await page.click(".snapshotClose");
       // Replay a marked interval with zero byte deltas and a fractional
@@ -2885,7 +2886,7 @@ const cards = Number(n),
     assert.equal(await rates.locator(".tx").innerText(), "0.02 Gbps");
     assert.match(await rates.innerText(), /0.02%/);
     assert.match(await impact.locator("#impactTitle").innerText(), /\[NODE-1\]/);
-    assert.match(await impact.locator(".alertReason").innerText(), /连续 3 次.*ECN.*10%.*队列深度/);
+    assert.match(await impact.locator(".alertReason").innerText(), /首个有效周期新增 ECN 标记即告警/);
     await impact.locator(".alertTrend > summary").click();
     assert(await impact.locator(".alertTrend .buckets").isHidden());
     await impact.locator(".alertTrend > summary").click();

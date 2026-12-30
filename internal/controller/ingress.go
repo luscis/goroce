@@ -31,6 +31,7 @@ type ingressOption struct {
 	Trend                string         `json:",omitempty"` // older two-interval snapshots
 	Before, After        *trafficChange `json:",omitempty"`
 	PeakBefore           int            `json:",omitempty"`
+	TriggerRise          *trafficChange `json:",omitempty"`
 	AtTrigger            *trafficChange `json:",omitempty"`
 	rx                   uint64
 	Port                 string
@@ -264,6 +265,9 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		if mask == 0 || (a.pre > 0 && mask&((1<<a.pre)-1) == 0) {
 			continue
 		}
+		if a.pre > 0 && a.s.TriggerIndex != 0 && mask&(1<<(a.pre-1)) != 0 {
+			option.TriggerRise = triggerRise(in.Buckets, hot.Buckets, a.pre)
+		}
 		if matrix != nil && (len(visited) == 1 || downstream != nil) {
 			option.Range = matrix.bounds(in.Port, out.port, downstream, hot.TXBytes)
 			if option.Range.Max == 0 {
@@ -312,9 +316,12 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 		if (a.Uncontested > 0) != (b.Uncontested > 0) {
 			return cmp.Compare(b.Uncontested, a.Uncontested)
 		}
+		if (a.TriggerRise != nil) != (b.TriggerRise != nil) {
+			return cmp.Compare(b.riseScore(), a.riseScore())
+		}
 		an, av := a.agreement()
 		bn, bv := b.agreement()
-		return cmp.Or(cmp.Compare(bn, an), cmp.Compare(bv, av),
+		return cmp.Or(cmp.Compare(bn, an), cmp.Compare(b.riseScore(), a.riseScore()), cmp.Compare(bv, av),
 			cmp.Compare(b.Uncontested, a.Uncontested), cmp.Compare(b.Overlap, a.Overlap), cmp.Compare(b.rx, a.rx),
 			cmp.Compare(portNumber(a.Port), portNumber(b.Port)), cmp.Compare(a.Port, b.Port))
 	})
@@ -326,8 +333,40 @@ func (a *traceAnalysis) walk(out endpoint, visited []string, active uint8, downs
 	return options
 }
 
+// Compare the first marked interval with the preceding unmarked traffic.
+// A high steady rate, or an earlier peak, can otherwise hide a small burst.
+// Only score a joint increase. Neither delta measures forwarded bytes.
+func triggerRise(in, out []trafficBucket, pre int) *trafficChange {
+	k := pre - 1
+	if k < 1 || k >= len(in) || k >= len(out) || in[k].Seconds <= 0 || out[k].Seconds <= 0 {
+		return nil
+	}
+	var rx, tx, seconds float64
+	for i := 0; i < k; i++ {
+		dt := min(in[i].Seconds, out[i].Seconds)
+		rx += in[i].RX * dt
+		tx += out[i].TX * dt
+		seconds += dt
+	}
+	if seconds == 0 {
+		return nil
+	}
+	rise := trafficChange{RX: in[k].RX - rx/seconds, TX: out[k].TX - tx/seconds}
+	if min(rise.RX, rise.TX) < 1e-9 {
+		return nil
+	}
+	return &rise
+}
+
+func (o ingressOption) riseScore() float64 {
+	if o.TriggerRise == nil {
+		return 0
+	}
+	return min(o.TriggerRise.RX, o.TriggerRise.TX)
+}
+
 // Use the same pre-trigger exit peak for every candidate. ECN can throttle
-// a sender before the third marked sample triggers the alert. Compare the
+// a sender before the first marked interval ends. Compare the
 // input at that exact time, never its independent maximum.
 func (o *ingressOption) comparePeak(in, out []trafficBucket, pre int) {
 	if pre < 1 || pre > len(out) || len(in) != len(out) {

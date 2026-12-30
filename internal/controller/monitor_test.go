@@ -30,14 +30,11 @@ func TestWindows(t *testing.T) {
 	if x.RX != 0.8 || x.TX != 1.6 || x.Status != "正常" {
 		t.Fatal(x)
 	}
-	tick(true)
-	tick(true)
-	if x.Congested {
-		t.Fatal("early congestion")
-	}
-	tick(true)
-	if !x.Congested {
-		t.Fatal("missed sustained congestion")
+	for _, level := range []int{1, 2, 3, 3} {
+		tick(true)
+		if !x.Congested || x.CongestionLevel != level {
+			t.Fatalf("want congestion level %d, got %+v", level, x)
+		}
 	}
 	tick(false)
 	now = now.Add(3 * time.Second)
@@ -51,7 +48,7 @@ func TestWindows(t *testing.T) {
 		t.Fatal("early recovery")
 	}
 	tick(false)
-	if x.Congested {
+	if x.Congested || x.CongestionLevel != 0 {
 		t.Fatal("failed recovery")
 	}
 	pfc++
@@ -68,5 +65,22 @@ func TestWindows(t *testing.T) {
 	tick(false)
 	if x.Valid || x.Status != "未知" {
 		t.Fatal("counter reset")
+	}
+}
+
+func TestECNStreakBreaks(t *testing.T) {
+	// Only the mark counter and its packet denominator are available.
+	var x metric
+	for tick, tc := range []struct {
+		marks uint64
+		level int
+	}{
+		{100, 0}, {101, 1}, {101, 1}, {102, 1}, {103, 2},
+		{0, 2}, {1, 2}, {2, 2}, {3, 3}, {3, 3}, {3, 3}, {3, 0}, {4, 1},
+	} {
+		x = advance(x, reading{Queue: 3, Counters: map[string]uint64{"ecn_marks": tc.marks, "rx_packets": uint64(tick) * 10000}}, time.Unix(int64(tick), 0))
+		if x.CongestionLevel != tc.level || x.Congested != (tc.level > 0) {
+			t.Fatalf("cycle %d level %d, want %d", tick, x.CongestionLevel, tc.level)
+		}
 	}
 }

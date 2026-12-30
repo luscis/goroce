@@ -41,7 +41,7 @@ func TestPhysicalMetrics(t *testing.T) {
 		t.Fatal("valid baseline")
 	}
 	read(map[string]uint64{"rx_bytes": base + 1e9, "tx_bytes": base + 2e9, "tx_packets": 142, "tx_ecn_marks": 20, "rx_pause_packets": 9})
-	if !x.Valid || x.RX != 1 || x.TX != 2 || !x.Physical.ECNKnown || x.ECN != 20 || !x.Physical.CongestionKnown || x.Congested || x.PFC {
+	if !x.Valid || x.RX != 1 || x.TX != 2 || !x.Physical.ECNKnown || x.ECN != 20 || !x.Physical.CongestionKnown || !x.Congested || x.CongestionLevel != 1 || x.PFC {
 		t.Fatalf("Onyx: %+v", x)
 	}
 	read(map[string]uint64{"rx_bytes": 1, "tx_bytes": 1})
@@ -69,7 +69,7 @@ func TestECNObservation(t *testing.T) {
 	}
 	for i := uint64(0); i <= 3; i++ {
 		hca(base+i, 1000*i)
-		if x.Congested != (i == 3) {
+		if x.Congested != (i > 0) || x.CongestionLevel != int(i) {
 			t.Fatal("HCA streak", i, x)
 		}
 	}
@@ -97,7 +97,7 @@ func TestECNObservation(t *testing.T) {
 	x = metric{IsSwitch: true, Physical: &portObservation{}}
 	for i := uint64(0); i <= 6; i++ {
 		read(map[string]uint64{"tx_ecn_marks": max(i, 3) - 3, "tx_packets": i * 100, "rx_packets": i * 10, "rx_ecn_marks": i})
-		if x.Congested != (i == 6) {
+		if x.Congested != (i > 3) || x.CongestionLevel != max(0, int(i)-3) {
 			t.Fatal("switch should prefer TX", i, x)
 		}
 	}
@@ -126,7 +126,7 @@ func TestECNObservation(t *testing.T) {
 	x = metric{IsSwitch: true, Physical: &portObservation{}}
 	for i := uint64(0); i <= 6; i++ {
 		read(map[string]uint64{"tx_ecn_marks": 10 * i, "tx_packets": i * 100, "rx_packets": i, "queue_depth": i / 4})
-		if x.Congested != (i == 6) || x.Physical.MarkSource != "" {
+		if x.Congested != (i > 0) || x.CongestionLevel != min(int(i), 3) || x.Physical.MarkSource != "tx_ecn_marks" {
 			t.Fatal("depth rule", i, x)
 		}
 	}

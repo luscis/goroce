@@ -71,8 +71,8 @@ func TestPhysicalAlertTrend(t *testing.T) {
 	}
 	read(0, 0, 0)
 	read(2000, 250000000, 0)
-	read(4000, 750000000, 1)
-	read(6000, 1500000000, 2)
+	read(4000, 750000000, 0)
+	read(6000, 1500000000, 0)
 	s := read(8000, 2500000000, 3)
 	if s == nil || !s.PostPending || len(s.Buckets) != 5 || s.Buckets[4].Seconds != 0 || s.Seconds != 6 || !s.ByCycle || s.BucketSeconds != 2 {
 		t.Fatalf("initial trend: %+v", s)

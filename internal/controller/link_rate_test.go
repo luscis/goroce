@@ -60,7 +60,7 @@ func TestOnyxRateWindow(t *testing.T) {
 		at = at.Add(d)
 		rx += uint64(math.Round(0.09892 * float64(d) / 8))
 		tx += uint64(math.Round([]float64{0, 18.76416, 24.69180, 24.69699, 16.49832, 37.55966}[i] * float64(d) / 8))
-		rows = m.publishDiagnostic(name, rows, portSample(at, map[string]uint64{"rx_bytes": rx, "tx_bytes": tx, "tx_ecn_marks": uint64(i), "tx_packets": 100 * uint64(i)}), 2*time.Second)
+		rows = m.publishDiagnostic(name, rows, portSample(at, map[string]uint64{"rx_bytes": rx, "tx_bytes": tx, "tx_ecn_marks": uint64(max(0, i-2)), "tx_packets": 100 * uint64(i)}), 2*time.Second)
 	}
 	x := rows[0]
 	s := x.Snapshot

@@ -46,7 +46,7 @@ go build -o ./goroce ./cmd/goroce
 
 可用 `-sync-interval`、`-diagnostic-interval` 和 `-sync-parallel` 分别调整完整扫描周期、诊断采样间隔和共享队列并发读取上限（默认 6 台）。前 128 台符合条件的 Onyx 交换机默认[独立错峰采集](docs/usage.md#onyx-独立采集)，可通过 `-switch-collection=false` 切回共享队列。设置 `-sync-interval 0` 可关闭后台采集，改为按需读取诊断和 QoS 数据。
 
-有 `scan` 权限即可在[实时性能](docs/usage.md#按环境查看实时性能)查看后台采样。可按环境对照 HCA 收到的 ECN 标记与 Onyx 交换机端口的 RX、TX 标记。没有队列深度时，同一方向连续 3 个有效周期都有新增标记会触发持续拥塞告警。
+有 `scan` 权限即可在[实时性能](docs/usage.md#按环境查看实时性能)查看后台采样。可按环境对照 HCA 收到的 ECN 标记与 Onyx 交换机端口的 RX、TX 标记。首个有效周期出现新增 ECN 标记即告警。连续 1、2、3 个及以上标记周期分别对应 L1 提示、L2 警告、L3 严重。
 
 ## 支持的驱动
 

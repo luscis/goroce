@@ -189,13 +189,13 @@ func (f scaleFabric) alerts(t *testing.T, m *monitor) {
 				}
 			}
 			want := 0
-			if k >= 5 && k <= 7 {
+			if k >= 3 && k <= 7 {
 				want = count
 			}
 			if busy != want {
 				t.Fatalf("tick %d got %d alerts want %d", k, busy, want)
 			}
-			if k != 5 {
+			if k != 3 {
 				continue
 			}
 			t.Logf("alerts=%d full batch=%s", count, elapsed)
@@ -282,7 +282,7 @@ func BenchmarkDenseCongestion(b *testing.B) {
 							peer, remote, _ := strings.Cut(x.Expected, " ")
 							r := reading{Port: x.Port, Peer: peer, Remote: remote, LinkGbps: 100, Queue: 3}
 							marks := x.Counters["ecn_marks"]
-							if slices.Contains(targets, name) && x.Port == "Eth1/1" && k >= 3 {
+							if slices.Contains(targets, name) && x.Port == "Eth1/1" && k == 5 {
 								r.Depth = 96
 								marks += 25000
 							}

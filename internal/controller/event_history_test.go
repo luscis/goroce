@@ -23,11 +23,15 @@ func TestCongestionHistoryState(t *testing.T) {
 	}
 	const device, port = "leaf", "Eth1/1"
 	m.latest[device] = []metric{{Name: device, Expected: "node eth0", reading: reading{Port: port}}}
+	var marks uint64
 	sampleAt := func(i uint64, depth int) {
 		s := sample{}
+		if depth > 0 {
+			marks += 20
+		}
 		if depth >= 0 {
 			s.Ports = []reading{{Port: port, Peer: "node", Remote: "eth0", Depth: depth, Queue: 3,
-				Counters: map[string]uint64{"rx_bytes": i * 100, "tx_bytes": i * 100, "rx_packets": i * 100, "ecn_marks": i * 20, "queue_drops": i, "pfc_frames": 0}}}
+				Counters: map[string]uint64{"rx_bytes": i * 100, "tx_bytes": i * 100, "rx_packets": i * 100, "ecn_marks": marks, "queue_drops": i, "pfc_frames": 0}}}
 		}
 		m.record(device, s, time.Unix(int64(i), 0).UTC())
 	}
@@ -40,7 +44,7 @@ func TestCongestionHistoryState(t *testing.T) {
 		t.Helper()
 		var x archivedEvent
 		scenarioCall(t, api, "GET", fmt.Sprintf("events/%d", first), nil, &x)
-		if x.CongestionState != want || x.Status != "无损队列丢弃" || x.Snapshot == nil || x.Snapshot.At.Unix() != 3 {
+		if x.CongestionState != want || x.Status != "无损队列丢弃" || x.Snapshot == nil || x.Snapshot.At.Unix() != 1 || x.CongestionLevel != 3 {
 			t.Fatalf("state %q, original sample %s, want %s", x.CongestionState, x.Status, want)
 		}
 		if cleared == 0 && x.RecoveredAt != "" || cleared > 0 && x.RecoveredAt != time.Unix(cleared, 0).UTC().Format(time.RFC3339Nano) {

@@ -86,7 +86,7 @@ GOROCE_LAB_SSH=1 ./goroce serve -port 18082 -db lab.db -lab-dir . -node-bin-dir 
 - 服务器通过 SSH 返回模拟 Linux 设备快照，容器内的仿真探针提供秒级计数。FakeNOS 每台交换机维持一个 SSH 会话，通过实验命令 show goroce telemetry 采集。连接异常后重连。
 - 读取接口需要控制面令牌或登录会话。运行 latency.cjs 时将本机 GOROCE_TOKEN_FILE 指向该控制器签发的授权令牌文件。操作与审批密钥留在实验主机上。
 - GET /api/v1/performance 返回最新状态，/api/v1/performance/stream 用 SSE 推送增量。GET /api/v1/events、/changes、/audit 分别读取最近 100 条事件、变更和审计。密钥、数据库和生成的配置均留在实验目录。
-- 计数回退、缺失或采样间隔异常显示未知。丢弃增长立即告警，单次 PFC 单列事件。ECN 比例至少 10% 且有积压连续三个窗口触发持续拥塞，连续三个有效正常窗口恢复。阈值只用于仿真。
+- 计数回退、缺失或采样间隔异常显示未知。丢弃增长立即告警，单次 PFC 单列事件。ECN 标记增长即告警，连续 1、2、3 个及以上有效周期对应 L1、L2、L3。连续三个有流量且无新增标记的有效周期恢复。
 
 ## 变更与验收
 

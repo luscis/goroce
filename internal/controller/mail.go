@@ -22,7 +22,7 @@ import (
 type mailTopic struct{ ID, ZH, EN string }
 
 var mailTopics = []mailTopic{
-	{"congestion", "持续拥塞", "Sustained congestion"},
+	{"congestion", "ECN 拥塞", "ECN congestion"},
 	{"congestion.clear", "拥塞恢复", "Congestion cleared"},
 	{"pfc", "PFC 告警", "PFC alert"},
 	{"drop", "无损队列丢弃", "Lossless queue drops"},
@@ -54,6 +54,7 @@ type mailConfig struct {
 }
 
 type mailEvent struct {
+	CongestionLevel                  int
 	PFC                              *pfcInterval
 	Topic, Device, Port, Environment string
 	At                               time.Time
@@ -272,6 +273,9 @@ func (m *mailNotifier) portChanges(prev, next *metric) {
 	}
 	emit := func(id string) {
 		e := mailEvent{Topic: id, Device: next.Name, Port: next.Port, Environment: next.EnvironmentID, At: next.Time}
+		if id == "congestion" || id == "congestion.clear" {
+			e.CongestionLevel = max(prev.CongestionLevel, next.CongestionLevel)
+		}
 		if id == "pfc" {
 			e.PFC = next.pfcHistory[preSlots-1]
 		}

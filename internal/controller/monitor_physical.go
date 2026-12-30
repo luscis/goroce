@@ -5,11 +5,6 @@ import (
 	"time"
 )
 
-type congestionEvidence struct {
-	counter string
-	depth   bool
-}
-
 // Availability is independent for each measurement. Packet-only drivers
 // cannot report bandwidth, and ECN counters alone do not measure backlog.
 type markStats struct {
@@ -201,7 +196,7 @@ func (x *metric) observeECN(old metric, dt time.Duration, delta func(string) (ui
 	marks := o.TXMarks
 	dir := "tx"
 	// Keep following an RX-only incident if TX later becomes available.
-	followRX := old.Congested && o.RXMarks != nil && old.evidence.counter == o.RXMarks.Counter
+	followRX := old.Congested && o.RXMarks != nil && old.markCounter == o.RXMarks.Counter
 	if marks == nil || followRX || !x.IsSwitch && o.RXMarks != nil {
 		marks = o.RXMarks
 		dir = "rx"
@@ -216,30 +211,13 @@ func (x *metric) observeECN(old metric, dt time.Duration, delta func(string) (ui
 	x.Depth = int(depth)
 	x.Queue = int(x.Counters["queue"])
 
-	// A change of direction or detection rule starts a new streak. Only
-	// observations from the original source can clear an open incident.
-	if marks == nil {
+	// Queue depth and mark share are supporting measurements only. Follow
+	// the original counter across an incident, even if depth disappears.
+	if marks == nil || old.Congested && old.markCounter != marks.Counter {
 		x.updateCongestion(false, false)
 		return
 	}
-	rule := congestionEvidence{counter: marks.Counter, depth: depthOK}
-	if old.Congested && !old.evidence.depth {
-		rule.depth = false
-	}
-	if old.evidence != rule {
-		x.busy, x.normal = 0, 0
-		if old.Congested {
-			return
-		}
-		x.evidence = rule
-	}
-	if rule.depth {
-		o.CongestionKnown = o.ECNKnown && x.Valid
-		x.updateCongestion(o.CongestionKnown, x.ECN >= 10 && depth > 0)
-		return
-	}
-	// With no depth sample, track sustained CE observations. A zero mark
-	// delta only supports recovery if traffic continued in that direction.
+	x.markCounter = marks.Counter
 	o.MarkSource = marks.Counter
 	if marks.Delta == nil {
 		x.updateCongestion(false, false)
@@ -266,16 +244,18 @@ func (x *metric) updateCongestion(known, busy bool) {
 	case !known:
 		x.busy, x.normal = 0, 0
 	case busy:
-		x.busy++
+		x.busy = min(x.busy+1, 3)
 		x.normal = 0
-		if x.busy >= 3 {
-			x.Congested = true
-		}
+		x.Congested = true
+		// A gap breaks the streak. Keep the incident's highest level
+		// through incomplete samples and the recovery grace period.
+		x.CongestionLevel = max(x.CongestionLevel, x.busy)
 	default:
 		x.busy = 0
 		x.normal++
 		if x.normal >= 3 {
 			x.Congested = false
+			x.CongestionLevel = 0
 		}
 	}
 }

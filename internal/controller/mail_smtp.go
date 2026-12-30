@@ -23,6 +23,9 @@ func mailMessage(c *mailConfig, to string, e mailEvent) string {
 		}
 	}
 	subject := "[GoRoCE] " + zh + " / " + en
+	if e.CongestionLevel > 0 {
+		subject += fmt.Sprintf(" · L%d", e.CongestionLevel)
+	}
 	if e.Device != "" {
 		subject += " · " + e.Device + " " + e.Port
 	}

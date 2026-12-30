@@ -46,7 +46,7 @@ The controller continues [collecting data in the background](docs/usage.en.md#de
 
 Use `-sync-interval` for full scans, `-diagnostic-interval` for diagnostic sampling, and `-sync-parallel` to limit reads in the shared queue (six devices by default). The first 128 eligible Onyx switches use [dedicated staggered collection](docs/usage.en.md#dedicated-onyx-collection) by default. Set `-switch-collection=false` to return them to the shared queue. Set `-sync-interval 0` to disable background collection and read diagnostics and QoS on demand.
 
-With `scan` permission, [Live performance](docs/usage.en.md#live-performance-by-environment) shows background samples from enrolled devices. The monitor tracks received ECN marks on HCAs and separate RX and TX marks on Onyx ports. Without queue depth, new marks in three consecutive valid intervals trigger a persistent congestion alert.
+With `scan` permission, [Live performance](docs/usage.en.md#live-performance-by-environment) shows background samples from enrolled devices. The monitor tracks received ECN marks on HCAs and separate RX and TX marks on Onyx ports. The first valid interval with new ECN marks triggers L1 (notice). Consecutive marked intervals raise the alert to L2 (warning) on the second and L3 (critical) on the third.
 
 ## Supported drivers
 

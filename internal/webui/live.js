@@ -118,8 +118,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       (scope ? esc(names.get(scope) || scope) + " · " + tr("端口性能", "Port performance") : tr("全网端口", "Fabric ports")) +
       panelNote(
         tr(
-          "ECN 按方向显示本周期增量、每秒速率、占同向总包数的比例和累计值。缺少队列深度时，连续 3 个有效周期新增标记会触发告警。",
-          "ECN shows interval marks, marks/s, share of all packets in that direction and total marks. Without queue depth, marks in three consecutive valid intervals trigger an alert.",
+          "ECN 按方向显示本周期增量、每秒速率、占同向总包数的比例和累计值。新增标记即告警，连续 1、2、3 个周期分别为 L1 提示、L2 警告、L3 严重。恢复前保留最高等级。",
+          "ECN shows interval marks, marks/s, share of all packets in that direction and total marks. New marks trigger L1 (notice), then L2 (warning) and L3 (critical) on consecutive intervals. The peak level is retained until recovery.",
         ),
       );
     $("#metrics").parentElement.open = true;
@@ -194,9 +194,13 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     if (key === "rx_ecn_marks") return tr("交换机 RX", "Switch RX");
     return "RX";
   }
+  function congestionLevel(x) {
+    return ["", tr("L1 提示", "L1 notice"), tr("L2 警告", "L2 warning"), tr("L3 严重", "L3 critical")][x.CongestionLevel] || "";
+  }
   function congestionLabel(x) {
     const source = (x.Snapshot?.Observation || x.Physical)?.MarkSource;
-    return tr("持续拥塞", "Persistent congestion") + (source ? " · " + markLabel(source) + " ECN" : "");
+    const level = congestionLevel(x);
+    return (level ? tr("拥塞", "Congestion") + " · " + level : tr("持续拥塞", "Persistent congestion")) + (source ? " · " + markLabel(source) + " ECN" : "");
   }
   function pfcDirection(x) {
     const inferred = x.PFCInferred ? tr(" · 推断", " · Inferred") : "";
@@ -218,8 +222,9 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
   }
   function incidentLabel(x) {
     if (x.CongestionState === "active") return congestionLabel(x);
-    if (x.CongestionState === "recovered") return tr("拥塞已恢复", "Congestion resolved");
-    return tr("拥塞状态未知", "Congestion status unknown");
+    const label = x.CongestionState === "recovered" ? tr("拥塞已恢复", "Congestion resolved")
+      : tr("拥塞状态未知", "Congestion status unknown");
+    return congestionLevel(x) ? label + " · " + congestionLevel(x) : label;
   }
   function incidentBadge(x) {
     const state = ["active", "recovered"].includes(x.CongestionState) ? x.CongestionState : "unknown";
@@ -320,7 +325,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     const share = !o || o.ECNKnown;
     const ecnLabel = o?.MarkSource ? markLabel(o.MarkSource) + " · ECN" : tr("ECN 标记占比", "ECN share");
     const ecnValue = share ? num(s.ECN) + "%" : marks?.Delta != null ? "+" + BigInt(marks.Delta).toLocaleString(uiLocale) : "—";
-    const queue = !o?.MarkSource && (!o || o.DepthKnown)
+    const queue = (!o || o.DepthKnown)
       ? `<div><small>${tr("队列", "Queue")} ${(o ? !o.QueueKnown : x.Physical && x.Counters?.queue == null) ? "—" : s.Queue} · ${tr("深度", "Depth")}</small><strong class="alertTag">${s.Depth}</strong></div>` : "";
     const conflict = ["TX", "RX"].filter(key => counterConflict(s, key)).join("/");
     const warning = conflict ? `<div class="snapshotMeta counterConflict">${tr(
@@ -335,7 +340,9 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     const elapsed = s.ByCycle ? s.Buckets[2]?.Seconds
       : marks?.PerSecond > 0 ? Number(marks.Delta) / marks.PerSecond : 0;
     const interval = elapsed ? " · " + elapsed.toFixed(3) + " s" : "";
-    const reason = o?.MarkSource
+    const reason = x.CongestionLevel
+      ? tr("首个有效周期新增 ECN 标记即告警", "First valid interval with new ECN marks")
+      : o?.MarkSource
       ? tr("连续 3 个周期新增 ECN 标记", "New ECN marks in 3 consecutive intervals")
       : tr("连续 3 次 ECN ≥ 10% 且队列深度 > 0", "ECN ≥ 10% and queue depth > 0 for 3 samples");
     const explanation = o?.MarkSource
@@ -408,8 +415,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       ? speed(p.Buckets[0][key]) + " → " + speed(p.Buckets[1][key]) : "—";
     const timing = (lastInterval ? tr("推断窗口", "Inference window") : tr("共同分析窗口", "Common window")) + " " + stamp(+end-duration*1000) + " – " + stamp(end) + " · " + +duration.toFixed(3) + " s";
     const intro = recent ? tr(
-      "入口与出口必须在告警前同时活跃。按出口峰值所在区间对齐入口 RX，比较升速和降速。告警后才出现的流量不参与候选。",
-      "Inputs must overlap the exit before the trigger. Compare input RX at the exit TX peak and check for a joint rise or fall. Later traffic alone cannot qualify."
+      "入口与出口必须在触发时或之前同时活跃。优先比较触发周期相对前期均速的同步增量，再比较出口峰值前后的升降。",
+      "Inputs must overlap the exit at or before the trigger. Compare joint increases over the prior mean, then changes around the exit peak."
     ) : lastInterval ? tr(
       "仅考虑触发前 2 秒内与出口同时活跃的入口。分别比较入口 RX 和出口 TX 在触发前的增长和触发后的下降，优先展示两个阶段都吻合的入口。每个阶段按两端较小的变化量比较。缺失不计分，排序不代表概率。",
       "Inputs must overlap exit traffic before the trigger. Rank by matching growth and decline, then by the smaller change on each side summed over matching phases. Missing evidence adds no weight. Ranks are not probabilities.",
@@ -541,6 +548,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
           <details class="evidence"><summary><strong>${tr("可能性", "Possibility")} ${number}</strong>
             ${link}<span class="inputRate">${tr("入口平均 RX", "Mean input RX")} <b>${rate(p.RXBytes)}</b></span>
             <span class="traceSupport">${support}</span></summary>
+            ${o.TriggerRise ? phase(tr("触发周期较此前均速", "Trigger vs prior mean"), o.TriggerRise) : ""}
             ${trend ? `<small>${trend}</small>` : ""}
             ${paired ? `<small>${tr("入口 RX", "Input RX")} ${change(p, "RX")} · ${tr("出口 TX", "Exit TX")} ${change(ports.get(output), "TX")}</small>` : ""}
             ${recent && o.PeakBefore ? `<small>${tr("出口峰值区间", "Exit peak interval")} ${s.ByCycle ? cycleTime(s, 3-o.PeakBefore) : `−${o.PeakBefore} … ${1-o.PeakBefore} s`}</small>` +
@@ -705,6 +713,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     return `<div class="snapshotMeta">${incidentBadge(x)}<time class="congestionTime" datetime="${esc(s.At)}">${tr("触发", "Triggered")} ${esc(start.toLocaleString(uiLocale, {hour12:false}))}</time>
       ${end ? `<time datetime="${esc(x.RecoveredAt)}">${tr("确认恢复", "Clear observed")} ${esc(end)}</time>` : ""}
       ${s.Peer && s.Remote ? `<span class="snapshotPeer">${tr("对端", "Peer")} ${topologyPort(s.Peer, s.Remote)}</span>` : ""}</div>
+      ${s.OtherMarkedExits?.length ? `<div class="snapshotMeta">${tr("同周期其他新增标记出口", "Other exits with new marks in this interval")} · ${s.OtherMarkedExits.map(portHTML).join(tr("、", ", "))} · ${tr("各出口的候选贡献上限不能相加。", "Do not sum candidate upper bounds across exits.")}</div>` : ""}
       ${alertRates(s, x)}
       <details class="alertTrend" open ${s.Observation && !s.Observation.Bytes ? "hidden" : ""}>${trafficTrend(s)}</details>
       <div class="flowEvidence">${deviceFlow(x, s, id, dialog)}</div>
@@ -866,10 +875,15 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         if (pfcWaiting(x)) followUp = setTimeout(refreshPFC, 1000);
       }
       followUp = setTimeout(refreshPFC, 1000);
-    } else if (!pfc && x.Snapshot?.PostPending) {
+    } else if (!pfc && (x.Snapshot?.PostPending || x.CongestionState === "active")) {
       refreshTrend = () => {
-        const current = snapshot[x.Name]?.find(p => p.Port === x.Port && p.EventID === x.EventID)?.Snapshot;
-        const next = current || x.Snapshot;
+        const current = snapshot[x.Name]?.find(p => p.Port === x.Port && p.EventID === x.EventID);
+        if (current?.CongestionLevel > (x.CongestionLevel || 0)) {
+          x.CongestionLevel = current.CongestionLevel;
+          dialog.querySelector(".incidentState").textContent = incidentLabel(x);
+        }
+        if (!x.Snapshot?.PostPending) return;
+        const next = current?.Snapshot || x.Snapshot;
         if (waitingForCycles(next)) return;
         dialog.querySelector(".alertTrend").innerHTML = trafficTrend(next);
         const flow = dialog.querySelector(".flowEvidence");
@@ -877,7 +891,8 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
         flow.innerHTML = deviceFlow(x, next, id, dialog);
         const ports = flow.querySelector(":scope > .portDetails");
         if (ports && expanded !== undefined) ports.open = expanded;
-        refreshTrend = null;
+        x.Snapshot = next;
+        if (!current || next.PostPending || x.CongestionLevel === 3) refreshTrend = null;
       };
       refreshTrend();
     }
@@ -1016,7 +1031,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       "搜索设备、接口、对端、平面或状态",
       "Device, port, peer, plane or status",
     ),
-    (x) => [x.Expected, x.Peer, x.Remote, tr("平面 ", "Plane ") + x.Plane],
+    (x) => [congestionLevel(x), x.Expected, x.Peer, x.Remote, tr("平面 ", "Plane ") + x.Plane],
   );
   const eventTime = (x) => new Date(x.Time).toLocaleString(uiLocale, {hour12: false});
   const showEvents = liveSearch(
@@ -1205,7 +1220,9 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
             : true,
     );
     const bad = rows.filter(warn);
-    bad.sort((a, b) => Number(b.Congested) - Number(a.Congested));
+    const byCongestion = (a, b) => Number(b.Congested) - Number(a.Congested) ||
+      (b.CongestionLevel || 0) - (a.CongestionLevel || 0);
+    bad.sort(byCongestion);
     const open = rows.filter((x) => x.Congested).length;
     const count = $("#openCongestion");
     count.classList.toggle("hot", open > 0);
@@ -1216,7 +1233,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     if (global)
       rows.sort(
         (a, b) =>
-          Number(b.Congested) - Number(a.Congested) ||
+          byCongestion(a, b) ||
           Number(warn(b)) - Number(warn(a)) ||
           collator.compare(a.Name, b.Name) ||
           collator.compare(a.Port, b.Port),

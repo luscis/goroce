@@ -69,7 +69,8 @@ type metric struct {
 	RX, TX, ECN                   float64
 	Valid, Drop, Congested, PFC   bool
 	busy, normal, clean           int
-	evidence                      congestionEvidence
+	markCounter                   string
+	CongestionLevel               int `json:",omitempty"`
 }
 type monitor struct {
 	mailer        *mailNotifier
@@ -141,30 +142,43 @@ func advance(old metric, r reading, now time.Time) metric {
 		x.clean = 0
 		return x
 	}
-	for _, k := range []string{"rx_bytes", "tx_bytes", "rx_packets", "queue_drops", "ecn_marks", "pfc_frames"} {
+	keys := [...]string{"rx_bytes", "tx_bytes", "rx_packets", "queue_drops", "ecn_marks", "pfc_frames"}
+	for _, k := range keys {
 		a, ok := old.Counters[k]
 		b, ok2 := r.Counters[k]
-		if !ok || !ok2 || b < a {
-			x.busy = 0
-			x.normal = 0
-			x.clean = 0
-			return x
+		if ok && ok2 && b >= a {
+			delta[k] = b - a
 		}
-		delta[k] = b - a
-		if k == "tx_bytes" {
-			x.bytesValid = true // RX and TX can be present without queue telemetry.
-		}
+	}
+	_, rx := delta["rx_bytes"]
+	_, tx := delta["tx_bytes"]
+	x.bytesValid = rx && tx
+	_, known := delta["ecn_marks"]
+	marked := delta["ecn_marks"] > 0
+	canJudge := known && (marked || delta["rx_packets"] > 0)
+	x.updateCongestion(canJudge, marked)
+	// A valid mark increment survives missing ancillary counters. A
+	// byte-only sample can still support tracing on another port.
+	if len(delta) != len(keys) && !(canJudge && (marked || old.Congested)) {
+		x.clean = 0
+		return x
 	}
 	x.Valid = true
 	x.Status = "正常"
-	x.RX = float64(delta["rx_bytes"]) * 8 / dt / 1e9
-	x.TX = float64(delta["tx_bytes"]) * 8 / dt / 1e9
+	if x.bytesValid {
+		x.RX = float64(delta["rx_bytes"]) * 8 / dt / 1e9
+		x.TX = float64(delta["tx_bytes"]) * 8 / dt / 1e9
+	} else {
+		x.history = nil
+	}
 	x.trackPFC(old, func(key string) (uint64, bool) {
 		v, ok := delta[key]
 		return v, ok
 	})
 	x.clean++
-	if delta["queue_drops"] > 0 {
+	if drops, ok := delta["queue_drops"]; !ok {
+		x.clean = 0
+	} else if drops > 0 {
 		x.Drop = true
 		x.clean = 0
 	} else if x.clean >= 3 {
@@ -175,7 +189,6 @@ func advance(old metric, r reading, now time.Time) metric {
 	} else {
 		x.ECN = float64(delta["ecn_marks"]) * 100 / float64(delta["rx_packets"])
 	}
-	x.updateCongestion(delta["rx_packets"] > 0, x.ECN >= 10 && x.Depth > 0)
 	if x.PFC {
 		x.Status = "PFC 事件"
 	}
@@ -280,6 +293,7 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 	// Freeze only after every subscribed port has advanced to this batch.
 	for i := range next {
 		x, p := &next[i], prev[i]
+		upgrade := x.EventID != 0 && x.CongestionLevel > p.CongestionLevel
 		if x.Snapshot != nil && x.Snapshot.PostPending {
 			if completed := x.completeTrend(); completed != nil {
 				// Keep the frozen pre-trigger analysis when post-trigger
@@ -296,12 +310,21 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 				x.Snapshot = completed
 				data, err := json.Marshal(completed)
 				if err == nil && x.EventID != 0 {
-					_, err = m.db.Exec(`UPDATE events SET data=json_set(CAST(data AS TEXT), '$.Snapshot', json(?))
-						WHERE id=? AND json_extract(CAST(data AS TEXT), '$.Snapshot.PostPending')=1`, string(data), x.EventID)
+					// The second follow-up can both complete the trace and
+					// raise the incident to L3. Persist them in one write.
+					_, err = m.db.Exec(`UPDATE events SET data=json_set(CAST(data AS TEXT), '$.Snapshot', json(?), '$.CongestionLevel', ?)
+						WHERE id=? AND json_extract(CAST(data AS TEXT), '$.Snapshot.PostPending')=1`, string(data), x.CongestionLevel, x.EventID)
+					upgrade = false
 				}
 				if err != nil {
 					fmt.Println(err)
 				}
+			}
+		}
+		if upgrade {
+			// Preserve the first marked sample and event ID on escalation.
+			if _, err := m.db.Exec(`UPDATE events SET data=json_set(CAST(data AS TEXT), '$.CongestionLevel', ?) WHERE id=?`, x.CongestionLevel, x.EventID); err != nil {
+				fmt.Println(err)
 			}
 		}
 		m.mailer.portChanges(&p, x)
@@ -310,6 +333,13 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 		} else if x.Impact == nil && m.paths != nil {
 			x.Impact = m.paths.impact(endpoint{name, p.Port})
 			x.Snapshot = x.freeze()
+			if x.IsSwitch && (x.Physical == nil || x.markCounter == "tx_ecn_marks") {
+				for _, other := range next {
+					if other.busy > 0 && other.Port != x.Port && (other.Physical == nil || other.markCounter == "tx_ecn_marks") {
+						x.Snapshot.OtherMarkedExits = append(x.Snapshot.OtherMarkedExits, other.Port)
+					}
+				}
+			}
 			trace(x.Snapshot, i)
 			m.paths.resolveNICs(x.Snapshot, x.Plane, "snapshot")
 		}
@@ -328,7 +358,7 @@ func (m *monitor) publish(name string, prev, next []metric, now time.Time) {
 					event.Status = "网卡混用已恢复"
 				}
 				event.PFC, event.PFCEventID, event.PFCSend, event.PFCDirection = false, 0, nil, ""
-				event.Congested, event.Snapshot, event.Impact, event.EventID = false, nil, nil, 0
+				event.Congested, event.CongestionLevel, event.Snapshot, event.Impact, event.EventID = false, 0, nil, nil, 0
 				data, err := json.Marshal(struct {
 					*metric
 					ClearedCongestion bool

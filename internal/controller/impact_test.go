@@ -63,7 +63,7 @@ func TestCongestionImpact(t *testing.T) {
 			}
 			found = true
 			if status == "持续拥塞" {
-				if x.Snapshot == nil || x.Snapshot.At.Unix() != 10 || x.Snapshot.ECN != 10 || x.Snapshot.Depth != 1 || x.EventID == 0 ||
+				if x.Snapshot == nil || x.Snapshot.At.Unix() != 4 || x.Snapshot.ECN != 1 || x.Snapshot.Depth != 0 || x.EventID == 0 ||
 					x.Snapshot.LinkGbps != 200 || x.Snapshot.RXGbps != 0.00008 || x.Snapshot.TXGbps != 0.00016 {
 					t.Fatalf("snapshot changed during congestion: %+v", x.Snapshot)
 				}
@@ -79,14 +79,10 @@ func TestCongestionImpact(t *testing.T) {
 		}
 	}
 	step(0, 0, "未知")
-	step(10, 1, "正常")
-	step(10, 1, "正常")
-	step(9, 1, "正常")
-	step(10, 1, "正常")
-	step(10, 1, "正常")
-	step(20, 0, "正常")
-	step(10, 1, "正常")
-	step(10, 1, "正常")
+	step(0, 0, "正常")
+	step(0, 0, "正常")
+	step(1, 0, "持续拥塞")
+	step(9, 1, "持续拥塞")
 	step(10, 1, "持续拥塞")
 	step(0, 0, "持续拥塞")
 	step(0, 0, "持续拥塞")
@@ -99,7 +95,7 @@ func TestCongestionImpact(t *testing.T) {
 	}
 	var replay metric
 	scenarioCall(t, api, "GET", fmt.Sprintf("events/%d", events[1].EventID), nil, &replay)
-	if replay.Snapshot == nil || !reflect.DeepEqual(replay.Snapshot, events[1].Snapshot) ||
+	if replay.CongestionLevel != 3 || replay.Snapshot == nil || !reflect.DeepEqual(replay.Snapshot, events[1].Snapshot) ||
 		!slices.Equal(replay.Snapshot.Ranking, []contribution{{Path: "node-001 → node-009", Bytes: 75000}, {Path: "node-002 → node-017", Bytes: 25000}}) {
 		t.Fatalf("lost congestion snapshot after recovery: %+v", replay.Snapshot)
 	}

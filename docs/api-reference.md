@@ -139,6 +139,8 @@
 | `GET /events` | `list-events` | `list_events()` | 已认证 | 查询 environment、type（congestion、pfc 或 qos） |
 | `GET /events/{id}` | `get-event ID` | `get_event(id)` | 已认证 | 按事件 ID 查看详情，可选查询 environment |
 
+实时端口和拥塞事件中的 `CongestionLevel` 表示同一事件内达到的最高等级。连续新增 ECN 标记 1、2、3 个及以上有效周期分别为 1、2、3。升级沿用同一 `EventID`。恢复后实时端口不再返回该字段，归档保留峰值，旧事件可能没有等级。`Snapshot.OtherMarkedExits` 列出触发周期同机其他新增标记出口。`Snapshot.Options[].TriggerRise` 记录候选入口 RX 和出口 TX 相对之前可用周期加权均速的同步增量，单位 Gbps。
+
 ## 邮件通知
 
 | HTTP | CLI | Python | 身份或权限 | 参数与行为 |

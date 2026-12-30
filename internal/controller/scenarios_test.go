@@ -494,10 +494,10 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 	}
 	sampleStep("", "未知", "未知")
 	sampleStep("", "正常", "正常")
-	// The B-plane uplink reaches the ECN threshold for four windows.
+	// The B-plane uplink receives new ECN marks for four windows.
 	// Only one congestion transition should be persisted.
-	sampleStep("uplink", "正常", "正常")
-	sampleStep("uplink", "正常", "正常")
+	sampleStep("uplink", "正常", "持续拥塞")
+	sampleStep("uplink", "正常", "持续拥塞")
 	sampleStep("uplink", "正常", "持续拥塞")
 	sampleStep("uplink", "正常", "持续拥塞")
 	sampleStep("", "正常", "持续拥塞")
@@ -510,8 +510,8 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 	step("wrong", "接线不符")
 	step("drift", "DSCP 26 队列漂移")
 	step("pfc", "PFC 事件")
-	step("busy", "正常")
-	step("busy", "正常")
+	step("busy", "持续拥塞")
+	step("busy", "持续拥塞")
 	step("busy", "持续拥塞")
 	step("", "持续拥塞")
 	step("", "持续拥塞")
@@ -543,7 +543,7 @@ func exerciseAlerts(t *testing.T, m *monitor, h http.Handler, s scenario) {
 	if !slices.Equal(uplinkStates, []string{"正常", "持续拥塞", "正常"}) {
 		t.Fatalf("uplink event transitions %v", uplinkStates)
 	}
-	want := []string{"无损队列丢弃", "正常", "无损队列丢弃", "正常", "未知", "正常", "持续拥塞", "正常", "PFC 事件", "DSCP 26 队列漂移", "接线不符", "正常"}
+	want := []string{"无损队列丢弃", "正常", "无损队列丢弃", "正常", "未知", "正常", "持续拥塞", "PFC 事件", "DSCP 26 队列漂移", "接线不符", "正常"}
 	if !slices.Equal(states, want) {
 		t.Fatalf("event transitions %v", states)
 	}

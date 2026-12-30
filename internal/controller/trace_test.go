@@ -108,10 +108,13 @@ func replayTracePlan(t *testing.T, p fabric.Plan, route []string, alert endpoint
 				}
 				if (endpoint{name, port}) == alert {
 					r.Counters["rx_packets"] = uint64(tick) * 100
-					r.Counters["ecn_marks"] = uint64(max(0, min(3, tick-2))) * 20
+					r.Counters["ecn_marks"] = 0
 					r.Counters["queue_drops"] = 0
 					r.Counters["pfc_frames"] = 0
-					if tick > 2 && tick <= 5 {
+					if tick >= 5 {
+						r.Counters["ecn_marks"] = 20
+					}
+					if tick == 5 {
 						r.Depth = 10
 					}
 				}
