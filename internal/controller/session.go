@@ -165,7 +165,7 @@ func (a accessControl) require(permission string, next http.HandlerFunc) http.Ha
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, time.Unix(who.Expires, 0))
 			defer cancel()
-			go a.watchStream(ctx, who, cancel)
+			go a.watchStream(ctx, who, permission, cancel)
 		}
 		next(w, r.WithContext(ctx))
 	}
@@ -212,7 +212,7 @@ func (a accessControl) session(w http.ResponseWriter, r *http.Request) {
 }
 
 // Long-running responses must also stop after logout or revocation.
-func (a accessControl) watchStream(ctx context.Context, who identity, cancel context.CancelFunc) {
+func (a accessControl) watchStream(ctx context.Context, who identity, permission string, cancel context.CancelFunc) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	defer cancel()
@@ -236,7 +236,8 @@ func (a accessControl) watchStream(ctx context.Context, who identity, cancel con
 				}
 			} else {
 				var id int64
-				if a.db.QueryRowContext(ctx, "SELECT id FROM access_tokens WHERE digest=? AND revoked=0 AND expires>?", who.digest[:], time.Now().Unix()).Scan(&id) != nil {
+				if a.db.QueryRowContext(ctx, `SELECT id FROM access_tokens WHERE digest=? AND revoked=0 AND expires>?
+ AND (?='' OR instr(','||permissions||',', ','||?||',')>0)`, who.digest[:], time.Now().Unix(), permission, permission).Scan(&id) != nil {
 					return
 				}
 			}

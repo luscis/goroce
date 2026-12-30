@@ -209,7 +209,8 @@ Only administrators can list, issue, change permissions on, rotate or revoke tok
 | `scan` | Scan devices. Grant both `devices` and `scan` to scan automatically after enrollment. |
 | `network` | Save desired interface, VLAN, and IP address settings. |
 | `qos` | Save lossless settings and preview simulated changes. |
-| `audit` | View audit records. This permission grants no write access. |
+| `console` | Open interactive device terminals across all environments through the controller. |
+| `audit` | View audit records, including CLI commands. This permission grants no write access. |
 
 Administrators can manage tokens with the following API calls.
 
@@ -219,6 +220,23 @@ Administrators can manage tokens with the following API calls.
 - `DELETE /api/v1/tokens/{id}` revokes a token.
 
 Approving, executing, and rolling back lab changes require separate role tokens.
+
+### Device console and CLI audit
+
+Administrators grant **Console** separately under **Settings → Tokens & permissions**. The `console` permission alone opens terminals. Commands run with the remote account’s privileges and bypass configuration previews and task approvals. Grant this permission accordingly.
+
+Select **Console** under **More actions** or on the device detail page. The browser opens a same-origin WebSocket to GoRoCE. The controller looks up the inventory address and opens a separate connection. Use HTTPS / WSS for management access. Local loopback access also works. Pending nodes and OpenSSH aliases without bound credentials are unavailable.
+
+- Linux servers use SSH with a bound credential or a username and password supplied for this connection. Joined nodes require a separate account with PTY access. GoRoCE checks the enrolled host key and keeps the collector key restricted.
+- When importing an independent SSH public key on Linux, select **Allow Console PTY access on install** to use `restrict,pty`. The default is `restrict`. The command leaves existing entries unchanged. If PTY allocation fails, check the matching key’s options and the server’s `PermitTTY` setting.
+- Switches support SSH and Telnet. The registered protocol uses the inventory port. Switching protocols uses port 22 for SSH or 23 for Telnet and leaves collection unchanged. SSH uses the controller’s `known_hosts`. For Telnet, acknowledge the plaintext warning and log in at the prompt on an isolated management network.
+- The controller allows 32 concurrent terminals. Connections end after 15 minutes without input or on session expiry. The controller checks for logout, revocation and permission changes every five seconds.
+
+With `audit` or administrator access, filter **Settings → Audit** by **Console / CLI**. Search by `CLI-…` ID, device or command. Each session has one row. Open it to see timestamped commands in submission order, including repeats. A new `console.session` starts at status 202 and is updated on disconnect. Older command and close events are grouped under their opening record. Previously masked text cannot be recovered.
+
+List sessions with `GET /api/v1/operations?group=console`. Pass the numeric audit ID to `GET /api/v1/operations?console=<ID>` for up to 200 commands. If `After` is positive, pass it as `after` for the next page. Check the terminal for execution results. A command audit write failure terminates the connection.
+
+GoRoCE records recognizable submitted lines and discards terminal output. Login and password prompts are skipped. Common sensitive options, lines over 2048 bytes, unfamiliar prompts and ambiguous edits appear as `[redacted]`. Input reconstruction and masking are best effort. Keep passwords and tokens out of command lines.
 
 ### Token login and auditing
 

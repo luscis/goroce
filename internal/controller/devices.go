@@ -152,6 +152,8 @@ func (inv inventory) handler(next http.Handler, token string) (http.Handler, err
 	mux.HandleFunc("GET /api/v1/tasks", acl.require("", inv.tasks.list))
 	mux.HandleFunc("GET /api/v1/tasks/{id}", acl.require("", inv.tasks.list))
 	acl.routes(mux)
+	// Browser-only WebSocket upgrade. REST wrappers cannot hijack the connection.
+	mux.HandleFunc("GET /console/devices/{id}", acl.require("console", inv.terminalHandler(acl)))
 	webui.RegisterInventory(mux, func(h http.HandlerFunc) http.HandlerFunc { return acl.require("", h) })
 	if inv.performance != nil {
 		serve := acl.require("scan", func(w http.ResponseWriter, r *http.Request) {

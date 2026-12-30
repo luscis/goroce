@@ -210,6 +210,8 @@ function mountDevices(initial, signal, groups) {
     return d.LabelWarning ? tr("编号不符合规范，示例 ", "Label does not follow the convention. Examples ") + examples : "";
   };
   const waiting = (d) => d.ConnectionStatus === "pending";
+  const canUseTerminal = d => !waiting(d) && (d.CredentialID || d.AccessMethod === "join" || d.Driver === "fakenos") &&
+    currentUser.Permissions.some(p => p === "admin" || p === "console");
   const joinedNode = (d) => d.AccessMethod === "join" && !waiting(d);
   const accessLabel = tr("接入方式", "Connection method");
   const methodName = (mode) => ({
@@ -1239,7 +1241,7 @@ function mountDevices(initial, signal, groups) {
         tabs,
         tab,
         url,
-        `<div class="buttons">${joinButton(d)}${waiting(d) ? "" : `<button data-scan="${d.ID}">${glyph("scan")}${tr("重新扫描", "Rescan")}</button>`}<button data-edit="${d.ID}">${glyph("edit")}${tr("编辑", "Edit")}</button><button class="danger" data-delete="${d.ID}">${glyph("delete")}${tr("删除", "Delete")}</button></div>`,
+        `<div class="buttons">${canUseTerminal(d) ? `<button data-terminal="${d.ID}">${glyph("terminal")}Console</button>` : ""}${joinButton(d)}${waiting(d) ? "" : `<button data-scan="${d.ID}">${glyph("scan")}${tr("重新扫描", "Rescan")}</button>`}<button data-edit="${d.ID}">${glyph("edit")}${tr("编辑", "Edit")}</button><button class="danger" data-delete="${d.ID}">${glyph("delete")}${tr("删除", "Delete")}</button></div>`,
       ) +
       switchQoSAlert(d, true) +
       `<div class="detailpage ${tab === "qos" ? "panel qosCard" : ""}">${html}</div>`;
@@ -1372,6 +1374,7 @@ function mountDevices(initial, signal, groups) {
       scan: tr("扫描", "Scan"),
       view: tr("接口", "Interface"),
       diag: tr("诊断", "Diagnostics"),
+      ...(canUseTerminal(d) ? { terminal: "Console" } : {}),
       edit: tr("编辑", "Edit"),
     };
     if (waiting(d)) {
@@ -1822,6 +1825,17 @@ function mountDevices(initial, signal, groups) {
       for (const el of assets.querySelectorAll("[data-more]")) {
         const item = devices.find((d) => String(d.ID) === el.dataset.more);
         el.closest("td").innerHTML = actionsFor(item);
+      }
+      return;
+    }
+    if (b.terminal) {
+      const d = devices.find(item => item.ID === Number(b.terminal));
+      if (!d || !canUseTerminal(d)) return;
+      try {
+        const { openTerminal } = await import("/terminal.js");
+        if (!signal.aborted) openTerminal(d, signal);
+      } catch {
+        popup("alert", "Console", tr("无法加载终端，请刷新重试。", "Unable to load the terminal. Reload and try again."));
       }
       return;
     }

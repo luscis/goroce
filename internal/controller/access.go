@@ -209,7 +209,7 @@ func (a accessControl) tokens(w http.ResponseWriter, r *http.Request) {
 		}
 		slices.Sort(input.Permissions)
 		for j, p := range input.Permissions {
-			if !slices.Contains([]string{"devices", "scan", "network", "qos", "audit", "credentials", credentialExportPermission, "apply"}, p) || j > 0 && input.Permissions[j-1] == p {
+			if !slices.Contains([]string{"devices", "scan", "network", "qos", "audit", "console", "credentials", credentialExportPermission, "apply"}, p) || j > 0 && input.Permissions[j-1] == p {
 				http.Error(w, "无效或重复的权限", 400)
 				return
 			}

@@ -2,7 +2,7 @@
 package webui
 
 import (
-	_ "embed"
+	"embed"
 	"io"
 	"net/http"
 
@@ -29,6 +29,21 @@ var credentialsJS string
 
 //go:embed dashboard.js
 var dashboard string
+
+//go:embed terminal.js
+var terminalJS string
+
+//go:embed xterm/xterm.mjs
+var xtermJS string
+
+//go:embed xterm/addon-fit.mjs
+var xtermFitJS string
+
+//go:embed xterm/xterm.css
+var xtermCSS string
+
+//go:embed xterm/LICENSE xterm/LICENSE-fit
+var terminalLicenses embed.FS
 
 //go:embed devices.js
 var devicesJS string
@@ -96,14 +111,22 @@ func Register(m *http.ServeMux) {
 
 // RegisterInventory keeps the same URLs and loading order for bundled scripts.
 func RegisterInventory(m *http.ServeMux, protect func(http.HandlerFunc) http.HandlerFunc) {
+	m.HandleFunc("GET /xterm/xterm.css", protect(asset("text/css; charset=utf-8", xtermCSS)))
+	for _, file := range []string{"xterm/LICENSE", "xterm/LICENSE-fit"} {
+		data, _ := terminalLicenses.ReadFile(file)
+		m.HandleFunc("GET /"+file, protect(asset("text/plain; charset=utf-8", string(data))))
+	}
 	for path, data := range map[string]string{
-		"access.js":       mailJS + "\n" + tasksJS + "\n" + accessJS,
-		"credentials.js":  credentialsJS,
-		"devices.js":      nodePlanJS + diagnosticsJS + devicesJS,
-		"switch_ports.js": switchPortsJS,
-		"network.js":      networkJS,
-		"bond.js":         bondJS,
-		"qos.js":          qosCommandsJS + "\n" + qosFormJS,
+		"xterm/xterm.mjs":     xtermJS,
+		"xterm/addon-fit.mjs": xtermFitJS,
+		"terminal.js":         terminalJS,
+		"access.js":           mailJS + "\n" + tasksJS + "\n" + accessJS,
+		"credentials.js":      credentialsJS,
+		"devices.js":          nodePlanJS + diagnosticsJS + devicesJS,
+		"switch_ports.js":     switchPortsJS,
+		"network.js":          networkJS,
+		"bond.js":             bondJS,
+		"qos.js":              qosCommandsJS + "\n" + qosFormJS,
 	} {
 		m.HandleFunc("GET /"+path, protect(script(data)))
 	}

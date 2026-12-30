@@ -109,6 +109,7 @@ const account = (() => {
       "保存无损参数与预览仿真变更",
       "Save lossless settings and preview lab changes",
     ),
+    console: tr("Console · 通过控制器登录设备并执行任意命令", "Console · Sign in to devices and run arbitrary commands"),
     audit: tr("查看审计记录", "View audit records"),
   };
   const endpoint = "/api/v1/tokens";
@@ -289,6 +290,7 @@ const account = (() => {
     revoked: tr("已撤销", "Revoked"),
   };
   const grants = {
+    console: "Console",
     admin: tr("管理员（固定）", "Administrator (fixed)"),
     devices: tr("设备管理", "Inventory"), scan: tr("扫描设备", "Scan"),
     credential_export: tr("下载凭据", "Download credentials"),
@@ -632,6 +634,10 @@ const account = (() => {
     "credential.update": tr("更新凭据", "Update credential"),
     "credential.delete": tr("删除凭据", "Delete credential"),
     "device.qosCheck": tr("回读交换机无损配置", "Check switch QoS"),
+    "console.session": tr("终端会话", "Console session"),
+    "console.open": tr("终端会话", "Console session"),
+    "console.command": tr("CLI 命令", "CLI command"),
+    "console.close": tr("断开终端", "Close console"),
     "device.scan": tr("扫描设备", "Scan device"),
     "device.invite": tr("签发节点脚本", "Issue node scripts"),
     "device.join": tr("节点注册", "Register node"),
@@ -686,6 +692,7 @@ const account = (() => {
   }
   function auditFields(op) {
     const ok = op.Status >= 200 && op.Status < 300;
+    const pending = op.Action === "console.session" ? tr("已连接", "Connected") : tr("已提交", "Submitted");
     const actor = {
       admin: tr("本机管理员", "Administrator"),
       anonymous: tr("未认证", "Unauthenticated"),
@@ -700,7 +707,7 @@ const account = (() => {
       action: esc(actions[op.Action] || op.Action),
       target: esc(auditTarget(op)),
       time: esc(when(op.At)),
-      result: `<span class="${ok ? "validKey" : "failure"}">${op.Status === 202 ? tr("已提交", "Submitted") : ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
+      result: `<span class="${ok ? "validKey" : "failure"}">${op.Status === 202 ? pending : ok ? tr("成功", "Success") : tr("失败", "Failure")} · ${op.Status}</span>`,
     };
   }
 
@@ -720,6 +727,38 @@ const account = (() => {
     ];
     detail.innerHTML = `<div class="row prefTop"><h2 id="auditDetailTitle">${icon("history")}${tr("审计详情", "Audit details")} #${op.ID}</h2><button type="button" aria-label="${tr("关闭", "Close")}">${glyph("close")}</button></div>
       <dl>${fields.map(([key, value]) => `<dt>${key}</dt><dd>${value}</dd>`).join("")}</dl>`;
+    if (op.Action === "console.session" || op.Action === "console.open") {
+      const section = document.createElement("section");
+      section.className = "cliAudit";
+      section.innerHTML = `<strong>${tr("操作命令", "Commands")} · ${op.CommandCount || 0}</strong><pre></pre><button type="button" hidden>${tr("显示更多", "Show more")}</button>`;
+      detail.append(section);
+      const history = section.querySelector("pre"), more = section.querySelector("button");
+      let after = 0;
+      async function loadCommands() {
+        more.hidden = true;
+        try {
+          const response = await request(`/api/v1/operations?console=${op.ID}&after=${after}`, {cache: "no-store"});
+          if (!response.ok) throw Error();
+          const {Items, After} = await response.json();
+          if (!section.isConnected) return;
+          if (!after) history.textContent = "";
+          for (const item of Items) {
+            const stamp = new Date(item.At * 1000).toLocaleTimeString(uiLocale, {hour12:false});
+            history.append(stamp + "  " + item.Line + "\n");
+          }
+          after = After;
+          more.hidden = !after;
+        } catch {
+          more.textContent = tr("读取失败，重试", "Load failed. Retry");
+          more.hidden = false;
+        }
+      }
+      more.onclick = loadCommands;
+      if (op.CommandCount) {
+        history.textContent = tr("正在读取…","Loading…");
+        loadCommands();
+      } else history.textContent = tr("暂无操作命令", "No commands");
+    }
     detail.querySelector("button").onclick = () => detail.close();
     detail.showModal();
   }
@@ -738,7 +777,7 @@ const account = (() => {
     <option value="720">${tr("最近 30 天", "Last 30 days")}</option></select>
     <select name="group" aria-label="${tr("操作分类", "Category")}"><option value="">${tr("全部操作", "All actions")}</option>
     <option value="session">${tr("认证", "Authentication")}</option><option value="token">${tr("令牌管理", "Token management")}</option>
-    <option value="credential">${tr("凭据管理", "Credentials")}</option><option value="device">${tr("设备管理", "Devices")}</option><option value="config">${tr("参数配置", "Configuration")}</option><option value="lab">${tr("仿真变更", "Lab changes")}</option><option value="audit">${tr("审计访问", "Audit access")}</option></select>
+    <option value="console">${tr("设备终端 / CLI", "Console / CLI")}</option><option value="credential">${tr("凭据管理", "Credentials")}</option><option value="device">${tr("设备管理", "Devices")}</option><option value="config">${tr("参数配置", "Configuration")}</option><option value="lab">${tr("仿真变更", "Lab changes")}</option><option value="audit">${tr("审计访问", "Audit access")}</option></select>
     <select name="result" aria-label="${tr("结果", "Result")}"><option value="">${tr("全部结果", "All results")}</option><option value="ok">${tr("成功", "Success")}</option><option value="failed">${tr("失败", "Failure")}</option></select>
     <button class="add" type="submit">${glyph("reload")}${tr("查询", "Search")}</button></form>
     <div role="alert"></div><div id="auditRows"></div>
@@ -786,7 +825,7 @@ const account = (() => {
                   actor,
                   channel ? `${source}<br><small>${channel}</small>` : source,
                   `<button type="button" class="auditAction" aria-haspopup="dialog" aria-label="${tr("查看详情", "View details")} #${op.ID} · ${action}">${action}${glyph("next")}</button>`,
-                  target,
+                  op.CommandCount ? target + `<br><small>${tr("操作命令", "Commands")} · ${op.CommandCount}</small>` : target,
                   result,
                 ]);
               },

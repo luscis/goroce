@@ -110,22 +110,31 @@ const credentials = (() => {
   }
   function publicKey(root, { PublicKey, Fingerprint }, id) {
     const label = id ? `key-${id}` : "controller";
-    const command = `umask 077
+    const command = (options) => `umask 077
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh" &&
 touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys" &&
-{ grep -Fq -- '${PublicKey}' "$HOME/.ssh/authorized_keys" || printf '\\n%s\\n' 'restrict ${PublicKey} GoRoCE-${label}' >> "$HOME/.ssh/authorized_keys"; }`;
+{ grep -Fq -- '${PublicKey}' "$HOME/.ssh/authorized_keys" || printf '\\n%s\\n' '${options} ${PublicKey} GoRoCE-${label}' >> "$HOME/.ssh/authorized_keys"; }`;
     root.innerHTML = `<small>${esc(Fingerprint)}</small>
+ ${id ? `<label class="keyPTY"><input type="checkbox" data-pty>${tr("导入时允许 Console 分配终端（PTY）", "Allow Console PTY access on install")}</label>
+ <small data-pty-note hidden>${tr("仅对新导入的公钥生效。已安装时请核对指纹，仅将该行的 restrict 改为 restrict,pty。", "Only applies to new keys. For an installed key, verify its fingerprint and change restrict to restrict,pty on that line only.")}</small>` : ""}
  <div class="actions"><a class="peerLink" download="goroce-${label}.pub" href="data:text/plain;charset=utf-8,${encodeURIComponent(PublicKey + "\n")}">${tr("下载公钥", "Download public key")}</a><button type="button" ${id ? "" : 'id="copyInstall"'}>${tr("复制导入命令", "Copy install command")}</button></div>
  <pre ${id ? "" : 'id="installCommand"'} hidden></pre>`;
-    root.querySelector("button").onclick = async (e) => {
-      const btn = e.currentTarget,
-        fallback = root.querySelector("pre");
+    const btn = root.querySelector("button");
+    const fallback = root.querySelector("pre");
+    const pty = root.querySelector("[data-pty]");
+    if (pty) pty.onchange = () => {
+      root.querySelector("[data-pty-note]").hidden = !pty.checked;
+      fallback.hidden = true;
+      btn.textContent = tr("复制导入命令", "Copy install command");
+    };
+    btn.onclick = async () => {
+      const install = command(pty?.checked ? "restrict,pty" : "restrict");
       try {
-        await navigator.clipboard.writeText(command);
+        await navigator.clipboard.writeText(install);
         fallback.hidden = true;
         btn.textContent = tr("已复制", "Copied");
       } catch {
-        fallback.textContent = command;
+        fallback.textContent = install;
         fallback.hidden = false;
         btn.textContent = tr("请手动复制", "Copy manually");
       }

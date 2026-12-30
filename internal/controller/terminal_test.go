@@ -1,0 +1,452 @@
+package controller
+
+import (
+	"bufio"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/luscis/goroce/internal/driver"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+func TestCLIRecorder(t *testing.T) {
+	for _, tc := range []struct{ prompt, input, want string }{
+		{"\x1b[32mops@host:~$ \x1b[0m", "iX\x7fp addr\r\n", "ip addr"},
+		{"[leaf-GigabitEthernet0/0/1]", "discard\x15display this\r", "display this"},
+		{"leaf (config) # ", "show version\n", "show version"},
+		{"Password: ", "never-record-me\r", ""},
+		{"ops@node:~$ ", "df -h\r", "df -h"},
+		{"<leaf>", "local-user admin password simple example\r", hiddenCLI},
+		{"# ", "curl -H 'Authorization: Bearer abc'\r", hiddenCLI},
+		{"# ", "\x1b[A\r", hiddenCLI},
+		{"# ", strings.Repeat("x", maxCLI+1) + "\r", hiddenCLI},
+		{"$ ", "aborted\x03", ""},
+	} {
+		var c cliRecorder
+		for _, b := range []byte(tc.prompt) {
+			c.output([]byte{b})
+		}
+		var got []string
+		for _, b := range []byte(tc.input) {
+			got = append(got, c.input([]byte{b})...)
+		}
+		if strings.Join(got, "|") != tc.want {
+			t.Errorf("prompt %q got %q want %q", tc.prompt, got, tc.want)
+		}
+	}
+}
+
+func TestCLIComwareEcho(t *testing.T) {
+	var c cliRecorder
+	c.output([]byte("\r\r\n\x00<MSR3640>"))
+	c.input([]byte("dis\t"))
+	c.output([]byte("dis\r\r\n<MSR3640>display "))
+	c.input([]byte("clock"))
+	c.output([]byte("clock"))
+	if got := c.input([]byte("\r")); len(got) != 1 || got[0] != "display clock" {
+		t.Fatal(got)
+	}
+	c.output([]byte("\r\r\n<MSR3640>"))
+	c.input([]byte("dis\t"))
+	c.output([]byte("dis\r\r\n<MSR3640>display "))
+	if got := c.input([]byte("version\r")); len(got) != 1 || got[0] != "display version" {
+		t.Fatal(got)
+	}
+	c.output([]byte("\r\n<MSR3640>"))
+	c.input([]byte("\x1b[A"))
+	c.output([]byte("display version"))
+	c.input([]byte("\x1b[A"))
+	c.output([]byte("\r<MSR3640>display clock"))
+	if got := c.input([]byte("\r")); len(got) != 1 || got[0] != "display clock" {
+		t.Fatal(got)
+	}
+	for _, line := range []string{"display clock", "display clock", "password leaked"} {
+		c.output([]byte("\r\r\n<MSR3640>"))
+		c.input([]byte("\x1b[A"))
+		c.output([]byte(line))
+		want := line
+		if strings.HasPrefix(line, "password") {
+			want = hiddenCLI
+		}
+		if got := c.input([]byte("\r")); len(got) != 1 || got[0] != want {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestCLIRecorderPaste(t *testing.T) {
+	var c cliRecorder
+	c.output([]byte("ops@node:~$ "))
+	if got := c.input([]byte("\x1b[200~ip link show\x1b[201~")); len(got) != 0 {
+		t.Fatal("paste submitted without Enter")
+	}
+	if got := c.input([]byte("\r")); len(got) != 1 || got[0] != "ip link show" {
+		t.Fatal(got)
+	}
+	c.output([]byte("ops@node:~$ "))
+	if got := c.input([]byte("sudo -s\rprivate-login\r")); len(got) != 2 || got[0] != "sudo -s" || got[1] != hiddenCLI {
+		t.Fatal("unprompted input not protected")
+	}
+	c.output([]byte("ops@node:~$ "))
+	if got := c.input([]byte("echo gr1.1234567890." + strings.Repeat("a", 43) + "\r")); len(got) != 1 || got[0] != hiddenCLI {
+		t.Fatal("unmasked token")
+	}
+}
+
+func terminalLogin(t *testing.T, h http.Handler, token string) string {
+	t.Helper()
+	var who identity
+	qosCall(t, h, "POST", "session", token, nil, 200, &who)
+	return "Session " + who.Session
+}
+
+func terminalSocket(t *testing.T, base, auth string, req terminalRequest) *websocket.Conn {
+	t.Helper()
+	headers := http.Header{"Origin": {base}, "Authorization": {auth}}
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+base[4:]+"/console/devices/1", headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.Close() })
+	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	req.Cols, req.Rows = 110, 37
+	if err := ws.WriteJSON(req); err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Session string }
+	if err := ws.ReadJSON(&result); err != nil || result.Session == "" {
+		t.Fatal("terminal setup", err)
+	}
+	return ws
+}
+
+func terminalRead(t *testing.T, ws *websocket.Conn, want string) {
+	t.Helper()
+	var got string
+	for len(got) < len(want) {
+		kind, data, err := ws.ReadMessage()
+		if err != nil || kind != websocket.BinaryMessage {
+			t.Fatalf("reading %q: %v", want, err)
+		}
+		got += string(data)
+	}
+	if got != want {
+		t.Fatalf("received %q, want %q", got, want)
+	}
+}
+
+func TestTerminalPermissionAndTelnet(t *testing.T) {
+	i, h := testController(t)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var profile struct{ ID int64 }
+	qosCall(t, h, "POST", "credentials", scenarioToken, credentialInput{Name: "switch", User: "reader", Kind: "password", Secret: "vault-password"}, 201, &profile)
+	qosCall(t, h, "POST", "devices", scenarioToken, deviceInput{Name: "leaf-a0", Driver: driver.H3CComware, Target: listener.Addr().String(), CredentialID: profile.ID, AccessMethod: accessTelnet}, 200, nil)
+	issue := func(perms ...string) accessKey {
+		var key accessKey
+		qosCall(t, h, "POST", "tokens", scenarioToken, map[string]any{"Name": "ops", "Days": 2, "Permissions": perms}, 201, &key)
+		return key
+	}
+	console := issue("console")
+	login := terminalLogin(t, h, console.Token)
+	other := terminalLogin(t, h, issue("devices", "scan", "credentials", "apply", "audit").Token)
+	qosCall(t, h, "GET", "operations", console.Token, nil, 403, nil)
+	qosCall(t, h, "GET", "credentials", console.Token, nil, 403, nil)
+	for _, deny := range []struct{ origin, auth string }{
+		{srv.URL, other}, {"https://wrong.invalid", login}, {"", login}, {srv.URL, "Bearer " + console.Token},
+	} {
+		header := http.Header{"Origin": {deny.origin}, "Authorization": {deny.auth}}
+		ws, r, err := websocket.DefaultDialer.Dial("ws"+srv.URL[4:]+"/console/devices/1", header)
+		if err == nil {
+			ws.Close()
+			t.Fatal("unexpected terminal upgrade")
+		}
+		if r == nil || r.StatusCode != 403 {
+			t.Fatal(r, err)
+		}
+		r.Body.Close()
+	}
+	if _, err = i.terminalTarget(context.Background(), 1, terminalRequest{Protocol: "telnet"}); err == nil {
+		t.Fatal("missing plaintext confirmation")
+	}
+	if d, err := i.terminalTarget(context.Background(), 1, terminalRequest{Protocol: "ssh"}); err != nil || d.address != "127.0.0.1:22" {
+		t.Fatal(d.address, err)
+	}
+	ws := terminalSocket(t, srv.URL, login, terminalRequest{Protocol: "telnet", ConfirmPlaintext: true})
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	peer.SetDeadline(time.Now().Add(10 * time.Second))
+	peer.Write([]byte{255, 251, 1})
+	io.WriteString(peer, "Username: ")
+	terminalRead(t, ws, "Username: ")
+	var option [3]byte
+	if _, err := io.ReadFull(peer, option[:]); err != nil || option != [3]byte{255, 253, 1} {
+		t.Fatal(option, err)
+	}
+	r := bufio.NewReader(peer)
+	for _, step := range []struct{ in, out string }{
+		{"ops", "\r\nPassword: "}, {"private-login", "\r\n<leaf>"}, {"display interface", "\r\nprivate-output\r\n<leaf>"},
+	} {
+		for _, data := range []string{step.in, "\r"} {
+			if err := ws.WriteMessage(websocket.BinaryMessage, []byte(data)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if s, err := r.ReadString('\n'); err != nil || s != step.in+"\r\n" {
+			t.Fatal("Telnet input mismatch", err)
+		}
+		io.WriteString(peer, step.out)
+		terminalRead(t, ws, step.out)
+	}
+	var audit struct{ Items []operation }
+	qosCall(t, h, "GET", "operations?group=console", scenarioToken, nil, 200, &audit)
+	if len(audit.Items) != 1 || audit.Items[0].Action != "console.session" || audit.Items[0].CommandCount != 1 || !strings.Contains(audit.Items[0].Actor, "ops") || audit.Items[0].Status != 202 {
+		t.Fatal("incorrect CLI session", audit)
+	}
+	path := fmt.Sprintf("operations?console=%d", audit.Items[0].ID)
+	qosCall(t, h, "GET", path, console.Token, nil, 403, nil)
+	var history commandPage
+	qosCall(t, h, "GET", path, scenarioToken, nil, 200, &history)
+	if len(history.Items) != 1 || history.Items[0].Line != "display interface" || strings.Contains(fmt.Sprint(history.Items), "private-") {
+		t.Fatal("incorrect CLI audit")
+	}
+	qosCall(t, h, "PATCH", fmt.Sprintf("tokens/%d", console.ID), scenarioToken, map[string]any{"Permissions": []string{"scan"}}, 204, nil)
+	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseAbnormalClosure, websocket.ClosePolicyViolation) {
+		t.Fatal("socket remained active")
+	}
+	if _, err := r.ReadByte(); err != io.EOF {
+		t.Fatalf("peer not disconnected after permission removal: %v", err)
+	}
+}
+
+func TestConsoleHistory(t *testing.T) {
+	i, h := testController(t)
+	const target = "CLI-26d49f2065b657d9 · core-15-2 #59 · SSH 10.10.100.2:22"
+	// Older releases persisted separate events. Preserve the underlying rows.
+	for _, e := range []struct{ action, detail string }{{"open", ""}, {"command", " · display clock"}, {"command", " · [redacted]"}, {"close", " · 2s"}} {
+		if _, err := i.db.Exec("INSERT INTO operations(at,actor,action,target,status) VALUES(1,'ops',?,?,200)", "console."+e.action, target+e.detail); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := terminalAudit{db: i.db, actor: "ops", channel: "web", target: "CLI-ffffffffffffffff · core-15-2 #59"}
+	if err := a.begin(202); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.commands(strings.Fields(strings.Repeat("display-clock ", 201))); err != nil {
+		t.Fatal(err)
+	}
+	a.finish(200, 2*time.Second)
+	var list struct {
+		Items  []operation
+		Before int64
+	}
+	qosCall(t, h, "GET", "operations?group=console&q=clock&limit=1", scenarioToken, nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].CommandCount != 201 || list.Items[0].ID != a.id || list.Before != a.id || list.Items[0].Status != 200 {
+		t.Fatal(list)
+	}
+	qosCall(t, h, "GET", fmt.Sprintf("operations?group=console&before=%d", list.Before), scenarioToken, nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].CommandCount != 2 || list.Items[0].Target != target {
+		t.Fatal(list)
+	}
+	var page commandPage
+	qosCall(t, h, "GET", fmt.Sprintf("operations?console=%d", list.Items[0].ID), scenarioToken, nil, 200, &page)
+	if len(page.Items) != 2 || page.Items[0].Line != "display clock" || page.Items[1].Line != hiddenCLI {
+		t.Fatal(page)
+	}
+	path := fmt.Sprintf("operations?console=%d", a.id)
+	qosCall(t, h, "GET", path, scenarioToken, nil, 200, &page)
+	if len(page.Items) != 200 || page.After == 0 {
+		t.Fatal(len(page.Items), page.After)
+	}
+	qosCall(t, h, "GET", fmt.Sprintf("%s&after=%d", path, page.After), scenarioToken, nil, 200, &page)
+	if len(page.Items) != 1 || page.After != 0 {
+		t.Fatal(page)
+	}
+	qosCall(t, h, "GET", "operations?console=x", scenarioToken, nil, 400, nil)
+	qosCall(t, h, "GET", "operations?console=1&after=-1", scenarioToken, nil, 400, nil)
+}
+
+func TestTerminalAuditFailure(t *testing.T) {
+	i, h := testController(t)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, err = i.db.Exec(`INSERT INTO devices(id,name,driver,target,access_method) VALUES(1,'leaf','fakenos',?,'telnet');
+ CREATE TRIGGER fail_audit BEFORE INSERT ON console_commands
+ BEGIN SELECT RAISE(ABORT,'audit unavailable'); END`, listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := terminalSocket(t, srv.URL, terminalLogin(t, h, scenarioToken), terminalRequest{Protocol: "telnet", ConfirmPlaintext: true})
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	peer.SetDeadline(time.Now().Add(5 * time.Second))
+	io.WriteString(peer, "leaf# ")
+	terminalRead(t, ws, "leaf# ")
+	if err := ws.WriteMessage(websocket.BinaryMessage, []byte("show version\r")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(peer).ReadByte(); err != io.EOF {
+		t.Fatalf("expected disconnect before unaudited submission, got %v", err)
+	}
+}
+
+func TestTerminalSSH(t *testing.T) {
+	i, h := testController(t)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := listener.Addr().String()
+	file := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(file, []byte(knownhosts.Line([]string{target}, host.PublicKey())+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOROCE_SSH_KNOWN_HOSTS", file)
+	config := &ssh.ServerConfig{PasswordCallback: func(m ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+		if m.User() != "reader" || string(pass) != "test-only" {
+			return nil, fmt.Errorf("wrong credentials")
+		}
+		return nil, nil
+	}}
+	config.AddHostKey(host)
+	serve := func(denyPTY bool) {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(8 * time.Second))
+		c, chs, reqs, err := ssh.NewServerConn(conn, config)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		go ssh.DiscardRequests(reqs)
+		incoming, ok := <-chs
+		if !ok {
+			return
+		}
+		ch, requests, err := incoming.Accept()
+		if err != nil {
+			return
+		}
+		defer ch.Close()
+		for req := range requests {
+			switch req.Type {
+			case "pty-req":
+				if denyPTY {
+					req.Reply(false, nil)
+					continue
+				}
+				var p struct {
+					Term             string
+					Cols, Rows, X, Y uint32
+					Modes            string
+				}
+				if ssh.Unmarshal(req.Payload, &p) != nil || p.Cols != 110 || p.Rows != 37 {
+					return
+				}
+				req.Reply(true, nil)
+			case "shell":
+				req.Reply(true, nil)
+				io.WriteString(ch, "ops@node:~$ ")
+			case "window-change":
+				var size struct{ Cols, Rows, X, Y uint32 }
+				if ssh.Unmarshal(req.Payload, &size) != nil || size.Cols != 132 || size.Rows != 52 {
+					return
+				}
+				cmd, err := bufio.NewReader(ch).ReadString('\r')
+				if err != nil || cmd != "ip link\r" {
+					return
+				}
+				io.WriteString(ch, "ok\r\n")
+				return
+			}
+		}
+	}
+	var profile struct{ ID int64 }
+	qosCall(t, h, "POST", "credentials", scenarioToken, credentialInput{Name: "reader", User: "reader", Kind: "password", Secret: "test-only"}, 201, &profile)
+	qosCall(t, h, "POST", "devices", scenarioToken, deviceInput{Name: "node-01", Driver: driver.LinuxSSH, Target: target, CredentialID: profile.ID}, 200, nil)
+	if _, err := i.terminalTarget(context.Background(), 1, terminalRequest{Protocol: "telnet", ConfirmPlaintext: true}); err == nil {
+		t.Fatal("server allowed Telnet")
+	}
+	login := terminalLogin(t, h, scenarioToken)
+	go serve(true)
+	denied, _, err := websocket.DefaultDialer.Dial("ws"+srv.URL[4:]+"/console/devices/1", http.Header{"Origin": {srv.URL}, "Authorization": {login}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer denied.Close()
+	denied.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := denied.WriteJSON(terminalRequest{Protocol: "ssh", terminalSize: terminalSize{110, 37}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := denied.ReadMessage(); !websocket.IsCloseError(err, 4000) || err.(*websocket.CloseError).Text != "pty" {
+		t.Fatal("missing PTY diagnosis", err)
+	}
+	for _, mode := range []string{"linux-ssh", "h3c-comware7", "join"} {
+		req := terminalRequest{Protocol: "ssh"}
+		switch mode {
+		case "h3c-comware7":
+			_, err = i.db.Exec("UPDATE devices SET driver=? WHERE id=1", mode)
+		case "join":
+			_, err = i.db.Exec("UPDATE devices SET driver='linux-ssh', access_method='join' WHERE id=1; DELETE FROM device_credentials; INSERT INTO managed_nodes VALUES(1,'collector',?)", host.PublicKey().Marshal())
+			req.User, req.Password = "reader", "test-only"
+			t.Setenv("GOROCE_SSH_KNOWN_HOSTS", filepath.Join(t.TempDir(), "missing"))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		go serve(false)
+		ws := terminalSocket(t, srv.URL, login, req)
+		terminalRead(t, ws, "ops@node:~$ ")
+		if err := ws.WriteJSON(terminalSize{132, 52}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ws.WriteMessage(websocket.BinaryMessage, []byte("ip link\r")); err != nil {
+			t.Fatal(err)
+		}
+		terminalRead(t, ws, "ok\r\n")
+		ws.Close()
+	}
+}

@@ -20,7 +20,7 @@
 | `POST /tokens/{id}/rotate` | `rotate-token ID` | `rotate_token(id)` | admin | 仅轮转有效令牌，沿用原有效期长度和权限，旧令牌与对应会话立即失效。新令牌只返回一次 |
 | `POST /tokens/default/rotate` | `rotate-default-token -session -file -` | `rotate_default_token(body)` | admin 会话 | Token 为当前管理员令牌。写入控制器文件，新值仅返回一次，原会话全部失效 |
 | `DELETE /tokens/{id}` | `revoke-token ID` | `revoke_token(id)` | admin | 按 ID 撤销令牌 |
-| `GET /operations` | `list-operations` | `list_operations()` | audit | 查询 limit（1–25）、before、since、q、group、result（ok 或 failed） |
+| `GET /operations` | `list-operations` | `list_operations()` | audit | 查询 limit（1–25）、before、since、q、group、result（ok 或 failed）。单独传 `console=审计记录数字ID` 按顺序读取会话命令，每页最多 200 条。将非零的 `After` 作为 `after` 继续查询 |
 
 ## 任务中心
 

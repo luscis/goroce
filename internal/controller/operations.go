@@ -16,7 +16,21 @@ const operationSchema = `
 CREATE TABLE IF NOT EXISTS operations(
  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
  actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, status INTEGER NOT NULL,
- source TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '');`
+ source TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS console_commands(
+ id INTEGER PRIMARY KEY, operation INTEGER NOT NULL, at INTEGER NOT NULL, line TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS console_by_operation ON console_commands(operation,id);
+CREATE INDEX IF NOT EXISTS legacy_console_open ON operations(substr(target,1,20))
+ WHERE action='console.open';
+CREATE INDEX IF NOT EXISTS legacy_console_command ON operations(substr(target,1,20))
+ WHERE action='console.command';
+-- Read older per-command events through their original opening row.
+-- Leave the original audit trail intact.
+CREATE VIEW IF NOT EXISTS legacy_console_commands AS
+ SELECT o.id AS operation,c.id,c.at,substr(c.target,length(o.target)+4) AS line
+ FROM operations o JOIN operations c ON substr(c.target,1,20)=substr(o.target,1,20)
+ WHERE o.action='console.open' AND c.action='console.command'
+ AND substr(c.target,1,length(o.target)+3)=o.target||' · ';`
 
 // Databases created before source tracking keep their original rows.
 func ensureOperationSources(db *sql.DB) error {
@@ -69,6 +83,7 @@ type operation struct {
 	Source, Channel       string
 	Actor, Action, Target string
 	Status                int
+	CommandCount          int `json:",omitempty"`
 }
 
 type operationKey struct{}
@@ -126,13 +141,24 @@ func record(db *sql.DB, action string, next http.HandlerFunc) http.HandlerFunc {
 
 func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if q.Has("console") {
+		a.consoleHistory(w, r)
+		return
+	}
 	before, err := strconv.ParseInt(q.Get("before"), 10, 64)
 	term, group, result := strings.TrimSpace(q.Get("q")), q.Get("group"), q.Get("result")
 	if (q.Has("before") && (err != nil || before <= 0)) || len(term) > 256 || len(group) > 32 || (result != "" && result != "ok" && result != "failed") {
 		http.Error(w, "无效审计筛选条件", 400)
 		return
 	}
-	query := "SELECT id,at,actor,action,target,status,source,channel FROM operations WHERE 1=1"
+	query := `SELECT id,at,actor,action,target,status,source,channel,
+ CASE action
+ WHEN 'console.session' THEN (SELECT count(*) FROM console_commands WHERE operation=o.id)
+ WHEN 'console.open' THEN (SELECT count(*) FROM legacy_console_commands WHERE operation=o.id)
+ ELSE 0 END
+ FROM operations o WHERE (action NOT IN ('console.command','console.close')
+ OR NOT EXISTS(SELECT 1 FROM operations parent WHERE parent.action='console.open'
+ AND substr(parent.target,1,20)=substr(o.target,1,20) AND substr(o.target,1,length(parent.target)+3)=parent.target||' · '))`
 	args := []any{}
 	if q.Has("since") {
 		since, err := strconv.ParseInt(q.Get("since"), 10, 64)
@@ -157,8 +183,12 @@ func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 		query += " AND status NOT BETWEEN 200 AND 299"
 	}
 	if term != "" {
-		query += " AND instr(lower(actor||' '||action||' '||target||' '||source||' '||channel),lower(?))>0"
-		args = append(args, term)
+		query += ` AND (instr(lower(actor||' '||action||' '||target||' '||source||' '||channel),lower(?))>0
+ OR (action='console.session' AND EXISTS(
+ SELECT 1 FROM console_commands WHERE operation=o.id AND instr(lower(line),lower(?))>0))
+ OR (action='console.open' AND EXISTS(
+ SELECT 1 FROM legacy_console_commands WHERE operation=o.id AND instr(lower(line),lower(?))>0)))`
+		args = append(args, term, term, term)
 	}
 	const maxPageSize = 25
 	pageSize := maxPageSize
@@ -186,7 +216,7 @@ func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		var op operation
-		if rows.Scan(&op.ID, &op.At, &op.Actor, &op.Action, &op.Target, &op.Status, &op.Source, &op.Channel) != nil {
+		if rows.Scan(&op.ID, &op.At, &op.Actor, &op.Action, &op.Target, &op.Status, &op.Source, &op.Channel, &op.CommandCount) != nil {
 			fail()
 			return
 		}
@@ -194,6 +224,53 @@ func (a accessControl) operations(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows.Err() != nil {
 		fail()
+		return
+	}
+	json.NewEncoder(w).Encode(page)
+}
+
+// Command data is loaded only when an auditor opens a session.
+type commandEntry struct {
+	ID, At int64
+	Line   string
+}
+type commandPage struct {
+	Items []commandEntry
+	After int64
+}
+
+func (a accessControl) consoleHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, err := strconv.ParseInt(q.Get("console"), 10, 64)
+	after, cursorErr := strconv.ParseInt(q.Get("after"), 10, 64)
+	if err != nil || id <= 0 || q.Has("after") && (cursorErr != nil || after < 0) {
+		http.Error(w, "无效的终端审计编号", 400)
+		return
+	}
+	const limit = 200
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id,at,line FROM console_commands WHERE operation=? AND id>?
+ UNION ALL SELECT id,at,line FROM legacy_console_commands WHERE operation=? AND id>?
+ ORDER BY id LIMIT ?`, id, after, id, after, limit+1)
+	if err != nil {
+		http.Error(w, "审计记录读取失败", 500)
+		return
+	}
+	defer rows.Close()
+	page := commandPage{Items: []commandEntry{}}
+	for rows.Next() {
+		if len(page.Items) == limit {
+			page.After = page.Items[limit-1].ID
+			break
+		}
+		var item commandEntry
+		if rows.Scan(&item.ID, &item.At, &item.Line) != nil {
+			http.Error(w, "审计记录读取失败", 500)
+			return
+		}
+		page.Items = append(page.Items, item)
+	}
+	if rows.Err() != nil {
+		http.Error(w, "审计记录读取失败", 500)
 		return
 	}
 	json.NewEncoder(w).Encode(page)

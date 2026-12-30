@@ -13,9 +13,38 @@ import (
 
 // An empty command requests an interactive switch terminal.
 func SSHStream(ctx context.Context, address string, config *ssh.ClientConfig, command string) (net.Conn, io.Writer, io.Reader, error) {
-	conn, err := new(net.Dialer).DialContext(ctx, "tcp", address)
+	conn, session, err := openSession(ctx, address, config)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	in, err := session.StdinPipe()
+	if err != nil {
+		conn.Close()
+		return nil, nil, nil, err
+	}
+	out, err := session.StdoutPipe()
+	if err != nil {
+		conn.Close()
+		return nil, nil, nil, err
+	}
+	if command != "" {
+		err = session.Start(command)
+	} else if err = session.RequestPty("vt100", 48, 256, ssh.TerminalModes{}); err == nil {
+		err = session.Shell()
+	}
+	if err != nil {
+		conn.Close()
+		return nil, nil, nil, err
+	}
+	return conn, in, out, nil
+}
+
+func openSession(ctx context.Context, address string, config *ssh.ClientConfig) (net.Conn, *ssh.Session, error) {
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, nil, err
 	}
 	ready := false
 	defer func() {
@@ -29,34 +58,18 @@ func SSHStream(ctx context.Context, address string, config *ssh.ClientConfig, co
 	conn.SetDeadline(deadline)
 	c, ch, req, err := ssh.NewClientConn(conn, address, config)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	client := ssh.NewClient(c, ch, req)
 
 	session, err := client.NewSession()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
-	in, err := session.StdinPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	out, err := session.StdoutPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if command != "" {
-		err = session.Start(command)
-	} else if err = session.RequestPty("vt100", 48, 256, ssh.TerminalModes{}); err == nil {
-		err = session.Shell()
-	}
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	go keepSSHAlive(client)
 	ready = true
-	return conn, in, out, nil
+	return conn, session, nil
 }
 
 func aliasStream(ctx context.Context, target, command string, publicKeyOnly bool) (io.Writer, io.Reader, func(), error) {

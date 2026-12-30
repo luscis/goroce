@@ -669,6 +669,8 @@ dialog.lldpDialog { width:min(780px,94vw);max-height:90dvh }
 .labelParts :focus { position:relative;z-index:1 }
 #labelHint { overflow-wrap:anywhere }
 dialog textarea {width:100%;min-width:0;resize:vertical;padding:10px;border-radius:7px;color:var(--heading);background:var(--inset);border:1px solid var(--control);font:13px/1.5 var(--mono)}
+.publicKey .keyPTY {display:flex;align-items:center;gap:6px;font-size:13px}
+.publicKey .keyPTY input {width:auto;margin:0}
 .publicKey pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
 #preferences:has(.keyList) { width:min(1080px,95vw) }
 .keyList { display:grid;grid-template-columns:minmax(0,1fr);gap:12px }
@@ -1227,3 +1229,37 @@ dialog.switchCommandDialog[open] {
 #taskPanel .taskRow { padding:14px 8px;display:grid;gap:6px;border-top:1px solid var(--edge);overflow-wrap:anywhere }
 #taskPanel .row,#taskPanel .actions { justify-content:space-between;flex-wrap:wrap }
 #taskPanel .failure { white-space:pre-wrap }
+
+dialog.deviceTerminal[open] {
+  display:flex;flex-direction:column;width:min(1100px,96vw);height:min(780px,92dvh);
+  padding:0;overflow:hidden
+}
+dialog.deviceTerminal.expanded {width:100%;height:100%;max-width:none;max-height:none;margin:0;border-radius:0}
+.deviceTerminal [hidden] {display:none!important}
+.deviceTerminal form {display:flex;align-items:end;flex-wrap:wrap;padding:14px 20px;gap:12px;overflow:auto}
+.deviceTerminal form label {font-size:12px;color:var(--secondary)}
+.deviceTerminal form input:not([type=checkbox]) {width:160px;min-height:35px}
+.deviceTerminal form [data-warning] {display:flex;align-items:center;width:100%;color:#fcbf84}
+.deviceTerminal .terminalMeta,.deviceTerminal footer {
+  display:flex;align-items:center;gap:12px;padding:10px 20px;color:var(--secondary);font-size:12px;flex-wrap:wrap
+}
+.deviceTerminal .terminalMeta {border-top:1px solid var(--edge)}
+.deviceTerminal .terminalMeta code {color:#acd2ff;overflow-wrap:anywhere}
+.deviceTerminal .terminalMeta button {margin-left:auto}
+.deviceTerminal .terminalScreen {flex:1;min-height:0;background:#0b1017;padding:12px;overflow:hidden}
+.deviceTerminal .terminalScreen textarea {padding:0;border:0;min-height:0;resize:none}
+.deviceTerminal .terminalScreen .xterm {height:100%}
+.deviceTerminal footer {position:static;margin:0;border-top:1px solid var(--edge)}
+
+.deviceTerminal .actionIcon {
+  width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round
+}
+.deviceTerminal :is(h2,footer) .actionIcon {color:var(--accent)}
+
+#auditDetail:has(.cliAudit) {width:min(740px,94vw)}
+#auditDetail .cliAudit {padding:0 20px 20px}
+#auditDetail .cliAudit pre {
+  margin:10px 0 0;max-height:32dvh;overflow:auto;white-space:pre-wrap;
+  overflow-wrap:anywhere;font:13px/1.7 var(--mono);user-select:text
+}
+#auditDetail .cliAudit button {margin-top:8px}

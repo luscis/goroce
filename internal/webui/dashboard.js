@@ -1,4 +1,5 @@
 const iconPaths = {
+  terminal: "M3 4h18v16H3zM6 8l4 4-4 4m6 0h6",
   assets: "M12 2 22 7V17L12 22 2 17V7Z M2 7l10 5 10-5 M12 12v10 M7 4.5l10 5v4",
   search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
   cpu: "M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",
