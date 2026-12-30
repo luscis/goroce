@@ -4,7 +4,7 @@
 
 GoRoCE is a platform for automated monitoring of data center RoCE networks.
 
-![GoRoCE dual-plane topology plan with 32 servers and 16 switches](docs/images/topology.png)
+![GoRoCE 3D dual-plane topology showing 32 servers connected to 8 spines through 8 leaf switches](docs/images/topology.en.png)
 
 ## When to use GoRoCE
 
@@ -12,7 +12,7 @@ GoRoCE is a platform for automated monitoring of data center RoCE networks.
 - **Investigate performance issues.** Check port rates, drops, and PFC alerts by environment in **Live performance**. **All environments** combines the results. Each environment has its own congestion detection and path analysis.
 - **Verify changes.** Plan bonds, VLANs, MTUs, and IP addresses. Compare ECN and PFC targets with device readings. Rehearse approval, execution, and rollback in the lab and review the audit log.
 
-## Explore a dual-plane fabric
+## Explore a dual-plane fabric in 3D
 
 The sample runs without physical network equipment. With Go 1.23 or later installed, run these commands from the repository root.
 
@@ -22,7 +22,13 @@ go build -o ./goroce ./cmd/goroce
 ./goroce serve -inventory examples/pilot.yaml -db goroce-demo.db
 ```
 
-Open the [local console](http://127.0.0.1:8080/login) and follow **Get your initial token** to sign in. In **Topology**, select `sender-01` to see how its two NICs connect to planes A and B.
+Open the [local console](http://127.0.0.1:8080/login) and follow **Get your initial token** to sign in. **Topology** opens in 3D on your first visit. Drag left or right to rotate the view. Select `sender-01` to highlight the links from its two NICs to planes A and B.
+
+To reproduce the screenshot, stop the demo and load the [32-server plan](examples/lab-32x16.yaml). Open **Topology** in **3D** and click **Horizontal**.
+
+```sh
+./goroce serve -inventory examples/lab-32x16.yaml -db goroce-lab.db
+```
 
 ## Connect devices and discover the topology
 

@@ -4,7 +4,7 @@
 
 GoRoCE 是面向数据中心的 RoCE 网络自动化监控平台。
 
-![GoRoCE 双平面拓扑规划，包含 32 台服务器和 16 台交换机](docs/images/topology.png)
+![GoRoCE 3D 双平面拓扑，展示 32 台服务器经 8 台 Leaf 接入 8 台 Spine 的链路](docs/images/topology.png)
 
 ## 使用场景
 
@@ -12,7 +12,7 @@ GoRoCE 是面向数据中心的 RoCE 网络自动化监控平台。
 - **性能排障** · 在「实时性能」按环境查看真机端口速率、丢弃和 PFC 告警。选择「全部环境」可汇总各环境的结果。拥塞判定和路径溯源在各环境内独立进行。
 - **配置变更** · 规划 Bond、VLAN、MTU 和 IP 地址，对比 ECN、PFC 的目标值与设备读数。在仿真环境中演练审批、执行和回滚，通过审计记录追溯操作。
 
-## 体验双平面拓扑
+## 体验 3D 双平面拓扑
 
 无需连接真实设备。安装 Go 1.23 或更高版本后，在仓库根目录运行以下命令。
 
@@ -22,7 +22,13 @@ go build -o ./goroce ./cmd/goroce
 ./goroce serve -inventory examples/pilot.yaml -db goroce-demo.db
 ```
 
-打开[本地控制台](http://127.0.0.1:8080/login)，按「获取初始令牌」的提示登录。在「拓扑」中选择 `sender-01`，查看它的两张网卡如何分别连接到 A、B 两个平面。
+打开[本地控制台](http://127.0.0.1:8080/login)，按「获取初始令牌」的提示登录。首次打开「拓扑」时默认显示立体视图。左右拖动可旋转视角，选择 `sender-01` 可高亮两张网卡分别通往 A、B 平面的链路。
+
+要复现上图，先停止示例服务，再加载 [32 台服务器的规划](examples/lab-32x16.yaml)。打开「拓扑」，在立体视图中点击「横向」。
+
+```sh
+./goroce serve -inventory examples/lab-32x16.yaml -db goroce-lab.db
+```
 
 ## 接入设备并发现拓扑
 
