@@ -227,13 +227,13 @@ Administrators can manage tokens with the following API calls.
 
 Approving, executing, and rolling back lab changes require separate role tokens.
 
-#### Limit a token by device type and permission label
+#### Limit a token by permission label or device
 
 1. As administrator, filter **Switches** or **Servers** by environment, select devices and choose **Permission labels**. Enter comma-separated labels to replace the selection’s labels or explicitly clear them. Environment labels stay unchanged.
-2. Under **Settings → Tokens & permissions**, create or edit a token. Set **Device scope** to **Selected switches or routers** or **Selected servers**. Choose permission labels, individual devices or both. Search by environment, device, address or label and check the device count before saving.
-3. With **Selected servers**, choosing `Ops` and server #12 covers servers with the exact label `Ops` plus server #12. Switches with the same label remain outside the scope. Labels work across environments. Use distinct labels or select devices directly to constrain access to one environment.
+2. Under **Settings → Tokens & permissions**, create or edit a token. Set **Device scope** to **Selected devices**. Choose permission labels, individual devices or both. Search by environment, device, address or label and check the device count before saving.
+3. Selecting `Ops` once grants access to all enrolled switches, routers and servers with that exact label. Selecting server #12 as well includes it even if it lacks the label. Labels work across environments. Use distinct labels or select devices directly to constrain access to one environment.
 
-LLDP and environment changes do not grant access. Scope and label changes take effect on the next request. Queued writes recheck access before execution and open terminals recheck every five seconds. Rotation preserves the scope. Existing global tokens retain their global scope. Previously scoped tokens continue to match only switches and routers.
+LLDP and environment changes do not grant access. Scope and label changes take effect on the next request. Queued writes recheck access before execution and open terminals recheck every five seconds. Rotation preserves the scope. Existing global tokens retain their global scope. Legacy tokens keep their original scope. Check the device count before saving them in the editor, as saving applies labels across device types.
 
 For scoped tokens, `devices` allows renaming and deleting existing records. Connection targets and credentials stay fixed. Scans, port configuration, QoS, apply and Console still require their respective permissions. Driver restrictions still apply. Global credentials, audit, lab controls and fabric monitoring are unavailable. Use `scan` for individual diagnostics.
 

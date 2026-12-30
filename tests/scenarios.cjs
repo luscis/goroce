@@ -142,6 +142,7 @@ const cards = Number(n),
           return box.width === 16 && box.right < caption.left &&
             Math.abs(box.top + box.height / 2 - caption.top - caption.height / 2) < 2;
         }));
+        assert.equal(await loc('#permissionChoices option[value="switch-only"]').count(),1);
         const field = loc("#permissionEditor [name=labels]");
         if (clearing) {
           await loc("#permissionEditor .clearLabels span").click();
@@ -156,27 +157,24 @@ const cards = Number(n),
       await page.click("#settings");
       await page.click("#openAccess");
       await page.click("#newKey");
-      await page.fill("#keyEditor [name=Name]","server-ops");
+      await page.fill("#keyEditor [name=Name]","shared-ops");
       await page.check("#keyEditor [value=scan]");
       await page.check("#keyEditor [value=devices]");
       const scope = loc('#keyEditor [name=scope]');
-      await scope.selectOption("server");
-      assert.equal(await loc("#deviceScope [name=device]").count(),3);
-      assert.equal(await loc('#deviceScope [value="switch-only"]').count(),0);
+      assert.equal(await scope.locator("option").count(),2);
+      await scope.selectOption("limited");
+      assert.equal(await loc("#deviceScope [name=device]").count(),4);
+      for (const label of ["ops","switch-only","server-only"])
+        assert.equal(await loc(`#deviceScope [name=label][value="${label}"]`).count(),1);
       await page.check('#deviceScope [name=label][value=ops]');
-      assert.match(await loc("#deviceScope [role=status]").innerText(), /2 台/);
-      await scope.selectOption("switch");
-      assert.equal(await loc("#deviceScope [name=device]").count(),1);
-      assert.equal(await loc("#deviceScope :checked").count(),0);
-      await scope.selectOption("server");
-      assert(await loc('#deviceScope [name=label][value=ops]').isChecked());
+      assert.match(await loc("#deviceScope [role=status]").innerText(), /3 台/);
       await page.click("#keyEditor [type=submit]");
       const issued = await page.inputValue("#issuedToken");
       await page.click("#doneKey");
-      const row = loc("#keyRows tbody tr").filter({hasText:"server-ops"});
-      assert.match(await row.innerText(),/服务器 · ops/);
+      const row = loc("#keyRows tbody tr").filter({hasText:"shared-ops"});
+      assert.match(await row.innerText(),/\bops\b/);
       await row.locator("[data-grant]").click();
-      assert.equal(await scope.inputValue(),"server");
+      assert.equal(await scope.inputValue(),"limited");
       assert(await loc('#deviceScope [name=label][value=ops]').isChecked());
       const scoped = await browser.newPage({baseURL:base});
       try {
@@ -186,6 +184,10 @@ const cards = Number(n),
         await scoped.click("#loginForm [type=submit]");
         await scoped.locator('[data-select="2"]').waitFor();
         assert.equal(await scoped.locator("[data-select]").count(),2);
+        assert.equal(await scoped.locator("#tagPermissions").count(),0);
+        await scoped.goto("/switches");
+        await scoped.locator('[data-select="1"]').waitFor();
+        assert.equal(await scoped.locator("[data-select]").count(),1);
         assert.equal(await scoped.locator("#tagPermissions").count(),0);
         await scoped.goto("/servers?id=2&tab=planning");
         await scoped.locator(".nodePlan").waitFor();

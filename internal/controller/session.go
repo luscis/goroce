@@ -251,7 +251,7 @@ func (a accessControl) watchStream(ctx context.Context, who identity, permission
 				if err != nil || raw != who.DeviceScope.encode() {
 					return
 				}
-				if who.DeviceScope != nil && !who.DeviceScope.allows(ctx, a.db, deviceID) {
+				if who.DeviceScope != nil && !who.DeviceScope.allows(ctx, a.db, deviceID, false) {
 					return
 				}
 			}

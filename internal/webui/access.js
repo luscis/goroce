@@ -122,17 +122,10 @@ const account = (() => {
   };
   const limitedScopes = {
     devices: tr("修改设备编号和删除设备", "Rename and delete devices"),
-    network: tr("保存交换机端口配置", "Save switch port settings"),
-    qos: tr("保存交换机无损参数", "Save switch QoS settings"),
-    apply: tr("下发端口或无损配置（另需扫描和对应配置权限）", "Apply port or QoS settings with scan and configuration permissions"),
+    network: tr("保存网卡、Bond、交换机端口、VLAN 和地址", "Save NIC, bond, switch port, VLAN and IP settings"),
+    qos: tr("保存设备无损参数", "Save device QoS settings"),
+    apply: tr("下发端口、Bond 或无损配置（另需扫描和对应配置权限）", "Apply port, bond or QoS settings with scan and configuration permissions"),
   };
-  const serverScopes = {
-    ...limitedScopes,
-    network: tr("保存服务器网卡、Bond、VLAN 和地址", "Save server NICs, bonds, VLANs and addresses"),
-    qos: tr("保存服务器无损参数", "Save server QoS settings"),
-    apply: scopes.apply,
-  };
-  const scopeGrants = kind => kind === "server" ? serverScopes : limitedScopes;
   const endpoint = "/api/v1/tokens";
   const defaultName = tr("默认管理员令牌", "Default administrator token");
   const rotateDefaultPath = "/default/rotate";
@@ -196,18 +189,17 @@ const account = (() => {
   }
   const scopeLabel = tr("设备范围", "Device scope");
   const allDevices = tr("全部设备", "All devices");
-  const kindLabel = kind => kind === "server" ? tr("服务器", "Servers") : tr("交换机或路由器", "Switches or routers");
   const scopeSummary = scope => scope
-    ? [kindLabel(scope.Kind), ...(scope.PermissionLabels || []), ...(scope.IDs || []).map(id => "#" + id)].join(" · ")
+    ? [...(scope.PermissionLabels || []), ...(scope.IDs || []).map(id => "#" + id)].join(" · ")
     : allDevices;
   async function edit(key) {
     const generation = epoch;
     const response = await request("/api/v1/devices");
     if (!response.ok) throw Error(await errorText(response));
-    const devices = await response.json();
+    const inventory = (await response.json()).filter(d => d.Driver === "linux-ssh" || switchDrivers.includes(switchModel(d.Driver)));
     if (generation !== epoch || !dialog.open) return;
     const scope = key?.DeviceScope;
-    const initialKind = scope ? scope.Kind || "switch" : "all";
+    const labels = [...new Set([...inventory.flatMap(d => d.PermissionLabels || []), ...(scope?.PermissionLabels || [])])].sort();
     const search = tr("搜索环境、设备、地址或权限标签", "Search environment, device, address or permission label");
     const body = $("#prefBody");
     body.innerHTML = `<form id="keyEditor">${
@@ -227,15 +219,20 @@ const account = (() => {
   <small>${tr("仅授予勾选的权限。设备录入后自动扫描还需扫描权限。", "Only selected permissions are granted. Automatic scans also require scan access.")}</small>
   <label>${scopeLabel}<select name="scope">
     <option value="all">${allDevices}</option>
-    <option value="switch" ${initialKind === "switch" ? "selected" : ""}>${tr("指定交换机或路由器", "Selected switches or routers")}</option>
-    <option value="server" ${initialKind === "server" ? "selected" : ""}>${tr("指定服务器", "Selected servers")}</option>
+    <option value="limited" ${scope ? "selected" : ""}>${tr("指定设备", "Selected devices")}</option>
   </select></label>
   <fieldset id="deviceScope" hidden>
     <legend>${tr("权限标签与设备", "Permission labels and devices")}</legend>
-    <small>${tr("匹配任一标签或直接勾选即可授权。标签随设备更新。仅能管理已接入设备，不含全局凭据、审计和整网监控。", "Grant access by any matching label or by device. Label membership updates automatically. Global credentials, audit and fabric monitoring are excluded.")}</small>
-    <div class="scopeLabels"></div>
+    <small>${tr("交换机、路由器和服务器共用权限标签。匹配任一标签或直接勾选即可授权。仅能管理已接入设备，不含全局凭据、审计和整网监控。", "Switches, routers and servers share labels. Grant access by any matching label or by device. Global credentials, audit and fabric monitoring are excluded.")}</small>
+    ${scope?.Kind ? `<strong>${tr("此令牌沿用旧版设备范围。保存后，标签将匹配所有类型的设备，请核对授权台数。", "This token uses a legacy scope. Saving will match labels across all device types. Check the device count first.")}</strong>` : ""}
+    <div class="scopeLabels">${labels.map(label =>
+      `<label><input type="checkbox" name="label" value="${esc(label)}" ${scope?.PermissionLabels?.includes(label) ? "checked" : ""}>${esc(label)}</label>`
+    ).join("") || `<small>${tr("可在交换机或服务器列表中添加权限标签。", "Add permission labels in the switch or server list.")}</small>`}</div>
     <input type="search" placeholder="${search}" aria-label="${search}">
-    <div class="scopeDevices"></div>
+    <div class="scopeDevices">${inventory.map(d =>
+      `<label><input type="checkbox" name="device" value="${d.ID}" ${scope?.IDs?.includes(d.ID) ? "checked" : ""}>
+      <span>${esc(deviceLabel(d.Name))} · #${d.ID}<small>${esc([d.Environment, d.Target, ...(d.PermissionLabels || [])].filter(Boolean).join(" · "))}</small></span></label>`
+    ).join("")}</div>
     <small role="status"></small>
   </fieldset>
   <div role="alert"></div><div class="actions"><button class="add" type="submit">${key ? tr("保存权限", "Save permissions") : tr("生成令牌", "Generate token")}</button><button id="cancelKey" type="button">${tr("取消", "Cancel")}</button></div></form>`;
@@ -256,31 +253,10 @@ const account = (() => {
     };
     const picker = $("#deviceScope");
     const selectedScope = data => ({
-      Kind: data.get("scope"),
       IDs: data.getAll("device").map(Number),
       PermissionLabels: data.getAll("label"),
     });
-    let inventory = [], choices = [];
-    const drafts = new Map();
-    if (scope) drafts.set(initialKind, scope);
-    let activeKind;
-    function showChoices(kind) {
-      if (kind === activeKind) return;
-      if (activeKind) drafts.set(activeKind, selectedScope(new FormData(form)));
-      activeKind = kind;
-      const saved = drafts.get(kind);
-      inventory = devices.filter(d => kind === "server" ? d.Driver === "linux-ssh" : switchDrivers.includes(switchModel(d.Driver)));
-      const labels = [...new Set([...inventory.flatMap(d => d.PermissionLabels || []), ...(saved?.PermissionLabels || [])])].sort();
-      picker.querySelector(".scopeLabels").innerHTML = labels.map(label =>
-        `<label><input type="checkbox" name="label" value="${esc(label)}" ${saved?.PermissionLabels?.includes(label) ? "checked" : ""}>${esc(label)}</label>`
-      ).join("") || `<small>${tr("可在对应的设备列表中添加权限标签。", "Add permission labels in the corresponding device list.")}</small>`;
-      picker.querySelector(".scopeDevices").innerHTML = inventory.map(d =>
-        `<label><input type="checkbox" name="device" value="${d.ID}" ${saved?.IDs?.includes(d.ID) ? "checked" : ""}>
-        <span>${esc(deviceLabel(d.Name))} · #${d.ID}<small>${esc([d.Environment, d.Target, ...(d.PermissionLabels || [])].filter(Boolean).join(" · "))}</small></span></label>`
-      ).join("");
-      choices = [...picker.querySelectorAll("[name=device]")];
-      filter.value = "";
-    }
+    const choices = [...picker.querySelectorAll("[name=device]")];
     const filter = picker.querySelector("[type=search]");
     function updateScope() {
       const selected = selectedScope(new FormData(form));
@@ -297,12 +273,10 @@ const account = (() => {
     }
     picker.onchange = filter.oninput = updateScope;
     function changeScope() {
-      const kind = form.elements.scope.value;
-      const limited = kind !== "all";
-      if (limited) showChoices(kind);
+      const limited = form.elements.scope.value === "limited";
       picker.hidden = !limited;
       for (const input of permissions) {
-        input.nextElementSibling.textContent = (limited && scopeGrants(kind)[input.value]) || scopes[input.value];
+        input.nextElementSibling.textContent = (limited && limitedScopes[input.value]) || scopes[input.value];
         input.disabled = limited && ["credentials", "credential_export", "audit"].includes(input.value);
         if (input.disabled) input.checked = false;
       }
@@ -318,7 +292,7 @@ const account = (() => {
       run(async () => {
         if (!Permissions.length)
           throw Error(tr("至少选择一项权限", "Select at least one permission"));
-        const DeviceScope = data.get("scope") !== "all" ? selectedScope(data) : { All: true };
+        const DeviceScope = data.get("scope") === "limited" ? selectedScope(data) : { All: true };
         if (!DeviceScope.All && !DeviceScope.IDs.length && !DeviceScope.PermissionLabels.length)
           throw Error(tr("请选择权限标签或设备", "Select a permission label or device"));
         if (key) {
@@ -517,7 +491,7 @@ const account = (() => {
     open("key", title, '<div role="alert"></div>');
     run(showAllKeys);
   };
-  const permissions = user.Permissions.map((p) => (user.DeviceScope && scopeGrants(user.DeviceScope.Kind)[p]) || scopes[p] || p).join(" · ") + (user.DeviceScope ? " · " + scopeLabel + " · " + scopeSummary(user.DeviceScope) : "");
+  const permissions = user.Permissions.map((p) => (user.DeviceScope && limitedScopes[p]) || scopes[p] || p).join(" · ") + (user.DeviceScope ? " · " + scopeLabel + " · " + scopeSummary(user.DeviceScope) : "");
   $("#openLogin").innerHTML =
     svg("M10 4H4v16h6M9 12h12m-5-5 5 5-5 5") +
     tr("退出登录", "Sign out") +
@@ -582,8 +556,8 @@ const account = (() => {
     节点名称或管理地址无效或重复: "Invalid or duplicate node name or address.",
     设备名称或接入目标冲突: "Device name or target already in use.",
     超出令牌的设备授权范围: "Outside the device scope of this token",
-    "请检查设备类型、设备编号和权限标签": "Check the device type, IDs and permission labels",
-    请选择有效且不重复的同类设备: "Select distinct devices of the same type",
+    请检查设备编号和权限标签: "Check device IDs and permission labels",
+    请选择有效且不重复的设备: "Select valid, distinct devices",
     请选择设备并填写有效的权限标签: "Select devices and enter valid permission labels",
     令牌没有此操作的权限:
       "This token does not have permission for this action.",

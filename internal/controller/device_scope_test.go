@@ -36,7 +36,7 @@ func TestDeviceScope(t *testing.T) {
 		qosCall(t, h, "PUT", "devices/permission-labels", token, map[string]any{"Devices": ids, "PermissionLabels": labels}, code, nil)
 	}
 	tag(scenarioToken, []int{1}, []string{"red", " ops "}, 204)
-	tag(scenarioToken, []int{1, 4}, []string{"wrong"}, 400)
+	tag(scenarioToken, []int{1, 99}, []string{"wrong"}, 400)
 	tag(scenarioToken, []int{2}, []string{"ops", " ops"}, 400)
 	tag(scenarioToken, []int{1, 1}, []string{"ops"}, 400)
 	tag(scenarioToken, []int{2}, nil, 400)
@@ -51,7 +51,7 @@ func TestDeviceScope(t *testing.T) {
 		return key
 	}
 	perms := []string{"devices", "scan", "console", "network", "qos", "apply"}
-	for _, invalid := range []deviceScope{{}, {IDs: []int64{4}}, {IDs: []int64{9}}, {All: true, IDs: []int64{1}}, {PermissionLabels: []string{" "}}, {PermissionLabels: []string{"red", "red"}}} {
+	for _, invalid := range []deviceScope{{}, {IDs: []int64{1, 1}}, {IDs: []int64{9}}, {All: true, IDs: []int64{1}}, {PermissionLabels: []string{" "}}, {PermissionLabels: []string{"red", "red"}}} {
 		issue(invalid, perms, 400)
 	}
 	scope := deviceScope{IDs: []int64{3}, PermissionLabels: []string{"ops"}}
@@ -206,7 +206,7 @@ func TestScopedDiagnosticHistory(t *testing.T) {
 func TestServerDeviceScope(t *testing.T) {
 	i, h := testController(t)
 	if _, err := i.db.Exec(`INSERT INTO devices(name,driver,target,access_method,snapshot) VALUES
-    ('leaf-1','fakenos','switch','ssh',NULL),
+    ('leaf-1','fakenos','switch','ssh','{"Interfaces":[{"Name":"Eth1/1"}]}'),
     ('node-1','linux-ssh','192.0.2.3','join','{"Interfaces":[{"Name":"eth0"}]}'),
     ('node-2','linux-ssh','second','ssh',NULL),
     ('node-3','linux-ssh','third','ssh',NULL)`); err != nil {
@@ -224,7 +224,7 @@ func TestServerDeviceScope(t *testing.T) {
 		}
 		scenarioBrowser(t, ui, "permission-labels", "2", "1")
 	}
-	tag([]int{2, 3}, []string{"ops"})
+	tag([]int{1, 2, 3}, []string{"ops"})
 	permissions := []string{"devices", "network", "scan", "qos", "apply"}
 	issue := func(s deviceScope, code int) accessKey {
 		t.Helper()
@@ -242,8 +242,11 @@ func TestServerDeviceScope(t *testing.T) {
 	} {
 		issue(scope, 400)
 	}
-	legacy := issue(deviceScope{PermissionLabels: []string{"ops"}}, 201)
-	key := issue(deviceScope{Kind: "server", PermissionLabels: []string{"ops"}, IDs: []int64{4}}, 201)
+	mixed := issue(deviceScope{IDs: []int64{1, 4}}, 201)
+	key := issue(deviceScope{PermissionLabels: []string{"ops"}}, 201)
+	if key.DeviceScope == nil || key.DeviceScope.Kind != "" {
+		t.Fatal("expected a shared label scope")
+	}
 	check := func(token string, ids ...int64) {
 		t.Helper()
 		var assets []asset
@@ -257,8 +260,10 @@ func TestServerDeviceScope(t *testing.T) {
 			t.Fatalf("got %v want %v", got, ids)
 		}
 	}
-	check(legacy.Token, 1)
-	check(key.Token, 2, 3, 4)
+	check(mixed.Token, 1, 4)
+	check(key.Token, 1, 2, 3)
+	qosCall(t, h, "GET", "devices/1/ports", key.Token, nil, 200, nil)
+	qosCall(t, h, "GET", "network?id=4&name=node-3", key.Token, nil, 403, nil)
 	qosCall(t, h, "GET", "network?id=2&name=node-1", key.Token, nil, 200, nil)
 	qosCall(t, h, "GET", "network?id=1&name=leaf-1", key.Token, nil, 403, nil)
 	qosCall(t, h, "POST", "qos/apply?id=1", key.Token, nil, 403, nil)
@@ -273,10 +278,34 @@ func TestServerDeviceScope(t *testing.T) {
     (?,'scope','config.apply','leaf-1','succeeded',1,1),(?,'scope','config.apply','node-12','succeeded',1,2)`, key.ID, key.ID); err != nil {
 		t.Fatal(err)
 	}
-	qosCall(t, h, "GET", "tasks/1", key.Token, nil, 404, nil)
+	qosCall(t, h, "GET", "tasks/1", key.Token, nil, 200, nil)
 	qosCall(t, h, "GET", "tasks/2", key.Token, nil, 200, nil)
 	tag([]int{2, 3}, []string{})
-	check(key.Token, 4)
+	check(key.Token, 1)
+	tag([]int{1}, []string{})
+	check(key.Token)
+	check(mixed.Token, 1, 4)
+	qosCall(t, h, "GET", "tasks/1", key.Token, nil, 404, nil)
+	qosCall(t, h, "POST", "devices/1/scan", key.Token, nil, 403, nil)
 	qosCall(t, h, "GET", "tasks/2", key.Token, nil, 404, nil)
 	qosCall(t, h, "POST", "devices/2/scan", key.Token, nil, 403, nil)
+}
+
+func TestLegacyDeviceScope(t *testing.T) {
+	for raw, server := range map[string]bool{
+		`{"PermissionLabels":["ops"]}`:                 false,
+		`{"Kind":"switch","PermissionLabels":["ops"]}`: false,
+		`{"Kind":"server","PermissionLabels":["ops"]}`: true,
+	} {
+		scope, err := decodeScope(raw)
+		if err != nil || scope.encode() != raw {
+			t.Fatalf("legacy scope %s changed: %v", raw, err)
+		}
+		for _, mode := range []string{"fakenos", "linux-ssh"} {
+			d := asset{Driver: mode, PermissionLabels: []string{"ops"}}
+			if scope.matches(d) != (server == (mode == "linux-ssh")) {
+				t.Fatalf("unexpected legacy grant %s for %s", raw, mode)
+			}
+		}
+	}
 }

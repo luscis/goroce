@@ -1454,7 +1454,7 @@ function mountDevices(initial, signal, groups) {
   function editPermissionLabels(picked) {
     const labels = d => (d.PermissionLabels || []).join(", ");
     const mixed = picked.some(d => labels(d) !== labels(picked[0]));
-    const choices = [...new Set(devices.filter(d => d.Driver.startsWith("linux-") === isServer).flatMap(d => d.PermissionLabels || []))].sort();
+    const choices = [...new Set(devices.flatMap(d => d.PermissionLabels || []))].sort();
     popup("key", permissionTitle, `<form id="permissionEditor">
       <strong>${tr(`已选 ${picked.length} 台设备`, `${picked.length} devices selected`)}</strong>
       <small>${esc(picked.slice(0, 4).map(d => deviceLabel(d.Name)).join(" · "))}${picked.length > 4 ? " …" : ""}</small>

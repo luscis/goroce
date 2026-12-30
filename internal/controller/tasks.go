@@ -213,10 +213,16 @@ func (q *taskQueue) list(w http.ResponseWriter, r *http.Request) {
 		query += " AND owner=?"
 		args = append(args, who.tokenID)
 	}
-	if who.DeviceScope != nil {
-		query += ` AND device_id IN (SELECT id FROM devices WHERE (driver=?)=? AND (id IN (SELECT value FROM json_each(?, '$.IDs'))
+	if scope := who.DeviceScope; scope != nil {
+		query += " AND device_id IN (SELECT id FROM devices WHERE "
+		if scope.Kind != "" {
+			query += "(driver=?)=? AND "
+			args = append(args, driver.LinuxSSH, scope.Kind == "server")
+		}
+		query += `(id IN (SELECT value FROM json_each(?, '$.IDs'))
 		 OR EXISTS (SELECT 1 FROM json_each(permission_labels) WHERE value IN (SELECT value FROM json_each(?, '$.PermissionLabels')))))`
-		args = append(args, driver.LinuxSSH, who.DeviceScope.kind() == "server", who.DeviceScope.encode(), who.DeviceScope.encode())
+		raw := scope.encode()
+		args = append(args, raw, raw)
 	}
 	if detail {
 		query += " AND id=?"
