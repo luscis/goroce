@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate five independently validated 2,048-HCA plans and an editable BOM."""
+"""Compare five 2,048-HCA plans and size dual-Pod expansion to 8,192 HCAs."""
 import argparse
 import csv
 import json
@@ -61,7 +61,7 @@ def measure(folder):
     return bom, metrics
 
 
-def workbook(path, data):
+def workbook(path, data, reports):
     with xlsxwriter.Workbook(path) as book:
         title = book.add_format(dict(bg_color="#112E46", font_color="white", font_size=15,
                                      bold=True, valign="vcenter", indent=1))
@@ -122,19 +122,72 @@ def workbook(path, data):
                 sh.merge_range(i, 0, i, end, text, note)
 
 
+        sh = book.add_worksheet("单台接口与扩容")
+        sh.hide_gridlines(2)
+        sh.set_landscape()
+        sh.fit_to_pages(1, 1)
+        sh.set_default_row(23)
+        sh.set_column("A:H", 12)
+        sh.set_column("I:I", 67)
+        sh.freeze_panes(3, 2)
+        sh.merge_range("A1:I1", "03   /   单台接口与双 Pod 扩容上限 · 8,192 张物理 HCA", title)
+        sh.set_row(0, 36)
+        sh.merge_range("A2:I2", "按可同时启用的接口计数。GoRoCE 每卡双口，跨 Pod 单向收敛比保持 2:1。面板笼位与端口拆分能力需另核。", note)
+        sh.write_row(2, 0, ["方案", "HCA", "设备", "台数", "单台口数", "已用", "空闲", "额定 Tb/s", "接口编号、对端、数量与速率"], header)
+        i = 3
+        for (name, cards), report in reports.items():
+            cfg = report["layout"]
+            rates = {"leaf": cfg["down"]*cfg["access_rate"]+cfg["spines"]*cfg["fabric_rate"],
+                     "spine": cfg["spine_down"]*cfg["fabric_rate"]+cfg["cores"]*cfg["core_rate"],
+                     "core": cfg["core_ports"]*cfg["core_rate"]}
+            for spec in report["port_specs"]:
+                sh.write(i, 0, name, label)
+                sh.write(i, 1, cards, number)
+                sh.write(i, 2, spec["role"].title(), label)
+                sh.write_row(i, 3, [spec[k] for k in ("count","ports","used","free")], number)
+                sh.write(i, 7, rates[spec["role"]]/1000, rate)
+                sh.write(i, 8, spec["port_spec"], note)
+                i += 1
+        sh.autofilter(2, 0, i-1, 8)
+        i += 1
+        sh.write_row(i, 0, ["方案", "HCA", "Leaf", "Spine", "Core", "交换机", "本地400G", "跨区400G", "跨 Pod 单向理论上限 · 正常 / 单 Core 故障 / 单侧故障"], header)
+        for (name, cards), report in reports.items():
+            if report["pods"] != 2:
+                continue
+            i += 1
+            switches = report["switches"]
+            links = report["links"]
+            cross = report["inter_pod"]["links"]
+            local = links["spine-core"] + links["core-core"] - cross
+            sh.write(i, 0, name, label)
+            sh.write_row(i, 1, [cards, *switches.values(), sum(switches.values()), local, cross], number)
+            bw = report["core_egress_gbps"]
+            sh.write(i, 8, "   /   ".join(f"{bw[k]/1000:g} Tb/s" for k in
+                     ("both_planes", "total_after_core_loss", "total_after_plane_loss")), note)
+        sh.merge_range(i+1, 0, i+1, 8, "2,048 卡时每台 GoRoCE Spine 的 33–64 口空闲。4,096 卡若沿用 4 个 400G 上联，出口仍为 102.4 Tb/s，收敛比为 4:1。", note)
+        sh.merge_range(i+2, 0, i+2, 8, "8,192 卡时每台 Spine 需 128 个 100G 下联与 16 个 400G 上联。额定值为单台所有接口单向速率之和，单位 Tb/s。", note)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="New directory for all five plans")
     parser.add_argument("--goroce", type=Path)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
-    data = {}
-    for name, spec in MODELS.items():
-        folder = args.out/name
-        cmd = [sys.executable, ROOT/"examples/ai-topologies.py", "--model", *spec,
-               "--nodes", "256", "--hcas-per-node", "8", "--out", folder]
-        if args.goroce:
-            cmd.extend(["--goroce", args.goroce])
-        subprocess.run(cmd, check=True)
-        data[name] = measure(folder)
-    workbook(args.out/"goroce-2048.xlsx", data)
+    data, reports = {}, {}
+    for cards, spine in [(2048, None), (4096, "64x100G+8x400G"), (8192, "128x100G+16x400G")]:
+        for name, spec in MODELS.items():
+            if spine and spec[0] != "goroce":
+                continue
+            folder = args.out/str(cards)/name if spine else args.out/name
+            cmd = [sys.executable, ROOT/"examples/ai-topologies.py", "--model", *spec,
+                   "--hcas", str(cards), "--hcas-per-node", "8", "--out", folder]
+            if spine:
+                cmd.extend(["--spine", spine])
+            if args.goroce:
+                cmd.extend(["--goroce", args.goroce])
+            subprocess.run(cmd, check=True)
+            reports[name, cards] = json.loads((folder/"summary.json").read_text())
+            if not spine:
+                data[name] = measure(folder)
+    workbook(args.out/"goroce-2048.xlsx", data, reports)

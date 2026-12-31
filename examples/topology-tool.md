@@ -6,7 +6,7 @@
 
 ## 先检查，再导出
 
-GoRoCE1 的双 Pod 规模可用 `--model goroce --nodes 256` 复现，结果与 `--profile goroce` 的独立规划一致。`--showcase` 默认使用 GoRoCE1。要复现原来的集中 Core 接线，在 `--model goroce`、`--profile goroce` 或 `--showcase` 后增加 `--inter-pod core-spine`。以下采用每 Pod 128 台八卡服务器的 GoRoCE 规划，跨 Pod 通信只经 Core。每台 Leaf 有 64 个 100G 端口，Spine 有 64 个 100G 下联和 4 个 400G 上联，Core 有 64 个 400G 端口。
+GoRoCE1 的双 Pod 规模可用 `--model goroce --nodes 256` 复现，结果与 `--profile goroce` 的独立规划一致。`--showcase` 同时输出两种 GoRoCE、HPN、ROFT 和 Rail-only，对应 8083 的五套环境。指定 `--showcase --inter-pod core-core` 或 `--showcase --inter-pod core-spine` 则只保留一种 GoRoCE，沿用四套环境的设备名和地址。要复现原来的集中 Core 接线，在 `--model goroce`、`--profile goroce` 或 `--showcase` 后增加 `--inter-pod core-spine`。以下采用每 Pod 128 台八卡服务器的 GoRoCE 规划，跨 Pod 通信只经 Core。每台 Leaf 有 64 个 100G 端口，Spine 有 64 个 100G 下联和 4 个 400G 上联，Core 有 64 个 400G 端口。
 
 ```sh
 python3 examples/ai-topologies.py --model goroce --nodes 256 \
@@ -22,11 +22,28 @@ JSON 的 `planes` 表示全部 Pod 的物理平面数，`planes_per_pod` 和 `la
 
 两条命令的规模一致。预期为 每 Pod 1,024 张物理卡，全网 2,048 张卡、4,096 个接入口、128 台 Leaf、128 台 Spine、16 台 Core、8,960 条物理链路和 10,240 条 eBGP 邻接。GoRoCE2 为 8 台 Core、8,704 条物理链路和 8,192 条 eBGP 邻接。详见[扩容与施工比较](../docs/goroce-comparison.md)。跨 Pod 单向出口正常时为 102.4 Tb/s，单台 Core 故障后 89.6 Tb/s，整平面故障后 51.2 Tb/s。以上是双平面合计的理论值。
 
+## 双 Pod 扩到 8,192 卡
+
+GoRoCE1 和 GoRoCE2 的规划上限均为双 Pod 合计 8,192 张物理 HCA。按 8 卡计算每 Pod 最多 512 台服务器。按服务器数输入时也检查上限。省略 Spine 规格时，4,096 卡及以下使用 64×100G + 4×400G，超过 4,096 卡使用 128×100G + 16×400G。显式指定的设备规格始终按原值校验。
+
+```sh
+# 保持跨区 2:1，4,096 卡需要增加上联
+python3 examples/ai-topologies.py --model goroce --hcas 4096 --spine 64x100G+8x400G --check-only
+
+# 终期两种接线各生成一套，独立加载
+for mode in core-core core-spine; do
+  python3 examples/ai-topologies.py --model goroce --inter-pod "$mode" --hcas 8192 \
+    --leaf 64x100G --spine 128x100G+16x400G --core 64x400G --out "build/8192-$mode"
+done
+```
+
+每台 Leaf 用 32 个 100G 口接 HCA，32 个 100G 口接 Spine。终期每台 Spine 共 144 个可用接口，1–128 接 Leaf，129–144 接 Core。每台 Core 1–32 接本地 Spine，33–64 接对端 Core 或远端 Spine。见[单台接口和分期采购](../docs/goroce-comparison.md#单台接口规格)。
+
 ## 模型和输入
 
 | 模型 | 接线规则 | 省略规格时的 Leaf | 省略规格时的 Spine |
 |---|---|---|---|
-| `goroce`（兼容 `dual-pod-ha`） | 四个 Pod 平面，每卡双口分接本地 A/B，跨 Pod 经同侧 Core | 64×100G | 64×100G + 4×400G |
+| `goroce`（兼容 `dual-pod-ha`） | 四个 Pod 平面，每卡双口分接本地 A/B，跨 Pod 经同侧 Core | 64×100G | ≤4,096 卡用 64×100G + 4×400G，更大规模用 128×100G + 16×400G |
 | `hpn` | 单 Pod，每卡双口分接 A/B，端口独立寻址 | 64×100G | 32×100G |
 | `roft` | 单 Pod 单平面，每卡单口，同轨分组 | 64×100G | 32×100G |
 | `rail-only` | 单层，每轨一台专用 Leaf，全部端口接服务器 | 64×100G | 无 |
@@ -64,11 +81,11 @@ python3 examples/ai-topologies.py --model rail-only --nodes 64 \
 | 文件 | 用途 |
 |---|---|
 | `plan.yaml` | 可由 `goroce check -inventory` 或 `goroce serve -inventory` 读取的规划 |
-| `switches.csv` | 逐台交换机的角色、平面、Pod、端口总数、已用数和剩余数 |
+| `switches.csv` | 逐台交换机的角色、平面、Pod、端口总数、已用数和剩余数，以及 `port_spec` 中的端口范围、对端、数量和速率 |
 | `cabling.csv` | 每根物理线一行，含端口、速率以及接入侧 Rail、VLAN、IP 和网关 |
 | `bgp.csv` | 每条 eBGP 邻接一行，含 VRF、两端 IP、ASN、端口和物理线速。Rail-only 无邻居，跳过此文件 |
 | `failover.csv` | 双端口模型每张卡一行，列出 A/B 的网口、IP、Leaf 和网段。还含同一业务 /32 和双侧 ARP 代理 MAC。单 Pod 的远端 Pod 网段为空 |
-| `summary.json` | 规模、物理接线数量、收敛比、双 Pod 的故障带宽及 GoRoCE 复核结果，速率字段使用 Gb/s |
+| `summary.json` | 规模、按单台规格和使用量分组的 `port_specs`、物理接线数量、收敛比、双 Pod 的故障带宽及 GoRoCE 复核结果，速率字段使用 Gb/s |
 
 每个路由型 Leaf 独占一个子网，GoRoCE 和 HPN 的接入子网只连接网关与 HCA，Leaf–Spine 使用独立无标签 /31。ROFT 仍在接入子网内配置 Spine SVI。大规模时可采用四字节私有 ASN。地址和设备名用于独立规划，不应直接拼接多个自定义结果。IP、VLAN、ASN、网卡名及 GPU 亲和性需与现场核对。物理线速不按 VRF 数重复累计，链路预算无法证明实际 BGP、ECMP 或 RDMA 恢复能力。详见[双端切换与负载验收](ai-topologies.md#双端切换与负载验收)。
 

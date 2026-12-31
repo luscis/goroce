@@ -179,6 +179,8 @@
 
 #### 双 Pod 的 VLAN 与 eBGP 设计
 
+双 Pod 合计最多规划 8,192 张物理 HCA。保持跨区 2:1 时，终期每台 Leaf 需 64 × 100G，每台 Spine 需 128 × 100G 下联和 16 × 400G 上联，每台 Core 需 64 × 400G。详见[分期单台接口规格](goroce-comparison.md#后续扩容)。
+
 下文以 GoRoCE2 集中 Core 为例。GoRoCE1 在两区分别部署 Core，只允许同侧 Core 互联。参见[五方案比较、施工与扩容](goroce-comparison.md)。
 
 拓扑图用 **Z 表示 Pod，P 表示平面，R 表示轨道**。Z1 下并列 Z1-PA、Z1-PB，Z2 下并列 Z2-PA、Z2-PB。选择 `Z2-R0` 会同时显示 Z2 两个平面的 R0，继续选择 `Z2-PA` 可只看 A 侧。选择跨 Pod 的服务器对时，先返回全网视图。
@@ -232,7 +234,7 @@ flowchart LR
 
 **业务 IP 跟随物理卡。** 每侧 Leaf 为绑定端口上有效的邻居发布同一业务 /32。控制器按规划模拟邻居学习、失效撤路和代理应答。设备侧仍需实现并验证邻居事件、双侧 ARP、主机选路和故障恢复。参见[同 IP 主机路由与邻居接管](../examples/ai-topologies.md#同-ip-主机路由与邻居接管)。
 
-**8083 的容量口径。** 每 Pod 每平面接入 102.4 Tb/s，跨 Pod 出口 51.2 Tb/s，收敛比 2:1。两组跨 Pod 路径正常合计 102.4 Tb/s，失去一台 Core 后 89.6 Tb/s，失去一个 Pod 平面后 51.2 Tb/s。1,024 张 HCA 的 HPN、ROFT、Rail-only 单 Pod 用于同规模对照。Rail-only 每轨需要一台 128 口交换机，端点流量只在同轨内转发。详见[四套对照环境](../examples/ai-topologies.md#四套对照环境)。
+**8083 的容量口径。** 每 Pod 每平面接入 102.4 Tb/s，跨 Pod 出口 51.2 Tb/s，收敛比 2:1。两组跨 Pod 路径正常合计 102.4 Tb/s，失去一台 Core 后 89.6 Tb/s，失去一个 Pod 平面后 51.2 Tb/s。1,024 张 HCA 的 HPN、ROFT、Rail-only 单 Pod 用于同规模对照。Rail-only 每轨需要一台 128 口交换机，端点流量只在同轨内转发。详见[五套对照环境](../examples/ai-topologies.md#五套对照环境)。
 
 #### 双 Pod 的优势、缺陷与改进顺序
 

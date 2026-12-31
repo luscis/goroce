@@ -144,8 +144,8 @@ func checkAIEnvironments(t *testing.T, flag string) {
 	if flag == "--combined" {
 		want["leaf-a51201"], want["leaf-a204801"], want["core-01"] = 304, 352, 706
 	} else {
-		want["core-ha-a01"], want["leaf-rail-01"] = 528, 136
-		if len(p.Hosts) != 640 || len(p.Switches) != 472 || len(p.Uplinks) != 7936 {
+		want["core-g1-a01"], want["core-ha-a01"], want["leaf-rail-01"] = 528, 520, 136
+		if len(p.Hosts) != 896 || len(p.Switches) != 736 || len(p.Uplinks) != 12544 {
 			t.Fatal("unexpected showcase size")
 		}
 		perPod := map[string]int{}
@@ -156,7 +156,7 @@ func checkAIEnvironments(t *testing.T, flag string) {
 		for _, h := range p.Hosts {
 			perPod[leafPod[h.Connections[0].Leaf]] += h.Spec.HCAs
 		}
-		if len(perPod) != 5 {
+		if len(perPod) != 7 {
 			t.Fatal(perPod)
 		}
 		for _, n := range perPod {

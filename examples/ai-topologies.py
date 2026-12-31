@@ -15,6 +15,7 @@ from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+MAX_GOROCE_HCAS = 8192
 # Defaults preserve the independent demo inventories, including switch capacities.
 PROFILES = {
     "roft": (128, "64x100G", "32x100G"),
@@ -92,6 +93,9 @@ def size(model, nodes, rails, leaf, spine, core=None, leaf_up=None, spine_up=Non
     require(pods == 2 or inter_pod is None, "--inter-pod 仅适用于双 Pod")
     planes = 2 if model in ("hpn", "dual-pod-ha") else 1
     require(nodes > 0 and rails > 0, "服务器数和每台 HCA 数必须为正数")
+    if pods == 2:
+        require(nodes*rails <= MAX_GOROCE_HCAS,
+                f"GoRoCE 双 Pod 合计最多 {MAX_GOROCE_HCAS} 张物理 HCA，当前 {nodes*rails} 张")
     if planes == 2:
         require(nodes*rails < 2**20, "双端口业务 /32 地址池不足")
     require(nodes % pods == 0, f"{model} 采用对称分组，服务器数 {nodes} 必须能被 {pods} 整除")
@@ -157,11 +161,14 @@ def size(model, nodes, rails, leaf, spine, core=None, leaf_up=None, spine_up=Non
     return layout
 
 
-def generate(cfg, combined=False, custom=False):
+def generate(cfg, combined=False, custom=False, extra_pair=False):
     name = cfg.model
     prefix = {"roft": "roft-", "hpn": "hpn-", "dual-pod-ha": "ha-", "rail-only": "rail-"}[name] if combined else ""
     pool = {"roft": 162, "hpn": 163}.get(name, 160) if combined else 160
     vlan_start = {"roft": 1301, "hpn": 1401}.get(name, 1101) if combined else 1101
+    # The five-model showcase keeps the original ha- (Core2Spine) identifiers.
+    if extra_pair:
+        prefix, pool, vlan_start = "g1-", 166, 1801
     switches, uplinks, hosts, networks = [], [], [], []
     rated = custom or cfg.planes == 2
     peers = [["vrf", "local", "local_as", "local_ip", "remote", "remote_as",
@@ -185,7 +192,7 @@ def generate(cfg, combined=False, custom=False):
             field += f", remotepod: pod-{prefix}02"
         if role == "leaf" and cfg.planes == 2:
             index = len(proxy)+1
-            proxy[device] = f"02:47:{cfg.pods:02x}:00:{index//256:02x}:{index%256:02x}"
+            proxy[device] = f"02:47:{cfg.pods:02x}:{int(extra_pair):02x}:{index//256:02x}:{index%256:02x}"
             field += f', proxymac: "{proxy[device]}"'
         switches.append(f"  - {{name: {device}, role: {role}, plane: {plane}, "
                         f"ports: {count}, naming: nexus-nxos{field}}}")
@@ -236,7 +243,7 @@ def generate(cfg, combined=False, custom=False):
                     wire(spine, local, core, remote, cfg.core_rate, plane)
                     for rail in range(cfg.rails):
                         link = ((bank*cfg.spines+j)*cfg.cores+k)*cfg.rails+rail
-                        ip = IPv4Address("10.161.0.0") + 2*link
+                        ip = IPv4Address("10.167.0.0" if extra_pair else "10.161.0.0") + 2*link
                         peers.append([f"{plane}-R{rail}", spine, spine_as, ip, core,
                                       65000 if direct else 65000+p, ip+1, 31, 3000+rail, local, remote, cfg.core_rate])
             for rail in range(cfg.rails):
@@ -266,7 +273,7 @@ def generate(cfg, combined=False, custom=False):
                         networks.append(f"    gateway: {net[1]}")
                     networks.append(f"    spines: [{', '.join(spines)}]")
                     if cfg.planes == 2:
-                        start = IPv4Address("10.170.0.0" if cfg.cores else "10.171.0.0") + idx*cfg.spines*2
+                        start = IPv4Address("10.172.0.0" if extra_pair else "10.170.0.0" if cfg.cores else "10.171.0.0") + idx*cfg.spines*2
                         networks.append("    leafips:")
                         networks.extend(f"      {spine}: {start+2*j}" for j, spine in enumerate(spines))
                     if spines:
@@ -300,7 +307,7 @@ def generate(cfg, combined=False, custom=False):
                 pair = [node, rail, f"hca-{rail}"]
                 service = ""
                 if cfg.planes == 2:
-                    base = IPv4Address("10.192.0.0" if cfg.cores else "10.176.0.0")
+                    base = IPv4Address("10.193.0.0" if extra_pair else "10.192.0.0" if cfg.cores else "10.176.0.0")
                     service = base + (p*local_nodes+i)*cfg.rails + rail + 1
                 binding = f", serviceip: {service}" if service else ""
                 for side in range(cfg.planes):
@@ -342,12 +349,20 @@ def examples(args):
     if args.combined:
         hca = runpy.run_path(str(Path(__file__).with_name("hca-plans.py")))
         parts = [hca["sections"](cards, pods, True) for cards, pods in [(2, 1), (8, 1), (8, 2)]]
-    for profile in ([args.profile] if args.profile else NAMES):
-        name = "dual-pod-ha" if profile == "goroce" else profile
+    both = args.showcase and not args.inter_pod
+    profiles = [args.profile] if args.profile else list(NAMES)
+    if both:
+        profiles.append("goroce1")
+    for profile in profiles:
+        extra_pair = profile == "goroce1"
+        name = "dual-pod-ha" if profile == "goroce" or extra_pair else profile
         nodes, leaf, spine = (SHOWCASE if args.showcase or profile == "goroce" else PROFILES)[name]
         label = "goroce" if (args.showcase and name == "dual-pod-ha") else profile
-        cfg = size(name, nodes, 8, leaf, spine, inter_pod=args.inter_pod if name == "dual-pod-ha" else None)
-        sections, peers, _, pairs, _ = generate(cfg, combined)
+        mode = args.inter_pod if name == "dual-pod-ha" else None
+        if both and name == "dual-pod-ha":
+            label, mode = ("goroce1", "core-core") if extra_pair else ("goroce2", "core-spine")
+        cfg = size(name, nodes, 8, leaf, spine, inter_pod=mode)
+        sections, peers, _, pairs, _ = generate(cfg, combined, extra_pair=extra_pair)
         if combined:
             parts.append(sections)
         elif args.profile:
@@ -361,12 +376,34 @@ def examples(args):
                 write_csv(args.csv_dir / (label+"-failover.csv"), pairs)
     if combined:
         print("name: hca-examples")
-        print("dualplanepods: [pod-hpn-01, pod-ha-01, pod-ha-02]")
+        extra = ", pod-g1-01, pod-g1-02" if both else ""
+        print(f"dualplanepods: [pod-hpn-01, pod-ha-01, pod-ha-02{extra}]")
         print("railonlypods: [pod-rail-01]")
         for section in parts[0]:
             print(section + ":")
             for part in parts:
                 print("\n".join(part[section]))
+
+
+def port_spec(cfg, role, pod):
+    """Describe installed port banks in the same order as the wiring plan."""
+    direct = cfg.inter_pod == "core-spine"
+    if role == "leaf":
+        banks = [(cfg.down, cfg.access_rate, "HCA"), (cfg.spines, cfg.fabric_rate, "Spine")]
+    elif role == "spine":
+        peer = "跨区 Z1 Core" if direct and pod.endswith("02") else "本地 Core"
+        banks = [(cfg.spine_down, cfg.fabric_rate, "Leaf"), (cfg.cores, cfg.core_rate, peer)]
+    else:
+        peer = "跨区 Z2 Spine" if direct else "跨区同侧 Core"
+        banks = [(cfg.spines, cfg.core_rate, "本地 Spine"), (cfg.spines, cfg.core_rate, peer),
+                 (cfg.core_ports-2*cfg.spines, cfg.core_rate, "预留")]
+    end = 0
+    specs = []
+    for count, rate, peer in banks:
+        if count:
+            specs.append(f"{end+1}–{end+count} {peer} {count}×{rate}G")
+            end += count
+    return " / ".join(specs)
 
 
 def audit(cfg, peers, cables, pairs, physical):
@@ -442,9 +479,15 @@ def audit(cfg, peers, cables, pairs, physical):
         if access > normal:
             warnings.append(f"跨 Pod 出口收敛比 {access/normal:.3g}:1，按单方向和故障余量核对业务峰值")
     used = Counter(device for device, _ in occupied if device in physical)
-    switches = [["name", "role", "plane", "pod", "ports", "used", "free"]]
+    switches = [["name", "role", "plane", "pod", "ports", "used", "free", "port_spec"]]
+    specs = Counter()
     for name, (role, plane, pod, total) in physical.items():
-        switches.append([name, role, plane, pod, total, used[name], total-used[name]])
+        spec = port_spec(cfg, role, pod)
+        switches.append([name, role, plane, pod, total, used[name], total-used[name], spec])
+        specs[role, total, used[name], spec] += 1
+    report["port_specs"] = [
+        dict(role=role, count=count, ports=total, used=n, free=total-n, port_spec=spec)
+        for (role, total, n, spec), count in sorted(specs.items(), key=lambda item: ("leaf", "spine", "core").index(item[0][0]))]
     return report, switches
 
 
@@ -474,6 +517,8 @@ def custom(args):
                 f"数量冲突，{nodes} 台 × {rails} 张卡与 {args.hcas} 张 HCA 不一致")
         nodes = args.hcas//rails
     require(nodes is not None, "请指定 --nodes 服务器数或 --hcas 物理卡总数")
+    if model == "dual-pod-ha" and nodes*rails > 4096 and args.spine is None:
+        spine = "128x100G+16x400G"
     cfg = size(model, nodes, rails, args.leaf or leaf, args.spine or spine,
                args.core, args.leaf_uplinks, args.spine_uplinks, args.inter_pod)
     dest = args.out or ROOT/"build"/"topologies"/("goroce" if cfg.cores else model)
@@ -505,6 +550,9 @@ def custom(args):
         print(f"校验通过 · {report['model']} · {nodes} 台服务器 · {report['hcas']} 张 HCA · {report['links']['access']} 个接入口")
         print(f"Leaf {sw['leaf']} · Spine {sw['spine']} · Core {sw['core']} · "
               f"VLAN {report['vlan_count']} · eBGP {report['bgp_sessions']} · 物理链路 {len(cables)-1}")
+        for spec in report["port_specs"]:
+            print(f"{spec['role'].title()} × {spec['count']} 台 · 每台 {spec['ports']} 口 · "
+                  f"{spec['port_spec']} · 已用 {spec['used']}，空闲 {spec['free']}")
         if cfg.cores:
             print("跨 Pod · " + cfg.inter_pod)
             print("Pod 平面 · " + " / ".join(report["pod_planes"]))
@@ -522,7 +570,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--combined", action="store_true", help="print all seven demo environments")
-    mode.add_argument("--showcase", action="store_true", help="print the four AI environments")
+    mode.add_argument("--showcase", action="store_true", help="print all five AI environments, or four with --inter-pod")
     mode.add_argument("--profile", choices=(*NAMES, "goroce"), type=str.lower, help="print one fixed example")
     mode.add_argument("--model", choices=(*NAMES, "goroce"), type=str.lower, help="按输入规格生成并检查拓扑")
     parser.add_argument("--inter-pod", choices=("core-core", "core-spine"),
@@ -530,7 +578,7 @@ def main():
     parser.add_argument("--csv-dir", type=Path, help="export fixed example CSV files")
     group = parser.add_argument_group("自定义拓扑，配合 --model")
     group.add_argument("--nodes", type=int, help="服务器总数")
-    group.add_argument("--hcas", type=int, help="物理 HCA 总数，双口卡也只计一张")
+    group.add_argument("--hcas", type=int, help=f"物理 HCA 总数，双口卡只计一张，GoRoCE 上限 {MAX_GOROCE_HCAS}")
     group.add_argument("--hcas-per-node", type=int, help="每台 HCA 张数，默认 8")
     for role in ("leaf", "spine", "core"):
         group.add_argument("--"+role, help="端口数×速率，比如 64x100G 或 64x100G+4x400G")

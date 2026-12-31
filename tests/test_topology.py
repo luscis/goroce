@@ -85,6 +85,27 @@ class TopologyTest(unittest.TestCase):
                          switches[r["local"]]["pod"] != switches[r["remote"]]["pod"]]
             self.assertEqual(len(cross), 256)
             self.assertEqual({r["kind"] for r in cross}, {"core-core" if peers else "spine-core"})
+            self.assertEqual({int(r["free"]) for r in switches.values() if r["role"] == "spine"}, {32})
+            self.assertTrue(all("65–68" in r["port_spec"] for r in switches.values() if r["role"] == "spine"))
+
+    def test_goroce_expansion(self):
+        for model, cores, sessions in [("core-core", 64, 40960), ("core-spine", 32, 32768)]:
+            with self.subTest(model=model):
+                dest, report = self.plan("goroce", "--hcas", "8192", "--inter-pod", model)
+                self.assertEqual(report["switches"], {"leaf":512, "spine":128, "core":cores})
+                self.assertEqual(report["bgp_sessions"], sessions)
+                self.assertEqual(report["core_egress_gbps"]["both_planes"], 409600)
+                self.assertEqual(report["inter_pod"]["links"], 1024)
+                specs = report["port_specs"]
+                self.assertEqual(sum(r["count"] for r in specs), 640+cores)
+                self.assertTrue(all(r["free"] == 0 for r in specs))
+                self.assertEqual({r["role"]:r["ports"] for r in specs}, {"leaf":64,"spine":144,"core":64})
+                with (dest/"switches.csv").open() as f:
+                    sw = {r["name"]:r for r in csv.DictReader(f)}
+                self.assertIn("129–144", sw["spine-a201"]["port_spec"])
+                self.assertIn("16×400G", sw["spine-a201"]["port_spec"])
+                self.assertIn("跨区同侧 Core" if cores == 64 else "跨区 Z2 Spine",
+                              sw["core-a01"]["port_spec"])
 
     def test_partial_group(self):
         dest, report = self.plan("HPN", "--nodes", "33", "--hcas", "132", "--hcas-per-node", "4",
@@ -112,6 +133,9 @@ class TopologyTest(unittest.TestCase):
             ("hpn", "--hcas 129", "正整数倍"),
             ("hpn", "--nodes 12 --hcas 128", "数量冲突"),
             ("dual-pod-ha", "--nodes 11", "对称分组"),
+            ("goroce", "--hcas 8208", "最多 8192"),
+            ("dual-pod-ha", "--nodes 514 --hcas-per-node 16 --inter-pod core-spine", "最多 8192"),
+            ("goroce", "--hcas 8192 --spine 64x100G+4x400G", "需 128，现有 64，缺 64"),
             ("dual-pod-ha", "--nodes 512 --spine 64x100G", "缺 4"),
             ("dual-pod-ha", "--nodes 512 --core 32x400G", "缺 32"),
             ("dual-pod-ha", "--nodes 512 --spine 64x100G+1x400G", "至少需要 2"),

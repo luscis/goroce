@@ -1,26 +1,27 @@
 # GoRoCE、HPN、ROFT 与 Rail-only
 
-## 四套对照环境
+## 五套对照环境
 
-本页按 GoRoCE2 的集中 Core 接线复现。默认 GoRoCE1 改为两端 Core 对接，合计 640 台服务器、472 台交换机、7,936 条上联。参见[同规模五方案和建设成本](../docs/goroce-comparison.md)。
+8083 同时提供 [GoRoCE1 · Core2Core](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01) 与 [GoRoCE2 · Core2Spine](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)。两套分别使用 [GoRoCE1 逐口表](../docs/goroce-core-core.xlsx)和 [GoRoCE2 逐口表](../docs/goroce-deployment.xlsx)。参见[同规模五方案和建设成本](../docs/goroce-comparison.md)。
 
 [GoRoCE 双 Pod 部署手册](../docs/goroce-deployment.md) · [逐端口地址、VLAN 与 BGP 工作簿](../docs/goroce-deployment.xlsx) · [工作簿生成器](goroce-deployment.py)
 
-8083 按**每 Pod 128 台服务器、每台 8 张物理 HCA** 比较。R0–R7 每轨一张卡。双口卡只计一次。GoRoCE 有两个 Pod，另三种模型各一个。设备命名保留 `ha-`、`hpn-`、`roft-` 和 `rail-` 前缀，原有环境链接仍然可用。
+8083 按**每 Pod 128 台服务器、每台 8 张物理 HCA** 比较。R0–R7 每轨一张卡。双口卡只计一次。两种 GoRoCE 各有两个 Pod，另三种模型各一个。GoRoCE1 使用 `g1-`，GoRoCE2 和原有三套环境保留 `ha-`、`hpn-`、`roft-` 和 `rail-` 前缀，原有环境链接仍然可用。
 
 | 方案 | Pod | 服务器 | HCA / 接入端口 | Leaf / Spine / Core | Leaf–Spine 线 | Spine–Core 线 |
 |---|---:|---:|---:|---:|---:|---:|
+| [GoRoCE1](goroce.yaml) | 2 | 256 | 2,048 / 4,096 | 128 / 128 / 16 | 4,096 | 512 |
 | [GoRoCE2](goroce-core-spine.yaml) | 2 | 256 | 2,048 / 4,096 | 128 / 128 / 8 | 4,096 | 512 |
 | [HPN](hpn.yaml) | 1 | 128 | 1,024 / 2,048 | 64 / 64 / 0 | 2,048 | 0 |
 | [ROFT](roft.yaml) | 1 | 128 | 1,024 / 1,024 | 32 / 32 / 0 | 1,024 | 0 |
 | Rail-only | 1 | 128 | 1,024 / 1,024 | 8 / 0 / 0 | 0 | 0 |
 
-合计 640 台服务器、464 台交换机、7,680 条上联。表中的数量来自 `--showcase --inter-pod core-spine`。固定的 [64 台 Rail-only](rail-only.yaml) 和 [512 台双 Pod](dual-pod-ha.yaml) 仍可用于离线对照。比较成本时还需计入双口卡的第二个端口和 400G 互联，等卡数并不保证总带宽相同。
+GoRoCE1 另有 256 条 Core–Core 线。`--showcase` 合计 896 台服务器、736 台交换机、12,544 条交换机间链路。固定的 [64 台 Rail-only](rail-only.yaml) 和 [512 台双 Pod](dual-pod-ha.yaml) 仍可用于离线对照。比较成本时还需计入双口卡的第二个端口和 400G 互联，等卡数并不保证总带宽相同。
 
 ## 接线与 VLAN 边界
 
 - **GoRoCE、HPN**。每张 HCA 的 1 口接 A、2 口接 B。每 32 台服务器同一轨道共用一对独立 Leaf。每台 Leaf 的 1–32 口接 HCA，33–64 口各接一台 Spine。每个 Pod 的两个平面各有 32 台 Spine。业务 VLAN 仅在 Leaf 本地使用，不向 Spine 延伸。Leaf–Spine 每条链路独立一个无标签三层 /31，用直连地址建立 eBGP。
-- **GoRoCE 跨 Pod**。按 [POD1-A、POD1-B、POD2-A、POD2-B](../docs/goroce-route-audit.md) 四个物理平面验收，跨轨只允许端节点内部中转。主机和平面内的 Leaf–Spine 链路不能跨 Pod。所有跨 Pod 业务都必须经过 Core。每 Pod 每平面使用 32 台 Leaf。每台 Spine 的 1–32 口接 Leaf，33–64 口预留，65–68 口接同侧 4 台 Core。每台 Core 的 1–32 口接 Pod 01，33–64 口接 Pod 02。Spine–Core 每根 400G 线分成 8 个独立的路由子接口，链路本地标签 3000–3007 只用来区分轨道 VRF，不桥接接入 VLAN。
+- **GoRoCE 跨 Pod**。按 [POD1-A、POD1-B、POD2-A、POD2-B](../docs/goroce-route-audit.md) 四个物理平面验收，跨轨只允许端节点内部中转。主机和平面内的 Leaf–Spine 链路不能跨 Pod。所有跨 Pod 业务都必须经过 Core。每 Pod 每平面使用 32 台 Leaf。每台 Spine 的 1–32 口接 Leaf，33–64 口预留，65–68 口接同侧 4 台 Core。GoRoCE1 每台 Core 的 1–32 口接本地 Spine，33–64 口接对端配对 Core。GoRoCE2 每台 Core 的 1–32 口接 Z1 Spine，33–64 口接 Z2 Spine。Core–Core 和 Spine–Core 每根 400G 线分成 8 个独立的路由子接口，链路本地标签 3000–3007 只用来区分轨道 VRF，不桥接接入 VLAN。
 - **ROFT**。保留单端口、单平面基线。32 台 Spine 的 SVI 和 HCA 共用对应 Leaf 的 VLAN，跨 Leaf 路由。需单独核实同一 SVI 入出时的硬件转发和重定向抑制。
 - **Rail-only**。每轨一台 128 口交换机，没有跨轨上联或 BGP。R0–R7 使用 VLAN 1601–1608，8083 每轨一个 `10.164.r.0/24`，主机尾号为 1–128。跨轨中转依赖通信库和机内互连。参考 [Rail-only 论文第 IV 节](https://arxiv.org/abs/2307.12169)。
 
@@ -35,22 +36,24 @@
 3. 单口、单侧邻居或 Leaf 故障时，失效侧删除该绑定并撤销对应 /32。另一侧用同一业务 IP 接管。仅上层路径丢失时保留本地邻居，但停止为不可达路径提供代理应答。整卡失效时两侧撤销，不跨轨回退。
 4. 选择「无故障」重新模拟双侧学习。控制器按本次请求的计划和故障条件计算结果，每次演练互相独立，不修改真实 ARP 表、BGP 邻居或主机网卡。生产接入还需验证主机双侧 ARP、交换机代理及撤路能力、通信库对 GID 和 QP 恢复的支持。
 
-## 三种路由方案的 VLAN、地址及 eBGP
+## 四种路由方案的 VLAN、地址及 eBGP
 
 | 8083 环境 | 接入 VLAN | 接入地址池 | Leaf–Spine | 业务 /32 |
 |---|---|---|---|---|
-| GoRoCE Pod 01 A / B | 1101–1132 / 1201–1232 | 10.160.0.0/19、10.160.32.0/19 | 从 10.170.0.0/16 分配 /31 | 从 10.192.0.1 起 |
-| GoRoCE Pod 02 A / B | 2101–2132 / 2201–2232 | 10.160.64.0/19、10.160.96.0/19 | 同上，独立 /31 | 从 10.192.4.1 起 |
+| GoRoCE1 Z1 A / B | 1801–1832 / 1901–1932 | 10.166.0.0/19、10.166.32.0/19 | 从 10.172.0.0/16 分配 /31 | 从 10.193.0.1 起 |
+| GoRoCE1 Z2 A / B | 2801–2832 / 2901–2932 | 10.166.64.0/19、10.166.96.0/19 | 同上，独立 /31 | 从 10.193.4.1 起 |
+| GoRoCE2 Z1 A / B | 1101–1132 / 1201–1232 | 10.160.0.0/19、10.160.32.0/19 | 从 10.170.0.0/16 分配 /31 | 从 10.192.0.1 起 |
+| GoRoCE2 Z2 A / B | 2101–2132 / 2201–2232 | 10.160.64.0/19、10.160.96.0/19 | 同上，独立 /31 | 从 10.192.4.1 起 |
 | HPN A / B | 1401–1432 / 1501–1532 | 10.163.0.0/19、10.163.32.0/19 | 从 10.171.0.0/16 分配 /31 | 从 10.176.0.1 起 |
 | ROFT A | 1301–1332 | 10.162.0.0/19 | 在对应 Leaf 的 /25 内建邻 | 无 |
 
-每轨保留一个 /22，按 Leaf 依次分配 /25。沿用原端口地址，偏移 +1 为网关，+40 到 +71 给 32 个 HCA 接口。GoRoCE 和 HPN 的 `leafips`、`spineips` 分别记录每根三层上联的两个地址。独立文件用短设备名，HPN 和 ROFT 的独立清单从 10.160.0.0 规划接入地址。不同清单须通过生成脚本合并。
+每轨保留一个 /22，按 Leaf 依次分配 /25。沿用原端口地址，偏移 +1 为网关，+40 到 +71 给 32 个 HCA 接口。GoRoCE 和 HPN 的 `leafips`、`spineips` 分别记录每根三层上联的两个地址。独立文件用短设备名，GoRoCE1、HPN 和 ROFT 的独立清单从 10.160.0.0 规划接入地址。不同清单须通过生成脚本合并。
 
-GoRoCE 每 Pod 每平面 Spine 共用 ASN，分别为 65011、65012、65021、65022。每个 Leaf 独立 ASN。Core 使用 ASN 65000，互联地址从 10.161.0.0/16 分配 /31。8083 的 GoRoCE 共有 4,096 条 Leaf–Spine 邻接和 4,096 条 Spine–Core 邻接。2,048 个业务 /32 各有两个发布源。仅允许本轨有效主机前缀，Core 只向对侧 Pod 转发。不得把接入网段汇总成覆盖失效业务 IP 的兜底路由。
+GoRoCE 每 Pod 每平面 Spine 共用 ASN，分别为 65011、65012、65021、65022。每个 Leaf 独立 ASN。两种方案各有 4,096 条 Leaf–Spine 和 4,096 条 Spine–Core 邻接。GoRoCE1 的 Z1、Z2 Core 分别使用 AS 65000 和 65001，Spine–Core 从 10.167.0.0/16 分配 /31，另有 2,048 条 Core–Core 邻接使用 10.165.0.0/16。GoRoCE2 的集中 Core 使用 AS 65000，Spine–Core 从 10.161.0.0/16 分配 /31。2,048 个业务 /32 各有两个发布源。仅允许本轨有效主机前缀，Core 只向对侧 Pod 转发。不得把接入网段汇总成覆盖失效业务 IP 的兜底路由。
 
 ## 双端切换与负载验收
 
-在「VLAN 与地址规划」选全部平面、全部轨道，选择不同服务器。GoRoCE 可点击「选择对端 Pod」。表中示例从 node-ha-001 到 node-ha-129，R0 业务 IP 为 10.192.0.1 和 10.192.4.1。A/B 接入地址不同，业务前缀相同。
+在「VLAN 与地址规划」选全部平面、全部轨道，选择不同服务器。GoRoCE 可点击「选择对端 Pod」。GoRoCE1 从 node-g1-001 到 node-g1-129，R0 业务 IP 为 10.193.0.1 和 10.193.4.1。下表以 GoRoCE2 为例，从 node-ha-001 到 node-ha-129，R0 业务 IP 为 10.192.0.1 和 10.192.4.1。A/B 接入地址不同，业务前缀相同。
 
 | 模拟离线 | 应看到的结果 |
 |---|---|
@@ -69,8 +72,9 @@ GoRoCE 每 Pod 每平面 Spine 共用 ASN，分别为 65011、65012、65021、65
 
 ```sh
 mkdir -p build/ai-topologies
-python3 examples/ai-topologies.py --showcase --inter-pod core-spine --csv-dir build/ai-topologies/showcase > build/ai-topologies/showcase.yaml
-python3 examples/ai-topologies.py --profile goroce --inter-pod core-spine > build/ai-topologies/goroce.yaml
+python3 examples/ai-topologies.py --showcase --csv-dir build/ai-topologies/showcase > build/ai-topologies/showcase.yaml
+python3 examples/ai-topologies.py --profile goroce > build/ai-topologies/goroce.yaml
+python3 examples/ai-topologies.py --profile goroce --inter-pod core-spine > build/ai-topologies/goroce-core-spine.yaml
 make build
 ./goroce check -inventory build/ai-topologies/showcase.yaml
 ./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \

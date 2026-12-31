@@ -20,10 +20,21 @@ function splitLeafBatches(batches, spineCount) {
   });
 }
 
+// Membership keeps stacks independent even when several Pods share a rail.
+function switchGroupKey(items) {
+  return JSON.stringify(items.map(item => item.Name));
+}
+
+function switchGroupAttribute(items) {
+  return items.length > 1 ? ' data-group="' + esc(switchGroupKey(items)) + '"' : "";
+}
+
 // Build one scene for the selected scope. A shared Core or server appears
 // once even when it has links to multiple planes or LLDP-only devices.
 function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, nodeGroups, vertical) {
   const {Switches, Hosts, Uplinks, Devices, compactNodes, dualPod} = scope;
+  const open = items => expanded || scope.openSwitchGroups.has(switchGroupKey(items)) ||
+    items.some(item => item.Name === scope.focus);
   const nodes = [], byDevice = new Map(), planeCounts = new Map();
   const servers = Hosts.map(host => ({host, ports:[]}));
   const known = new Set([...Switches, ...Hosts].map(d => d.Name));
@@ -111,8 +122,10 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
         stacks.get(key).push(spine);
       }
       if (stacks.size < env.spines.length) groupable = true;
-      if (expanded) spineRows.push(...env.spines.map(s => [s]));
-      else spineRows.push(...stacks.values());
+      for (const items of stacks.values()) {
+        if (open(items)) spineRows.push(...items.map(s => [s]));
+        else spineRows.push(items);
+      }
       // The lower bound is the number of displayed stacks, not chassis.
       const batches = splitLeafBatches([...env.rails.values()], stacks.size);
       if (batches.some(items => items.length > 1)) groupable = true;
@@ -122,7 +135,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
         const split = lane && env.rails.get(lane).length > items.length;
         ordinal.set(lane, (ordinal.get(lane) || 0) + 1);
         const label = (scoped ? "" : podPrefix(items[0])) + "R" + lane + (split ? "·" + ordinal.get(lane) : "");
-        if ((expanded || (dualPod && rail)) && env.rails.size === 1)
+        if ((open(items) || (dualPod && rail)) && env.rails.size === 1)
           for (const item of items) display.push({lane, items:[item]});
         else display.push({lane, items, label});
       }
@@ -139,13 +152,13 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
       const row = display.slice(start, start+columns);
       row.forEach(({lane, items, label}, i) => {
         const at = x + center(i, row.length, domains.length === 1 ? 1140 : span);
-        if (expanded || items.length === 1) {
+        if (items.length === 1 || open(items)) {
           items.forEach((s,j) => add([s], 2, at, color, s.Name, lane, first+j));
         } else {
           add(items, 2, at, color, label + " × " + items.length, lane, first);
         }
       });
-      first += expanded ? Math.max(...row.map(g=>g.items.length)) : 1;
+      first += Math.max(...row.map(g => open(g.items) ? g.items.length : 1));
     }
     planeCounts.set(plane, (planeCounts.get(plane) || 0) + (plane === null ? here.length : leaves.length));
   }
@@ -422,8 +435,8 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
       grouped ? "" : managementIP(device),
     ].filter(Boolean);
     const href = "/topology?device=" + encodeURIComponent(item.Name) + "&amp;view=3d" +
-      (expanded || grouped ? "&amp;expanded=1" : "");
-    boxes += `<a data-role="${esc(item.Role)}" data-route-role="${preview?.role(n.items.map(s => s.Name)) || ""}"${grouped ? ' data-group="true"' : ""} href="${href}"${chosen ? ' data-focus="true"' : ""} opacity="${!focus || chosen || active.has(n) ? 1 : .46}"><title>${esc(n.items.map(s=>describe(s.Name)).join("\n"))}</title>`;
+      (expanded ? "&amp;expanded=1" : "");
+    boxes += `<a data-role="${esc(item.Role)}" data-route-role="${preview?.role(n.items.map(s => s.Name)) || ""}"${switchGroupAttribute(n.items)} href="${href}"${chosen ? ' data-focus="true"' : ""} opacity="${!focus || chosen || active.has(n) ? 1 : .46}"><title>${esc(n.items.map(s=>describe(s.Name)).join("\n"))}</title>`;
     for (let row=count-1;row>=0;row--) {
       const p = (dx,z,dy=0) => point(n,dx,z,row*(h+2)+dy);
       const side = sin > 0 ? half : -half;

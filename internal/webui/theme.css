@@ -453,6 +453,9 @@ section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 .accessCapacity { margin-top:15px;color:var(--secondary);font-size:13px }
 .expansionNumbers { margin-top:14px }
 .capacityMetrics { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px }
+@media(min-width:1051px) {
+  .accessNumbers:has(>div:nth-child(5)) { grid-template-columns:repeat(5,minmax(0,1fr)) }
+}
 .capacityMetrics>div { border-left:2px solid var(--control);padding-left:12px }
 .capacityMetrics>div:last-child { border-color:var(--blue) }
 .capacityMetrics strong { display:block;font-size:21px;color:var(--heading);margin-top:3px;font-variant-numeric:tabular-nums }
@@ -483,7 +486,13 @@ section:has(.inventoryOverview) .discoveryIssues { margin:0 0 14px }
 .switchPortOverview .portBar { margin-top:10px }
 .switchPortOverview .portBar i:nth-child(2),.switchPortOverview .portLegend span:nth-child(2)::before { background:var(--control) }
 .switchPortOverview .portBar i:last-child,.switchPortOverview .portLegend span:last-child::before { background:var(--muted) }
-.switchPortOverview details,.switchPortOverview gr-pages { margin-top:12px }
+.switchPortSearch { margin-top:12px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px }
+.switchPortSearch gr-pages,.switchPortSearch [role=status] { margin-top:10px }
+@media (min-width:900px) {
+  .switchPortSearch details,.switchPortSearch label { grid-area:1/1 }
+  .switchPortSearch summary { line-height:38px }
+  .switchPortSearch label { justify-self:end;align-self:start;z-index:1;max-width:52% }
+}
 .switchPortOverview :is(td,th):not(:first-child) { text-align:right }
 .switchUsage { max-height:288px;overflow:auto }
 .switchUsage a {
@@ -660,7 +669,7 @@ html { scrollbar-gutter:stable }
 #log tr:has(.incidentState.active) [data-impact] { color:#ffceb9;border-color:#97523e }
 #log tr:has(.incidentState.unknown) .congestionTime { color:var(--muted) }
 .liveSearch label { position:relative;display:flex;align-items:center;width:min(100%,388px) }
-.liveSearch .icon { position:absolute;left:12px;pointer-events:none;color:var(--muted) }
+.liveSearch label > .icon { position:absolute;left:12px;pointer-events:none;color:var(--muted) }
 .liveSearch input[type=search] { width:100%;padding-left:36px }
 .liveSearch small { font-variant-numeric:tabular-nums }
 

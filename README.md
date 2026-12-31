@@ -4,7 +4,9 @@
 
 GoRoCE 是面向数据中心的 RoCE 网络自动化监控平台。
 
-![GoRoCE 3D 双平面拓扑，展示 32 台服务器经 8 台 Leaf 接入 8 台 Spine 的链路](docs/images/topology.png)
+![GoRoCE1 双 Pod 立体拓扑，Z1 和 Z2 的 Core 交换机按 A、B 平面分别配对互联](docs/images/topology.png)
+
+**GoRoCE1 · Core2Core** 通过 8 对 Core 交换机连接两个 Pod，A 平面连 A 平面，B 平面连 B 平面。256 台服务器共接入 2,048 张双口 HCA，使用 4,096 个端口。
 
 ## 使用场景
 
@@ -27,35 +29,30 @@ docker compose exec goroce cat /data/admin.token
 
 镜像支持 Linux AMD64 和 ARM64，包含两种架构的 Join 程序。跨主机 Join 需配置管理网 HTTPS。参见[Docker 部署和验收](docs/docker.md)。
 
-## 体验 3D 双平面拓扑
+## 体验 GoRoCE1 的 3D 拓扑
 
-无需连接真实设备。安装 Go 1.23 或更高版本后，在仓库根目录运行以下命令。
+安装 Go 1.23 或更高版本，在仓库根目录启动 [GoRoCE1 独立规划](examples/goroce.yaml)，无需连接真实设备。
 
 ```sh
 go build -o ./goroce ./cmd/goroce
-./goroce check -inventory examples/pilot.yaml
-./goroce serve -inventory examples/pilot.yaml -db goroce-demo.db
+./goroce check -inventory examples/goroce.yaml
+./goroce serve -inventory examples/goroce.yaml -sync-interval 0 -db goroce1-demo.db
 ```
 
-打开[本地控制台](http://127.0.0.1:8080/login)，按「获取初始令牌」的提示登录。首次打开「拓扑」时默认显示立体视图。左右拖动可旋转视角，选择 `sender-01` 可高亮两张网卡分别通往 A、B 平面的链路。
-
-要复现上图，先停止示例服务，再加载 [32 台服务器的规划](examples/lab-32x16.yaml)。打开「拓扑」，在立体视图中点击「横向」。
-
-```sh
-./goroce serve -inventory examples/lab-32x16.yaml -db goroce-lab.db
-```
+打开[本地 3D 拓扑](http://127.0.0.1:8080/topology?view=3d)，按「获取初始令牌」的提示登录。点击图中的 Node 组框可展开该组的 32 台服务器。点击「选择对端 Pod」，查看 `node-001` 到 `node-129` 的跨区路径。其中一条路径经过配对的 `core-a01` 和 `core-a05`。
 
 ## 对比 AI 训练与推理网络
 
 [五种 2,048 卡方案的性能、扩容与施工对比](docs/goroce-comparison.md) · [采购测算表](docs/goroce-2048.xlsx)
 
-GoRoCE1 默认两侧 Core 对接。要使用 GoRoCE2 的 Z1 Core 直连 Z2 Spine，请在生成命令中加 `--inter-pod core-spine`。
+167 的 8083 可直接查看 [GoRoCE1 · Core2Core](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01) 和 [GoRoCE2 · Core2Spine](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)。两种方案各按双 Pod 合计 2,048 张 HCA 部署，最高规划到 [8,192 张 HCA](docs/goroce-comparison.md#后续扩容)。
 
-可直接打开 [167 规划控制台](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)，也可用上面构建的程序和 Python 3.9 以上版本在本地生成[四套对照环境](examples/ai-topologies.md)。每个 Pod 有 128 台八卡服务器，共 1,024 张物理 HCA。双口卡只计一次。
+使用上面构建的程序和 Python 3.9 以上版本可在本地生成[五套对照环境](examples/ai-topologies.md)。每个 Pod 有 128 台八卡服务器，共 1,024 张物理 HCA。双口卡只计一次。
 
 | 模型 | Pod 数 | 物理 HCA | 接入方式 |
 | --- | ---: | ---: | --- |
-| GoRoCE | 2 | 2,048 | 每个 Pod 有独立的 A、B 平面，跨 Pod 必经同侧 Core |
+| GoRoCE1 | 2 | 2,048 | 两区各 8 台 Core，跨区仅同侧 Core 配对互联 |
+| GoRoCE2 | 2 | 2,048 | Z1 的 8 台 Core 直连 Z2 同侧 Spine |
 | HPN | 1 | 1,024 | 双口接入两台独立 Leaf，模拟业务 /32 路由与邻居接管 |
 | ROFT | 1 | 1,024 | 单平面，每台 Leaf 使用独立 VLAN，跨 Leaf 经 Spine 路由 |
 | Rail-only | 1 | 1,024 | 每轨一台专用交换机，同轨二层直达 |
@@ -68,13 +65,18 @@ python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
   -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
 ```
 
-登录[本地规划控制台](http://127.0.0.1:18086/login)，选择 GoRoCE 环境并打开「拓扑」。**Z 表示 Pod，P 表示平面，R 表示轨道**。总览按 Pod 分组，Z1 下是 Z1-PA、Z1-PB，Z2 下是 Z2-PA、Z2-PB。
+要复现首图，打开[本地 GoRoCE1 立体拓扑](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01)，点击「全屏」，将水平视角调到 10°。对照环境中，GoRoCE1 的服务器名以 `node-g1-` 开头，GoRoCE2 以 `node-ha-` 开头。
 
-1. 选择 `Z2-R0`，查看 129–256 号服务器的 R0 接线。平面图和立体图都会高亮所选服务器对的路径。再选 `Z2-PA` 可单独查看 A 侧。
-2. 点击「全网」，将源服务器设为 `NODE-HA-001`，点击「选择对端 Pod」。目标切换为 `NODE-HA-129`，可查看经过 Core 的同轨路径和跨 Pod 单向出口估算。
-3. 在「模拟离线」选择 `Z1-PA`，观察跨 Pod 路径切换到 B 侧。Z2 的 A 侧仍可用于本地通信。跨轨流量由端节点内部中转。
+**Z 表示 Pod，P 表示平面，R 表示轨道**。总览按 Pod 分组，Z1 下是 Z1-PA、Z1-PB，Z2 下是 Z2-PA、Z2-PB。
 
-以上操作仅按规划推演，不修改设备。参见[按交换机规格生成拓扑](examples/topology-tool.md) · [四平面路由核查](docs/goroce-route-audit.md) · [部署手册](docs/goroce-deployment.md) · [地址规划](docs/goroce-address-plan.md) · [VLAN](docs/goroce-vlan.md) · [BGP](docs/goroce-bgp.md) · [逐端口工作簿](docs/goroce-deployment.xlsx)。
+点击 Leaf、Spine 或服务器分组只展开该组，其余分组保持原状。点击「全网」恢复总览。
+
+1. 默认源和目标都是 001，拓扑不高亮。把目标选为 002，平面图和立体图会高亮 001 到 002 的路径。将目标改回 001 即可清除高亮。
+2. 选择 `Z2-R0`，查看 129–256 号服务器的 R0 接线。再选 `Z2-PA` 可单独查看 A 侧。
+3. 点击「全网」，再点击「选择对端 Pod」。查看 `NODE-G1-001` 到 `NODE-G1-129` 经过配对 Core 的同轨路径，以及跨 Pod 单向出口估算。
+4. 在「模拟离线」选择 `Z1-PA`，观察跨 Pod 路径切换到 B 侧。Z2 的 A 侧仍可用于本地通信。跨轨流量由端节点内部中转。
+
+以上操作仅按规划推演，不修改设备。参见[按交换机规格生成拓扑](examples/topology-tool.md) · [四平面路由核查](docs/goroce-route-audit.md) · [部署手册](docs/goroce-deployment.md) · [地址规划](docs/goroce-address-plan.md) · [VLAN](docs/goroce-vlan.md) · [BGP](docs/goroce-bgp.md) · [GoRoCE1 逐端口工作簿](docs/goroce-core-core.xlsx) · [GoRoCE2 逐端口工作簿](docs/goroce-deployment.xlsx)。
 
 ## 接入设备并发现拓扑
 

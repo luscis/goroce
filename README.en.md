@@ -4,7 +4,9 @@
 
 GoRoCE is a platform for automated monitoring of data center RoCE networks.
 
-![GoRoCE 3D dual-plane topology showing 32 servers connected to 8 spines through 8 leaf switches](docs/images/topology.en.png)
+![GoRoCE1 in 3D with paired Core switches linking the A and B planes of two Pods](docs/images/topology.en.png)
+
+**GoRoCE1 · Core2Core** links two Pods through eight pairs of Core switches. Each pair connects matching planes, A to A or B to B. The 256 servers have 2,048 dual-port HCAs and 4,096 connected ports.
 
 ## When to use GoRoCE
 
@@ -27,33 +29,28 @@ The `goroce-data` volume at `/data` stores SQLite, the controller key, tokens an
 
 The image runs on Linux AMD64 and ARM64 and includes both Join binaries. Cross-host Join requires a management HTTPS address. See the [Docker deployment guide (Chinese)](docs/docker.md).
 
-## Explore a dual-plane fabric in 3D
+## Explore GoRoCE1 in 3D
 
-The sample runs without physical network equipment. With Go 1.23 or later installed, run these commands from the repository root.
+Run the [standalone GoRoCE1 plan](examples/goroce.yaml) from the repository root with Go 1.23 or later. No physical devices are required.
 
 ```sh
 go build -o ./goroce ./cmd/goroce
-./goroce check -inventory examples/pilot.yaml
-./goroce serve -inventory examples/pilot.yaml -db goroce-demo.db
+./goroce check -inventory examples/goroce.yaml
+./goroce serve -inventory examples/goroce.yaml -sync-interval 0 -db goroce1-demo.db
 ```
 
-Open the [local console](http://127.0.0.1:8080/login) and follow **Get your initial token** to sign in. **Topology** opens in 3D on your first visit. Drag left or right to rotate the view. Select `sender-01` to highlight the links from its two NICs to planes A and B.
-
-To reproduce the screenshot, stop the demo and load the [32-server plan](examples/lab-32x16.yaml). Open **Topology** in **3D** and click **Horizontal**.
-
-```sh
-./goroce serve -inventory examples/lab-32x16.yaml -db goroce-lab.db
-```
+Open the [local 3D topology](http://127.0.0.1:8080/topology?view=3d) and follow **Get your initial token** to sign in. Click a Node group to expand its 32 servers. Click **Select remote Pod** to trace the path from `node-001` to `node-129` through paired Cores such as `core-a01` and `core-a05`.
 
 ## Compare AI training and inference networks
 
-Compare [five 2,048-HCA designs](docs/goroce-comparison.md) and [estimate equipment costs](docs/goroce-2048.xlsx) (Chinese). GoRoCE1 connects the two Pods through paired Cores by default. Add `--inter-pod core-spine` to the generator command for GoRoCE2, where Z1 Cores connect directly to Z2 Spines.
+Compare [five 2,048-HCA designs](docs/goroce-comparison.md) and [estimate equipment costs](docs/goroce-2048.xlsx) (Chinese). The showcase includes both GoRoCE designs. Each supports up to 8,192 physical HCAs across two Pods.
 
-Use the binary built above and Python 3.9 or later to generate [four example fabrics](examples/ai-topologies.md). Each Pod has 128 servers with eight physical HCAs each, for a total of 1,024 HCAs per Pod. A dual-port card counts once.
+Use the binary built above and Python 3.9 or later to generate [five example fabrics](examples/ai-topologies.md). Each Pod has 128 servers with eight physical HCAs each, for a total of 1,024 HCAs per Pod. A dual-port card counts once.
 
 | Model | Pods | Physical HCAs | Connectivity |
 | --- | ---: | ---: | --- |
-| GoRoCE | 2 | 2,048 | Each Pod has its own A and B planes. Inter-Pod paths traverse a Core on the same side. |
+| GoRoCE1 | 2 | 2,048 | Eight Cores per Pod connect in matched pairs across Pods. |
+| GoRoCE2 | 2 | 2,048 | Eight Z1 Cores connect directly to Z2 Spines on the same plane. |
 | HPN | 1 | 1,024 | Dual ports connect to separate Leaves. Simulate service /32 route withdrawal and neighbor takeover. |
 | ROFT | 1 | 1,024 | One plane with a VLAN per Leaf. Spines route between Leaves. |
 | Rail-only | 1 | 1,024 | One dedicated switch per rail provides direct Layer 2 connectivity. |
@@ -66,13 +63,18 @@ python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
   -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
 ```
 
-Sign in to the [local console](http://127.0.0.1:18086/login), select the GoRoCE environment and open **Topology**. **Z identifies a Pod, P a plane and R a rail.** The overview groups Z1-PA and Z1-PB under Z1, and Z2-PA and Z2-PB under Z2.
+To reproduce the screenshot, open [GoRoCE1 in the local showcase](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01), click **Full screen** and set **Rotation** to 10°. The showcase uses `node-g1-` for GoRoCE1 and `node-ha-` for GoRoCE2.
 
-1. Select `Z2-R0` to see rail 0 on servers 129–256. Both the 2D and 3D views highlight the path between the selected servers. Select `Z2-PA` to isolate side A.
-2. Click **Reset**, set the source to `NODE-HA-001` and click **Select remote Pod**. The destination changes to `NODE-HA-129`. Inspect the same-rail paths through the Core tier and the estimated one-way inter-Pod capacity.
-3. Under **Simulate outage**, choose `Z1-PA`. Inter-Pod traffic shifts to side B while Z2 can still use side A locally. Traffic changes rails only inside an endpoint.
+**Z identifies a Pod, P a plane and R a rail.** The overview groups Z1-PA and Z1-PB under Z1, and Z2-PA and Z2-PB under Z2.
 
-The simulation uses the plan and leaves devices unchanged. See the [topology generator](examples/topology-tool.md), [route audit](docs/goroce-route-audit.md), [deployment guide](docs/goroce-deployment.md), [IP plan](docs/goroce-address-plan.md), [VLAN guide](docs/goroce-vlan.md), [BGP guide](docs/goroce-bgp.md) and [port workbook](docs/goroce-deployment.xlsx) in Chinese.
+Click a Leaf, Spine or server group to expand only that group. Click **Reset** to return to the overview.
+
+1. Both selectors start on server 001. Select 002 as the destination to highlight the path in 2D and 3D. Selecting 001 again clears the path.
+2. Select `Z2-R0` to see rail 0 on servers 129–256. Select `Z2-PA` to isolate side A.
+3. Click **Reset**, then **Select remote Pod**. Trace `NODE-G1-001` to `NODE-G1-129` through the paired Cores and check the estimated one-way inter-Pod capacity.
+4. Under **Simulate outage**, choose `Z1-PA`. Inter-Pod traffic shifts to side B while Z2 can still use side A locally. Traffic changes rails only inside an endpoint.
+
+The simulation uses the plan and leaves devices unchanged. See the [topology generator](examples/topology-tool.md), [route audit](docs/goroce-route-audit.md), [deployment guide](docs/goroce-deployment.md), [IP plan](docs/goroce-address-plan.md), [VLAN guide](docs/goroce-vlan.md), [BGP guide](docs/goroce-bgp.md), [GoRoCE1 port workbook](docs/goroce-core-core.xlsx) and [GoRoCE2 port workbook](docs/goroce-deployment.xlsx) in Chinese.
 
 ## Connect devices and discover the topology
 

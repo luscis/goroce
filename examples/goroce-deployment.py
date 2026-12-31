@@ -22,19 +22,20 @@ def require(condition, item):
 
 
 def short(name):
-    return name.replace("-ha-", "-")
+    return name.replace("-ha-", "-").replace("-g1-", "-")
 
 
 def generate(directory, mode):
     paired = mode == "core-core"
+    prefix, label = ("g1", "goroce1") if paired else ("ha", "goroce2")
     generator = ROOT / "examples/ai-topologies.py"
-    plan = subprocess.check_output([sys.executable, generator, "--showcase", "--inter-pod", mode, "--csv-dir", directory])
+    plan = subprocess.check_output([sys.executable, generator, "--showcase", "--csv-dir", directory])
     data = yaml.load(plan, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-    switches = {s["name"]: s for s in data["switches"] if "-ha-" in s["name"]}
+    switches = {s["name"]: s for s in data["switches"] if f"-{prefix}-" in s["name"]}
     nets = {n["leaf"]: n for n in data["railnetworks"] if n.get("leaf") in switches}
     wires = {(u["leaf"], u["leafport"], u["spine"], u["spineport"]): u["linkgbps"]
              for u in data["uplinks"] if u["leaf"] in switches}
-    hosts = {(h["name"], c["netdev"]): c for h in data["hosts"] if h["name"].startswith("node-ha-")
+    hosts = {(h["name"], c["netdev"]): c for h in data["hosts"] if h["name"].startswith(f"node-{prefix}-")
              for c in h["connections"]}
     require((len(switches), len(nets), len(wires), len(hosts)) == (272 if paired else 264, 128, 4864 if paired else 4608, 4096), "设备规模")
 
@@ -42,11 +43,11 @@ def generate(directory, mode):
     cards = {}
     for (host, _), c in hosts.items():
         leaf = switches[c["leaf"]]
-        pod = f"pod-ha-{1 + (int(host[-3:]) - 1) // 128:02}"
+        pod = f"pod-{prefix}-{1 + (int(host[-3:]) - 1) // 128:02}"
         require(leaf["role"] == "leaf" and leaf["pod"] == nets[c["leaf"]]["pod"] == pod, host)
         cards.setdefault((pod, host, c["card"]), set()).add(leaf["plane"])
     require(all(planes == {"A", "B"} for planes in cards.values())
-            and Counter(key[0] for key in cards) == {"pod-ha-01": 1024, "pod-ha-02": 1024},
+            and Counter(key[0] for key in cards) == {f"pod-{prefix}-01": 1024, f"pod-{prefix}-02": 1024},
             "各 Pod 必须分别有 1,024 张双口 HCA")
     for a, _, b, _ in wires:
         lower, upper = switches[a], switches[b]
@@ -60,7 +61,7 @@ def generate(directory, mode):
                     and lower["pod"] == upper["pod"], f"跨 Pod 必须经过 Core，检查 {a} → {b}")
 
     def read(name):
-        with (directory / f"goroce-{name}.csv").open(newline="") as stream:
+        with (directory / f"{label}-{name}.csv").open(newline="") as stream:
             return list(csv.DictReader(stream))
 
     devices, vlans, access, prefixes, ls, sc = [], [], [], [], [], []
@@ -150,7 +151,7 @@ def generate(directory, mode):
     if paired:
         sheets.append(("Core-Core", peers("Z1Core", "Z2Core"), cc))
     hashes = {"plan.yaml": hashlib.sha256(plan).hexdigest()}
-    for name in ("goroce-bgp.csv", "goroce-failover.csv"):
+    for name in (f"{label}-bgp.csv", f"{label}-failover.csv"):
         hashes[name] = hashlib.sha256((directory / name).read_bytes()).hexdigest()
     return hashes, sheets
 
@@ -162,9 +163,10 @@ def write(path, hashes, sheets, csv_dir, mode):
         ["四个平面", "POD1-A、POD1-B、POD2-A、POD2-B。每平面 32 台 Leaf 和 32 台 Spine。"],
         ["跨轨边界", "仅在端节点内部完成数据搬运。每段网络传输都使用同一轨道，禁止 VRF 互通。"],
         ["跨 Pod 边界", "主机只接本 Pod 的 Leaf。跨 Pod 必经同侧 Core，所有 Core 隔离后两 Pod 之间不可达。"],
-        ["来源", "examples/ai-topologies.py --showcase --inter-pod " + mode + "，以下为各输入文件 SHA-256"],
+        ["来源", "examples/ai-topologies.py --showcase，以下为各输入文件 SHA-256"],
         *hashes.items(),
         ["设备", "按 8083 名称查独立清单短名、ASN 和本机预期会话数。按 Pod 和同侧配对核线。"],
+        ["单台规格", "Leaf 64×100G。Spine 64×100G 下联，1–32 已用，33–64 预留，65–68 为 4×400G 上联。Core 64×400G。"],
         ["接入VLAN", "仅在 Leaf 本地建 SVI。1–32 口接 HCA，33–64 口用三层 /31。"],
         ["HCA端口", "一行一个物理口。网口名和代理 MAC 为规划值，开通前核实。"],
         ["业务前缀", "一行一张卡。按 Pod 和 Rail 筛选许可集合，实际发布还须验证邻居。"],

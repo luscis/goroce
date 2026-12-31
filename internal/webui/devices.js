@@ -1622,15 +1622,22 @@ function mountDevices(initial, signal, groups) {
     if (path === "/") {
       const enrolledSwitches = visible.filter(d => !d.Driver.startsWith("linux"));
       const servers = visible.length - enrolledSwitches.length;
+      // Navigation already scoped the plan to this environment. Enrollment
+      // can start with either device type, so choose each source separately.
+      const plannedSwitches = !discovered && !enrolledSwitches.length && switches.length > 0;
+      const plannedServers = !discovered && !servers && hosts.length > 0;
+      const scope = env ? "?environment=" + encodeURIComponent(env) : "";
       const pending = visible.filter(d => d.Sync?.Failed || waiting(d) || !d.Snapshot || d.Snapshot.BeforeJoin);
       const total = visible.length, ready = total - pending.length;
       const status = total
         ? tr(`已采集 ${ready} / ${total} 台`, `${ready} of ${total} devices scanned`)
-        : tr("暂无接入设备，请先添加服务器或交换机。", "No enrolled devices. Add a server or switch to begin.");
+        : plannedSwitches || plannedServers
+          ? tr("按当前环境的规划清单统计，尚未接入实机。", "Counts from this environment’s plan. No devices enrolled.")
+          : tr("暂无接入设备，请先添加服务器或交换机。", "No enrolled devices. Add a server or switch to begin.");
       assets.innerHTML = `<div class="panel strip inventoryOverview">
         <div class="row"><h2>${icon("scan")}${tr("设备接入", "Device enrollment")}${panelNote(status)}</h2>
-          <a href="/servers">${icon(2)}${tr("服务器", "Servers")} <b>${servers}</b></a>
-          <a href="/switches">${icon(1)}${tr("交换机", "Switches")} <b>${total-servers}</b></a>
+          <a href="/servers${scope}">${icon(2)}${plannedServers ? tr("规划服务器", "Planned servers") : tr("服务器", "Servers")} <b>${plannedServers ? hosts.length : servers}</b></a>
+          <a href="/switches${scope}">${icon(1)}${plannedSwitches ? tr("规划交换机", "Planned switches") : tr("交换机", "Switches")} <b>${plannedSwitches ? switches.length : enrolledSwitches.length}</b></a>
         </div>
         ${total ? `<div class="capacityBar" aria-hidden="true"><i style="width:${100*ready/total}%"></i></div>` : ""}
         <div class="accessCapacity"></div>
@@ -1638,8 +1645,9 @@ function mountDevices(initial, signal, groups) {
           <div>${pending.map(d => `<a href="${d.Driver.startsWith("linux") ? "/servers" : "/switches"}?id=${d.ID}">
             ${deviceHTML(d.Name)}${d.Sync?.Failed ? tr("采集失败", "Scan failed") : waiting(d) ? tr("待加入", "Awaiting join") : d.Snapshot?.BeforeJoin ? tr("待回连", "Awaiting SSH") : tr("未扫描", "Not scanned")} ↗</a>`).join("")}</div>
         </details>` : ""}
-      </div>${switchPortOverview(enrolledSwitches)}`;
-      mountAccessCapacity(assets.querySelector(".accessCapacity"), visible);
+      </div><div class="panel switchPortOverview"></div>`;
+      mountSwitchPortOverview(assets.querySelector(".switchPortOverview"), enrolledSwitches, plannedSwitches);
+      mountAccessCapacity(assets.querySelector(".accessCapacity"), visible, plannedSwitches, plannedServers);
       return;
     }
     if (path === "/topology") {

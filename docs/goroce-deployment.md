@@ -4,7 +4,7 @@
 
 [四平面路由核查](goroce-route-audit.md) · [设计依据](roce-fabric-design.md#双-pod-的-vlan-与-ebgp-设计) · [逐端口工作簿](goroce-deployment.xlsx) · [8083 规划控制台](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)
 
-适用于 8083 的 **GoRoCE** 模型。每 Pod 128 台服务器 × 8 张双口卡 = **1,024 张物理 HCA**，两个 Pod 合计 **2,048 张**，共 4,096 个物理端口。上线前按下表从左到右核对。8083 展示规划和故障推演，现场需按设备型号转换配置并采集实测结果。
+下表适用于 8083 的 **GoRoCE2** 模型。GoRoCE1 使用 `g1-` 前缀和[独立的地址分配](../examples/ai-topologies.md)，有 272 台交换机、8,960 条物理线、10,240 条 eBGP 邻接。每 Pod 128 台服务器 × 8 张双口卡 = **1,024 张物理 HCA**，两个 Pod 合计 **2,048 张**，共 4,096 个物理端口。上线前按下表从左到右核对。8083 展示规划和故障推演，现场需按设备型号转换配置并采集实测结果。
 
 控制台用 Z 表示 Pod，P 表示平面，R 表示轨道。Z1 对应 `pod-ha-01`，含 Z1-PA 和 Z1-PB。Z2 对应 `pod-ha-02`，含 Z2-PA 和 Z2-PB。工作簿中的 POD2-A 对应 Z2-PA，接口参数仍使用 `pod=pod-ha-02` 和 `plane=A`。选择 `Z2-R0` 可核对 129–256 号服务器在两个本地平面的 R0 接线及所选服务器对的规划路径。
 
@@ -15,11 +15,11 @@
 | 3 | [eBGP 建邻、过滤与撤路](goroce-bgp.md) | Leaf-Spine、Spine-Core、业务前缀 | 4,096 + 4,096 条单跳 eBGP 会话 |
 | 4 | [联调与回退](#联调与回退) | 按主机、VRF、端口筛选 | 逐轨验证双向通信、隔离和失效恢复 |
 
-**版本核对。** 合并清单用 `node-ha-001`、`leaf-ha-a101` 等名称。[独立清单](../examples/goroce-core-spine.yaml)对应 `node-001`、`leaf-a101`。工作簿提供名称映射。旧版 4,096 张单口卡的 [/26 表](dual-pod-leaf-bgp.md)以及 4,096 张双口卡的满配示例均不适用。HPN、ROFT、Rail-only 的边界见[四套对照](../examples/ai-topologies.md#接线与-vlan-边界)。
+**版本核对。** 合并清单用 `node-ha-001`、`leaf-ha-a101` 等名称。[独立清单](../examples/goroce-core-spine.yaml)对应 `node-001`、`leaf-a101`。工作簿提供名称映射。旧版 4,096 张单口卡的 [/26 表](dual-pod-leaf-bgp.md)以及 4,096 张双口卡的满配示例均不适用。HPN、ROFT、Rail-only 的边界见[五套对照](../examples/ai-topologies.md#接线与-vlan-边界)。
 
 ## Pod 隔离要求
 
-POD1-A、POD1-B、POD2-A、POD2-B 分别建模和验收。主机双口都接本 Pod。两 Pod 间禁止直连或二层延伸，跨 Pod 必须经过配对侧的一台 Core。两端的 Spine 都必须与该 Core 有有效连接。现场分别核对物理线、VRF、BGP 来源和硬件下一跳，检查管理网、默认路由和主机转发均不能绕过 Core。
+POD1-A、POD1-B、POD2-A、POD2-B 分别建模和验收。主机双口都接本 Pod。禁止主机跨 Pod 直连和业务 VLAN 延伸。GoRoCE1 必须经过同侧的一对 Core，GoRoCE2 必须经过一台连接两区同侧 Spine 的集中 Core。现场分别核对物理线、VRF、BGP 来源和硬件下一跳，检查管理网、默认路由和主机转发均不能绕过 Core。
 
 | 检查 | 预期结果 |
 |---|---|
@@ -64,11 +64,12 @@ python3 -m venv build/deployment-venv
 build/deployment-venv/bin/python -m pip install PyYAML XlsxWriter
 build/deployment-venv/bin/python examples/goroce-deployment.py \
   --inter-pod core-spine --out build/goroce-deployment.xlsx --csv-dir build/goroce-deployment/csv
+build/deployment-venv/bin/python examples/goroce-deployment.py --inter-pod core-core --out build/goroce-core-core.xlsx
 python3 examples/ai-topologies.py --profile goroce --inter-pod core-spine | cmp - examples/goroce-core-spine.yaml
-python3 examples/ai-topologies.py --showcase --inter-pod core-spine --csv-dir build/showcase > build/showcase.yaml
+python3 examples/ai-topologies.py --showcase --csv-dir build/showcase > build/showcase.yaml
 make build
 ./goroce check -inventory examples/goroce-core-spine.yaml
 ./goroce check -inventory build/showcase.yaml
 ```
 
-工作簿「使用说明」记录合并清单和两份原始 CSV 的 SHA-256。使用 `sha256sum plan.yaml` 或 `shasum -a 256 plan.yaml` 比对部署文件。互联 ASN、标签和 Spine–Core IP 来自同批次的 `goroce-bgp.csv`，需另行核对该文件及 `goroce-failover.csv`。若有差异，先核对生成器版本和输入，暂停套用工作簿。
+工作簿「使用说明」记录合并清单和两份原始 CSV 的 SHA-256。使用 `sha256sum plan.yaml` 或 `shasum -a 256 plan.yaml` 比对部署文件。GoRoCE1 使用 `goroce1-bgp.csv`、`goroce1-failover.csv`，GoRoCE2 使用 `goroce2-bgp.csv`、`goroce2-failover.csv`。若有差异，先核对生成器版本和输入，暂停套用工作簿。

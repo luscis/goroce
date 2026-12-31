@@ -134,6 +134,15 @@ const cards = Number(n),
       await signIn();
       const rows = loc("#vlanPaths tbody tr");
       const planes = ["roft","rail-only"].includes(scenario) ? 1 : 2;
+      if (scenario === "dual-pod-ha") {
+        await loc("#vlanTo").waitFor();
+        assert.equal(await loc("#vlanFrom").inputValue(), "node-001");
+        assert.equal(await loc("#vlanTo").inputValue(), "node-001");
+        assert.equal(await loc("#detail .routeLink").count(), 0);
+        await page.selectOption("#vlanTo", "node-002");
+        assert.match(await loc("#pathPreview").innerText(), /node-001 → node-002/);
+        assert.ok(await loc("#detail .routeLink").count());
+      }
       await rows.first().waitFor();
       assert.equal(await rows.count(), cards * planes);
       assert.equal(await rows.filter({hasText:"同 Leaf"}).count(), cards * planes);
@@ -288,9 +297,10 @@ const cards = Number(n),
         assert.match(await budget.first().innerText(), /51\.2 Tb/);
         await go("/");
         await loc(".accessNumbers small").first().waitFor();
-        assert.deepEqual(await loc(".accessNumbers strong").allTextContents(), ["128","256","512","4096"]);
+        assert.deepEqual(await loc(".inventoryOverview .row a b").allTextContents(), ["512","400"]);
+        assert.deepEqual(await loc(".accessNumbers strong").allTextContents(), ["16","128","256","512","4096"]);
         assert.deepEqual(await loc(".accessNumbers small").allTextContents(), [
-          "每台覆盖 2048 张 HCA", "每台直连 32 张 HCA", "每台 8 张 HCA", "8192 个接入口 · 每卡接 2 口",
+          "每台覆盖 2048 张 HCA", "每台覆盖 2048 张 HCA", "每台直连 32 张 HCA", "每台 8 张 HCA", "8192 个接入口 · 每卡接 2 口",
         ]);
       }
       assert.deepEqual(errors, []);
@@ -367,8 +377,49 @@ const cards = Number(n),
       return;
     }
     if (scenario === "hca-examples") {
-      await go("/topology?environment=plan:hca-examples/core-01");
+      await go("/?environment=plan:hca-examples/core-01");
       await signIn();
+      for (const [group,servers,switches,core] of [
+        ["core-01",512,194,true],["leaf-a51201",256,48,false],
+        ["leaf-a204801",256,96,false],["",1024,338,true],
+      ]) {
+        const id = group ? "plan:hca-examples/"+group : "";
+        if (group !== "core-01") {
+          await page.click("#environment");
+          await loc('[data-env-id="'+id+'"]').click();
+        }
+        await loc('#environment[value="'+id+'"]').waitFor();
+        await loc(".inventoryOverview").waitFor();
+        assert.deepEqual(await loc(".inventoryOverview .row a b").allTextContents(), [String(servers),String(switches)]);
+        assert.doesNotMatch(await loc(".inventoryOverview").innerText(), /暂无接入设备|已采集/);
+        assert.equal((await loc(".accessNumbers").innerText()).includes("规划 Core"),core);
+        assert.equal((await loc(".accessNumbers strong").allTextContents()).slice(0,-2)
+          .reduce((sum,n)=>sum+Number(n),0),switches);
+        assert.ok((await loc(".switchPortOverview summary").innerText()).includes(String(switches)));
+        const search = loc(".switchPortOverview input[type=search]");
+        assert.equal(await search.inputValue(), "");
+        if (group === "core-01") {
+          const summary = loc(".switchPortOverview summary");
+          await summary.evaluate(el => el.scrollIntoView({block:"center"}));
+          assert.ok(await summary.evaluate(el => {
+            const box = el.getBoundingClientRect();
+            const icon = el.querySelector(".icon").getBoundingClientRect();
+            return icon.left >= box.left && icon.right <= box.right &&
+              icon.top >= box.top && icon.bottom <= box.bottom;
+          }), "The switch list icon must stay inside its summary when scrolling");
+          await search.fill("[CORE-01]");
+          assert.match(await loc(".switchPortOverview summary").innerText(), /1 \/ 194/);
+          assert.equal(await loc(".switchPortOverview tbody tr:visible").count(), 1);
+          await search.fill("leaf");
+          assert.equal(await loc(".switchPortOverview tbody tr:visible").count(), 10);
+          await loc(".switchPortOverview button[data-page='1']").first().click();
+          await search.fill("no-such-switch");
+          assert.ok(await loc(".switchPortOverview [role=status]").isVisible());
+          await search.fill("");
+          assert.equal(await loc(".switchPortOverview [aria-current=page]").innerText(), "1");
+        }
+      }
+      await go("/topology?environment=plan:hca-examples/core-01");
       const map = loc('#detail svg[data-layout="3d"]');
       const count = role => map.locator(`a[data-role="${role}"]`).count();
       const cables = kind => map.locator(".cable."+kind).evaluateAll(paths =>
@@ -425,6 +476,8 @@ const cards = Number(n),
         assert.equal(await cables("uplink"), 256 + cores * 16);
         await map.locator('a[data-role="spine"]').first().click();
         assert.equal(await count("spine"), 16);
+        assert.equal(await count("leaf"), 1);
+        assert.equal(await count("node"), 0);
         await page.click("#grouping");
         assert.equal(await count("leaf"), 1);
         await page.click("#reset");
@@ -437,9 +490,15 @@ const cards = Number(n),
       await page.click("#flatView");
       const flatGroups = loc("#detail svg a[data-node-group]");
       assert.equal(await flatGroups.count(), 16);
+      const flatStacks = loc("#detail svg a[data-group]");
+      const before = await flatStacks.count();
+      await flatStacks.first().click();
+      assert.equal(await flatStacks.count(), before - 1);
+      assert.equal(await flatGroups.count(), 16);
       assert.match(await flatGroups.last().textContent(), /256 HCA/);
       await flatGroups.last().click();
       assert.equal(await flatGroups.count(), 15);
+      assert.equal(await flatStacks.count(), before - 1);
       await page.click("#reset");
       await page.click("#coreView");
       await page.selectOption("#vlanTo", "node-4096-257");
@@ -594,7 +653,8 @@ const cards = Number(n),
       assert.equal(await leafGroups.count(), 2);
       assert.equal(await map.locator('.cable[data-count="32"]').count(), 4);
       await leafGroups.first().click();
-      assert.equal(await leafGroups.count(), 4);
+      assert.equal(await leafGroups.count(), 3);
+      assert.equal(await map.locator('a[data-role="leaf"][data-group]').count(), 1);
       await page.click("#grouping");
       assert.equal(await leafGroups.count(), 2);
       assert.deepEqual(errors, []);
@@ -742,7 +802,7 @@ const cards = Number(n),
         view.Devices.push(
           {...sw, ID: 3, Name: "offline", Sync: {Failed: true},
             Snapshot: {Interfaces: [{Name: "eth0", State: "down"}]}},
-          {...sw, ID: 4, Name: "pending", Snapshot: null},
+          {...sw, ID: 4, Name: "pending", Target: "192.0.2.55:22", Snapshot: null},
         );
       }, {times: 1});
       await go("/");
@@ -756,6 +816,12 @@ const cards = Number(n),
       assert.match(await rows.first().innerText(), /NODE-2.*50%/s);
       assert.match(await rows.nth(1).innerText(), /最近扫描失败/);
       assert.match(await rows.last().innerText(), /无端口数据.*—/s);
+      const portSearch = usage.locator("input[type=search]");
+      await portSearch.fill("192.0.2.55");
+      assert.equal(await usage.locator("tbody tr:visible").count(), 1);
+      assert.match(await usage.locator("tbody tr:visible").innerText(), /PENDING/);
+      assert.match(await usage.locator(".portTotals").innerText(), /端口总数 5 · 使用率 40%/);
+      await portSearch.fill("");
       await page.setViewportSize({width: 390, height: 844});
       assert(await usage.evaluate(el => el.scrollWidth <= el.clientWidth));
       await page.setViewportSize({width: 1366, height: 900});
