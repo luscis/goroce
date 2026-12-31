@@ -14,6 +14,7 @@ import (
 
 type Switch struct {
 	Name, Role, Plane, Naming string
+	ProxyMAC                  string   `yaml:"proxymac,omitempty" json:",omitempty"`
 	Pod                       string   `yaml:"pod,omitempty" json:",omitempty"`
 	Rail                      string   `yaml:"rail,omitempty" json:",omitempty"` // Legacy switch-based inventory only.
 	PortNames                 []string `yaml:"-" json:",omitempty"`              // Discovered modular chassis retain the full slot and port name.
@@ -39,14 +40,18 @@ func (s Switch) PortName(n int) string {
 
 // Leaf and Spine denote the lower and upper endpoints respectively.
 // On a Spine-to-Core uplink they contain the Spine and Core names.
+// LinkGbps is the planned physical line rate. Zero leaves it unspecified.
 type Uplink struct {
 	Leaf, Spine         string
 	LeafPort, SpinePort int
+	LinkGbps            int `yaml:"linkgbps,omitempty" json:",omitempty"`
 }
 type Connection struct {
 	Card, Leaf, Netdev, Rail    string
+	ServiceIP                   string `yaml:"serviceip,omitempty" json:",omitempty"`
 	Bond, BondMode, MemberState string
 	Port, LeafPort              int
+	LinkGbps                    int `yaml:"linkgbps,omitempty" json:",omitempty"`
 }
 
 // ServerSpec describes planned capacity, independent of measured utilization.
@@ -62,6 +67,11 @@ type Host struct {
 	Connections []Connection
 }
 type Plan struct {
+	// Each HCA uses port 1 on A and port 2 on B, with independent IPs.
+	DualPlaneRails bool     `yaml:"dualplanerails,omitempty" json:",omitempty"`
+	DualPlanePods  []string `yaml:"dualplanepods,omitempty" json:",omitempty"`
+	// Single-switch rails have no uplinks and no inter-rail forwarding.
+	RailOnlyPods   []string      `yaml:"railonlypods,omitempty" json:",omitempty"`
 	RailNetworks   []RailNetwork `yaml:"railnetworks,omitempty" json:",omitempty"`
 	ServerDefaults *ServerSpec   `yaml:"serverdefaults,omitempty" json:",omitempty"`
 	Name           string
@@ -166,6 +176,9 @@ func (p Plan) Validate() error {
 	connected := map[string]bool{}
 	corePlanes := map[string]map[string]bool{}
 	for _, u := range p.Uplinks {
+		if u.LinkGbps < 0 {
+			return fmt.Errorf("invalid uplink rate for %s/%d", u.Leaf, u.LeafPort)
+		}
 		lower, upper := "leaf", "spine"
 		if switches[u.Spine].Role == "core" {
 			lower, upper = "spine", "core"
@@ -203,6 +216,22 @@ func (p Plan) Validate() error {
 	for i, key := range keys {
 		legacy[key] = strconv.Itoa(i)
 	}
+	dualPods := map[string]bool{}
+	for _, pod := range p.DualPlanePods {
+		if pod == "" || dualPods[pod] || p.DualPlaneRails {
+			return fmt.Errorf("invalid or repeated dual-plane Pod %q", pod)
+		}
+		dualPods[pod] = true
+	}
+	railOnly := map[string]bool{}
+	for _, pod := range p.RailOnlyPods {
+		if pod == "" || railOnly[pod] || dualPods[pod] || p.DualPlaneRails {
+			return fmt.Errorf("invalid or repeated Rail-only Pod %q", pod)
+		}
+		railOnly[pod] = true
+	}
+	railLeaf := map[[2]string]string{}
+	leafRail := map[string]string{}
 	podRails := map[string]map[string]string{}
 	hostPods := map[string]string{}
 	hostRails := map[string]map[string]string{}
@@ -219,7 +248,11 @@ func (p Plan) Validate() error {
 		if len(h.Connections) == 0 {
 			return fmt.Errorf("%s missing rail connections", h.Name)
 		}
+		dual := p.DualPlaneRails || dualPods[switches[h.Connections[0].Leaf].Pod]
 		for i, c := range h.Connections {
+			if c.LinkGbps < 0 {
+				return fmt.Errorf("invalid access rate for %s/%s", h.Name, c.Card)
+			}
 			if c.Netdev != "" {
 				if strings.TrimSpace(c.Netdev) != c.Netdev || netdevs[c.Netdev] {
 					return fmt.Errorf("invalid or duplicate netdev %s/%s", h.Name, c.Netdev)
@@ -229,7 +262,7 @@ func (p Plan) Validate() error {
 			if err := claim(c.Leaf, c.LeafPort, "leaf"); err != nil {
 				return err
 			}
-			if !connected[c.Leaf] {
+			if !connected[c.Leaf] && !railOnly[switches[c.Leaf].Pod] {
 				return fmt.Errorf("no uplink for %s", c.Leaf)
 			}
 			leaf := switches[c.Leaf]
@@ -241,7 +274,7 @@ func (p Plan) Validate() error {
 				podRails[leaf.Pod] = map[string]string{}
 			}
 			railPlane := podRails[leaf.Pod]
-			if c.Rail == "" {
+			if c.Rail == "" && !dual && !railOnly[leaf.Pod] {
 				c.Rail = legacy[leaf.Rail+"/"+leaf.Plane]
 				h.Connections[i].Rail = c.Rail
 			}
@@ -258,13 +291,35 @@ func (p Plan) Validate() error {
 			if card := rails[c.Rail]; card != "" && card != c.Card {
 				return fmt.Errorf("%s rail %s has multiple HCAs", h.Name, c.Rail)
 			}
-			if plane := railPlane[c.Rail]; plane != "" && plane != leaf.Plane {
+			if railOnly[leaf.Pod] {
+				key := [2]string{leaf.Pod, c.Rail}
+				if c.Netdev == "" || c.Bond != "" || rails[c.Rail] != "" {
+					return fmt.Errorf("%s: Rail-only requires one independent interface per rail", h.Name)
+				}
+				if existing := railLeaf[key]; existing != "" && existing != c.Leaf {
+					return fmt.Errorf("Rail-only Pod %s rail %s spans multiple switches", leaf.Pod, c.Rail)
+				}
+				if existing := leafRail[c.Leaf]; existing != "" && existing != c.Rail {
+					return fmt.Errorf("Rail-only Leaf %s carries multiple rails", c.Leaf)
+				}
+				railLeaf[key], leafRail[c.Leaf] = c.Leaf, c.Rail
+			} else if dual {
+				if c.Netdev == "" || c.Bond != "" ||
+					!(c.Port == 1 && leaf.Plane == "A" || c.Port == 2 && leaf.Plane == "B") {
+					return fmt.Errorf("%s/%s: dual-plane rails require independent interfaces on port 1/A and 2/B", h.Name, c.Card)
+				}
+			} else if plane := railPlane[c.Rail]; plane != "" && plane != leaf.Plane {
 				return fmt.Errorf("%s rail %s changes plane from %s to %s", h.Name, c.Rail, plane, leaf.Plane)
 			}
 			cards[c.Card] = c.Rail
 			rails[c.Rail] = c.Card
 			railPlane[c.Rail] = leaf.Plane
 			ports[k] = true
+		}
+		// Card/port uniqueness and the port-to-plane mapping above guarantee
+		// exactly one attachment per plane when both ports are present.
+		if dual && len(ports) != 2*len(cards) {
+			return fmt.Errorf("%s: each dual-plane HCA requires both ports", h.Name)
 		}
 		spec := h.Spec
 		if spec == nil {
@@ -281,5 +336,23 @@ func (p Plan) Validate() error {
 			}
 		}
 	}
-	return p.validateNetworks(podRails, switches)
+	for pod := range dualPods {
+		if podRails[pod] == nil {
+			return fmt.Errorf("unknown dual-plane Pod %q", pod)
+		}
+	}
+	for pod := range railOnly {
+		if podRails[pod] == nil {
+			return fmt.Errorf("unknown Rail-only Pod %q", pod)
+		}
+	}
+	for _, sw := range p.Switches {
+		if railOnly[sw.Pod] && (sw.Role != "leaf" || connected[sw.Name] || leafRail[sw.Name] == "") {
+			return fmt.Errorf("Rail-only Pod %s requires dedicated Leaf switches without uplinks", sw.Pod)
+		}
+	}
+	if err := p.validateNetworks(switches, dualPods, railOnly); err != nil {
+		return err
+	}
+	return p.validateHostRoutes(switches, dualPods)
 }

@@ -19,6 +19,7 @@ list-export-credentials GET    /credentials/export
 export-credentials      POST   /credentials/export         json binary
 trust-host              POST   /credentials/trust-host     json
 get-topology            GET    /topology
+get-hpn-routes          GET    /topology/hpn
 get-navigation          GET    /navigation
 list-environments       GET    /topology/labels
 create-environment      POST   /topology/labels            json

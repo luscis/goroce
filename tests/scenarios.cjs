@@ -21,7 +21,7 @@ const cards = Number(n),
           "-v",
           "-count=1",
           "-run",
-          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SinglePodLab|LabVLANPaths|HCAEnvironments|ServerDeviceScope)$",
+          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SinglePodLab|LabVLANPaths|HCAEnvironments|AIExamples|ServerDeviceScope)$",
           "./internal/controller",
         ],
         {
@@ -128,6 +128,100 @@ const cards = Number(n),
         false,
       );
     }
+    if (["rail-only", "roft", "hpn", "dual-pod-ha"].includes(scenario)) {
+      page.setDefaultTimeout(20000);
+      await go("/topology?view=3d");
+      await signIn();
+      const rows = loc("#vlanPaths tbody tr");
+      const planes = ["roft","rail-only"].includes(scenario) ? 1 : 2;
+      await rows.first().waitFor();
+      assert.equal(await rows.count(), cards * planes);
+      assert.equal(await rows.filter({hasText:"同 Leaf"}).count(), cards * planes);
+      if (scenario === "rail-only") {
+        await page.selectOption("#vlanTo", "node-064");
+        assert.equal(await rows.filter({hasText:"同 Leaf"}).count(), cards);
+        assert.match(await rows.last().innerText(), /10\.164\.7\.64/);
+        await page.selectOption("#vlanOutage", "leaf-01");
+        assert.equal(await rows.filter({hasText:"无可用规划路径"}).count(), 1);
+        assert.match(await loc("#vlanReachability").innerText(), /7\/8/);
+        assert.deepEqual(errors, []);
+        return;
+      }
+      await page.selectOption("#rail", "0");
+      assert.equal(await rows.count(), planes);
+      await page.selectOption("#vlanTo", "node-033");
+      assert.equal(await rows.filter({hasText:"32 台共同 Spine"}).count(), planes);
+      assert.match(await rows.first().innerText(), /10\.160\.0\.40/);
+      assert.match(await rows.first().innerText(), /10\.160\.0\.168/);
+      await page.selectOption("#vlanOutage", "spine-a101");
+      assert.match(await rows.first().innerText(), /31 台共同 Spine/);
+      await page.selectOption("#vlanOutage", "leaf-a101");
+      assert.equal(await rows.filter({hasText:"无可用规划路径"}).count(), 1);
+      const summary = loc("#vlanReachability");
+      if (planes === 2) {
+        assert.match(await summary.innerText(), /1\/1.*1\/2/);
+        assert.match(await rows.last().innerText(), /32 台共同 Spine/);
+        assert.match(await rows.last().innerText(), /10\.160\.32\.40/);
+        await page.selectOption("#vlanOutage", "plane:B");
+        assert.match(await rows.first().innerText(), /32 台共同 Spine/);
+        assert.match(await rows.last().innerText(), /无可用规划路径/);
+      } else {
+        assert.match(await summary.innerText(), /0\/1.*0\/1/);
+      }
+      if (planes === 2) {
+        const routes = loc("#hostRoutes");
+        await page.selectOption("#vlanOutage", "");
+        await routes.getByText("双侧可达").first().waitFor();
+        const prefix = await routes.locator("tbody tr td").nth(1).textContent();
+        await page.selectOption("#vlanOutage", 'neighbor:["node-033","enp17s0f0"]');
+        await routes.getByText("B 接管").first().waitFor();
+        assert.match(await routes.innerText(), /清除邻居.*撤销/);
+        assert.equal(await routes.locator("tbody tr td").nth(1).textContent(),prefix);
+        assert.match(await summary.innerText(), /1\/1.*2\/2/);
+        await page.selectOption("#vlanOutage", 'card:["node-033","hca-0"]');
+        await routes.getByText("无可用路径").first().waitFor();
+        await page.selectOption("#vlanOutage", "");
+        await routes.getByText("双侧可达").first().waitFor();
+      }
+      if (scenario === "dual-pod-ha") {
+        await page.selectOption("#vlanOutage", "core-a01");
+        await page.selectOption("#vlanTo", "node-257");
+        const a = await rows.first().innerText(), b = await rows.last().innerText();
+        assert.equal((a.match(/1024 种 Spine 组合/g)||[]).length, 3);
+        assert.equal((b.match(/1024 种 Spine 组合/g)||[]).length, 4);
+        assert.doesNotMatch(a, /core-b|core-a01/);
+        assert.doesNotMatch(b, /core-a/);
+        const budget = loc("#podBudget tbody tr");
+        assert.match(await budget.first().innerText(), /400G.*38\.4 Tb.*20\.48 Tb.*17\.92 Tb/);
+        assert.match(await budget.last().innerText(), /51\.2 Tb/);
+        await page.fill("#podSkew", "2");
+        assert.match(await budget.first().innerText(), /缺口 1\.28 Tb/);
+        await page.fill("#podSkew", "1");
+        await page.selectOption("#vlanOutage", "plane:A");
+        assert.match(await budget.last().innerText(), /51\.2 Tb.*40\.96 Tb.*10\.24 Tb/);
+        await page.fill("#podShare", "15");
+        assert.match(await budget.last().innerText(), /缺口 10\.24 Tb/);
+        await page.selectOption("#vlanOutage", 'port:["node-001","enp17s0f0"]');
+        assert.match(await loc("#vlanFailover").innerText(), /备用端口 B.*10\.160\.32\.40.*10\.160\.96\.40/);
+        await page.selectOption("#vlanOutage", 'card:["node-257","hca-0"]');
+        assert.match(await loc("#vlanFailover").innerText(), /无同轨备用路径/);
+        assert.match(await summary.innerText(), /0\/1.*0\/2/);
+        await page.selectOption("#vlanTo", "node-033");
+        assert.equal(await loc("#vlanOutage").inputValue(), "");
+        assert.equal(await loc("#podBudget").isVisible(), false);
+        await page.click("#vlanCrossPod");
+        assert.equal(await loc("#vlanTo").inputValue(), "node-257");
+        assert.match(await budget.first().innerText(), /51\.2 Tb/);
+        await go("/");
+        await loc(".accessNumbers small").first().waitFor();
+        assert.deepEqual(await loc(".accessNumbers strong").allTextContents(), ["128","256","512","4096"]);
+        assert.deepEqual(await loc(".accessNumbers small").allTextContents(), [
+          "每台覆盖 2048 张 HCA", "每台直连 32 张 HCA", "每台 8 张 HCA", "8192 个接入口 · 每卡接 2 口",
+        ]);
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (scenario === "permission-labels") {
       await go("/servers");
       await signIn();
@@ -222,6 +316,12 @@ const cards = Number(n),
           assert(await loc("#topologyControls").evaluate(el => el.scrollWidth <= el.clientWidth));
         };
         await overview();
+        const labels = (role, text) => map.locator(`a[data-role="${role}"]`).filter({hasText:text}).count();
+        assert.equal(await labels("node-group", "32 Node · "+32*cards+" HCA"), 8*pods);
+        assert.equal(await labels("spine", 128*cards+" HCA/台"), 2*pods);
+        assert.equal(await labels("leaf", "32 HCA/台"), cards*pods);
+        assert.equal(await labels("leaf", "合计 256 HCA"), cards*pods);
+        if (cores) assert.equal(await labels("core", "4096 HCA"), cores);
         const stacks = map.locator('a[data-group] title');
         const members = (await stacks.allTextContents()).map(text => text.split("\n"));
         assert.equal(new Set(members.flat()).size, pods * (32 + 8*cards));
@@ -229,8 +329,11 @@ const cards = Number(n),
           assert.equal(group.length, group[0].startsWith("spine-") ? 16 : 8);
           assert(group.every(name => name.slice(0,-2) === group[0].slice(0,-2)), "mixed Pod or plane");
         }
-        await loc("#nodeGroups button").last().click();
+        assert.equal(await loc("#nodeGroups, #topologyControls [data-node-group]").count(), 0);
+        await map.locator('a[data-role="node-group"]').last().click();
+        assert.equal(await count("node-group"), 8 * pods - 1);
         assert.equal(await count("node"), 32);
+        assert.equal(await labels("node", cards+" HCA · "+cards+" 口"), 32);
         assert.equal(await cables("access"), access);
         await page.click("#grouping");
         assert.equal(await count("node"), hosts);
@@ -257,6 +360,14 @@ const cards = Number(n),
       await rows.first().waitFor();
       assert.equal(await loc("#vlanFrom option").count(), 512);
       await checkOverview(8,2);
+      await page.click("#flatView");
+      const flatGroups = loc("#detail svg a[data-node-group]");
+      assert.equal(await flatGroups.count(), 16);
+      assert.match(await flatGroups.last().textContent(), /256 HCA/);
+      await flatGroups.last().click();
+      assert.equal(await flatGroups.count(), 15);
+      await page.click("#reset");
+      await page.click("#coreView");
       await page.selectOption("#vlanTo", "node-4096-257");
       for (const core of ["core-01","core-02"])
         assert.equal(await rows.filter({hasText:"["+core+"] · 256 种 Spine 组合"}).count(), 8);
@@ -297,6 +408,12 @@ const cards = Number(n),
       if (scenario === "dual-vlan") {
         await page.selectOption("#vlanTo", "node-004");
         assert.match(await vlan.innerText(), /bond0/);
+        assert.match(await map.locator('a[data-role="node"][href*="node-004"]').textContent(), /2 HCA · 3 口/);
+        await go("/");
+        await loc(".accessNumbers small").first().waitFor();
+        assert.deepEqual(await loc(".accessNumbers small").allTextContents(), [
+          "每台覆盖 32 张 HCA", "每台直连 8 张 HCA", "每台 2 张 HCA", "65 个接入口 · 每卡接 1–2 口",
+        ]);
         assert.deepEqual(errors, []);
         return;
       }
@@ -315,7 +432,7 @@ const cards = Number(n),
       const titles = await cables.locator("title").allTextContents();
       assert.equal(titles.length, 1024);
       assert.equal(new Set(titles).size, 1024);
-      const controls = loc("#coreAngle > *, #nodeGroups > *");
+      const controls = loc("#coreAngle > *");
       assert(await controls.evaluateAll(items => {
         const centers = items.map(el => {
           const rect = el.getBoundingClientRect();
@@ -323,11 +440,7 @@ const cards = Number(n),
         });
         return Math.max(...centers) - Math.min(...centers) <= 2;
       }));
-      const groups = loc("#nodeGroups button");
-      const nodes = map.locator('a[data-role="node"]');
-      assert.equal(await groups.count(), 4);
-      await groups.first().click();
-      assert.equal(await nodes.count(), 96);
+      assert.equal(await loc("#nodeGroups").count(), 0);
       await page.click("#orientation");
       assert.equal(await map.getAttribute("data-orientation"), "horizontal");
       assert.equal(await cables.count(), 1024);
@@ -347,20 +460,13 @@ const cards = Number(n),
       assert(await map.locator("path.cable").evaluateAll(paths => paths.every(path =>
         path.getPointAtLength(4).x > path.getPointAtLength(0).x
       )), "horizontal cables must leave the right side of each switch");
-      assert.equal(await nodes.count(), 96);
+      await checkNodes();
       await go("/topology");
       await map.waitFor();
-      assert.equal(await nodes.count(), 96);
+      await checkNodes();
       assert.equal(await map.getAttribute("data-orientation"), "horizontal");
       await page.click("#orientation");
       assert.equal(await map.getAttribute("data-orientation"), "vertical");
-      await groups.nth(1).click();
-      assert.equal(await nodes.count(), 64);
-      await map.locator('a[data-role="node-group"]').first().click();
-      assert.equal(await nodes.count(), 96);
-      assert.equal(await groups.nth(1).getAttribute("aria-expanded"), "false");
-      await page.selectOption("#device", "node-033");
-      await checkNodes();
       await page.click("#reset");
       await page.click("#flatView");
       assert.equal(new URL(page.url()).searchParams.get("view"), "2d");
@@ -368,13 +474,19 @@ const cards = Number(n),
       await loc('#detail svg[data-layout="vertical"]').waitFor();
       const hosts = loc('#detail svg a[href*="device=node-"] rect');
       assert.equal(await hosts.count(), 4);
+      const groups = loc('#detail svg a[data-node-group]');
+      assert.equal(await groups.count(), 4);
       await groups.first().click();
       assert.equal(await hosts.count(), 35);
-      await groups.first().click();
+      assert.equal(await groups.count(), 3);
+      await page.reload();
+      await hosts.first().waitFor();
+      assert.equal(await hosts.count(), 35);
+      await groups.first().press("Enter");
+      assert.equal(await hosts.count(), 66);
+      await page.click("#reset");
       assert.equal(await hosts.count(), 4);
       await page.click("#coreView");
-      assert.equal(await nodes.count(), 96);
-      await page.click("#reset");
       await checkNodes();
       await page.click("#grouping");
       assert.equal(await map.locator('a[data-role="leaf"]').count(), 32);

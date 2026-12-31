@@ -1,5 +1,28 @@
 # 双平面 HCA 规划
 
+## 按规格制作拓扑
+
+[拓扑工具与参数说明](topology-tool.md)支持用服务器数或物理 HCA 总数定规模，校验端口、速率和接线后输出 YAML、CSV 和 JSON。
+
+```sh
+python3 examples/ai-topologies.py --model goroce --hcas 2048 \
+  --leaf 64x100G --spine 64x100G+4x400G --core 64x400G --check-only
+```
+
+## AI 网络独立示例
+
+[GoRoCE 双 Pod 部署手册](../docs/goroce-deployment.md) · [逐端口地址、VLAN 与 BGP 工作簿](../docs/goroce-deployment.xlsx) · [工作簿生成器](goroce-deployment.py)
+
+[Rail-only 八轨](rail-only.yaml) · [GoRoCE 双 Pod](goroce.yaml) · [4,096 HCA 满配对照](dual-pod-ha.yaml) · [HPN 双端口](hpn.yaml) · [ROFT 单端口](roft.yaml) · [导入、故障演练和 BGP 邻居导出](ai-topologies.md)
+
+Rail-only 每轨独占一台交换机，8083 使用 128 口，离线小规模清单使用 64 口。其余三种方案按 Leaf 划分接入 VLAN 并规划 eBGP。双 Pod 高可用和 HPN 允许同一张 HCA 的两个端口分接 A、B 两个平面，按轨道和平面分别核对路径。
+
+[生成四套对照环境](ai-topologies.md#四套对照环境)使用 `--showcase`，每 Pod 1,024 HCA，GoRoCE 合计 2,048 HCA。HPN 与 GoRoCE 使用 Leaf 本地接入 VLAN、独立三层 /31 上联和稳定业务 /32。另可用 `--combined` 生成全部七套。
+
+## 原有单端口示例
+
+双 Pod 按 Leaf 划分 VLAN 时，参见[独立 VLAN 与 eBGP 设计](../docs/dual-pod-leaf-bgp.md)和[逐端口地址表](../docs/dual-pod-leaf-bgp.xlsx)。该方案沿用 4096 HCA 示例的接线，另行分配每台 Leaf 的子网。下方 YAML 仍采用每轨一个 VLAN。
+
 每个示例独立导入。容量按物理 HCA 卡数统计，每卡使用一个端口。每台服务器都接入本 Pod 的全部轨道。
 
 | 清单 | Pod | 每 Pod 服务器 | 每台 HCA | Leaf | Spine | Core | Leaf–Spine 线 | Spine–Core 线 |

@@ -1,0 +1,1215 @@
+name: rail-only
+serverdefaults: {hcas: 8}
+railonlypods: [pod-rail-01]
+switches:
+  - {name: leaf-01, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+  - {name: leaf-02, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+  - {name: leaf-03, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+  - {name: leaf-04, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+  - {name: leaf-05, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+  - {name: leaf-06, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+  - {name: leaf-07, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+  - {name: leaf-08, role: leaf, plane: A, ports: 64, naming: nexus-nxos, pod: pod-rail-01}
+uplinks: []
+hosts:
+  - name: node-001
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 1}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 1}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 1}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 1}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 1}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 1}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 1}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 1}
+  - name: node-002
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 2}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 2}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 2}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 2}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 2}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 2}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 2}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 2}
+  - name: node-003
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 3}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 3}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 3}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 3}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 3}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 3}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 3}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 3}
+  - name: node-004
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 4}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 4}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 4}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 4}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 4}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 4}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 4}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 4}
+  - name: node-005
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 5}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 5}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 5}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 5}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 5}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 5}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 5}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 5}
+  - name: node-006
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 6}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 6}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 6}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 6}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 6}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 6}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 6}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 6}
+  - name: node-007
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 7}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 7}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 7}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 7}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 7}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 7}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 7}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 7}
+  - name: node-008
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 8}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 8}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 8}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 8}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 8}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 8}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 8}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 8}
+  - name: node-009
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 9}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 9}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 9}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 9}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 9}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 9}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 9}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 9}
+  - name: node-010
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 10}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 10}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 10}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 10}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 10}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 10}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 10}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 10}
+  - name: node-011
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 11}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 11}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 11}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 11}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 11}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 11}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 11}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 11}
+  - name: node-012
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 12}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 12}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 12}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 12}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 12}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 12}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 12}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 12}
+  - name: node-013
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 13}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 13}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 13}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 13}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 13}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 13}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 13}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 13}
+  - name: node-014
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 14}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 14}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 14}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 14}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 14}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 14}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 14}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 14}
+  - name: node-015
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 15}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 15}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 15}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 15}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 15}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 15}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 15}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 15}
+  - name: node-016
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 16}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 16}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 16}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 16}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 16}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 16}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 16}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 16}
+  - name: node-017
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 17}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 17}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 17}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 17}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 17}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 17}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 17}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 17}
+  - name: node-018
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 18}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 18}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 18}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 18}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 18}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 18}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 18}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 18}
+  - name: node-019
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 19}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 19}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 19}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 19}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 19}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 19}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 19}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 19}
+  - name: node-020
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 20}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 20}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 20}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 20}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 20}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 20}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 20}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 20}
+  - name: node-021
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 21}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 21}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 21}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 21}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 21}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 21}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 21}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 21}
+  - name: node-022
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 22}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 22}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 22}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 22}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 22}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 22}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 22}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 22}
+  - name: node-023
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 23}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 23}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 23}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 23}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 23}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 23}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 23}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 23}
+  - name: node-024
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 24}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 24}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 24}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 24}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 24}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 24}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 24}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 24}
+  - name: node-025
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 25}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 25}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 25}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 25}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 25}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 25}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 25}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 25}
+  - name: node-026
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 26}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 26}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 26}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 26}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 26}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 26}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 26}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 26}
+  - name: node-027
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 27}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 27}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 27}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 27}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 27}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 27}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 27}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 27}
+  - name: node-028
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 28}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 28}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 28}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 28}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 28}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 28}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 28}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 28}
+  - name: node-029
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 29}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 29}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 29}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 29}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 29}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 29}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 29}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 29}
+  - name: node-030
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 30}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 30}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 30}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 30}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 30}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 30}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 30}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 30}
+  - name: node-031
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 31}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 31}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 31}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 31}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 31}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 31}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 31}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 31}
+  - name: node-032
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 32}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 32}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 32}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 32}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 32}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 32}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 32}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 32}
+  - name: node-033
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 33}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 33}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 33}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 33}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 33}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 33}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 33}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 33}
+  - name: node-034
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 34}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 34}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 34}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 34}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 34}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 34}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 34}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 34}
+  - name: node-035
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 35}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 35}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 35}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 35}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 35}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 35}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 35}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 35}
+  - name: node-036
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 36}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 36}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 36}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 36}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 36}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 36}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 36}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 36}
+  - name: node-037
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 37}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 37}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 37}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 37}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 37}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 37}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 37}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 37}
+  - name: node-038
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 38}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 38}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 38}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 38}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 38}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 38}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 38}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 38}
+  - name: node-039
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 39}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 39}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 39}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 39}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 39}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 39}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 39}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 39}
+  - name: node-040
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 40}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 40}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 40}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 40}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 40}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 40}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 40}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 40}
+  - name: node-041
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 41}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 41}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 41}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 41}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 41}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 41}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 41}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 41}
+  - name: node-042
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 42}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 42}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 42}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 42}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 42}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 42}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 42}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 42}
+  - name: node-043
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 43}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 43}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 43}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 43}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 43}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 43}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 43}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 43}
+  - name: node-044
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 44}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 44}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 44}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 44}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 44}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 44}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 44}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 44}
+  - name: node-045
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 45}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 45}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 45}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 45}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 45}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 45}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 45}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 45}
+  - name: node-046
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 46}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 46}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 46}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 46}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 46}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 46}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 46}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 46}
+  - name: node-047
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 47}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 47}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 47}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 47}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 47}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 47}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 47}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 47}
+  - name: node-048
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 48}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 48}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 48}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 48}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 48}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 48}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 48}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 48}
+  - name: node-049
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 49}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 49}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 49}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 49}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 49}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 49}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 49}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 49}
+  - name: node-050
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 50}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 50}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 50}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 50}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 50}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 50}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 50}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 50}
+  - name: node-051
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 51}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 51}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 51}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 51}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 51}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 51}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 51}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 51}
+  - name: node-052
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 52}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 52}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 52}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 52}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 52}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 52}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 52}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 52}
+  - name: node-053
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 53}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 53}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 53}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 53}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 53}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 53}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 53}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 53}
+  - name: node-054
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 54}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 54}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 54}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 54}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 54}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 54}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 54}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 54}
+  - name: node-055
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 55}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 55}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 55}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 55}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 55}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 55}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 55}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 55}
+  - name: node-056
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 56}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 56}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 56}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 56}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 56}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 56}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 56}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 56}
+  - name: node-057
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 57}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 57}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 57}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 57}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 57}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 57}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 57}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 57}
+  - name: node-058
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 58}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 58}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 58}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 58}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 58}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 58}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 58}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 58}
+  - name: node-059
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 59}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 59}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 59}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 59}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 59}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 59}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 59}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 59}
+  - name: node-060
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 60}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 60}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 60}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 60}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 60}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 60}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 60}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 60}
+  - name: node-061
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 61}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 61}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 61}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 61}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 61}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 61}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 61}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 61}
+  - name: node-062
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 62}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 62}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 62}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 62}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 62}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 62}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 62}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 62}
+  - name: node-063
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 63}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 63}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 63}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 63}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 63}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 63}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 63}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 63}
+  - name: node-064
+    connections:
+      - {card: hca-0, rail: "0", netdev: enp17s0f0, port: 1, leaf: leaf-01, leafport: 64}
+      - {card: hca-1, rail: "1", netdev: enp49s0f0, port: 1, leaf: leaf-02, leafport: 64}
+      - {card: hca-2, rail: "2", netdev: enp81s0f0, port: 1, leaf: leaf-03, leafport: 64}
+      - {card: hca-3, rail: "3", netdev: enp113s0f0, port: 1, leaf: leaf-04, leafport: 64}
+      - {card: hca-4, rail: "4", netdev: enp145s0f0, port: 1, leaf: leaf-05, leafport: 64}
+      - {card: hca-5, rail: "5", netdev: enp177s0f0, port: 1, leaf: leaf-06, leafport: 64}
+      - {card: hca-6, rail: "6", netdev: enp209s0f0, port: 1, leaf: leaf-07, leafport: 64}
+      - {card: hca-7, rail: "7", netdev: enp241s0f0, port: 1, leaf: leaf-08, leafport: 64}
+railnetworks:
+  - pod: pod-rail-01
+    rail: "0"
+    vlan: 1601
+    subnet: 10.164.0.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.0.1
+      node-002: 10.164.0.2
+      node-003: 10.164.0.3
+      node-004: 10.164.0.4
+      node-005: 10.164.0.5
+      node-006: 10.164.0.6
+      node-007: 10.164.0.7
+      node-008: 10.164.0.8
+      node-009: 10.164.0.9
+      node-010: 10.164.0.10
+      node-011: 10.164.0.11
+      node-012: 10.164.0.12
+      node-013: 10.164.0.13
+      node-014: 10.164.0.14
+      node-015: 10.164.0.15
+      node-016: 10.164.0.16
+      node-017: 10.164.0.17
+      node-018: 10.164.0.18
+      node-019: 10.164.0.19
+      node-020: 10.164.0.20
+      node-021: 10.164.0.21
+      node-022: 10.164.0.22
+      node-023: 10.164.0.23
+      node-024: 10.164.0.24
+      node-025: 10.164.0.25
+      node-026: 10.164.0.26
+      node-027: 10.164.0.27
+      node-028: 10.164.0.28
+      node-029: 10.164.0.29
+      node-030: 10.164.0.30
+      node-031: 10.164.0.31
+      node-032: 10.164.0.32
+      node-033: 10.164.0.33
+      node-034: 10.164.0.34
+      node-035: 10.164.0.35
+      node-036: 10.164.0.36
+      node-037: 10.164.0.37
+      node-038: 10.164.0.38
+      node-039: 10.164.0.39
+      node-040: 10.164.0.40
+      node-041: 10.164.0.41
+      node-042: 10.164.0.42
+      node-043: 10.164.0.43
+      node-044: 10.164.0.44
+      node-045: 10.164.0.45
+      node-046: 10.164.0.46
+      node-047: 10.164.0.47
+      node-048: 10.164.0.48
+      node-049: 10.164.0.49
+      node-050: 10.164.0.50
+      node-051: 10.164.0.51
+      node-052: 10.164.0.52
+      node-053: 10.164.0.53
+      node-054: 10.164.0.54
+      node-055: 10.164.0.55
+      node-056: 10.164.0.56
+      node-057: 10.164.0.57
+      node-058: 10.164.0.58
+      node-059: 10.164.0.59
+      node-060: 10.164.0.60
+      node-061: 10.164.0.61
+      node-062: 10.164.0.62
+      node-063: 10.164.0.63
+      node-064: 10.164.0.64
+  - pod: pod-rail-01
+    rail: "1"
+    vlan: 1602
+    subnet: 10.164.1.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.1.1
+      node-002: 10.164.1.2
+      node-003: 10.164.1.3
+      node-004: 10.164.1.4
+      node-005: 10.164.1.5
+      node-006: 10.164.1.6
+      node-007: 10.164.1.7
+      node-008: 10.164.1.8
+      node-009: 10.164.1.9
+      node-010: 10.164.1.10
+      node-011: 10.164.1.11
+      node-012: 10.164.1.12
+      node-013: 10.164.1.13
+      node-014: 10.164.1.14
+      node-015: 10.164.1.15
+      node-016: 10.164.1.16
+      node-017: 10.164.1.17
+      node-018: 10.164.1.18
+      node-019: 10.164.1.19
+      node-020: 10.164.1.20
+      node-021: 10.164.1.21
+      node-022: 10.164.1.22
+      node-023: 10.164.1.23
+      node-024: 10.164.1.24
+      node-025: 10.164.1.25
+      node-026: 10.164.1.26
+      node-027: 10.164.1.27
+      node-028: 10.164.1.28
+      node-029: 10.164.1.29
+      node-030: 10.164.1.30
+      node-031: 10.164.1.31
+      node-032: 10.164.1.32
+      node-033: 10.164.1.33
+      node-034: 10.164.1.34
+      node-035: 10.164.1.35
+      node-036: 10.164.1.36
+      node-037: 10.164.1.37
+      node-038: 10.164.1.38
+      node-039: 10.164.1.39
+      node-040: 10.164.1.40
+      node-041: 10.164.1.41
+      node-042: 10.164.1.42
+      node-043: 10.164.1.43
+      node-044: 10.164.1.44
+      node-045: 10.164.1.45
+      node-046: 10.164.1.46
+      node-047: 10.164.1.47
+      node-048: 10.164.1.48
+      node-049: 10.164.1.49
+      node-050: 10.164.1.50
+      node-051: 10.164.1.51
+      node-052: 10.164.1.52
+      node-053: 10.164.1.53
+      node-054: 10.164.1.54
+      node-055: 10.164.1.55
+      node-056: 10.164.1.56
+      node-057: 10.164.1.57
+      node-058: 10.164.1.58
+      node-059: 10.164.1.59
+      node-060: 10.164.1.60
+      node-061: 10.164.1.61
+      node-062: 10.164.1.62
+      node-063: 10.164.1.63
+      node-064: 10.164.1.64
+  - pod: pod-rail-01
+    rail: "2"
+    vlan: 1603
+    subnet: 10.164.2.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.2.1
+      node-002: 10.164.2.2
+      node-003: 10.164.2.3
+      node-004: 10.164.2.4
+      node-005: 10.164.2.5
+      node-006: 10.164.2.6
+      node-007: 10.164.2.7
+      node-008: 10.164.2.8
+      node-009: 10.164.2.9
+      node-010: 10.164.2.10
+      node-011: 10.164.2.11
+      node-012: 10.164.2.12
+      node-013: 10.164.2.13
+      node-014: 10.164.2.14
+      node-015: 10.164.2.15
+      node-016: 10.164.2.16
+      node-017: 10.164.2.17
+      node-018: 10.164.2.18
+      node-019: 10.164.2.19
+      node-020: 10.164.2.20
+      node-021: 10.164.2.21
+      node-022: 10.164.2.22
+      node-023: 10.164.2.23
+      node-024: 10.164.2.24
+      node-025: 10.164.2.25
+      node-026: 10.164.2.26
+      node-027: 10.164.2.27
+      node-028: 10.164.2.28
+      node-029: 10.164.2.29
+      node-030: 10.164.2.30
+      node-031: 10.164.2.31
+      node-032: 10.164.2.32
+      node-033: 10.164.2.33
+      node-034: 10.164.2.34
+      node-035: 10.164.2.35
+      node-036: 10.164.2.36
+      node-037: 10.164.2.37
+      node-038: 10.164.2.38
+      node-039: 10.164.2.39
+      node-040: 10.164.2.40
+      node-041: 10.164.2.41
+      node-042: 10.164.2.42
+      node-043: 10.164.2.43
+      node-044: 10.164.2.44
+      node-045: 10.164.2.45
+      node-046: 10.164.2.46
+      node-047: 10.164.2.47
+      node-048: 10.164.2.48
+      node-049: 10.164.2.49
+      node-050: 10.164.2.50
+      node-051: 10.164.2.51
+      node-052: 10.164.2.52
+      node-053: 10.164.2.53
+      node-054: 10.164.2.54
+      node-055: 10.164.2.55
+      node-056: 10.164.2.56
+      node-057: 10.164.2.57
+      node-058: 10.164.2.58
+      node-059: 10.164.2.59
+      node-060: 10.164.2.60
+      node-061: 10.164.2.61
+      node-062: 10.164.2.62
+      node-063: 10.164.2.63
+      node-064: 10.164.2.64
+  - pod: pod-rail-01
+    rail: "3"
+    vlan: 1604
+    subnet: 10.164.3.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.3.1
+      node-002: 10.164.3.2
+      node-003: 10.164.3.3
+      node-004: 10.164.3.4
+      node-005: 10.164.3.5
+      node-006: 10.164.3.6
+      node-007: 10.164.3.7
+      node-008: 10.164.3.8
+      node-009: 10.164.3.9
+      node-010: 10.164.3.10
+      node-011: 10.164.3.11
+      node-012: 10.164.3.12
+      node-013: 10.164.3.13
+      node-014: 10.164.3.14
+      node-015: 10.164.3.15
+      node-016: 10.164.3.16
+      node-017: 10.164.3.17
+      node-018: 10.164.3.18
+      node-019: 10.164.3.19
+      node-020: 10.164.3.20
+      node-021: 10.164.3.21
+      node-022: 10.164.3.22
+      node-023: 10.164.3.23
+      node-024: 10.164.3.24
+      node-025: 10.164.3.25
+      node-026: 10.164.3.26
+      node-027: 10.164.3.27
+      node-028: 10.164.3.28
+      node-029: 10.164.3.29
+      node-030: 10.164.3.30
+      node-031: 10.164.3.31
+      node-032: 10.164.3.32
+      node-033: 10.164.3.33
+      node-034: 10.164.3.34
+      node-035: 10.164.3.35
+      node-036: 10.164.3.36
+      node-037: 10.164.3.37
+      node-038: 10.164.3.38
+      node-039: 10.164.3.39
+      node-040: 10.164.3.40
+      node-041: 10.164.3.41
+      node-042: 10.164.3.42
+      node-043: 10.164.3.43
+      node-044: 10.164.3.44
+      node-045: 10.164.3.45
+      node-046: 10.164.3.46
+      node-047: 10.164.3.47
+      node-048: 10.164.3.48
+      node-049: 10.164.3.49
+      node-050: 10.164.3.50
+      node-051: 10.164.3.51
+      node-052: 10.164.3.52
+      node-053: 10.164.3.53
+      node-054: 10.164.3.54
+      node-055: 10.164.3.55
+      node-056: 10.164.3.56
+      node-057: 10.164.3.57
+      node-058: 10.164.3.58
+      node-059: 10.164.3.59
+      node-060: 10.164.3.60
+      node-061: 10.164.3.61
+      node-062: 10.164.3.62
+      node-063: 10.164.3.63
+      node-064: 10.164.3.64
+  - pod: pod-rail-01
+    rail: "4"
+    vlan: 1605
+    subnet: 10.164.4.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.4.1
+      node-002: 10.164.4.2
+      node-003: 10.164.4.3
+      node-004: 10.164.4.4
+      node-005: 10.164.4.5
+      node-006: 10.164.4.6
+      node-007: 10.164.4.7
+      node-008: 10.164.4.8
+      node-009: 10.164.4.9
+      node-010: 10.164.4.10
+      node-011: 10.164.4.11
+      node-012: 10.164.4.12
+      node-013: 10.164.4.13
+      node-014: 10.164.4.14
+      node-015: 10.164.4.15
+      node-016: 10.164.4.16
+      node-017: 10.164.4.17
+      node-018: 10.164.4.18
+      node-019: 10.164.4.19
+      node-020: 10.164.4.20
+      node-021: 10.164.4.21
+      node-022: 10.164.4.22
+      node-023: 10.164.4.23
+      node-024: 10.164.4.24
+      node-025: 10.164.4.25
+      node-026: 10.164.4.26
+      node-027: 10.164.4.27
+      node-028: 10.164.4.28
+      node-029: 10.164.4.29
+      node-030: 10.164.4.30
+      node-031: 10.164.4.31
+      node-032: 10.164.4.32
+      node-033: 10.164.4.33
+      node-034: 10.164.4.34
+      node-035: 10.164.4.35
+      node-036: 10.164.4.36
+      node-037: 10.164.4.37
+      node-038: 10.164.4.38
+      node-039: 10.164.4.39
+      node-040: 10.164.4.40
+      node-041: 10.164.4.41
+      node-042: 10.164.4.42
+      node-043: 10.164.4.43
+      node-044: 10.164.4.44
+      node-045: 10.164.4.45
+      node-046: 10.164.4.46
+      node-047: 10.164.4.47
+      node-048: 10.164.4.48
+      node-049: 10.164.4.49
+      node-050: 10.164.4.50
+      node-051: 10.164.4.51
+      node-052: 10.164.4.52
+      node-053: 10.164.4.53
+      node-054: 10.164.4.54
+      node-055: 10.164.4.55
+      node-056: 10.164.4.56
+      node-057: 10.164.4.57
+      node-058: 10.164.4.58
+      node-059: 10.164.4.59
+      node-060: 10.164.4.60
+      node-061: 10.164.4.61
+      node-062: 10.164.4.62
+      node-063: 10.164.4.63
+      node-064: 10.164.4.64
+  - pod: pod-rail-01
+    rail: "5"
+    vlan: 1606
+    subnet: 10.164.5.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.5.1
+      node-002: 10.164.5.2
+      node-003: 10.164.5.3
+      node-004: 10.164.5.4
+      node-005: 10.164.5.5
+      node-006: 10.164.5.6
+      node-007: 10.164.5.7
+      node-008: 10.164.5.8
+      node-009: 10.164.5.9
+      node-010: 10.164.5.10
+      node-011: 10.164.5.11
+      node-012: 10.164.5.12
+      node-013: 10.164.5.13
+      node-014: 10.164.5.14
+      node-015: 10.164.5.15
+      node-016: 10.164.5.16
+      node-017: 10.164.5.17
+      node-018: 10.164.5.18
+      node-019: 10.164.5.19
+      node-020: 10.164.5.20
+      node-021: 10.164.5.21
+      node-022: 10.164.5.22
+      node-023: 10.164.5.23
+      node-024: 10.164.5.24
+      node-025: 10.164.5.25
+      node-026: 10.164.5.26
+      node-027: 10.164.5.27
+      node-028: 10.164.5.28
+      node-029: 10.164.5.29
+      node-030: 10.164.5.30
+      node-031: 10.164.5.31
+      node-032: 10.164.5.32
+      node-033: 10.164.5.33
+      node-034: 10.164.5.34
+      node-035: 10.164.5.35
+      node-036: 10.164.5.36
+      node-037: 10.164.5.37
+      node-038: 10.164.5.38
+      node-039: 10.164.5.39
+      node-040: 10.164.5.40
+      node-041: 10.164.5.41
+      node-042: 10.164.5.42
+      node-043: 10.164.5.43
+      node-044: 10.164.5.44
+      node-045: 10.164.5.45
+      node-046: 10.164.5.46
+      node-047: 10.164.5.47
+      node-048: 10.164.5.48
+      node-049: 10.164.5.49
+      node-050: 10.164.5.50
+      node-051: 10.164.5.51
+      node-052: 10.164.5.52
+      node-053: 10.164.5.53
+      node-054: 10.164.5.54
+      node-055: 10.164.5.55
+      node-056: 10.164.5.56
+      node-057: 10.164.5.57
+      node-058: 10.164.5.58
+      node-059: 10.164.5.59
+      node-060: 10.164.5.60
+      node-061: 10.164.5.61
+      node-062: 10.164.5.62
+      node-063: 10.164.5.63
+      node-064: 10.164.5.64
+  - pod: pod-rail-01
+    rail: "6"
+    vlan: 1607
+    subnet: 10.164.6.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.6.1
+      node-002: 10.164.6.2
+      node-003: 10.164.6.3
+      node-004: 10.164.6.4
+      node-005: 10.164.6.5
+      node-006: 10.164.6.6
+      node-007: 10.164.6.7
+      node-008: 10.164.6.8
+      node-009: 10.164.6.9
+      node-010: 10.164.6.10
+      node-011: 10.164.6.11
+      node-012: 10.164.6.12
+      node-013: 10.164.6.13
+      node-014: 10.164.6.14
+      node-015: 10.164.6.15
+      node-016: 10.164.6.16
+      node-017: 10.164.6.17
+      node-018: 10.164.6.18
+      node-019: 10.164.6.19
+      node-020: 10.164.6.20
+      node-021: 10.164.6.21
+      node-022: 10.164.6.22
+      node-023: 10.164.6.23
+      node-024: 10.164.6.24
+      node-025: 10.164.6.25
+      node-026: 10.164.6.26
+      node-027: 10.164.6.27
+      node-028: 10.164.6.28
+      node-029: 10.164.6.29
+      node-030: 10.164.6.30
+      node-031: 10.164.6.31
+      node-032: 10.164.6.32
+      node-033: 10.164.6.33
+      node-034: 10.164.6.34
+      node-035: 10.164.6.35
+      node-036: 10.164.6.36
+      node-037: 10.164.6.37
+      node-038: 10.164.6.38
+      node-039: 10.164.6.39
+      node-040: 10.164.6.40
+      node-041: 10.164.6.41
+      node-042: 10.164.6.42
+      node-043: 10.164.6.43
+      node-044: 10.164.6.44
+      node-045: 10.164.6.45
+      node-046: 10.164.6.46
+      node-047: 10.164.6.47
+      node-048: 10.164.6.48
+      node-049: 10.164.6.49
+      node-050: 10.164.6.50
+      node-051: 10.164.6.51
+      node-052: 10.164.6.52
+      node-053: 10.164.6.53
+      node-054: 10.164.6.54
+      node-055: 10.164.6.55
+      node-056: 10.164.6.56
+      node-057: 10.164.6.57
+      node-058: 10.164.6.58
+      node-059: 10.164.6.59
+      node-060: 10.164.6.60
+      node-061: 10.164.6.61
+      node-062: 10.164.6.62
+      node-063: 10.164.6.63
+      node-064: 10.164.6.64
+  - pod: pod-rail-01
+    rail: "7"
+    vlan: 1608
+    subnet: 10.164.7.0/25
+    spines: []
+    addresses:
+      node-001: 10.164.7.1
+      node-002: 10.164.7.2
+      node-003: 10.164.7.3
+      node-004: 10.164.7.4
+      node-005: 10.164.7.5
+      node-006: 10.164.7.6
+      node-007: 10.164.7.7
+      node-008: 10.164.7.8
+      node-009: 10.164.7.9
+      node-010: 10.164.7.10
+      node-011: 10.164.7.11
+      node-012: 10.164.7.12
+      node-013: 10.164.7.13
+      node-014: 10.164.7.14
+      node-015: 10.164.7.15
+      node-016: 10.164.7.16
+      node-017: 10.164.7.17
+      node-018: 10.164.7.18
+      node-019: 10.164.7.19
+      node-020: 10.164.7.20
+      node-021: 10.164.7.21
+      node-022: 10.164.7.22
+      node-023: 10.164.7.23
+      node-024: 10.164.7.24
+      node-025: 10.164.7.25
+      node-026: 10.164.7.26
+      node-027: 10.164.7.27
+      node-028: 10.164.7.28
+      node-029: 10.164.7.29
+      node-030: 10.164.7.30
+      node-031: 10.164.7.31
+      node-032: 10.164.7.32
+      node-033: 10.164.7.33
+      node-034: 10.164.7.34
+      node-035: 10.164.7.35
+      node-036: 10.164.7.36
+      node-037: 10.164.7.37
+      node-038: 10.164.7.38
+      node-039: 10.164.7.39
+      node-040: 10.164.7.40
+      node-041: 10.164.7.41
+      node-042: 10.164.7.42
+      node-043: 10.164.7.43
+      node-044: 10.164.7.44
+      node-045: 10.164.7.45
+      node-046: 10.164.7.46
+      node-047: 10.164.7.47
+      node-048: 10.164.7.48
+      node-049: 10.164.7.49
+      node-050: 10.164.7.50
+      node-051: 10.164.7.51
+      node-052: 10.164.7.52
+      node-053: 10.164.7.53
+      node-054: 10.164.7.54
+      node-055: 10.164.7.55
+      node-056: 10.164.7.56
+      node-057: 10.164.7.57
+      node-058: 10.164.7.58
+      node-059: 10.164.7.59
+      node-060: 10.164.7.60
+      node-061: 10.164.7.61
+      node-062: 10.164.7.62
+      node-063: 10.164.7.63
+      node-064: 10.164.7.64

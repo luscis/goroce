@@ -43,6 +43,7 @@ func consoleView(p fabric.Plan, lab bool, db *sql.DB, monitoring bool) http.Hand
 	tpl := template.Must(template.New("topology").Parse(webui.Index))
 	m := http.NewServeMux()
 	webui.Register(m)
+	m.HandleFunc("GET /api/v1/topology/hpn", hostRouteView(current))
 	m.HandleFunc("GET /api/v1/topology", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		p, e := current(r)

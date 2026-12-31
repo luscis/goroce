@@ -45,7 +45,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
   const rows = [0, 0, 0];
   let groupable = compactNodes && Hosts.some(h => nodeGroups.has(h.Name));
   function add(items, level, x, color, label, lane, row = 0) {
-    const node = {items, level, x, color, label, lane, row, edges:new Map()};
+    const node = {items, hca:hcas.summary(items), level, x, color, label, lane, row, edges:new Map()};
     rows[level] = Math.max(rows[level], row+1);
     nodes.push(node);
     for (const item of items) byDevice.set(item.Name, node);
@@ -170,6 +170,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
       folded.get(group).members.push(server);
     } else tiles.push({group, members:[server]});
   }
+  for (const tile of tiles) tile.hca = hcas.summary(tile.members.map(m => m.host));
   return {nodes, planeCounts, servers, tiles, byDevice, expanded, groupable, compactNodes, width, levels,
     inventory, vertical, step, bandY:nodes.length ? top : 0, observed};
 }
@@ -259,7 +260,7 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
   if (servers.length) {
     boxes += label(vertical ? middle : hostStart, vertical ? bandY+48 : 30, tr("服务器","Servers")+" · "+servers.length, "#c8daee", 17);
   }
-  tiles.forEach(({group, members}, i) => {
+  tiles.forEach(({group, members, hca}, i) => {
     const {host} = members[0];
     const ports = members.flatMap(s => s.ports);
     const row = Math.floor(i/perLine), columns = Math.min(perLine, tiles.length-row*perLine);
@@ -324,16 +325,17 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     if (members.length > 1) {
       const range = group.label.replace(/^node-(?=\d)/i,"");
       const caption = trim(range,15);
-      boxes += `<a href="#nodeGroups" data-role="node-group" data-node-group="${group.id}" data-node-start="${group.id}">
-        <title>${esc(tr("展开 ", "Expand ")+group.label+" · "+members.length+" Node")}</title>
+      const summary = members.length+" Node"+(hca ? " · "+hca.total+" HCA" : "");
+      boxes += `<a href="#detail" data-role="node-group" data-node-group="${group.id}" data-node-start="${group.id}">
+        <title>${esc(tr("展开 ", "Expand ")+group.label+" · "+summary+(hca ? " · "+hcaEach(hca) : ""))}</title>
         <rect x="${x-64}" y="${y-8}" width="128" height="44" rx="6" stroke="${highlighted ? "#ffce73" : "#76baff"}" fill="#17324a"/>` +
-        label(x,y+9,caption,"#e1edfc",14) + label(x,y+27,"+ "+members.length+" Node","#98ccff",13) + "</a>";
+        label(x,y+9,caption,"#e1edfc",14) + label(x,y+27,"+ "+summary,"#98ccff",12) + "</a>";
       return;
     }
     const color = selected ? "#ffce73" : highlighted ? "#80c7ff" : "#849eb9";
     const name = trim(host.Name.length > 12 ? host.Name.replace(/^node-(?=\d)/i,"") : host.Name,12);
     const ip = managementIP(inventory.get(host.Name));
-    const detail = ip || (ports.length ? ports.length + tr(" 个接入口", " ports") : spatialDescription(inventory.get(host.Name)));
+    const detail = hca ? hcaPorts(hca) : ip || (ports.length ? ports.length + tr(" 个接入口", " ports") : spatialDescription(inventory.get(host.Name)));
     const dx = -sin*16;
     boxes += `<a data-role="node"${group ? ' data-node-start="'+group.id+'"' : ""} href="/topology?device=${encodeURIComponent(host.Name)}&amp;view=3d${expanded ? "&amp;expanded=1" : ""}"${selected ? ' data-focus="true"' : ""}>
       <title>${esc([describe(host.Name),...ports.map(c=>"R"+c.Rail+" "+netdev(c)+" ↔ "+c.Leaf)].join(" · "))}</title>
@@ -365,7 +367,9 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     const model = spatialModel(device);
     const commonModel = model && n.items.every(s => spatialModel(inventory.get(s.Name)) === model);
     const details = [
-      commonModel ? model : (grouped && leaf ? "Leaf" : ""),
+      n.hca ? (grouped ? hcaEach(n.hca) : n.hca.total+" HCA") : "",
+      grouped && n.hca && n.hca.each !== String(n.hca.total) ? tr("合计 ", "Total ")+n.hca.total+" HCA" : "",
+      commonModel ? model : (grouped && leaf && !n.hca ? "Leaf" : ""),
       grouped ? "" : managementIP(device),
     ].filter(Boolean);
     const href = "/topology?device=" + encodeURIComponent(item.Name) + "&amp;view=3d" +

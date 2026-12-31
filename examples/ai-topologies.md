@@ -1,0 +1,79 @@
+# GoRoCE、HPN、ROFT 与 Rail-only
+
+## 四套对照环境
+
+[GoRoCE 双 Pod 部署手册](../docs/goroce-deployment.md) · [逐端口地址、VLAN 与 BGP 工作簿](../docs/goroce-deployment.xlsx) · [工作簿生成器](goroce-deployment.py)
+
+8083 按**每 Pod 128 台服务器、每台 8 张物理 HCA** 比较。R0–R7 每轨一张卡。双口卡只计一次。GoRoCE 有两个 Pod，另三种模型各一个。设备命名保留 `ha-`、`hpn-`、`roft-` 和 `rail-` 前缀，原有环境链接仍然可用。
+
+| 方案 | Pod | 服务器 | HCA / 接入端口 | Leaf / Spine / Core | Leaf–Spine 线 | Spine–Core 线 |
+|---|---:|---:|---:|---:|---:|---:|
+| [GoRoCE](goroce.yaml) | 2 | 256 | 2,048 / 4,096 | 128 / 128 / 8 | 4,096 | 512 |
+| [HPN](hpn.yaml) | 1 | 128 | 1,024 / 2,048 | 64 / 64 / 0 | 2,048 | 0 |
+| [ROFT](roft.yaml) | 1 | 128 | 1,024 / 1,024 | 32 / 32 / 0 | 1,024 | 0 |
+| Rail-only | 1 | 128 | 1,024 / 1,024 | 8 / 0 / 0 | 0 | 0 |
+
+合计 640 台服务器、464 台交换机、7,680 条上联。表中的数量来自 `--showcase`。固定的 [64 台 Rail-only](rail-only.yaml) 和 [512 台双 Pod](dual-pod-ha.yaml) 仍可用于离线对照。比较成本时还需计入双口卡的第二个端口和 400G 互联，等卡数并不保证总带宽相同。
+
+## 接线与 VLAN 边界
+
+- **GoRoCE、HPN**。每张 HCA 的 1 口接 A、2 口接 B。每 32 台服务器同一轨道共用一对独立 Leaf。每台 Leaf 的 1–32 口接 HCA，33–64 口各接一台 Spine。两个平面各自有 32 台 Spine。业务 VLAN 仅在 Leaf 本地使用，不向 Spine 延伸。Leaf–Spine 每条链路独立一个无标签三层 /31，用直连地址建立 eBGP。
+- **GoRoCE 跨 Pod**。主机和平面内的 Leaf–Spine 链路不能跨 Pod。所有跨 Pod 业务都必须经过 Core。每 Pod 每平面使用 32 台 Leaf。每台 Spine 的 1–32 口接 Leaf，33–64 口预留，65–68 口接本平面 4 台 Core。每台 Core 的 1–32 口接 Pod 01，33–64 口接 Pod 02。Spine–Core 每根 400G 线分成 8 个独立的路由子接口，链路本地标签 3000–3007 只用来区分轨道 VRF，不桥接接入 VLAN。
+- **ROFT**。保留单端口、单平面基线。32 台 Spine 的 SVI 和 HCA 共用对应 Leaf 的 VLAN，跨 Leaf 路由。需单独核实同一 SVI 入出时的硬件转发和重定向抑制。
+- **Rail-only**。每轨一台 128 口交换机，没有跨轨上联或 BGP。R0–R7 使用 VLAN 1601–1608，8083 每轨一个 `10.164.r.0/24`，主机尾号为 1–128。跨轨中转依赖通信库和机内互连。参考 [Rail-only 论文第 IV 节](https://arxiv.org/abs/2307.12169)。
+
+## 同 IP 主机路由与邻居接管
+
+[HPN 论文第 4 节](https://cs.stanford.edu/~keithw/sigcomm2024/sigcomm24-final878-acmpaginated.pdf)描述了非堆叠双 ToR、定制 LACP、双侧邻居学习、主机路由撤销和代理 ARP。不同双 ToR 组之间采用三层互联。论文没有规定所有接口必须去掉 VLAN。这里选择把故障切换放到主机路由层，保留接入隔离，取消业务 VLAN 跨 Leaf–Spine 的依赖。
+
+每张双口 HCA 的两个 `serviceip` 值必须相同，其他物理卡不得复用该地址。每个 Leaf 使用独立 `proxymac`。业务 /32 和接入接口的 IP 分离。示例中的代理 MAC 是本地规划值，不代表设备实测 MAC 或 LACP system ID。
+
+1. 以规划中的端口和业务 IP 模拟有效的邻居学习。每侧 Leaf 仅为预期绑定生成本轨的 /32。每个平面在自己的 VRF 内传播，禁止路由跨轨泄漏。
+2. 只要本侧两端邻居都有效且有同平面同轨路径，入口 Leaf 就用自己的 MAC 代理应答，回程同理。即便同 Leaf，业务 IP 也通过代理解析，避免依赖对端 HCA 的旧 MAC。
+3. 单口、单侧邻居或 Leaf 故障时，失效侧删除该绑定并撤销对应 /32。另一侧用同一业务 IP 接管。仅上层路径丢失时保留本地邻居，但停止为不可达路径提供代理应答。整卡失效时两侧撤销，不跨轨回退。
+4. 选择「无故障」重新模拟双侧学习。控制器按本次请求的计划和故障条件计算结果，每次演练互相独立，不修改真实 ARP 表、BGP 邻居或主机网卡。生产接入还需验证主机双侧 ARP、交换机代理及撤路能力、通信库对 GID 和 QP 恢复的支持。
+
+## 三种路由方案的 VLAN、地址及 eBGP
+
+| 8083 环境 | 接入 VLAN | 接入地址池 | Leaf–Spine | 业务 /32 |
+|---|---|---|---|---|
+| GoRoCE Pod 01 A / B | 1101–1132 / 1201–1232 | 10.160.0.0/19、10.160.32.0/19 | 从 10.170.0.0/16 分配 /31 | 从 10.192.0.1 起 |
+| GoRoCE Pod 02 A / B | 2101–2132 / 2201–2232 | 10.160.64.0/19、10.160.96.0/19 | 同上，独立 /31 | 从 10.192.4.1 起 |
+| HPN A / B | 1401–1432 / 1501–1532 | 10.163.0.0/19、10.163.32.0/19 | 从 10.171.0.0/16 分配 /31 | 从 10.176.0.1 起 |
+| ROFT A | 1301–1332 | 10.162.0.0/19 | 在对应 Leaf 的 /25 内建邻 | 无 |
+
+每轨保留一个 /22，按 Leaf 依次分配 /25。沿用原端口地址，偏移 +1 为网关，+40 到 +71 给 32 个 HCA 接口。GoRoCE 和 HPN 的 `leafips`、`spineips` 分别记录每根三层上联的两个地址。独立文件用短设备名，HPN 和 ROFT 的独立清单从 10.160.0.0 规划接入地址。不同清单须通过生成脚本合并。
+
+GoRoCE 每 Pod 每平面 Spine 共用 ASN，分别为 65011、65012、65021、65022。每个 Leaf 独立 ASN。Core 使用 ASN 65000，互联地址从 10.161.0.0/16 分配 /31。8083 的 GoRoCE 共有 4,096 条 Leaf–Spine 邻接和 4,096 条 Spine–Core 邻接。2,048 个业务 /32 各有两个发布源。仅允许本轨有效主机前缀，Core 只向对侧 Pod 转发。不得把接入网段汇总成覆盖失效业务 IP 的兜底路由。
+
+## 双端切换与负载验收
+
+在「VLAN 与地址规划」选全部平面、全部轨道，选择不同服务器。GoRoCE 可点击「选择对端 Pod」。表中示例从 node-ha-001 到 node-ha-129，R0 业务 IP 为 10.192.0.1 和 10.192.4.1。A/B 接入地址不同，业务前缀相同。
+
+| 模拟离线 | 应看到的结果 |
+|---|---|
+| 目标端 R0/A 邻居失效 | 接线仍为 16/16。业务 A 撤销目标 /32，B 接管，仍有 8/8 轨 |
+| 源端 R0/A 单口或 leaf-ha-a101 | R0 仅 B 可用，业务 IP 保持不变 |
+| 源端 hca-0 整卡 | R0 双侧均不可用，剩 7/8 轨 |
+| core-ha-a01 | A 有 3 个 Core、B 有 4 个，每台有 32 × 32 种 Spine 组合。A 出口降至 38.4 Tb/s，两侧邻居仍在 |
+| 整个 A 平面 | B 保留 8 条轨道。跨 Pod 占比 10%、峰均比 1 时，需求转移后为 20.48 Tb/s，余量 30.72 Tb/s |
+
+每 Pod 每平面接入 1,024 × 100G = 102.4 Tb/s。每平面跨 Pod 出口为 32 × 4 × 400G = 51.2 Tb/s，收敛比 2:1。正常两平面合计 102.4 Tb/s，单台 Core 下线后合计 89.6 Tb/s。按每台 Core 两侧存活物理线速的较小值求和，每条物理链路只计一次。每平面需求按整个源 Pod 的接入线速乘以输入占比计算。峰均比由用户输入，出口上限除以该比值可估算偏斜下的余量。以上不含协议开销和重传。反向需交换两端重新计算。
+
+控制器提供只读接口 `GET /api/v1/topology/hpn`。传入 `from`、`to` 以及可选的 `device`、`plane` 或 `host` 配合 `port`、`card`、`neighbor`，可复核每轨每侧的学习、路由和代理 MAC 状态。它与拓扑页使用相同的登录授权边界，仅用于规划演练。
+
+## 复现和导出
+
+```sh
+mkdir -p build/ai-topologies
+python3 examples/ai-topologies.py --showcase --csv-dir build/ai-topologies/showcase > build/ai-topologies/showcase.yaml
+python3 examples/ai-topologies.py --profile goroce > build/ai-topologies/goroce.yaml
+make build
+./goroce check -inventory build/ai-topologies/showcase.yaml
+./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \
+  -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
+```
+
+打开[本机立体拓扑](http://127.0.0.1:18086/topology?view=3d)。生成器输出的 `*-bgp.csv` 每行对应一条会话。无标签 /31 的 VLAN 列留空。Spine–Core 同一物理口重复出现的 8 行不能累加带宽。`*-failover.csv` 每行一张物理卡，含两个网口、各自的地址与网关、同轨网段、稳定业务 /32 和两侧代理 MAC。Rail-only 不生成 BGP 表。
+
+自定义模型或规格见[拓扑工具](topology-tool.md)。`--combined` 仍用于七套历史对照，其中保留 4,096 HCA 双 Pod 和 512 HCA Rail-only。原双 Pod 逐 Leaf /26 设计见[历史规划](../docs/dual-pod-leaf-bgp.md)。

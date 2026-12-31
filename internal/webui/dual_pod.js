@@ -1,0 +1,82 @@
+// One physical link can carry many VRFs. Count it once, and match both
+// sides of each Core before adding capacities. Rates are in Gbit/s.
+function dualPodBudget(source, target, links, endpoints, switchesByName, available) {
+  const planes = new Map(["A", "B"].map(p => [p, {access:0, cores:new Map(), rate:new Set()}]));
+  for (const c of endpoints) {
+    if (switchesByName.get(c.Leaf)?.Pod !== source) continue;
+    if (!c.LinkGbps || !planes.has(c.Plane)) return;
+    planes.get(c.Plane).access += c.LinkGbps;
+  }
+  for (const u of links) {
+    const spine = switchesByName.get(u.Leaf);
+    if (spine?.Role !== "spine" || ![source, target].includes(spine.Pod)) continue;
+    if (!u.LinkGbps || !planes.has(spine.Plane)) return;
+    const p = planes.get(spine.Plane);
+    p.rate.add(u.LinkGbps);
+    if (!available(u.Leaf) || !available(u.Spine)) continue;
+    if (!p.cores.has(u.Spine)) p.cores.set(u.Spine, [0, 0]);
+    p.cores.get(u.Spine)[spine.Pod === source ? 0 : 1] += u.LinkGbps;
+  }
+  for (const p of planes.values()) {
+    if (!p.access || !p.rate.size) return;
+    p.capacity = [...p.cores.values()].reduce((total,[a,b]) => total + Math.min(a,b), 0);
+  }
+  return planes;
+}
+
+function mountPodBudget(container) {
+  const box = document.createElement("div");
+  box.hidden = true;
+  box.innerHTML = `<div class="actions"><strong>${tr("跨 Pod 单向出口","One-way inter-Pod egress")}</strong>
+    <label>${tr("跨 Pod 占接入线速","Inter-Pod share of line rate")}
+      <input id="podShare" type="number" min="0" max="100" step="any" value="10" required> %</label>
+    <label>${tr("最忙链路 / 平均负载","Peak link / mean load")}
+      <input id="podSkew" type="number" min="1" step="any" value="1" required> ×</label></div>
+    <div id="podBudget"></div>`;
+  container.before(box);
+  const share = box.querySelector("#podShare"), skew = box.querySelector("#podSkew");
+  const report = box.querySelector("#podBudget");
+  let budget, failed, direction;
+  const fmt = n => Number((n/1000).toFixed(4)) + " Tb/s";
+  function render() {
+    if (!share.checkValidity() || !skew.checkValidity()) {
+      report.textContent = tr("占比应在 0–100% 之间，负载倍数至少为 1。","Enter 0–100% and a peak ratio of at least 1.");
+      return;
+    }
+    const rows = [];
+    const advice = [];
+    for (const [plane,p] of budget) {
+      const moved = failed ? budget.get(failed).access : 0;
+      const demand = failed === plane ? 0 : (p.access + moved)*share.valueAsNumber/100;
+      const margin = p.capacity/skew.valueAsNumber - demand;
+      if (demand > p.capacity) {
+        advice.push(plane + tr(" 平面总量超限，先减少跨 Pod 流量。"," exceeds capacity. Reduce inter-Pod demand."));
+      } else if (margin < 0) {
+        const limit = Math.floor(100 * p.capacity / demand) / 100;
+        advice.push(plane + tr(` 平面偏斜过高，目标峰均比 ≤ ${limit}×。检查 ECMP 成员及流量分布。`,
+          ` needs a peak/mean ratio ≤ ${limit}×. Check ECMP members and flow distribution.`));
+      }
+      const status = failed === plane ? tr("离线","Offline") :
+        (margin < 0 ? tr("缺口 ","Shortfall ") : tr("余量 ","Headroom ")) + fmt(Math.abs(margin));
+      rows.push([esc(plane), [...p.rate].join(" / ")+"G", fmt(p.capacity), fmt(demand), status]);
+    }
+    report.innerHTML = scrollTable([tr("平面","Plane"), "Spine–Core", tr("出口上限","Egress limit"),
+      tr("预计需求","Demand"), tr("计入偏斜","After skew")], rows) +
+      advice.map(msg => `<p>${esc(msg)}</p>`).join("") +
+      `<small>${esc(direction)} · ${tr("按全 Pod 所有轨道计算。整平面失效时假设需求全部转移。仅估算 Core 出口，端口切换和 RDMA 恢复须另测。",
+        "All rails in this Pod. Full plane loss shifts all demand. Core egress estimate only. Verify endpoint failover and RDMA recovery separately.")}</small>`;
+  }
+  share.oninput = skew.oninput = render;
+  return (source, target, available, downPlane) => {
+    box.hidden = true;
+    if (!source || !target || !acrossPods(source,target) || !source.LinkGbps || !target.LinkGbps) return;
+    const a = podOf(source), b = podOf(target);
+    if (!plan.DualPlaneRails && ![a,b].every(id => plan.DualPlanePods?.includes(id))) return;
+    budget = dualPodBudget(a, b, uplinks, access, byName, available);
+    if (!budget) return;
+    failed = downPlane;
+    direction = a + " → " + b;
+    box.hidden = false;
+    render();
+  };
+}

@@ -30,6 +30,12 @@ var coreMapJS string
 //go:embed credentials.js
 var credentialsJS string
 
+//go:embed host_routes.js
+var hostRoutesJS string
+
+//go:embed dual_pod.js
+var dualPodJS string
+
 //go:embed dashboard.js
 var dashboard string
 
@@ -105,7 +111,7 @@ func Register(m *http.ServeMux) {
 	m.HandleFunc("GET /capacity.js", script(capacityJS))
 	m.HandleFunc("GET /core_map.js", script(coreMapJS))
 	m.HandleFunc("GET /navigation.js", script(navigationJS))
-	m.HandleFunc("GET /dashboard.js", script(dashboard))
+	m.HandleFunc("GET /dashboard.js", script(hostRoutesJS+"\n"+dualPodJS+"\n"+dashboard))
 	m.HandleFunc("GET /theme.css", asset("text/css; charset=utf-8", themeCSS))
 	m.HandleFunc("GET /logo.svg", asset("image/svg+xml", logo))
 	brand := http.FileServerFS(images.Brand)

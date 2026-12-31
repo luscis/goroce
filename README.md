@@ -125,7 +125,8 @@ make verify
 
 ## 仿真验证
 
-- [512、2048、4096 HCA 三套规划](examples/README.md) · [167 规划控制台](https://192.168.236.167:8083/topology)可切换三个环境。
+- [167 规划控制台](https://192.168.236.167:8083/topology)可切换 [GoRoCE、HPN、ROFT 和 Rail-only](examples/ai-topologies.md)。每 Pod 1,024 张 HCA。
+- [GoRoCE 双 Pod 部署](docs/goroce-deployment.md) · [地址规划](docs/goroce-address-plan.md) · [VLAN](docs/goroce-vlan.md) · [BGP](docs/goroce-bgp.md) · [逐端口工作簿](docs/goroce-deployment.xlsx)
 - [八轨双平面仿真](tests/lab/128x8.md) · 128 台服务器，每台 8 张 HCA，32 台 Leaf、4 台 Spine（每平面 2 台），单 Pod 内无需 Core。包含参数录入、分组启停与接线验收。
 - **拓扑计算** · 从双卡双平面到 512 张网卡，验证多轨道、链路聚合、接线冲突和恢复。
 - **拥塞告警** · 按实际采样时刻展示触发前 3 个周期、后 2 个周期的流量，通常覆盖前 6 秒和后 4 秒。按出口峰值对齐各入口速率，核对提前降速和其他出口活动。最多回溯 5 台交换机，可经 Core 追溯至源端物理网卡。

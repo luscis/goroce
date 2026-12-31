@@ -71,6 +71,7 @@
 | HTTP | CLI | Python | 身份或权限 | 参数与行为 |
 |---|---|---|---|---|
 | `GET /topology` | `get-topology` | `get_topology()` | 已认证 | 获取当前规划或发现的拓扑 |
+| `GET /topology/hpn` | `get-hpn-routes` | `get_hpn_routes(query=...)` | 已认证 | 用 from、to 指定源和目标服务器，按轨道和平面模拟双 ToR 主机路由。可用 device、plane 或 host 配合 card、port、neighbor 模拟故障 |
 | `GET /navigation` | `get-navigation` | `get_navigation()` | 已认证 | 获取导航、环境和设备信息 |
 | `GET /topology/labels` | `list-environments` | `list_environments()` | 已认证 | 列出现有环境 |
 | `POST /topology/labels` | `create-environment -file FILE` | `create_environment(body)` | devices | 用 Label 创建环境 |

@@ -16,6 +16,12 @@ npm --prefix tests ci
 npm --prefix tests test
 ```
 
+## AI 拓扑与离线模拟
+
+`python3 tests/test_topology.py -v` 使用当前源码构建临时校验程序，验证[参数化拓扑工具](../examples/topology-tool.md)的四个模型、端口余量、故障带宽、示例一致性及输入冲突。
+
+`go test ./internal/fabric ./internal/controller -run '^Test(DualPlaneValidation|RailOnlyValidation|AIExamples|AICombined)$' -count=1` 校验[四套 AI 拓扑](../examples/ai-topologies.md)、生成结果、四套与七套环境合并重载、逐 Leaf 地址和同轨路径。浏览器场景再模拟 HCA 单口、整卡、Leaf、Spine、Core 和整平面离线，核对同轨备用地址、剩余路径、400G 出口及负载偏斜。演练仅修改页面上的候选路径计算，不改变设备状态。
+
 ## 拓扑计算与拥塞告警
 
 [拓扑计算与拥塞推断](../docs/topology-and-congestion.md)列出 32、64、96、128 台交换机的拓扑核算、多点拥塞验证及密集流量的性能边界。常规测试包含 `TestCongestionScale`。单独运行密集压力测试可使用 `go test -run '^$' -bench '^BenchmarkDenseCongestion$' -benchtime=1x -benchmem ./internal/controller`。

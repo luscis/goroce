@@ -86,6 +86,10 @@ class Operations:
         """GET /api/v1/topology"""
         return self._request('GET', '/topology', query=query)
 
+    def get_hpn_routes(self, *, query=None):
+        """GET /api/v1/topology/hpn"""
+        return self._request('GET', '/topology/hpn', query=query)
+
     def get_navigation(self, *, query=None):
         """GET /api/v1/navigation"""
         return self._request('GET', '/navigation', query=query)

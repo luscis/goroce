@@ -1,0 +1,109 @@
+"""End-to-end tests for the parameterized planner and its real inventory reader."""
+import csv
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "examples" / "ai-topologies.py"
+
+
+class TopologyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.work = tempfile.TemporaryDirectory()
+        cls.binary = Path(cls.work.name) / "goroce"
+        subprocess.run(["go", "build", "-o", cls.binary, "./cmd/goroce"], cwd=ROOT, check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.work.cleanup()
+
+    def plan(self, model, *options, error=None):
+        dest = Path(self.work.name) / self._testMethodName
+        proc = subprocess.run([sys.executable, TOOL, "--model", model, "--json",
+                               "--goroce", self.binary, "--out", dest, *options],
+                              text=True, capture_output=True)
+        if error:
+            self.assertEqual(proc.returncode, 2, proc)
+            self.assertIn(error, json.loads(proc.stderr)["error"])
+            self.assertFalse(dest.exists())
+            return
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        if "--check-only" in options:
+            self.assertFalse(dest.exists())
+        else:
+            self.assertEqual(report, json.loads((dest/"summary.json").read_text()))
+        return dest, report
+
+    def test_reference(self):
+        dest, report = self.plan("dual-pod-ha", "--hcas", "4096", "--leaf", "64x100G",
+                                 "--spine", "64x100G+4x400G", "--core", "64x400G")
+        self.assertEqual((dest/"plan.yaml").read_bytes(), (ROOT/"examples/dual-pod-ha.yaml").read_bytes())
+        self.assertEqual(report["core_egress_gbps"]["total_after_core_loss"], 89600)
+        self.assertEqual(report["bgp_sessions"], 12288)
+        for name, count in [("cabling", 16896), ("bgp", 12288), ("failover", 4096), ("switches", 392)]:
+            with (dest/(name+".csv")).open() as f:
+                self.assertEqual(len(list(csv.DictReader(f))), count)
+
+    def test_goroce(self):
+        dest, report = self.plan("GoRoCE", "--nodes", "256")
+        self.assertEqual(report["model"], "GoRoCE")
+        self.assertEqual(report["host_prefixes"], 2048)
+        self.assertEqual(report["host_route_origins"], 4096)
+        self.assertEqual((dest/"plan.yaml").read_bytes(), (ROOT/"examples/goroce.yaml").read_bytes())
+        with (dest/"bgp.csv").open() as f:
+            peers = list(csv.DictReader(f))
+        access = [r for r in peers if r["local"].startswith("leaf-")]
+        self.assertEqual(len(access), 4096)
+        self.assertTrue(all(not r["vlan"] and r["prefix"] == "31" for r in access))
+        self.assertEqual(len({r["local_ip"] for r in access}), 4096)
+        with (dest/"failover.csv").open() as f:
+            bindings = list(csv.DictReader(f))
+        self.assertEqual(len({row["service_prefix"] for row in bindings}), 2048)
+        self.assertTrue(all(row["a_proxy_mac"] != row["b_proxy_mac"] for row in bindings))
+
+    def test_partial_group(self):
+        dest, report = self.plan("HPN", "--nodes", "33", "--hcas", "132", "--hcas-per-node", "4",
+                                 "--leaf", "32x100G+8x400G", "--spine", "16x400G")
+        self.assertEqual(report["switches"], {"leaf":16, "spine":16, "core":0})
+        with (dest/"switches.csv").open() as f:
+            leaves = [r for r in csv.DictReader(f) if r["role"] == "leaf"]
+        self.assertEqual(sum(r["free"] == "31" for r in leaves), 8)
+        self.assertEqual(report["max_leaf_oversubscription"], 1)
+
+    def test_rail_only(self):
+        dest, report = self.plan("rail-only", "--nodes", "64", "--leaf", "64x100G")
+        self.assertEqual(report["links"], {"access":512, "leaf-spine":0, "spine-core":0})
+        self.assertFalse((dest/"bgp.csv").exists())
+        self.assertFalse((dest/"failover.csv").exists())
+
+    def test_check_only(self):
+        _, report = self.plan("roft", "--nodes", "17", "--leaf", "32x100G", "--leaf-uplinks", "8",
+                              "--spine", "8x100G", "--check-only")
+        self.assertEqual(report["switches"]["spine"], 8)
+        self.assertGreater(report["max_leaf_oversubscription"], 1)
+
+    def test_invalid(self):
+        for model, inputs, text in [
+            ("hpn", "--hcas 129", "正整数倍"),
+            ("hpn", "--nodes 12 --hcas 128", "数量冲突"),
+            ("dual-pod-ha", "--nodes 11", "对称分组"),
+            ("dual-pod-ha", "--nodes 512 --spine 64x100G", "缺 4"),
+            ("dual-pod-ha", "--nodes 512 --core 32x400G", "缺 32"),
+            ("dual-pod-ha", "--nodes 512 --spine 64x100G+1x400G", "至少需要 2"),
+            ("hpn", "--nodes 32 --spine 64x400G", "不匹配"),
+            ("roft", "--nodes 32 --leaf 64x100G --leaf-uplinks 64", "至少需要 1"),
+            ("rail-only", "--nodes 65", "缺 1"),
+            ("rail-only", "--nodes 32 --spine 64x100G", "不能指定"),
+        ]:
+            with self.subTest(inputs=inputs):
+                self.plan(model, *inputs.split(), error=text)
+
+
+if __name__ == "__main__":
+    unittest.main()
