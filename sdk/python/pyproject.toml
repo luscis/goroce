@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "goroce"
-version = "1.0.1rc0"
+version = "1.0.2b0"
 description = "Python client for the GoRoCE controller API"
 requires-python = ">=3.9"
 dependencies = []

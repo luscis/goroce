@@ -164,9 +164,11 @@ make verify
 
 [拓扑计算与拥塞推断](docs/topology-and-congestion.md) · [测试场景与验证结果](tests/README.md#拓扑计算与拥塞告警)
 
-## 当前版本 · 1.0.1-rc
+## 当前版本 · 1.0.2-beta
 
-本次候选版新增设备控制台和命令审计、跨 Pod 路径核对及拥塞溯源。Linux 离线包包含双架构节点程序、CLI 和 Python SDK。升级步骤见[发布说明](docs/release.md)。
+本次测试版支持对比 GoRoCE1 和 GoRoCE2 的跨 Pod 接线，按设备查看 HCA 与端口数，并模拟单个平面或端口离线。`inspect` 支持 SSH 用户名、密码和指定的 `known_hosts` 文件。
+
+[下载 Linux 安装包](https://github.com/luscis/goroce/releases/tag/1.0.2-beta) · [版本说明](docs/1.0.2-beta.md) · [升级指南](docs/release.md)
 
 - **交换机** · 在「无损参数 → 等价命令 → 核对命令」执行固定的只读查询，查看 Onyx、NX-OS 和 SONiC 的输出。已绑定 SSH 凭据的 Onyx 交换机还可预览并确认下发优先级 3 的端口变更。NX-OS 和 SONiC 的配置命令仅供预览。NX-OS 驱动已通过模拟 SSH 会话测试，待真机验收。
 - **Linux 网卡** · 首批适配目标为 NVIDIA/Mellanox ConnectX-4 和 ConnectX-5，待真机验收。仅绑定凭据的直连节点和支持远程命令的主动加入节点可下发[网卡无损配置](docs/device-onboarding.md#24-日常运维和网卡变更)或 [Bond 配置](docs/bonds.md)。执行前需单独授权、排空业务并确认。

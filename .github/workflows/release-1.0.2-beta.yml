@@ -1,9 +1,9 @@
-name: Publish GoRoCE 1.0.1-rc
+name: Publish GoRoCE 1.0.2-beta
 
 on:
   push:
     tags:
-      - '1.0.1-rc'
+      - '1.0.2-beta'
 
 permissions:
   contents: write
@@ -11,7 +11,7 @@ permissions:
 jobs:
   publish:
     if: github.event.deleted == false && github.repository == 'luscis/goroce'
-    concurrency: publish-1.0.1-rc
+    concurrency: publish-1.0.2-beta
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -34,7 +34,7 @@ jobs:
             (cd "$RUNNER_TEMP/$name" && sha256sum -c SHA256SUMS && cmp goroce "node-binaries/goroce-linux-$arch")
           done
           test "$(node-binaries/goroce-linux-amd64 version)" = "GoRoCE $GITHUB_REF_NAME"
-      - name: Publish the release candidate
+      - name: Publish the beta
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,9 +46,9 @@ jobs:
           if gh release view "$tag" >/dev/null; then
             gh release upload "$tag" "${packages[@]}" --clobber
             gh release upload "$tag" dist/SHA256SUMS --clobber
-            gh release edit "$tag" --notes-file docs/1.0.1-rc.md
+            gh release edit "$tag" --notes-file "docs/$tag.md"
           else
             gh release create "$tag" --verify-tag --prerelease --latest=false \
-              --title "GoRoCE $tag" --notes-file docs/1.0.1-rc.md \
+              --title "GoRoCE $tag" --notes-file "docs/$tag.md" \
               "${packages[@]}" dist/SHA256SUMS
           fi

@@ -167,12 +167,11 @@ just the two node programs. See the [release guide](docs/release.md).
 
 [Test scenarios and results (Chinese)](tests/README.md#拓扑计算与拥塞告警)
 
-## Current release · 1.0.1-rc
+## Current release · 1.0.2-beta
 
-This release candidate adds device consoles with command auditing,
-inter-Pod path checks and congestion tracing. Linux archives include
-node binaries for both architectures, the CLI and the Python SDK.
-See the [release guide](docs/release.md) for upgrade instructions.
+Compare GoRoCE1 and GoRoCE2 inter-Pod cabling, inspect HCA and port counts per device, and simulate plane or port outages. The `inspect` command can prompt for an SSH password and use a specified username and `known_hosts` file.
+
+[Download Linux packages](https://github.com/luscis/goroce/releases/tag/1.0.2-beta) · [Release notes (Chinese)](docs/1.0.2-beta.md) · [Upgrade guide](docs/release.md)
 
 - **Switches.** Run fixed read-only checks under **Lossless settings → Equivalent commands → Verification commands** for Onyx, NX-OS and SONiC. Onyx switches with bound SSH credentials also support preview and confirmation of priority 3 port changes. NX-OS and SONiC configuration commands are preview only. NX-OS has passed simulated SSH tests and awaits hardware validation.
 - **Linux NICs.** The initial targets are NVIDIA/Mellanox ConnectX-4 and ConnectX-5. Hardware validation is pending. Applying [lossless settings](docs/usage.en.md#lossless-settings) or [bond configurations](docs/bonds.md) requires a direct SSH node with bound credentials or a joined node that allows remote commands. Obtain separate authorization, drain traffic, and confirm before applying changes.
