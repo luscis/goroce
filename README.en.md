@@ -2,17 +2,100 @@
 
 [简体中文](README.md) | English
 
-GoRoCE is a platform for planning and operating data center RoCE networks.
+GoRoCE helps network teams **plan and operate RoCE fabrics for AI clusters**. Compare designs, export port maps and rehearse failures before deployment. Once devices are connected, verify cabling and trace congestion back to a server NIC.
+
+[Try the demo](#run-the-local-demo) · [Test failover](#what-happens-when-one-port-fails) · [Deploy with Docker](#deploy-the-controller-with-docker) · [Connect devices](#connect-devices-and-discover-the-topology) · [User guide](docs/usage.en.md) · [Linux packages](https://github.com/luscis/goroce/releases/tag/1.0.2-beta)
 
 ![GoRoCE1 in 3D with paired Core switches linking the A and B planes of two Pods](docs/images/topology.en.png)
 
-**GoRoCE1 · Core2Core** links two Pods through eight pairs of Core switches. Each pair connects matching planes, A to A or B to B. The 256 servers have 2,048 dual-port HCAs and 4,096 connected ports.
+*Eight pairs of Core switches link the two GoRoCE1 Pods. The 256 servers use 2,048 dual-port HCAs and 4,096 access ports.*
 
 ## When to use GoRoCE
 
-- **Bring a cluster online.** Group servers and switches by environment and review plans by rail and plane. The topology shows links confirmed by LLDP at both ends, even in a fabric without a spine.
-- **Investigate performance issues.** Check port rates, drops, and PFC alerts by environment in **Live performance**. **All environments** combines the results. Each environment has its own congestion detection and path analysis.
-- **Verify changes.** Plan bonds, VLANs, MTUs, and IP addresses. Compare ECN and PFC targets with device readings. Rehearse approval, execution, and rollback in the lab and review the audit log.
+| Task | What you can do |
+| --- | --- |
+| Design a fabric | [Generate a topology](examples/topology-tool.md) from server, NIC and switch specifications. Compare port counts, inter-Pod capacity and [equipment costs](docs/goroce-2048.xlsx). |
+| Verify installation | Export cable maps, VLANs, IP assignments and BGP peers. Check each planned connection against LLDP reports from both ends. |
+| Review availability | Select two servers and simulate a port, card or remote fabric outage. Identify reachable service addresses and withdrawn next hops. |
+| Troubleshoot congestion | Use **Live performance** to review rates, drops, ECN marks and PFC alerts by environment. Trace traffic to its source. |
+| Review changes | Compare lossless settings with device readings and preview commands. Rehearse approval, execution and rollback in a lab and review the audit log. |
+
+## Run the local demo
+
+Explore six example networks from `main` without connecting any devices. Build from source for the GoRoCE3 (G3) **Per-Node BGP** drill. The published `1.0.2-beta` packages predate this feature.
+
+Run these commands from the repository root with Go 1.23+ and Python 3.9+.
+
+```sh
+go build -o ./goroce ./cmd/goroce
+mkdir -p build/ai-topologies
+python3 examples/ai-topologies.py --showcase --csv-dir build/ai-topologies \
+  > build/ai-topologies/showcase.yaml
+./goroce check -inventory build/ai-topologies/showcase.yaml
+./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \
+  -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
+```
+
+Run `cat build/ai-topologies/showcase.token` in a separate private terminal at the repository root. Use the token to sign in to the [local GoRoCE3 topology](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g3-a01). The same directory contains `goroce3-bgp.csv` for BGP peers and `goroce3-failover.csv` for port and service addresses.
+
+## What happens when one port fails?
+
+G3 uses **Per-Node BGP**. Each server peers with two Leaf switches over separate ports on the same HCA. Both eBGP sessions advertise the same service `/32`. When BFD detects an access failure, eBGP withdraws the affected path.
+
+These are the values for rail 0 (R0) on `node-g3-001`.
+
+| Field | Meaning |
+| --- | --- |
+| `VLAN 3201` | Layer 2 network ID for port A. Port B uses VLAN 3301. |
+| `10.168.0.40/25` | Interface address and prefix length for port A (`enp17s0f0`). Its Leaf gateway is `10.168.0.1`. Port B uses `10.168.32.40/25`. |
+| `10.194.0.1/32` | Service address for this HCA. If one port fails, the other port can still advertise this address. |
+
+1. Show both planes, start from `node-g3-001` and click **Select remote Pod** to choose `node-g3-129` as the destination.
+2. In **Dual-port HCA drill**, select the destination's `R0 · hca-0` and click **Fail port A**. Expand **VLAN and IP plan** and search for `R0`. The heading still shows **8/8** because every rail has a path. Only side B survives on R0, leaving **15/16** rail and plane combinations.
+3. Open **Source routes** and look up `10.194.4.1/32` under **Withdrawn** and **Routes**. The source drops the next hop via `10.168.0.1`. After convergence, new flows can use `10.168.32.1` on side B.
+
+![Per-Node BGP drill showing the withdrawn A and surviving B next hops in both directions for R0](docs/images/goroce3-routes.en.png)
+
+Click **Restore** before each additional drill. Start each one with the same server pair.
+
+| Failure | Reachable rails | Check the impact |
+| --- | ---: | --- |
+| R0 HCA fails | 7/8 | Both ports fail. Other HCAs do not automatically take over the R0 service address. |
+| All uplinks on `leaf-g3-a201` fail | 8/8 | Access sessions stay up, but R0 loses its A path to server 129. Switch to server 161 on another Leaf to see both paths. |
+| Cut inter-Pod A | 8/8 | Every rail depends on B. Check the remaining egress capacity separately. |
+| Cut both sides | 0/8 | The Pods lose connectivity to each other. Select `node-g3-033` in the source Pod to see all eight local rails still reachable. |
+
+The drill derives paths after convergence from planned cabling and routing. It leaves devices unchanged. Verify BFD detection time, convergence time, throughput and recovery of existing RDMA queue pairs (QPs) [on hardware](docs/roce-fabric-design.md#ce3-远端-fabric-故障与逐目的切换).
+
+## Compare AI training and inference networks
+
+Use the environment menu to switch between [six example fabrics](examples/ai-topologies.md). Each Pod has 128 servers with eight physical HCAs each. A dual-port card counts once. In the diagram, Z identifies a Pod, P a plane and R a rail.
+
+| Model | Pods | Physical HCAs | Connectivity |
+| --- | ---: | ---: | --- |
+| GoRoCE1 · Core2Core | 2 | 2,048 | Eight Cores per Pod connect in matched pairs across Pods. |
+| GoRoCE2 · Core2Spine | 2 | 2,048 | Eight Z1 Cores connect directly to Z2 Spines on the same plane. |
+| GoRoCE3 · Per-Node BGP | 2 | 2,048 | GoRoCE2 cabling with eBGP and BFD between servers and Leaves. |
+| HPN | 1 | 1,024 | Dual ports connect to separate Leaves. Simulate service /32 route withdrawal and neighbor takeover. |
+| ROFT | 1 | 1,024 | One plane with a VLAN per Leaf. Spines route between Leaves. |
+| Rail-only | 1 | 1,024 | One dedicated switch per rail provides direct Layer 2 connectivity. |
+
+In the [local GoRoCE1 topology](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01), select `Z2-R0` for rail 0 in the second Pod. Click **Reset** and **Select remote Pod** to trace inter-Pod paths. Select a device and open **Addresses, routes & BGP** to inspect next hops.
+
+Resources in Chinese include a [comparison of five 2,048-HCA designs](docs/goroce-comparison.md), [deployment guide](docs/goroce-deployment.md), [IP plan](docs/goroce-address-plan.md), [VLAN guide](docs/goroce-vlan.md), [BGP guide](docs/goroce-bgp.md), [route audit](docs/goroce-route-audit.md) and port workbooks for [GoRoCE1](docs/goroce-core-core.xlsx) and [GoRoCE2](docs/goroce-deployment.xlsx).
+
+<details>
+<summary>Try GoRoCE1 alone without Python</summary>
+
+```sh
+go build -o ./goroce ./cmd/goroce
+./goroce check -inventory examples/goroce.yaml
+./goroce serve -inventory examples/goroce.yaml -sync-interval 0 -db goroce1-demo.db
+```
+
+Open the [local 3D topology](http://127.0.0.1:8080/topology?view=3d) and follow **Get your initial token** to sign in. Expand a Node group to see 32 servers. Select `node-001` and `node-129` to view an inter-Pod path.
+
+</details>
 
 ## Deploy the controller with Docker
 
@@ -28,53 +111,6 @@ Read the token in a private terminal and sign in to the [local console](http://1
 The `goroce-data` volume at `/data` stores SQLite, the controller key, tokens and SSH host keys. Before upgrading, stop the service and back up the entire volume, then repeat the startup command. `docker compose down` preserves the volume. Adding `-v` deletes it.
 
 The image runs on Linux AMD64 and ARM64 and includes both Join binaries. Cross-host Join requires a management HTTPS address. See the [Docker deployment guide (Chinese)](docs/docker.md).
-
-## Explore GoRoCE1 in 3D
-
-Run the [standalone GoRoCE1 plan](examples/goroce.yaml) from the repository root with Go 1.23 or later. No physical devices are required.
-
-```sh
-go build -o ./goroce ./cmd/goroce
-./goroce check -inventory examples/goroce.yaml
-./goroce serve -inventory examples/goroce.yaml -sync-interval 0 -db goroce1-demo.db
-```
-
-Open the [local 3D topology](http://127.0.0.1:8080/topology?view=3d) and follow **Get your initial token** to sign in. Click a Node group to expand its 32 servers. Click **Select remote Pod** to trace the path from `node-001` to `node-129` through paired Cores such as `core-a01` and `core-a05`.
-
-## Compare AI training and inference networks
-
-Compare [five 2,048-HCA designs](docs/goroce-comparison.md) and [estimate equipment costs](docs/goroce-2048.xlsx) (Chinese). The showcase includes both GoRoCE designs. Each supports up to 8,192 physical HCAs across two Pods.
-
-Use the binary built above and Python 3.9 or later to generate [five example fabrics](examples/ai-topologies.md). Each Pod has 128 servers with eight physical HCAs each, for a total of 1,024 HCAs per Pod. A dual-port card counts once.
-
-| Model | Pods | Physical HCAs | Connectivity |
-| --- | ---: | ---: | --- |
-| GoRoCE1 | 2 | 2,048 | Eight Cores per Pod connect in matched pairs across Pods. |
-| GoRoCE2 | 2 | 2,048 | Eight Z1 Cores connect directly to Z2 Spines on the same plane. |
-| HPN | 1 | 1,024 | Dual ports connect to separate Leaves. Simulate service /32 route withdrawal and neighbor takeover. |
-| ROFT | 1 | 1,024 | One plane with a VLAN per Leaf. Spines route between Leaves. |
-| Rail-only | 1 | 1,024 | One dedicated switch per rail provides direct Layer 2 connectivity. |
-
-```sh
-mkdir -p build/ai-topologies
-python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
-./goroce check -inventory build/ai-topologies/showcase.yaml
-./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \
-  -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
-```
-
-To reproduce the screenshot, open [GoRoCE1 in the local showcase](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01), click **Full screen** and set **Rotation** to 10°. The showcase uses `node-g1-` for GoRoCE1 and `node-ha-` for GoRoCE2.
-
-**Z identifies a Pod, P a plane and R a rail.** The overview groups Z1-PA and Z1-PB under Z1, and Z2-PA and Z2-PB under Z2.
-
-Click a Leaf, Spine or server group to expand only that group. Click **Reset** to return to the overview.
-
-1. Both selectors start on server 001. Select 002 as the destination to highlight the path in 2D and 3D. Selecting 001 again clears the path.
-2. Select `Z2-R0` to see rail 0 on servers 129–256. Select `Z2-PA` to isolate side A.
-3. Click **Reset**, then **Select remote Pod**. Trace `NODE-G1-001` to `NODE-G1-129` through the paired Cores and check the estimated one-way inter-Pod capacity.
-4. Under **Simulate outage**, choose `Z1-PA`. Inter-Pod traffic shifts to side B while Z2 can still use side A locally. Traffic changes rails only inside an endpoint.
-
-The simulation uses the plan and leaves devices unchanged. See the [topology generator](examples/topology-tool.md), [route audit](docs/goroce-route-audit.md), [deployment guide](docs/goroce-deployment.md), [IP plan](docs/goroce-address-plan.md), [VLAN guide](docs/goroce-vlan.md), [BGP guide](docs/goroce-bgp.md), [GoRoCE1 port workbook](docs/goroce-core-core.xlsx) and [GoRoCE2 port workbook](docs/goroce-deployment.xlsx) in Chinese.
 
 ## Connect devices and discover the topology
 
@@ -95,8 +131,6 @@ Use `-sync-interval` for full scans, `-diagnostic-interval` for diagnostic sampl
 With `scan` permission, [Live performance](docs/usage.en.md#live-performance-by-environment) shows background samples from enrolled devices. The monitor tracks received ECN marks on HCAs and separate RX and TX marks on Onyx ports. The first valid interval with new ECN marks triggers L1 (notice). Consecutive marked intervals raise the alert to L2 (warning) on the second and L3 (critical) on the third.
 
 ## Supported drivers
-
-[Project structure (Chinese)](docs/project-structure.md)
 
 ### Linux servers
 
@@ -121,7 +155,6 @@ All switch drivers support SSH and Telnet. Choose **Management protocol** under 
 | `maipu-nss5820-54xqfp` | Maipu NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | When enabled | State, speed, RX/TX totals, drops and errors. Read-only checks for CoS 3 PFC and global ECN |
 | `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | Yes | State, speed, RX and TX counters including ECN marked packets when available, priority 3 PFC and ECN settings for the mapped traffic class. Requires `enable` and `show inventory` |
 | `cisco-93180yc-fx3` | Cisco Nexus 93180YC-FX3 in standalone NX-OS mode | Yes | State, speed, counters, PFC for CoS 3, and egress ECN for QoS group 3. Requires JSON output and access to QoS policies |
-| `sonic-ssh` | SONiC | No | State and counters. With access to QoS tables, reads priority 3 PFC and the green WRED curve for queue 3 |
 | `fakenos` | FakeNOS `cisco_nxos` simulator | Yes | Check port state and cabling and rehearse changes in the [integration lab](tests/lab/README.md) |
 
 Onyx, Cisco, Maipu, Huawei and the three H3C switches support separate previews and confirmed changes for [port LLDP, LACP and VLAN settings](docs/usage.en.md#switch-ports).
@@ -167,13 +200,13 @@ just the two node programs. See the [release guide](docs/release.md).
 
 [Test scenarios and results (Chinese)](tests/README.md#拓扑计算与拥塞告警)
 
-## Current release · 1.0.2-beta
+## Published release · 1.0.2-beta
 
 Compare GoRoCE1 and GoRoCE2 inter-Pod cabling, inspect HCA and port counts per device, and simulate plane or port outages. The `inspect` command can prompt for an SSH password and use a specified username and `known_hosts` file.
 
 [Download Linux packages](https://github.com/luscis/goroce/releases/tag/1.0.2-beta) · [Release notes (Chinese)](docs/1.0.2-beta.md) · [Upgrade guide](docs/release.md)
 
-- **Switches.** Run fixed read-only checks under **Lossless settings → Equivalent commands → Verification commands** for Onyx, NX-OS and SONiC. Onyx switches with bound SSH credentials also support preview and confirmation of priority 3 port changes. NX-OS and SONiC configuration commands are preview only. NX-OS has passed simulated SSH tests and awaits hardware validation.
+- **Switches.** Run fixed read-only checks under **Lossless settings → Equivalent commands → Verification commands** for Onyx and NX-OS. Onyx switches with bound SSH credentials also support preview and confirmation of priority 3 port changes. NX-OS configuration commands are preview only. NX-OS has passed simulated SSH tests and awaits hardware validation.
 - **Linux NICs.** The initial targets are NVIDIA/Mellanox ConnectX-4 and ConnectX-5. Hardware validation is pending. Applying [lossless settings](docs/usage.en.md#lossless-settings) or [bond configurations](docs/bonds.md) requires a direct SSH node with bound credentials or a joined node that allows remote commands. Obtain separate authorization, drain traffic, and confirm before applying changes.
 
 ## Documentation
@@ -184,4 +217,4 @@ Compare GoRoCE1 and GoRoCE2 inter-Pod cabling, inspect HCA and port counts per d
 
 [Operations and configuration guide](docs/usage.en.md)
 
-Additional guides in Chinese cover [device onboarding](docs/device-onboarding.md), [deployment and acceptance testing](docs/mvp.md), [architecture](docs/roce-fabric-design.md), and the [roadmap](docs/TODO.md).
+Additional guides in Chinese cover [device onboarding](docs/device-onboarding.md), [deployment and acceptance testing](docs/mvp.md), [architecture](docs/roce-fabric-design.md), and the [roadmap](docs/TODO.md). · [Project structure (Chinese)](docs/project-structure.md)

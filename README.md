@@ -2,17 +2,100 @@
 
 简体中文 | [English](README.en.md)
 
-GoRoCE 是面向数据中心的 RoCE 网络规划与运维平台。
+GoRoCE 是面向数据中心 AI 集群的 **RoCE 网络规划与运维平台**。网络工程师可以在上线前比较组网方案、生成逐端口接线表，演练链路故障。接入设备后，运维团队可以核对实际接线，从拥塞告警追溯到服务器网卡。
+
+[本地体验](#本地体验) · [故障演练](#单口故障后业务还能走哪条路) · [Docker 部署](#docker-部署控制器) · [接入设备](#接入设备并发现拓扑) · [操作手册](docs/usage.md) · [下载 Linux 安装包](https://github.com/luscis/goroce/releases/tag/1.0.2-beta)
 
 ![GoRoCE1 双 Pod 立体拓扑，Z1 和 Z2 的 Core 交换机按 A、B 平面分别配对互联](docs/images/topology.png)
 
-**GoRoCE1 · Core2Core** 通过 8 对 Core 交换机连接两个 Pod，A 平面连 A 平面，B 平面连 B 平面。256 台服务器共接入 2,048 张双口 HCA，使用 4,096 个端口。
+*GoRoCE1 的两个 Pod 通过 8 对 Core 互联。256 台服务器共接入 2,048 张双口 HCA，使用 4,096 个端口。*
 
 ## 使用场景
 
-- **集群上线** · 按环境管理服务器和交换机，按轨道和平面查看规划。即使没有 Spine，也能在拓扑中查看双向 LLDP 确认的链路，逐口核对接线。
-- **性能排障** · 在「实时性能」按环境查看真机端口速率、丢弃和 PFC 告警。选择「全部环境」可汇总各环境的结果。拥塞判定和路径溯源在各环境内独立进行。
-- **配置变更** · 规划 Bond、VLAN、MTU 和 IP 地址，对比 ECN、PFC 的目标值与设备读数。在仿真环境中演练审批、执行和回滚，通过审计记录追溯操作。
+| 任务 | 在 GoRoCE 中可以做什么 |
+| --- | --- |
+| 设计与采购 | 按服务器、网卡和交换机规格[生成拓扑](examples/topology-tool.md)，比较端口用量、跨 Pod 出口和[设备成本](docs/goroce-2048.xlsx)。 |
+| 施工与验收 | 导出接线、VLAN、地址和 BGP 邻居清单。接入设备后，用两端 LLDP 确认的链路逐口核对施工结果。 |
+| 高可用评审 | 选定源和目标，分别模拟端口、整卡和远端 Fabric 故障，查看哪些业务地址仍可达、哪些下一跳被撤销。 |
+| 性能排障 | 在「实时性能」按环境查看端口速率、丢弃、ECN 标记和 PFC 告警，沿拥塞路径定位流量来源。 |
+| 配置变更 | 对照设备读数检查无损参数，预览变更命令，在仿真环境演练审批、执行和回滚，查阅操作审计记录。 |
+
+## 本地体验
+
+使用 `main` 源码体验六套示例网络，无需连接设备。GoRoCE3（G3）的 **Per-Node BGP** 演练需要从源码构建，已发布的 `1.0.2-beta` 安装包不含此功能。
+
+准备 Go 1.23+ 和 Python 3.9+，在仓库根目录运行以下命令。
+
+```sh
+go build -o ./goroce ./cmd/goroce
+mkdir -p build/ai-topologies
+python3 examples/ai-topologies.py --showcase --csv-dir build/ai-topologies \
+  > build/ai-topologies/showcase.yaml
+./goroce check -inventory build/ai-topologies/showcase.yaml
+./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \
+  -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
+```
+
+在仓库根目录另开一个私密终端，运行 `cat build/ai-topologies/showcase.token`，用该令牌登录[本地 GoRoCE3 拓扑](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g3-a01)。同目录下的 `goroce3-bgp.csv` 和 `goroce3-failover.csv` 可用于核对邻居和双口地址。
+
+## 单口故障后业务还能走哪条路
+
+G3 采用 **Per-Node BGP**。每台服务器通过同一张 HCA 的 A、B 两口分别与两台 Leaf 建立 eBGP 会话，向两侧发布相同的业务 `/32`。BFD 检测到接入故障后，eBGP 撤销失效侧的路径。
+
+下表以 `node-g3-001` 的第 0 轨（R0）为例，说明接线表中的三个字段。
+
+| 页面字段 | 含义 |
+| --- | --- |
+| `VLAN 3201` | A 口接入的二层网络编号。B 口使用 VLAN 3301。 |
+| `10.168.0.40/25` | A 口 `enp17s0f0` 的接口地址和前缀长度，对端 Leaf 网关为 `10.168.0.1`。B 口地址为 `10.168.32.40/25`。 |
+| `10.194.0.1/32` | 这张 HCA 的业务地址。单口故障后，另一口仍可发布同一地址。 |
+
+1. 在「全部平面」下以 `node-g3-001` 为源，点击「选择对端 Pod」，目标为 `node-g3-129`。
+2. 在「单卡双口演练」中选择目标的 `R0 · hca-0`，点击「A 口故障」。展开「VLAN 与地址规划」，搜索 `R0`。标题中的 **8/8** 表示八条轨道都还有路径，其中 R0 只剩 B 侧，因此可用的轨道与平面组合降至 **15/16**。
+3. 打开「源端路由表」，在「已撤销」与「业务路由」中核对目标 `10.194.4.1/32`。A 侧下一跳 `10.168.0.1` 被撤销，收敛后新流可经 B 侧 `10.168.32.1` 转发。
+
+![Per-Node BGP 演练中，R0 业务地址保持不变，路由表列出去程和回程撤销的 A 侧下一跳和保留的 B 侧下一跳](docs/images/goroce3-routes.png)
+
+每次先点击「恢复」，再对同一对服务器演练其他故障。
+
+| 故障 | 可达轨道 | 如何判断影响范围 |
+| --- | ---: | --- |
+| R0 整卡故障 | 7/8 | 两个端口同时失效，其他 HCA 不会自动接管 R0 的业务地址。 |
+| `leaf-g3-a201` 的全部上联中断 | 8/8 | R0 的接入会话仍在，去往 129 的 A 侧路径消失。把目标改为 161，可看到另一台 Leaf 仍有双侧路径。 |
+| 跨 Pod 断 A | 8/8 | 所有轨道都只剩 B 侧。可达轨道数不代表可用带宽。 |
+| 跨 Pod 双侧中断 | 0/8 | 两个 Pod 之间不可达。改选同 Pod 的 `node-g3-033`，仍有 8 条轨道可用。 |
+
+演练根据接线和路由规划推算收敛后的路径，不向设备下发配置。BFD 检测时间、路由收敛时间、实际吞吐和已有 RDMA QP 的恢复需要[真机验收](docs/roce-fabric-design.md#ce3-远端-fabric-故障与逐目的切换)。
+
+## 对比 AI 训练与推理网络
+
+通过环境菜单切换[六套规划](examples/ai-topologies.md)。每个 Pod 有 128 台八卡服务器，双口 HCA 计为一张卡。图中 Z 表示 Pod，P 表示平面，R 表示轨道。
+
+| 模型 | Pod 数 | 物理 HCA | 接入方式 |
+| --- | ---: | ---: | --- |
+| GoRoCE1 · Core2Core | 2 | 2,048 | 两区各 8 台 Core，跨区仅同侧 Core 配对互联 |
+| GoRoCE2 · Core2Spine | 2 | 2,048 | Z1 的 8 台 Core 直连 Z2 同侧 Spine |
+| GoRoCE3 · Per-Node BGP | 2 | 2,048 | 沿用 GoRoCE2 接线，Node 与 Leaf 建立 eBGP 会话并规划 BFD |
+| HPN | 1 | 1,024 | 双口接入两台独立 Leaf，模拟业务 /32 路由与邻居接管 |
+| ROFT | 1 | 1,024 | 单平面，每台 Leaf 使用独立 VLAN，跨 Leaf 经 Spine 路由 |
+| Rail-only | 1 | 1,024 | 每轨一台专用交换机，同轨二层直达 |
+
+在[本地 GoRoCE1 拓扑](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01)中选择 `Z2-R0` 可查看第二个 Pod 的第 0 轨。点「全网」再点「选择对端 Pod」，查看跨区路径。选中设备后打开「地址、路由与 BGP」核对下一跳。
+
+[五种 2,048 卡方案对比与扩容](docs/goroce-comparison.md) · [部署手册](docs/goroce-deployment.md) · [地址规划](docs/goroce-address-plan.md) · [VLAN](docs/goroce-vlan.md) · [BGP](docs/goroce-bgp.md) · [路由核查](docs/goroce-route-audit.md) · [GoRoCE1 逐端口工作簿](docs/goroce-core-core.xlsx) · [GoRoCE2 逐端口工作簿](docs/goroce-deployment.xlsx)
+
+<details>
+<summary>只体验 GoRoCE1（无需 Python）</summary>
+
+```sh
+go build -o ./goroce ./cmd/goroce
+./goroce check -inventory examples/goroce.yaml
+./goroce serve -inventory examples/goroce.yaml -sync-interval 0 -db goroce1-demo.db
+```
+
+按「获取初始令牌」的提示登录[本地 3D 拓扑](http://127.0.0.1:8080/topology?view=3d)。点击 Node 分组可展开 32 台服务器，选择 `node-001` 和 `node-129` 查看跨 Pod 路径。
+
+</details>
 
 ## Docker 部署控制器
 
@@ -28,55 +111,6 @@ docker compose exec goroce cat /data/admin.token
 命名卷 `goroce-data` 挂载到 `/data`，保存 SQLite 数据库、控制器私钥、令牌和 SSH 主机公钥。升级时先停服备份整个卷，再执行上面的启动命令。用 `docker compose down` 停服并保留数据，添加 `-v` 会删除数据卷。
 
 镜像支持 Linux AMD64 和 ARM64，包含两种架构的 Join 程序。跨主机 Join 需配置管理网 HTTPS。参见[Docker 部署和验收](docs/docker.md)。
-
-## 体验 GoRoCE1 的 3D 拓扑
-
-安装 Go 1.23 或更高版本，在仓库根目录启动 [GoRoCE1 独立规划](examples/goroce.yaml)，无需连接真实设备。
-
-```sh
-go build -o ./goroce ./cmd/goroce
-./goroce check -inventory examples/goroce.yaml
-./goroce serve -inventory examples/goroce.yaml -sync-interval 0 -db goroce1-demo.db
-```
-
-打开[本地 3D 拓扑](http://127.0.0.1:8080/topology?view=3d)，按「获取初始令牌」的提示登录。点击图中的 Node 组框可展开该组的 32 台服务器。点击「选择对端 Pod」，查看 `node-001` 到 `node-129` 的跨区路径。其中一条路径经过配对的 `core-a01` 和 `core-a05`。
-
-## 对比 AI 训练与推理网络
-
-[五种 2,048 卡方案的性能、扩容与施工对比](docs/goroce-comparison.md) · [采购测算表](docs/goroce-2048.xlsx)
-
-167 的 8083 可直接查看 [GoRoCE1 · Core2Core](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01) 和 [GoRoCE2 · Core2Spine](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)。两种方案各按双 Pod 合计 2,048 张 HCA 部署，最高规划到 [8,192 张 HCA](docs/goroce-comparison.md#后续扩容)。
-
-使用上面构建的程序和 Python 3.9 以上版本可在本地生成[五套对照环境](examples/ai-topologies.md)。每个 Pod 有 128 台八卡服务器，共 1,024 张物理 HCA。双口卡只计一次。
-
-| 模型 | Pod 数 | 物理 HCA | 接入方式 |
-| --- | ---: | ---: | --- |
-| GoRoCE1 | 2 | 2,048 | 两区各 8 台 Core，跨区仅同侧 Core 配对互联 |
-| GoRoCE2 | 2 | 2,048 | Z1 的 8 台 Core 直连 Z2 同侧 Spine |
-| HPN | 1 | 1,024 | 双口接入两台独立 Leaf，模拟业务 /32 路由与邻居接管 |
-| ROFT | 1 | 1,024 | 单平面，每台 Leaf 使用独立 VLAN，跨 Leaf 经 Spine 路由 |
-| Rail-only | 1 | 1,024 | 每轨一台专用交换机，同轨二层直达 |
-
-```sh
-mkdir -p build/ai-topologies
-python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
-./goroce check -inventory build/ai-topologies/showcase.yaml
-./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \
-  -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
-```
-
-要复现首图，打开[本地 GoRoCE1 立体拓扑](http://127.0.0.1:18086/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-g1-a01)，点击「全屏」，将水平视角调到 10°。对照环境中，GoRoCE1 的服务器名以 `node-g1-` 开头，GoRoCE2 以 `node-ha-` 开头。
-
-**Z 表示 Pod，P 表示平面，R 表示轨道**。总览按 Pod 分组，Z1 下是 Z1-PA、Z1-PB，Z2 下是 Z2-PA、Z2-PB。
-
-点击 Leaf、Spine 或服务器分组只展开该组，其余分组保持原状。点击「全网」恢复总览。
-
-1. 默认源和目标都是 001，拓扑不高亮。把目标选为 002，平面图和立体图会高亮 001 到 002 的路径。将目标改回 001 即可清除高亮。
-2. 选择 `Z2-R0`，查看 129–256 号服务器的 R0 接线。再选 `Z2-PA` 可单独查看 A 侧。
-3. 点击「全网」，再点击「选择对端 Pod」。查看 `NODE-G1-001` 到 `NODE-G1-129` 经过配对 Core 的同轨路径，以及跨 Pod 单向出口估算。
-4. 在「模拟离线」选择 `Z1-PA`，观察跨 Pod 路径切换到 B 侧。Z2 的 A 侧仍可用于本地通信。跨轨流量由端节点内部中转。
-
-以上操作仅按规划推演，不修改设备。参见[按交换机规格生成拓扑](examples/topology-tool.md) · [四平面路由核查](docs/goroce-route-audit.md) · [部署手册](docs/goroce-deployment.md) · [地址规划](docs/goroce-address-plan.md) · [VLAN](docs/goroce-vlan.md) · [BGP](docs/goroce-bgp.md) · [GoRoCE1 逐端口工作簿](docs/goroce-core-core.xlsx) · [GoRoCE2 逐端口工作簿](docs/goroce-deployment.xlsx)。
 
 ## 接入设备并发现拓扑
 
@@ -97,8 +131,6 @@ python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
 有 `scan` 权限即可在[实时性能](docs/usage.md#按环境查看实时性能)查看后台采样。可按环境对照 HCA 收到的 ECN 标记与 Onyx 交换机端口的 RX、TX 标记。首个有效周期出现新增 ECN 标记即告警。连续 1、2、3 个及以上标记周期分别对应 L1 提示、L2 警告、L3 严重。
 
 ## 支持的驱动
-
-[项目目录说明](docs/project-structure.md)
 
 ### Linux 服务器
 
@@ -123,7 +155,6 @@ python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
 | `maipu-nss5820-54xqfp` | 迈普 NSS5820-54XQFP(V1) · MyPower 9.7.1.11 | 需开启 | 状态、速率、累计收发、丢弃和错误。只读核对 CoS 3 的 PFC 和全局 ECN |
 | `nvidia-msn2010-cb2f` | NVIDIA MSN2010-CB2F · Onyx 3.10.4006 | 支持 | 状态、速率、收发计数器（含设备上报的 ECN 标记包数）、优先级 3 的 PFC 和对应流量类别的 ECN 配置。账号需能执行 `enable` 和 `show inventory` |
 | `cisco-93180yc-fx3` | Cisco Nexus 93180YC-FX3，独立 NX-OS 模式 | 支持 | 状态、速率、计数器、CoS 3 的 PFC 和 QoS 组 3 的出口 ECN。需支持 JSON 输出并允许查看 QoS 策略 |
-| `sonic-ssh` | SONiC | 暂不支持 | 状态和计数器。有权读取 QoS 表时，可采集优先级 3 的 PFC 和队列 3 的 WRED 绿色曲线 |
 | `fakenos` | FakeNOS `cisco_nxos` 仿真器 | 支持 | 验证端口状态和接线，可配合[集成实验环境](tests/lab/README.md)演练变更 |
 
 Onyx、Cisco、迈普、Huawei 和上述三款 H3C 交换机可在[交换机端口](docs/usage.md#交换机端口)分别预览并下发 LLDP、LACP 和 VLAN 配置。
@@ -164,13 +195,13 @@ make verify
 
 [拓扑计算与拥塞推断](docs/topology-and-congestion.md) · [测试场景与验证结果](tests/README.md#拓扑计算与拥塞告警)
 
-## 当前版本 · 1.0.2-beta
+## 已发布版本 · 1.0.2-beta
 
 本次测试版支持对比 GoRoCE1 和 GoRoCE2 的跨 Pod 接线，按设备查看 HCA 与端口数，并模拟单个平面或端口离线。`inspect` 支持 SSH 用户名、密码和指定的 `known_hosts` 文件。
 
 [下载 Linux 安装包](https://github.com/luscis/goroce/releases/tag/1.0.2-beta) · [版本说明](docs/1.0.2-beta.md) · [升级指南](docs/release.md)
 
-- **交换机** · 在「无损参数 → 等价命令 → 核对命令」执行固定的只读查询，查看 Onyx、NX-OS 和 SONiC 的输出。已绑定 SSH 凭据的 Onyx 交换机还可预览并确认下发优先级 3 的端口变更。NX-OS 和 SONiC 的配置命令仅供预览。NX-OS 驱动已通过模拟 SSH 会话测试，待真机验收。
+- **交换机** · 在「无损参数 → 等价命令 → 核对命令」执行固定的只读查询，查看 Onyx 和 NX-OS 的输出。已绑定 SSH 凭据的 Onyx 交换机还可预览并确认下发优先级 3 的端口变更。NX-OS 的配置命令仅供预览。NX-OS 驱动已通过模拟 SSH 会话测试，待真机验收。
 - **Linux 网卡** · 首批适配目标为 NVIDIA/Mellanox ConnectX-4 和 ConnectX-5，待真机验收。仅绑定凭据的直连节点和支持远程命令的主动加入节点可下发[网卡无损配置](docs/device-onboarding.md#24-日常运维和网卡变更)或 [Bond 配置](docs/bonds.md)。执行前需单独授权、排空业务并确认。
 
 ## 相关文档
@@ -179,4 +210,4 @@ make verify
 
 - [CLI 与 Python SDK](docs/api-clients.md) · 运行 `./goroce api list` 查看全部接口。Python 3.9 及以上版本可运行 `python3 -m pip install ./sdk/python` 安装。
 
-[设备接入](docs/device-onboarding.md) · [操作与配置手册](docs/usage.md) · [部署与验收](docs/mvp.md) · [架构设计](docs/roce-fabric-design.md) · [开发计划](docs/TODO.md)
+[设备接入](docs/device-onboarding.md) · [操作与配置手册](docs/usage.md) · [部署与验收](docs/mvp.md) · [架构设计](docs/roce-fabric-design.md) · [开发计划](docs/TODO.md) · [项目目录说明](docs/project-structure.md)
