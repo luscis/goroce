@@ -2,6 +2,8 @@
 
 下文的跨区接线和编号按 **GoRoCE2 · Core2Spine**。GoRoCE1 的 Z1、Z2 各有本地 Core，参见[双向 AS_PATH 与故障验收](goroce-bgp.md#路由与故障核对)、[两种接法与扩容边界](goroce-comparison.md)和[Core2Core 逐口表](goroce-core-core.xlsx)。
 
+本报告保留核查时的 `ha-` 设备与 Pod 名称。当前 8083 的 CE2 已改用 `g2-`，例如 `node-ha-001` 对应 `node-g2-001`，按现网查询接口时使用 `pod-g2-01`。CE3 的接线相同，接入路由改用 [Per-Node BGP 与 BFD](../examples/ai-topologies.md#ce3-主机-ebgp-与-bfd)。
+
 ## 01　四个平面与转发边界
 
 **核查结论**　GoRoCE 有四个独立的 Pod 内平面。每台主机的双口只接本 Pod。跨 Leaf 走本平面内的共同 Spine，跨 Pod 必经同侧 Core。跨轨只能由端节点内部搬运数据，交换机不得在轨道之间转发。

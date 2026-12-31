@@ -161,14 +161,22 @@ def size(model, nodes, rails, leaf, spine, core=None, leaf_up=None, spine_up=Non
     return layout
 
 
-def generate(cfg, combined=False, custom=False, extra_pair=False):
+def generate(cfg, combined=False, custom=False, extra_pair=False, host_bgp=False):
     name = cfg.model
     prefix = {"roft": "roft-", "hpn": "hpn-", "dual-pod-ha": "ha-", "rail-only": "rail-"}[name] if combined else ""
     pool = {"roft": 162, "hpn": 163}.get(name, 160) if combined else 160
     vlan_start = {"roft": 1301, "hpn": 1401}.get(name, 1101) if combined else 1101
-    # The five-model showcase keeps the original ha- (Core2Spine) identifiers.
+    # Preserve existing environment identifiers and keep each address pool disjoint.
     if extra_pair:
         prefix, pool, vlan_start = "g1-", 166, 1801
+    if combined and cfg.inter_pod == "core-spine":
+        prefix = "g2-"
+    separate = host_bgp and combined
+    if separate:
+        prefix, pool, vlan_start = "g3-", 168, 3201
+    sc_pool = 169 if separate else 167 if extra_pair else 161
+    ls_pool = 173 if separate else 172 if extra_pair else 170 if cfg.cores else 171
+    service_pool = 194 if separate else 193 if extra_pair else 192 if cfg.cores else 176
     switches, uplinks, hosts, networks = [], [], [], []
     rated = custom or cfg.planes == 2
     peers = [["vrf", "local", "local_as", "local_ip", "remote", "remote_as",
@@ -180,9 +188,11 @@ def generate(cfg, combined=False, custom=False, extra_pair=False):
     fields = ["netdev", "ip", "gateway", "leaf", "local_rail", "remote_rail"]
     failover = [["host", "rail", "card"] + [side+"_"+k for side in "ab" for k in fields]]
     if cfg.planes == 2:
-        failover[0].extend(["service_prefix", "a_proxy_mac", "b_proxy_mac"])
+        failover[0].append("service_prefix")
+        if not host_bgp:
+            failover[0].extend(["a_proxy_mac", "b_proxy_mac"])
     direct = cfg.inter_pod == "core-spine"
-    proxy = {}
+    proxy, leaf_asns = {}, {}
     physical = {}
     bindings = {}
 
@@ -190,7 +200,7 @@ def generate(cfg, combined=False, custom=False, extra_pair=False):
         field = f", pod: {pod}" if pod else ""
         if role == "core" and direct:
             field += f", remotepod: pod-{prefix}02"
-        if role == "leaf" and cfg.planes == 2:
+        if role == "leaf" and cfg.planes == 2 and not host_bgp:
             index = len(proxy)+1
             proxy[device] = f"02:47:{cfg.pods:02x}:{int(extra_pair):02x}:{index//256:02x}:{index%256:02x}"
             field += f', proxymac: "{proxy[device]}"'
@@ -243,7 +253,7 @@ def generate(cfg, combined=False, custom=False, extra_pair=False):
                     wire(spine, local, core, remote, cfg.core_rate, plane)
                     for rail in range(cfg.rails):
                         link = ((bank*cfg.spines+j)*cfg.cores+k)*cfg.rails+rail
-                        ip = IPv4Address("10.167.0.0" if extra_pair else "10.161.0.0") + 2*link
+                        ip = IPv4Address(f"10.{sc_pool}.0.0") + 2*link
                         peers.append([f"{plane}-R{rail}", spine, spine_as, ip, core,
                                       65000 if direct else 65000+p, ip+1, 31, 3000+rail, local, remote, cfg.core_rate])
             for rail in range(cfg.rails):
@@ -254,7 +264,7 @@ def generate(cfg, combined=False, custom=False, extra_pair=False):
                     idx = bank*cfg.leaves+i
                     if spines:
                         tor = f"leaf-{prefix}{'ab'[side]}{p+1}{i+1:02}"
-                        vlan = vlan_start+p*1000+side*100+i if cfg.leaves <= 100 else 1+idx
+                        vlan = vlan_start+p*(200 if separate else 1000)+side*100+i if cfg.leaves <= 100 else 1+idx
                         base = block.network_address + group*cfg.subnet_size
                     else:
                         tor = f"leaf-{prefix}{rail+1:02}"
@@ -273,12 +283,13 @@ def generate(cfg, combined=False, custom=False, extra_pair=False):
                         networks.append(f"    gateway: {net[1]}")
                     networks.append(f"    spines: [{', '.join(spines)}]")
                     if cfg.planes == 2:
-                        start = IPv4Address("10.172.0.0" if extra_pair else "10.170.0.0" if cfg.cores else "10.171.0.0") + idx*cfg.spines*2
+                        start = IPv4Address(f"10.{ls_pool}.0.0") + idx*cfg.spines*2
                         networks.append("    leafips:")
                         networks.extend(f"      {spine}: {start+2*j}" for j, spine in enumerate(spines))
                     if spines:
                         networks.append("    spineips:")
                     leaf_as = 65101+bank*64+i if cfg.leaves <= 64 else 4200000000+idx
+                    leaf_asns[tor] = leaf_as
                     for j, spine in enumerate(spines):
                         port = cfg.down+j+1
                         if cfg.planes == 2:
@@ -302,12 +313,15 @@ def generate(cfg, combined=False, custom=False, extra_pair=False):
             hosts.append(f"  - name: {node}")
             if combined:
                 hosts.append(f"    spec: {{hcas: {cfg.rails}}}")
+            if host_bgp:
+                host_as = 4200000001+p*local_nodes+i
+                hosts.extend([f"    bgpasn: {host_as}", "    bfd: true"])
             hosts.append("    connections:")
             for rail in range(cfg.rails):
                 pair = [node, rail, f"hca-{rail}"]
                 service = ""
                 if cfg.planes == 2:
-                    base = IPv4Address("10.193.0.0" if extra_pair else "10.192.0.0" if cfg.cores else "10.176.0.0")
+                    base = IPv4Address(f"10.{service_pool}.0.0")
                     service = base + (p*local_nodes+i)*cfg.rails + rail + 1
                 binding = f", serviceip: {service}" if service else ""
                 for side in range(cfg.planes):
@@ -317,17 +331,29 @@ def generate(cfg, combined=False, custom=False, extra_pair=False):
                     hosts.append(f'      - {{card: hca-{rail}, rail: "{rail}", netdev: {dev}, '
                                  f'port: {side+1}, leaf: {tor}, leafport: {port}{rate}{binding}}}')
                     cables.append(["access", node, dev, tor, port, cfg.access_rate, rail, "AB"[side], vlan, ip, gw])
+                    if host_bgp:
+                        peers.append([f"{'AB'[side]}-R{rail}", node, host_as, ip, tor, leaf_asns[tor], gw,
+                                      33-cfg.subnet_size.bit_length(), vlan, dev, port, cfg.access_rate,
+                                      "enabled", f"{service}/32"])
                     pair.extend([dev, ip, gw, tor, block, other])
                 if cfg.planes == 2:
-                    pair.extend([f"{service}/32", proxy[pair[6]], proxy[pair[12]]])
+                    pair.append(f"{service}/32")
+                    if not host_bgp:
+                        pair.extend([proxy[pair[6]], proxy[pair[12]]])
                     failover.append(pair)
+    if host_bgp:
+        peers[0].extend(["bfd", "node_export"])
+        for row in peers[1:]:
+            if len(row) < len(peers[0]):
+                row.extend(["", ""])
     sections = dict(switches=switches, uplinks=uplinks, hosts=hosts, railnetworks=networks)
     return sections, peers, cables, failover, physical
 
 
-def inventory(cfg, sections):
+def inventory(cfg, sections, host_bgp=False):
     names = {"core-core": "GoRoCE1 Core2Core", "core-spine": "GoRoCE2 Core2Spine"}
-    lines = ["name: " + names.get(cfg.inter_pod, cfg.model), f"serverdefaults: {{hcas: {cfg.rails}}}"]
+    title = "GoRoCE3 Per-Node BGP" if host_bgp else names.get(cfg.inter_pod, cfg.model)
+    lines = ["name: " + title, f"serverdefaults: {{hcas: {cfg.rails}}}"]
     if not cfg.spines:
         lines.append("railonlypods: [pod-rail-01]")
     elif cfg.planes == 2:
@@ -349,24 +375,30 @@ def examples(args):
     if args.combined:
         hca = runpy.run_path(str(Path(__file__).with_name("hca-plans.py")))
         parts = [hca["sections"](cards, pods, True) for cards, pods in [(2, 1), (8, 1), (8, 2)]]
-    both = args.showcase and not args.inter_pod
+    showcase_all = args.showcase and not args.inter_pod
     profiles = [args.profile] if args.profile else list(NAMES)
-    if both:
-        profiles.append("goroce1")
+    if showcase_all:
+        profiles.extend(["goroce1", "goroce3"])
     for profile in profiles:
-        extra_pair = profile == "goroce1"
-        name = "dual-pod-ha" if profile == "goroce" or extra_pair else profile
-        nodes, leaf, spine = (SHOWCASE if args.showcase or profile == "goroce" else PROFILES)[name]
-        label = "goroce" if (args.showcase and name == "dual-pod-ha") else profile
+        extra_pair = combined and profile == "goroce1"
+        host_bgp = profile == "goroce3"
+        name = "dual-pod-ha" if profile.startswith("goroce") else profile
+        sizes = SHOWCASE if args.showcase or profile.startswith("goroce") else PROFILES
+        nodes, leaf, spine = sizes[name]
+        label = profile
         mode = args.inter_pod if name == "dual-pod-ha" else None
-        if both and name == "dual-pod-ha":
-            label, mode = ("goroce1", "core-core") if extra_pair else ("goroce2", "core-spine")
+        if showcase_all and profile == "dual-pod-ha":
+            label, mode = "goroce2", "core-spine"
+        elif args.showcase and profile == "dual-pod-ha":
+            label = "goroce"
+        if host_bgp or profile == "goroce2":
+            mode = "core-spine"
         cfg = size(name, nodes, 8, leaf, spine, inter_pod=mode)
-        sections, peers, _, pairs, _ = generate(cfg, combined, extra_pair=extra_pair)
+        sections, peers, _, pairs, _ = generate(cfg, combined, extra_pair=extra_pair, host_bgp=host_bgp)
         if combined:
             parts.append(sections)
         elif args.profile:
-            print(inventory(cfg, sections), end="")
+            print(inventory(cfg, sections, host_bgp), end="")
         else:
             Path(__file__).with_name(name+".yaml").write_text(inventory(cfg, sections), encoding="utf-8")
         if args.csv_dir and len(peers) > 1:
@@ -376,8 +408,9 @@ def examples(args):
                 write_csv(args.csv_dir / (label+"-failover.csv"), pairs)
     if combined:
         print("name: hca-examples")
-        extra = ", pod-g1-01, pod-g1-02" if both else ""
-        print(f"dualplanepods: [pod-hpn-01, pod-ha-01, pod-ha-02{extra}]")
+        extra = ", pod-g1-01, pod-g1-02, pod-g3-01, pod-g3-02" if showcase_all else ""
+        prefix = "g2" if showcase_all or args.inter_pod == "core-spine" else "ha"
+        print(f"dualplanepods: [pod-hpn-01, pod-{prefix}-01, pod-{prefix}-02{extra}]")
         print("railonlypods: [pod-rail-01]")
         for section in parts[0]:
             print(section + ":")
@@ -570,8 +603,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--combined", action="store_true", help="print all seven demo environments")
-    mode.add_argument("--showcase", action="store_true", help="print all five AI environments, or four with --inter-pod")
-    mode.add_argument("--profile", choices=(*NAMES, "goroce"), type=str.lower, help="print one fixed example")
+    mode.add_argument("--showcase", action="store_true", help="print all six AI environments, or four with --inter-pod")
+    mode.add_argument("--profile", choices=(*NAMES, "goroce", "goroce1", "goroce2", "goroce3"), type=str.lower, help="print one fixed example")
     mode.add_argument("--model", choices=(*NAMES, "goroce"), type=str.lower, help="按输入规格生成并检查拓扑")
     parser.add_argument("--inter-pod", choices=("core-core", "core-spine"),
                         help="双 Pod 互联，默认两侧 Core 对接，可选 Z1 Core 直连 Z2 Spine")

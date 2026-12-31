@@ -2,7 +2,7 @@
 
 **选择取决于有多少流量必须跨 Pod，以及接入故障时作业能否恢复。** 能把高频通信收在一个 Pod 内时，原版只需两台共享 Core。若单台 Leaf 故障也要保留全部轨道，优先试点高可用版。大流量跨 Pod 的 MoE 和分离推理应先核算失效后的出口，单纯加第二个 HCA 端口解决不了这个问题。
 
-[GoRoCE 部署基线](goroce-deployment.md)与[8083 当前对照](../examples/ai-topologies.md#五套对照环境)按每 Pod 1,024 张 HCA 统一。GoRoCE1 和 GoRoCE2 各 2,048 张卡，单方向跨 Pod 收敛比 2:1，另外三种模型各有 1,024 张卡。
+[GoRoCE 部署基线](goroce-deployment.md)与[8083 当前对照](../examples/ai-topologies.md#六套对照环境)按每 Pod 1,024 张 HCA 统一。CE1、CE2、CE3 各 2,048 张卡，单方向跨 Pod 收敛比 2:1，另外三种模型各有 1,024 张卡。
 
 下文成本与带宽按满配离线复算，比较基线为[单端口逐 Leaf 设计](dual-pod-leaf-bgp.md)和[双端口高可用设计](../examples/ai-topologies.md)。两版各有 512 台服务器、4,096 张 HCA，接入及 Leaf–Spine 均为 100G，Spine–Core 分别为 100G 和 400G。原版每卡一口，高可用版每卡两口。两版接入总带宽不同，不能将带宽增量全部归因于拓扑。下文为接线推算，尚未在 167 做 GPU 作业性能测试。
 

@@ -1358,6 +1358,13 @@ dialog.deviceTerminal.expanded {width:100%;height:100%;max-width:none;max-height
 #routeTools select { max-width:min(225px,56vw) }
 #routeTools input { width:68px }
 #routeTools label { display:inline-flex;align-items:center;gap:5px }
+#cardDrill, #fabricDrill { flex-basis:100%;min-width:0 }
+:is(#cardDrill,#fabricDrill) .buttons { flex-wrap:wrap;row-gap:4px }
+:is(#cardDrill,#fabricDrill) button[aria-pressed=true] { z-index:1;color:var(--danger);border-color:currentColor }
+:is(#cardDrill,#fabricDrill) [role=status] { overflow-wrap:anywhere }
+#cardDrill [data-side=A] { color:var(--plane-a) }
+#cardDrill [data-side=B] { color:var(--plane-b) }
+#cardDrill [data-side=down] { color:var(--danger) }
 #routeTools[hidden], #routeTools .actions[hidden], #pathPreview[hidden] { display:none }
 #pathPreview strong { color:var(--heading) }
 #pathPreview button { margin-left:auto }
@@ -1367,6 +1374,7 @@ dialog.deviceTerminal.expanded {width:100%;height:100%;max-width:none;max-height
 .pathLoad[data-side="B"] b { color:var(--plane-b) }
 .pathLoad[data-over="true"] { color:#ff975c }
 #detail.routeActive .cable:not(.routeLink) { stroke-opacity:.06 }
+#detail.routeActive .cable.fabricCut { stroke:var(--danger);stroke-opacity:.9;stroke-width:2.5;stroke-dasharray:7 5 }
 #detail .routeLink { stroke-width:3;stroke-opacity:1 }
 #detail .routeA { stroke:#41ecd0 }
 #detail .routeB { stroke:#c1a2ff }
@@ -1376,3 +1384,25 @@ dialog.deviceTerminal.expanded {width:100%;height:100%;max-width:none;max-height
 #detail [data-route-role="both"] rect { stroke:#f7df7b;fill:#384651;stroke-width:3 }
 #detail [data-route-role="via"] :is(polygon,rect:not(.deviceHit)) { stroke:#e2fafc;stroke-width:2 }
 #detail [data-route-role="offline"] :is(polygon,rect:not(.deviceHit)) { stroke:#ff786f;fill:#4c2228 }
+
+#openDeviceRouting { margin-left:auto }
+#hostRouteTitle { display:inline-block;margin-left:10px;color:var(--blue);font-weight:600 }
+#hostRoutes .routeSearch { display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:12px 0 }
+#hostRouteSearch { width:min(340px,100%);min-width:0 }
+#hostRoutes #vlanFailover { margin:16px 0 }
+#hostRoutes #vlanFailover td:nth-child(4) { color:var(--danger) }
+#hostRoutes #vlanFailover td:last-child { color:var(--heading);font-weight:600 }
+dialog#deviceRouting { width:min(1160px,96vw);height:min(735px,92dvh);overflow:auto }
+#deviceRouting section { padding:16px 20px 20px }
+#deviceRouting .row { flex-wrap:wrap;gap:10px }
+#deviceRouting section .row { margin:0 0 14px }
+#deviceRouting [aria-pressed=true] { z-index:1;background:var(--selected);color:var(--blue);border-color:var(--blue) }
+#deviceRouting .routingNote { display:block;margin-bottom:12px }
+#deviceRouting .tableScroll { max-height:52dvh }
+#deviceRouting :is(td,th) { white-space:nowrap }
+#deviceRouting td { font:12px/1.6 var(--mono);vertical-align:top }
+#deviceRouting summary { cursor:pointer;color:var(--blue) }
+#deviceRouting details[open] summary { margin-bottom:6px }
+#deviceRouting [role=status] { display:block;text-align:center }
+#deviceRouting .actions { flex-wrap:wrap }
+#deviceRouting thead { position:sticky;top:0;z-index:1 }

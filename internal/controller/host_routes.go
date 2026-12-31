@@ -8,9 +8,12 @@ import (
 	"github.com/luscis/goroce/internal/fabric"
 )
 
-// An origin exists only while the expected IP is learned on the bound
-// port. Two independent ToRs can originate the same /32 in separate VRFs.
+// Both proxy bindings and host eBGP advertisements are restricted to the
+// configured /32 on each access port. A session loss withdraws only its side.
 type hostBinding struct {
+	ASN                                          uint32 `json:",omitempty"`
+	BFD                                          bool   `json:",omitempty"`
+	Gateway                                      string `json:",omitempty"`
 	Host, Leaf, Netdev, Rail, Plane, Prefix, VRF string
 	Port                                         int
 }
@@ -24,8 +27,7 @@ func newHostRIB() *hostRIB {
 	return &hostRIB{map[endpoint]hostBinding{}, map[endpoint]hostBinding{}}
 }
 
-// learn models an authenticated neighbor observation, not an unsolicited
-// route advertisement. Only the configured port and address may originate it.
+// Only the configured port and address may originate this prefix.
 func (rib *hostRIB) learn(port endpoint, ip string) bool {
 	entry, ok := rib.allowed[port]
 	if !ok || entry.Prefix != ip+"/32" {
@@ -42,10 +44,11 @@ type hostRoutePath struct {
 	Source, Target                          hostBinding
 	SourceLearned, TargetLearned, Reachable bool
 	SourceProxy, TargetProxy                string
+	SourceNextHop, TargetNextHop            string `json:",omitempty"`
 }
 
 // Both directions must have a live host route on the same rail and plane.
-// The source ToR answers on behalf of the destination, even on one Leaf.
+// Host eBGP uses the Leaf gateway, so its proxy MAC fields stay empty.
 func (rib *hostRIB) resolve(a, b endpoint, idx *pathIndex) hostRoutePath {
 	src, dst := rib.allowed[a], rib.allowed[b]
 	path := hostRoutePath{Rail: src.Rail, Plane: src.Plane, VRF: src.VRF, Source: src, Target: dst}
@@ -54,13 +57,25 @@ func (rib *hostRIB) resolve(a, b endpoint, idx *pathIndex) hostRoutePath {
 	if path.SourceLearned && path.TargetLearned && src.VRF == dst.VRF &&
 		idx.branches(src.Leaf, dst.Leaf, fabric.Uplink{}) > 0 {
 		path.Reachable = true
+		path.SourceNextHop, path.TargetNextHop = src.Gateway, dst.Gateway
 		path.SourceProxy = idx.switches[src.Leaf].ProxyMAC
 		path.TargetProxy = idx.switches[dst.Leaf].ProxyMAC
 	}
 	return path
 }
 
-type hostFault struct{ Device, Pod, Plane, Host, Port, Card, Neighbor string }
+type hostFault struct {
+	Device, Pod, Plane, Host, Port, Card, Neighbor string
+	LeafUplinks, Egress                            string
+}
+
+// A fabric cut leaves the Node–Leaf peers and same-Leaf forwarding intact.
+func (f hostFault) cut(lower, upper fabric.Switch) bool {
+	if f.LeafUplinks != "" && lower.Name == f.LeafUplinks && lower.Role == "leaf" {
+		return true
+	}
+	return f.Egress != "" && (f.Egress == "AB" || f.Egress == lower.Plane) && lower.AcrossPods(upper)
+}
 
 // A and B are side names reused in each Pod. Omitting Pod retains the
 // existing scenario where that side fails across the whole fabric.
@@ -76,10 +91,15 @@ func hostRoutes(p fabric.Plan, from, to string, fault hostFault) []hostRoutePath
 	for _, s := range p.Switches {
 		sw[s.Name] = s
 	}
-	// Removing an upper-tier device changes reachability, never the local ARP.
+	gateways := map[string]string{}
+	for _, n := range p.RailNetworks {
+		gateways[n.Leaf] = n.Gateway
+	}
+	// Losing an upper tier does not tear down the local access session.
 	up := []fabric.Uplink{}
 	for _, u := range p.Uplinks {
-		if !fault.offline(sw[u.Leaf]) && !fault.offline(sw[u.Spine]) {
+		lower, upper := sw[u.Leaf], sw[u.Spine]
+		if !fault.offline(lower) && !fault.offline(upper) && !fault.cut(lower, upper) {
 			up = append(up, u)
 		}
 	}
@@ -98,8 +118,12 @@ func hostRoutes(p fabric.Plan, from, to string, fault hostFault) []hostRoutePath
 			leaf := sw[c.Leaf]
 			port := endpoint{c.Leaf, leaf.PortName(c.LeafPort)}
 			vrf := leaf.Plane + "-R" + c.Rail
-			rib.allowed[port] = hostBinding{Host: h.Name, Leaf: c.Leaf, Netdev: c.Netdev, Rail: c.Rail,
+			entry := hostBinding{Host: h.Name, Leaf: c.Leaf, Netdev: c.Netdev, Rail: c.Rail,
 				Plane: leaf.Plane, Prefix: c.ServiceIP + "/32", VRF: vrf, Port: c.LeafPort}
+			if h.BGPASN != 0 {
+				entry.ASN, entry.BFD, entry.Gateway = h.BGPASN, h.BFD, gateways[c.Leaf]
+			}
+			rib.allowed[port] = entry
 			rib.learn(port, c.ServiceIP)
 			if fault.offline(leaf) ||
 				(h.Name == fault.Host && (c.Netdev == fault.Port || c.Card == fault.Card || c.Netdev == fault.Neighbor)) {
@@ -139,7 +163,26 @@ func hostRouteView(current func(*http.Request) (fabric.Plan, error)) http.Handle
 		}
 		q := r.URL.Query()
 		fault := hostFault{Device: q.Get("device"), Pod: q.Get("pod"), Plane: q.Get("plane"), Host: q.Get("host"),
-			Port: q.Get("port"), Card: q.Get("card"), Neighbor: q.Get("neighbor")}
+			Port: q.Get("port"), Card: q.Get("card"), Neighbor: q.Get("neighbor"),
+			LeafUplinks: q.Get("leafUplinks"), Egress: q.Get("egress")}
+		if fault.Egress != "" && (fault.LeafUplinks != "" ||
+			(fault.Egress != "A" && fault.Egress != "B" && fault.Egress != "AB")) {
+			http.Error(w, "invalid fabric outage", http.StatusBadRequest)
+			return
+		}
+		if fault.LeafUplinks != "" {
+			found := false
+			for _, sw := range p.Switches {
+				if sw.Name == fault.LeafUplinks && sw.Role == "leaf" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				http.Error(w, "unknown Leaf", http.StatusBadRequest)
+				return
+			}
+		}
 		if fault.Pod != "" {
 			found := false
 			for _, sw := range p.Switches {

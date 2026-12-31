@@ -51,7 +51,9 @@ const iconPaths = {
 function glyph(key) {
   return `<svg class="actionIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPaths[key]}"/></svg>`;
 }
-const fabricTitle = () => (discovered ? tr("接线发现", "LLDP") : plan.Name);
+// Keep older standalone inventories addressable by their original plan key.
+const planDisplayName = () => plan.Name === "GoRoCE3 Host BGP" ? "GoRoCE3 Per-Node BGP" : plan.Name;
+const fabricTitle = () => (discovered ? tr("接线发现", "LLDP") : planDisplayName());
 if (english) {
   document.documentElement.lang = "en";
   document.querySelector("#deviceNav").setAttribute("aria-label", "Device type");
@@ -195,7 +197,7 @@ const podOf = c => byName.get(c.Leaf)?.Pod || "";
 // A/B identify matching Core paths. A local failure domain needs both
 // the Pod and side, since the opposite Pod may still be fully healthy.
 const podName = pod => {
-  const match = /^pod-(?:(?:ha|g1)-)?0*([1-9][0-9]*)$/.exec(pod);
+  const match = /^pod-(?:(?:ha|g[123])-)?0*([1-9][0-9]*)$/.exec(pod);
   return match ? "Z"+match[1] : pod;
 };
 const podPlaneName = (pod, side) => podName(pod)+"-P"+side;
@@ -216,6 +218,24 @@ function plannedAddress(c) {
   return `VLAN ${net.VLAN} · ${net.Addresses[c.Name]}/${net.Subnet.split("/")[1]}` + (c.ServiceIP ? " · " + c.ServiceIP + "/32" : "");
 }
 
+// The cabling view keeps a link on session loss. Routing also requires
+// the Node and Leaf to exchange the /32 over that link.
+function plannedOutage(outage, inScope) {
+  const fault = outage?.selectedOptions[0]?.dataset || {};
+  const downPlane = fault.plane;
+  const downDevice = downPlane || fault.card || fault.port || fault.neighbor || fault.leafUplinks || fault.egress ? null : outage?.value;
+  const cut = (lower,upper) => fault.leafUplinks === lower || !!fault.egress &&
+    byName.get(lower).Pod !== byName.get(upper).Pod && fault.egress.includes(byName.get(lower).Plane);
+  const attached = c => available(c.Leaf) && fault.card !== JSON.stringify([c.Name,c.Card]) &&
+    fault.port !== JSON.stringify([c.Name,c.Netdev]);
+  const available = name => inScope(name) && name !== downDevice &&
+    (!downPlane || byName.get(name)?.Plane !== downPlane ||
+      (fault.pod && byName.get(name)?.Pod !== fault.pod));
+  const accessUp = c => attached(c) && fault.neighbor !== JSON.stringify([c.Name,c.Netdev]);
+  const label = outage?.value ? outage.selectedOptions[0].text : "";
+  return {fault,downDevice,cut,attached,available,accessUp,label};
+}
+
 function mountRailNetworks(container, inScope, previewChanged) {
   const tools = $("#routeTools");
   tools.replaceChildren();
@@ -227,7 +247,7 @@ function mountRailNetworks(container, inScope, previewChanged) {
   const railOnly = switches.some(s => inScope(s.Name) && plan.RailOnlyPods?.includes(s.Pod));
   section.id = "railNetworks";
   section.open = true;
-  section.innerHTML = `<summary>${icon("reverse")}${tr("VLAN 与地址规划", "VLAN and IP plan")}${panelNote(railOnly && !perLeaf ? tr(
+  section.innerHTML = `<summary>${icon("reverse")}${tr("VLAN 与地址规划", "VLAN and IP plan")} <strong id="hostRouteTitle" hidden></strong>${panelNote(railOnly && !perLeaf ? tr(
     "Rail-only 每轨独占一台交换机。同轨二层直达，跨轨需主机或通信库中转。模拟离线仅影响此表。",
     "Rail-only uses one dedicated switch per rail. Cross-rail transfers require a host or library relay. Outage simulation affects this table only."
   ) : perLeaf ? tr(
@@ -247,7 +267,6 @@ function mountRailNetworks(container, inScope, previewChanged) {
   const outage = section.querySelector("#vlanOutage");
   const cross = section.querySelector("#vlanCrossPod");
 
-  const showRoutes = mountHostRoutes(output);
   const corePods = new Set(uplinks.filter(u => inScope(u.Leaf) && byName.get(u.Spine)?.Role === "core")
     .map(u => byName.get(u.Leaf).Pod));
   const podPlanes = switches.filter(s => s.Role === "leaf" && corePods.has(s.Pod) &&
@@ -257,7 +276,20 @@ function mountRailNetworks(container, inScope, previewChanged) {
   // address and BGP results stay below the map.
   const linked = podPlanes.length > 0;
   if (linked) tools.append(section.querySelector(".actions"));
+  const showRoutes = mountHostRoutes(output, linked ? tools : null, outage);
   const showBudget = mountPodBudget(output, linked ? tools : null, () => compare(true));
+  const routeButtons = document.createElement("div");
+  routeButtons.className = "buttons";
+  if (linked) {
+    for (const [host,peer,label] of [[from,to,tr("源端路由表","Source routes")],[to,from,tr("目标路由表","Destination routes")]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = () => openDeviceRouting($("#canvas"),host.value,goRoCEPods(host.value),inScope,"","",peer.value);
+      routeButtons.append(button);
+    }
+    cross.after(routeButtons);
+  }
   let endpointFaults;
   function updateEndpoints(interactive = true) {
     const source = eligible.find(c => c.Name === from.value);
@@ -286,7 +318,7 @@ function mountRailNetworks(container, inScope, previewChanged) {
         option.dataset.port = port;
         endpointFaults.append(option);
         if (c.ServiceIP) {
-          const miss = new Option(c.Name+" · "+lane+tr(" 邻居失效"," neighbor loss"), "neighbor:"+port);
+          const miss = new Option(c.Name+" · "+lane+(c.BGPASN ? tr(" eBGP 会话中断"," eBGP session down") : tr(" 邻居失效"," neighbor loss")), "neighbor:"+port);
           miss.dataset.neighbor = port;
           endpointFaults.append(miss);
         }
@@ -311,20 +343,13 @@ function mountRailNetworks(container, inScope, previewChanged) {
   }
   let eligible;
   function compare(interactive) {
-    const fault = outage?.selectedOptions[0]?.dataset || {};
-    const downPlane = fault.plane;
-    const downDevice = downPlane || fault.card || fault.port || fault.neighbor ? null : outage?.value;
-    const attached = c => available(c.Leaf) && fault.card !== JSON.stringify([c.Name,c.Card]) &&
-      fault.port !== JSON.stringify([c.Name,c.Netdev]);
-    const available = name => inScope(name) && name !== downDevice &&
-      (!downPlane || byName.get(name)?.Plane !== downPlane ||
-        (fault.pod && byName.get(name)?.Pod !== fault.pod));
+    const {fault,downDevice,cut,attached,available} = plannedOutage(outage,inScope);
     const source = eligible.find(c => c.Name === from.value), target = eligible.find(c => c.Name === to.value);
-    const affectedSide = !fault.pod || [source,target].some(c => c && podOf(c) === fault.pod);
-    const loads = showBudget(source, target, available, affectedSide ? downPlane : null);
+    routeButtons.hidden = !source?.BGPASN || !target?.BGPASN || from.value === to.value || !goRoCEPods(from.value);
+    const loads = showBudget(source, target, available, cut);
     if (from.value === to.value) {
       previewChanged(null,interactive);
-      showRoutes(null);
+      showRoutes(source, target);
       output.textContent = tr("请选择不同的服务器", "Select two different servers");
       return;
     }
@@ -336,7 +361,7 @@ function mountRailNetworks(container, inScope, previewChanged) {
     const rows = [];
     const pairs = new Map();
     const route = linked && source?.ServiceIP && target?.ServiceIP ?
-      plannedPathPreview(from.value,to.value,fault,available) : null;
+      plannedPathPreview(from.value,to.value,fault,available,cut) : null;
     for (const c of eligible) {
       if (c.Name !== from.value && c.Name !== to.value) continue;
       if (c.Bond && c.MemberState !== "active") continue;
@@ -360,9 +385,9 @@ function mountRailNetworks(container, inScope, previewChanged) {
           const gateways = c => {
             const result = new Map();
             for (const spine of networkOf(c).Spines || []) {
-              if (!available(spine) || !neighbors.get(c.Leaf)?.has(spine)) continue;
+              if (!available(spine) || cut(c.Leaf,spine) || !neighbors.get(c.Leaf)?.has(spine)) continue;
               for (const core of neighbors.get(spine) || []) {
-                if (!available(core) || byName.get(core)?.Role !== "core") continue;
+                if (!available(core) || cut(spine,core) || byName.get(core)?.Role !== "core") continue;
                 if (!result.has(core)) result.set(core, []);
                 result.get(core).push(spine);
               }
@@ -395,7 +420,7 @@ function mountRailNetworks(container, inScope, previewChanged) {
           via.add(tr("同 Leaf", "Same Leaf") + " · " + deviceLabel(a.Leaf));
           continue;
         }
-        const common = (net.Spines || []).filter(spine => available(spine) &&
+        const common = (net.Spines || []).filter(spine => available(spine) && !cut(a.Leaf,spine) && !cut(b.Leaf,spine) &&
           neighbors.get(a.Leaf)?.has(spine) && neighbors.get(b.Leaf)?.has(spine) &&
           networkOf(b).Spines?.includes(spine));
         if (common.length) route?.through(a,b,[a.Leaf,common[(Number(a.Rail)||0)%common.length],b.Leaf]);
@@ -435,7 +460,7 @@ function mountRailNetworks(container, inScope, previewChanged) {
       summary.textContent = tr(
         `当前筛选下有路径的轨道 ${reachable.size}/${total} · 可用轨道与平面组合 ${availablePairs}/${rows.length} · 仅按接线推算`,
         `Visible rails with a path: ${reachable.size}/${total} · Rail/plane pairs: ${availablePairs}/${rows.length} · Cabling only`);
-      if (affected.size) {
+      if (affected.size && !source?.BGPASN) {
         const decisions = document.createElement("div");
         decisions.id = "vlanFailover";
         for (const rail of affected) {
@@ -464,6 +489,21 @@ function mountRailNetworks(container, inScope, previewChanged) {
     if (outage) {
       const previous = outage.value;
       outage.replaceChildren(new Option(tr("无故障", "No outage"), ""));
+      if (linked && ports.some(c => c.BGPASN)) {
+        const group = document.createElement("optgroup");
+        group.label = tr("Fabric 故障演练","Fabric outage drill");
+        for (const side of ["A","B","AB"]) {
+          const option = new Option(tr("跨 Pod 出口中断 · ","Inter-Pod cut · ")+side,"egress:"+side);
+          option.dataset.egress = side;
+          group.append(option);
+        }
+        for (const name of new Set(ports.filter(c => c.BGPASN).map(c => c.Leaf))) {
+          const option = new Option(name+tr(" 上联全断"," uplinks down"),"uplinks:"+name);
+          option.dataset.leafUplinks = name;
+          group.append(option);
+        }
+        outage.append(group);
+      }
       for (const [name,sw] of [...localPlanes].sort(([a],[b]) => a.localeCompare(b))) {
         if (!ports.some(c => podOf(c) === sw.Pod && c.Plane === sw.Plane)) continue;
         const option = new Option(name, "plane:"+sw.Pod+":"+sw.Plane);
@@ -489,7 +529,8 @@ function mountRailNetworks(container, inScope, previewChanged) {
     // Keep the map neutral until a second endpoint is selected, even when
     // changing Pod filters replaces all the options in both selectors.
     const sameEndpoint = linked && from.value === to.value;
-    const source = names.includes(focus) ? focus : from.value;
+    const keepPair = outage?.value && ports.some(c => c.BGPASN && c.Name === from.value);
+    const source = !keepPair && names.includes(focus) ? focus : from.value;
     const target = to.value;
     const options = names.map(n => `<option value="${esc(n)}">${esc(deviceLabel(n))}</option>`).join("");
     from.innerHTML = to.innerHTML = options;
@@ -574,6 +615,7 @@ function indexFabric() {
     h.Connections.map((c) => ({
       ...c,
       Name: h.Name,
+      BGPASN: h.BGPASN, BFD: h.BFD,
       Plane: byName.get(c.Leaf).Plane,
     })),
   );
@@ -796,7 +838,7 @@ customElements.define(
       if (this.liveRows) {
         const html = this.liveRows
           .slice(start, start + pageSize)
-          .map(rowHTML)
+          .map(this.renderRow || rowHTML)
           .join("");
         if (this.lastHTML !== html) {
           this.body.innerHTML = html;
@@ -2019,6 +2061,15 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         back.textContent = tr("返回快照", "Back to snapshot");
         banner.append(back);
       }
+      const routingPods = goRoCEPods(n);
+      if (routingPods) {
+        const button = document.createElement("button");
+        button.id = "openDeviceRouting";
+        button.textContent = tr("地址、路由与 BGP","Addresses, routes & BGP");
+        button.onclick = () => openDeviceRouting(canvas,n,routingPods,inScope,railID,side);
+        banner.hidden = false;
+        banner.append(button);
+      }
       if (showObserved) for (const [a,b,oneWay] of observedHere) {
         if (n && ![a,b].some(e=>e.name===n && (!focusPort || e.port===focusPort))) continue;
         rows.push([defaultPlaneLabel,lldpType(oneWay),deviceCell(a.name),portCell(a.name,a.port),deviceCell(b.name),portCell(b.name,b.port)]);
@@ -2383,7 +2434,9 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         rows,
       ) +
       "</details>";
-    content.querySelectorAll("tbody td:last-child").forEach((td) => {
+    // Servers have one trailing cabling column per plane, switches only one.
+    const cableColumns = sw ? 1 : planes.length;
+    content.querySelectorAll(`tbody td:nth-last-child(-n+${cableColumns})`).forEach((td) => {
       const count = td.querySelectorAll("br").length + 1;
       if (count > 3)
         td.innerHTML = `<details><summary>${icon("link")}${count}${tr(" 条接线", " links")}</summary>${td.innerHTML}</details>`;
@@ -2940,21 +2993,21 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
   // Give each cable a separate slot on both device edges. Ordering slots by
   // peer position keeps parallel links in the same order at both ends.
   const bundles = new Map(), wires = [];
-  function wire(a, b, plane, kind, tip, hot, path) {
+  function wire(a, b, plane, kind, tip, hot, path, broken = false) {
     if (overview) {
       const key = [a.x, a.y, b.x, b.y].join("/");
       const bundle = bundles.get(key);
-      if (bundle) { bundle.count++; bundle.path ||= path; }
-      else bundles.set(key, { a, b, plane, kind, count: 1, path });
+      if (bundle) { bundle.count++; bundle.path ||= path; bundle.lost += Number(broken); }
+      else bundles.set(key, { a, b, plane, kind, count: 1, path, lost:Number(broken) });
       return;
     }
-    const line = { a, b, plane, kind, tip, hot, path, x: a.x, end: b.x };
+    const line = { a, b, plane, kind, tip, hot, path, lost:Number(broken), x: a.x, end: b.x };
     wires.push(line);
     const sides = a.y < b.y ? ["right", "left"] : ["left", "right"];
     (a[sides[0]] ??= []).push(line);
     (b[sides[1]] ??= []).push(line);
   }
-  function draw({a, b, plane, kind, tip, hot, x, end, path:previewLink}) {
+  function draw({a, b, plane, kind, tip, hot, x, end, lost, path:previewLink}) {
     const dir = Math.sign(b.y - a.y),
       y = a.y + (dir * a.h) / 2,
       to = b.y - (dir * b.h) / 2,
@@ -2993,8 +3046,9 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       : a.shared
       ? `Q${point(x, b.y)} ${point(b.x - b.span / 2, b.y)}`
       : `C${point(x, mid)} ${point(end, mid)} ${point(end, to)}`;
-    const path = `<path class="cable ${kind}${mark}${previewLink ? " routeLink route"+plane : ""}" d="M${point(x, startY)} ${curve}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
-    if (hot || previewLink) bright += path;
+    if (lost) tip += tr(` · 模拟中断 ${lost} 条`,` · ${lost} simulated cuts`);
+    const path = `<path class="cable ${kind}${mark}${lost ? " fabricCut" : ""}${previewLink ? " routeLink route"+plane : ""}" d="M${point(x, startY)} ${curve}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
+    if (hot || previewLink || lost) bright += path;
     else normal += path;
   }
   for (const u of uplinks) {
@@ -3005,7 +3059,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       "uplink",
       endpointLabel(u.Spine, switchPort(u.Spine, u.SpinePort)) +
         " ↔ " + endpointLabel(u.Leaf, switchPort(u.Leaf, u.LeafPort)),
-      highlighted(u), preview?.matches(u),
+      highlighted(u), preview?.matches(u), preview?.broken(u),
     );
   }
   for (const c of access) {
@@ -3032,9 +3086,9 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
     }
   }
   for (const line of wires) draw(line);
-  for (const { a, b, plane, kind, count, path } of bundles.values()) {
+  for (const { a, b, plane, kind, count, path, lost } of bundles.values()) {
     const tip = a.name + " ↔ " + b.name + " · " + count + tr(" 条物理链路", " physical links");
-    draw({ a, b, plane, kind, tip, path, x: a.x, end: b.x });
+    draw({ a, b, plane, kind, tip, path, lost, x: a.x, end: b.x });
   }
   const hint = focusHost
     ? tr(

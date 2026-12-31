@@ -266,7 +266,8 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
       const cables = n.edges.get(to);
       const selected = focus && cables.find(c => trace ? traced(c) : matchesUplink(c, focus, focusPort));
       const sample = preview && cables.find(preview.matches);
-      const hot = !!selected || !!sample;
+      const lost = preview ? cables.filter(preview.broken).length : 0;
+      const hot = !!selected || !!sample || lost > 0;
       if (hot) {
         active.add(n);
         active.add(to);
@@ -302,7 +303,8 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
       const title = cables.length === 1 || (hot && (focusPort || trace))
         ? `${c.Spine} ${switchPort(c.Spine,c.SpinePort)} ↔ ${c.Leaf} ${switchPort(c.Leaf,c.LeafPort)}`
         : n.label + " ↔ " + to.label + " · " + cables.length + tr(" 条链路"," links");
-      const path = `<path d="${d}" stroke="#060709" stroke-width="7"/><path class="cable uplink${mark(selected)}${sample ? " routeLink route"+byName.get(c.Leaf).Plane : ""}" data-count="${cables.length}" d="${d}" stroke="${to.color}" stroke-width="${hot ? 4 : n.level ? 2 : 3}" stroke-opacity="${hot ? 1 : focus ? .17 : n.level ? .65 : .94}"><title>${esc(title)}</title></path>`;
+      const cuts = lost ? tr(` · 模拟中断 ${lost} 条`,` · ${lost} simulated cuts`) : "";
+      const path = `<path d="${d}" stroke="#060709" stroke-width="7"/><path class="cable uplink${mark(selected)}${lost ? " fabricCut" : ""}${sample ? " routeLink route"+byName.get(c.Leaf).Plane : ""}" data-count="${cables.length}" d="${d}" stroke="${to.color}" stroke-width="${hot ? 4 : n.level ? 2 : 3}" stroke-opacity="${hot ? 1 : focus ? .17 : n.level ? .65 : .94}"><title>${esc(title+cuts)}</title></path>`;
       if (hot) bright += path;
       else ordinary += path;
     });

@@ -22,12 +22,12 @@ def require(condition, item):
 
 
 def short(name):
-    return name.replace("-ha-", "-").replace("-g1-", "-")
+    return name.replace("-g2-", "-").replace("-g1-", "-")
 
 
 def generate(directory, mode):
     paired = mode == "core-core"
-    prefix, label = ("g1", "goroce1") if paired else ("ha", "goroce2")
+    prefix, label = ("g1", "goroce1") if paired else ("g2", "goroce2")
     generator = ROOT / "examples/ai-topologies.py"
     plan = subprocess.check_output([sys.executable, generator, "--showcase", "--csv-dir", directory])
     data = yaml.load(plan, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))

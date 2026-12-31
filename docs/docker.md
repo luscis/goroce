@@ -64,9 +64,9 @@ docker exec goroce-mgmt cat /data/admin.token
 | 入口 | systemd 单元 | Compose 项目目录 | 用途 |
 |---|---|---|---|
 | 8082 | `goroce-lab` | `/opt/goroce-docker` 的 `lab` | 原双轨设备仿真 |
-| 8083 | `goroce-hca` | `/opt/goroce-hca` 的 `examples` | [五套 AI 网络规划](../examples/ai-topologies.md) |
+| 8083 | `goroce-hca` | `/opt/goroce-hca` 的 `examples` | [六套 AI 网络规划](../examples/ai-topologies.md) |
 
-8083 使用独立的 `examples.db`、`device.token`、`lab.db.controller-key` 和合并的 `plan.yaml`。控制器只加载已保存的规划，采集间隔设置为 0。五个环境共用登录和数据库，按接线分组。环境菜单支持切换 [GoRoCE1、GoRoCE2](goroce-deployment.md)、HPN、ROFT 和 Rail-only。该部署未启动 SSH 设备仿真器或端口采样。管理网 HTTPS 使用现有证书，回环接口为 18083。
+8083 使用独立的 `examples.db`、`device.token`、`lab.db.controller-key` 和合并的 `plan.yaml`。控制器只加载已保存的规划，采集间隔设置为 0。六个环境共用登录和数据库，按接线分组。环境菜单支持切换 [CE1、CE2、CE3](../examples/ai-topologies.md)、HPN、ROFT 和 Rail-only。该部署未启动 SSH 设备仿真器或端口采样。管理网 HTTPS 使用现有证书，回环接口为 18083。
 
 ```sh
 systemctl is-active goroce-lab goroce-hca

@@ -80,7 +80,9 @@ GoRoCE2     Z1 Leaf → Z1 Spine → Z1 Core ═══════════ Z
 | GoRoCE1 Core | 64 × 400G | 1–32 接本 Pod 的 32 台 Spine | 33–64 全接对端同侧配对 Core | 0 |
 | GoRoCE2 Core | 64 × 400G | 1–32 接 Z1 的 32 台 Spine | 33–64 接 Z2 的 32 台 Spine | 0 |
 
-8083 上两种 GoRoCE 使用上述规格。三个单 Pod 示例各为 1,024 卡，RoFT 和 HPN 的 Spine 各为 32 × 100G，Rail-only 的 Leaf 为 128 × 100G。详见[五套环境的接线和独立地址](../examples/ai-topologies.md)。
+8083 上 GoRoCE1、GoRoCE2 使用上述规格。GoRoCE3 复用 GoRoCE2 的设备和接线，无需增加端口或光模块，但需增加 4,096 条接入 eBGP 会话并在主机上维护路由。选型依据见[为什么将 eBGP 下沉到 Node](roce-fabric-design.md#为什么将-ebgp-下沉到-node)。
+
+三个单 Pod 示例各为 1,024 卡，RoFT 和 HPN 的 Spine 各为 32 × 100G，Rail-only 的 Leaf 为 128 × 100G。详见[六套环境的接线和独立地址](../examples/ai-topologies.md)。
 
 ## 后续扩容
 

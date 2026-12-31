@@ -144,8 +144,9 @@ func checkAIEnvironments(t *testing.T, flag string) {
 	if flag == "--combined" {
 		want["leaf-a51201"], want["leaf-a204801"], want["core-01"] = 304, 352, 706
 	} else {
-		want["core-g1-a01"], want["core-ha-a01"], want["leaf-rail-01"] = 528, 520, 136
-		if len(p.Hosts) != 896 || len(p.Switches) != 736 || len(p.Uplinks) != 12544 {
+		delete(want, "core-ha-a01")
+		want["core-g1-a01"], want["core-g2-a01"], want["core-g3-a01"], want["leaf-rail-01"] = 528, 520, 520, 136
+		if len(p.Hosts) != 1152 || len(p.Switches) != 1000 || len(p.Uplinks) != 17152 {
 			t.Fatal("unexpected showcase size")
 		}
 		perPod := map[string]int{}
@@ -156,7 +157,7 @@ func checkAIEnvironments(t *testing.T, flag string) {
 		for _, h := range p.Hosts {
 			perPod[leafPod[h.Connections[0].Leaf]] += h.Spec.HCAs
 		}
-		if len(perPod) != 7 {
+		if len(perPod) != 9 {
 			t.Fatal(perPod)
 		}
 		for _, n := range perPod {
@@ -219,5 +220,40 @@ func checkHAFailover(t *testing.T, p fabric.Plan, path string) {
 	}
 	if len(expected) != 0 {
 		t.Fatalf("missing %d ports", len(expected))
+	}
+}
+
+func TestGoRoCEDeviceRouting(t *testing.T) {
+	if os.Getenv("GOROCE_TEST_BROWSER_WS") == "" {
+		t.Skip("requires browser")
+	}
+	for _, mode := range []string{"goroce1", "goroce2", "goroce3", "showcase"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			args := []string{"../../examples/ai-topologies.py", "--csv-dir", dir}
+			if mode == "showcase" {
+				args = append(args, "--showcase")
+			} else {
+				args = append(args, "--profile", mode)
+			}
+			raw, err := exec.Command("python3", args...).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := fabric.Parse(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", ":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			ui, err := (inventory{db: db, planned: &plan}).handler(handler(plan), scenarioToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scenarioBrowser(t, ui, "device-routing", mode, dir)
+		})
 	}
 }

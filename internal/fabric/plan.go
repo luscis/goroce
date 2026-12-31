@@ -65,6 +65,9 @@ type ServerSpec struct {
 	HCAs      int
 }
 type Host struct {
+	// A nonzero private ASN originates each card's /32 to its two Leaf SVIs.
+	BGPASN      uint32      `yaml:"bgpasn,omitempty" json:",omitempty"`
+	BFD         bool        `yaml:"bfd,omitempty" json:",omitempty"`
 	Spec        *ServerSpec `yaml:"spec,omitempty" json:",omitempty"`
 	Name        string
 	Connections []Connection

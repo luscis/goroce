@@ -17,7 +17,7 @@ python3 examples/ai-topologies.py --model goroce --hcas 2048 \
 
 Rail-only 每轨独占一台交换机，8083 使用 128 口，离线小规模清单使用 64 口。其余三种方案按 Leaf 划分接入 VLAN 并规划 eBGP。双 Pod 高可用和 HPN 允许同一张 HCA 的两个端口分接 A、B 两个平面，按轨道和平面分别核对路径。
 
-[生成五套对照环境](ai-topologies.md#五套对照环境)使用 `--showcase`，每 Pod 1,024 HCA，两种 GoRoCE 各 2,048 HCA。HPN 与 GoRoCE 使用 Leaf 本地接入 VLAN、独立三层 /31 上联和稳定业务 /32。另可用 `--combined` 生成全部七套。
+[生成六套对照环境](ai-topologies.md#六套对照环境)使用 `--showcase`，每 Pod 1,024 HCA，三种 GoRoCE 各 2,048 HCA。HPN 与 GoRoCE 使用 Leaf 本地接入 VLAN、独立三层 /31 上联和稳定业务 /32。另可用 `--combined` 生成全部七套。
 
 ## 原有单端口示例
 

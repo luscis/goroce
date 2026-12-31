@@ -42,8 +42,13 @@ function mountEnvironment(groups, selected, signal) {
   const all = tr("全部环境", "All environments");
   const add = tr("新增环境", "Add environment");
   const edit = tr("编辑环境标签", "Edit environment label");
+  const examples = {
+    "plan:hca-examples/core-g1-a01":"CE1 · Core2Core",
+    "plan:hca-examples/core-g2-a01":"CE2 · Core2Spine",
+    "plan:hca-examples/core-g3-a01":"CE3 · Core2Spine + Per-Node BGP",
+  };
   const name = group => !group ? all : group.Conflict
-    ? tr("标签冲突", "Conflicting labels") : group.Label || group.Members[0];
+    ? tr("标签冲突", "Conflicting labels") : group.Label || examples[group.ID] || group.Members[0];
   const bar = document.createElement("div");
   bar.className = "envBar";
   bar.innerHTML = `<button id="environment" type="button" popovertarget="envMenu">${glyph("topology")}<bdi></bdi>${glyph("next")}</button>
@@ -210,6 +215,14 @@ async function navigate(url, mode = "push") {
   if (signal.aborted) return;
   document.querySelector("dialog.actionDialog[open]")?.close();
   const {Devices: data = [], Environments: labels} = view || {};
+  // Preserve bookmarks from the original Core2Spine showcase.
+  if (labels?.some(e => e.ID === "plan:hca-examples/core-g2-a01")) {
+    if (url.searchParams.get("environment") === "plan:hca-examples/core-ha-a01")
+      url.searchParams.set("environment","plan:hca-examples/core-g2-a01");
+    const device = url.searchParams.get("device");
+    if (/^(node|leaf|spine|core)-ha-/.test(device))
+      url.searchParams.set("device",device.replace("-ha-","-g2-"));
+  }
   const selected = labels?.find(e => e.ID === url.searchParams.get("environment"));
   if (labels && !selected && url.pathname !== "/performance") url.searchParams.delete("environment");
   if (mode === "push") history.pushState(null, "", url);

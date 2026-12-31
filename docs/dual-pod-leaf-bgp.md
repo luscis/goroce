@@ -6,7 +6,7 @@
 
 **每台 Leaf 独占一个 VLAN 和一个 /26。** 同一 Leaf 的 32 张 HCA 与 16 台上联 Spine 的对应接口同属一个广播域。跨 Leaf 必须路由，跨 Pod 只走同一 Rail 的双 Core。共 512 台服务器、4,096 张 HCA、128 台 Leaf、64 台 Spine、2 台 Core。
 
-方案沿用独立清单中的设备名和物理接线。本文保留单端口版供离线对照。8083 的双 Pod 方案为 [GoRoCE · 2,048 张 HCA](../examples/ai-topologies.md#双端切换与负载验收)，使用 `node-ha-001` 等名称和独立的 /25 地址表。本文另行分配地址。原 4,096 HCA 清单仍按 Pod 和 Rail 配置地址。新版 `railnetworks` 可增加 `leaf`、`gateway`、`spineips` 表达逐 Leaf 子网。另见[双端口高可用示例](../examples/ai-topologies.md)，其上联数量和地址池与本文的单端口方案不同。
+方案沿用独立清单中的设备名和物理接线。本文保留单端口版供离线对照。8083 的双 Pod 方案为 [GoRoCE · 2,048 张 HCA](../examples/ai-topologies.md#双端切换与负载验收)，使用 `node-g2-001` 等名称和独立的 /25 地址表。本文另行分配地址。原 4,096 HCA 清单仍按 Pod 和 Rail 配置地址。新版 `railnetworks` 可增加 `leaf`、`gateway`、`spineips` 表达逐 Leaf 子网。另见[双端口高可用示例](../examples/ai-topologies.md)，其上联数量和地址池与本文的单端口方案不同。
 
 ## 1. 从三台服务器看转发
 

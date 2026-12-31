@@ -1,6 +1,6 @@
 // One physical link can carry many VRFs. Count it once, and match both
 // sides of each Core before adding capacities. Rates are in Gbit/s.
-function dualPodBudget(source, target, links, endpoints, switchesByName, available) {
+function dualPodBudget(source, target, links, endpoints, switchesByName, available, cut) {
   const planes = new Map(["A", "B"].map(p => [p, {access:0, cores:new Map(), peers:new Map(), rate:new Set()}]));
   for (const c of endpoints) {
     if (switchesByName.get(c.Leaf)?.Pod !== source) continue;
@@ -13,7 +13,7 @@ function dualPodBudget(source, target, links, endpoints, switchesByName, availab
     if (!u.LinkGbps || !planes.has(spine.Plane)) return;
     const p = planes.get(spine.Plane);
     p.rate.add(u.LinkGbps);
-    if (!available(u.Leaf) || !available(u.Spine)) continue;
+    if (!available(u.Leaf) || !available(u.Spine) || cut(u.Leaf,u.Spine)) continue;
     if (spine.Role === "core") {
       const [a,b] = spine.Pod === source ? [u.Leaf,u.Spine] : [u.Spine,u.Leaf];
       if (switchesByName.get(b)?.Pod !== target || switchesByName.get(a)?.Pod !== source) continue;
@@ -84,19 +84,21 @@ function mountPodBudget(container, controls, changed) {
     report.innerHTML = scrollTable([tr("平面","Plane"), tr("链路速率","Link rates"), tr("出口上限","Egress limit"),
       tr("预计需求","Demand"), tr("计入偏斜","After skew")], rows) +
       advice.map(msg => `<p>${esc(msg)}</p>`).join("") +
-      `<small>${esc(direction)} · ${tr("按全 Pod 所有轨道计算。整平面失效时假设需求全部转移。仅估算 Core 出口，端口切换和 RDMA 恢复须另测。",
-        "All rails in this Pod. Full plane loss shifts all demand. Core egress estimate only. Verify endpoint failover and RDMA recovery separately.")}</small>`;
+      `<small>${esc(direction)} · ${tr("按全 Pod 所有轨道计算。仅一侧出口中断时假设需求全部转移。仅估算 Core 出口，端口切换和 RDMA 恢复须另测。",
+        "All rails in this Pod. Losing one side shifts all demand to the other. Core egress estimate only. Verify endpoint failover and RDMA recovery separately.")}</small>`;
     return loads;
   }
   share.oninput = skew.oninput = changed;
-  return (source, target, available, downPlane) => {
+  return (source, target, available, cut) => {
     box.hidden = inputs.hidden = true;
     if (!source || !target || !acrossPods(source,target) || !source.LinkGbps || !target.LinkGbps) return;
     const a = podOf(source), b = podOf(target);
     if (!plan.DualPlaneRails && ![a,b].every(id => plan.DualPlanePods?.includes(id))) return;
-    budget = dualPodBudget(a, b, uplinks, access, byName, available);
+    budget = dualPodBudget(a, b, uplinks, access, byName, available, cut);
     if (!budget) return;
-    failed = downPlane;
+    // If both sides fail, report the unmet demand on each original side.
+    const lost = [...budget.keys()].filter(side => !budget.get(side).capacity);
+    failed = lost.length === 1 ? lost[0] : null;
     direction = podName(a) + " → " + podName(b);
     box.hidden = inputs.hidden = false;
     return render();
@@ -105,7 +107,7 @@ function mountPodBudget(container, controls, changed) {
 
 // One illustrative route per available rail and side, including each
 // traversed Core. These are not observed ECMP decisions.
-function plannedPathPreview(source, target, fault, available) {
+function plannedPathPreview(source, target, fault, available, cut) {
   const links = new Set(), devices = new Set(), routes = [], rails = new Set();
   const up = (lower,upper) => lower + "/" + upper;
   const through = (a,b,hops) => {
@@ -129,7 +131,8 @@ function plannedPathPreview(source, target, fault, available) {
     if (names.every(n => !available(n))) return "offline";
     return names.some(n => devices.has(n)) ? "via" : "";
   };
-  return {source,target,through,matches,role,routes,rails};
+  const broken = u => cut(u.Leaf,u.Spine);
+  return {source,target,through,matches,broken,role,routes,rails};
 }
 
 // Keep the two endpoints visible even when they share a folded Leaf group.

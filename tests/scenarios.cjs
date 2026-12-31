@@ -21,7 +21,7 @@ const cards = Number(n),
           "-v",
           "-count=1",
           "-run",
-          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SinglePodLab|LabVLANPaths|HCAEnvironments|AIExamples|ServerDeviceScope)$",
+          "^Test(FabricScenarios|CongestionTraceLocations|EnvironmentMonitor|SinglePodLab|LabVLANPaths|HCAEnvironments|AIExamples|GoRoCEDeviceRouting|ServerDeviceScope)$",
           "./internal/controller",
         ],
         {
@@ -127,6 +127,294 @@ const cards = Number(n),
         await page.evaluate(() => document.cookie.includes("goroce_session")),
         false,
       );
+    }
+    if (scenario === "device-routing") {
+      page.setDefaultTimeout(15000);
+      const showcase = n === "showcase";
+      const panel = loc("#deviceRouting");
+      const open = async device => {
+        if (device) await page.selectOption("#device", device);
+        await page.click("#openDeviceRouting");
+        await panel.waitFor();
+      };
+      const tab = label => panel.getByRole("button", {name:label}).click();
+      const search = text => panel.getByRole("searchbox").fill(text);
+      const rows = panel.locator("tbody tr");
+      for (const version of showcase ? [1,2,3] : [Number(n.at(-1))]) {
+        const host = version === 3, paired = version === 1;
+        const prefix = showcase ? "g"+version+"-" : "";
+        const scope = showcase ? "&environment=plan%3Ahca-examples%2Fcore-"+prefix+"a01" : "";
+        await go("/topology?view=3d&device=node-"+prefix+"001"+scope);
+        if (!showcase || paired) await signIn();
+        if (host && showcase) assert.match(await loc("#environment").innerText(), /Per-Node BGP/);
+        if (host && !showcase) assert.match(await page.title(), /GoRoCE3 Per-Node BGP/);
+        await open();
+        assert.equal(await loc("#cardDrill").isVisible(), host);
+        if (showcase) assert.ok((await loc("#environment").innerText()).includes("CE"+version));
+        const pool = showcase ? [0,166,160,168][version] : 160;
+        assert.ok((await rows.first().innerText()).includes("10."+pool+".0.40/25"));
+        await tab("业务路由 · 4096");
+        await search("node-"+prefix+"129 A-R0");
+        assert.equal(await rows.count(),1);
+        if (host) {
+          assert.match(await rows.innerText(),/eBGP.*enp17s0f0.*65101 65011 65000 65021 65229 4200000129/);
+          await tab("BGP 会话 · 16");
+          assert.match(await rows.first().innerText(),/4200000001.*65101.*启用.*\/32/);
+        } else {
+          assert.match(await rows.innerText(),/代理 ARP.*enp17s0f0/);
+          await tab("BGP 会话 · 0");
+          assert.match(await panel.innerText(),/Node 不建立 BGP 会话/);
+        }
+        await page.keyboard.press("Escape");
+        await open("leaf-"+prefix+"a101");
+        assert.match(await rows.first().innerText(),/SVI/);
+        assert.match(await panel.innerText(),host ? /Per-Node BGP/ : /代理 ARP 02:47:/);
+        await tab("业务路由 · 256");
+        if (host) assert.match(await rows.first().innerText(),/eBGP.*\.0\.40 .*4200000001/);
+        await search("node-"+prefix+"129");
+        const path = (paired ? "65000 65001" : "65000")+" 65021 65229"+(host ? " 4200000129" : "");
+        assert.match(await rows.innerText(),new RegExp("ECMP × 32.*65011 "+path,"s"));
+        await rows.locator("summary").click();
+        assert.ok((await rows.innerText()).includes("spine-"+prefix+"a132"));
+        await tab(host ? "BGP 会话 · 64" : "BGP 会话 · 32");
+        assert.match(await rows.first().innerText(),host ? /65101.*4200000001.*启用/ : /65101.*65011/);
+        await tab("关闭");
+        await page.click("#flatView");
+        await open("spine-"+prefix+"a101");
+        await tab("BGP 会话 · 64");
+        await search("core-"+prefix+"a01 A-R0");
+        assert.match(await rows.innerText(),/3000.*65011.*65000/);
+        await tab("业务路由 · 2048");
+        await panel.locator("select").selectOption("A-R0");
+        await search("node-"+prefix+"129");
+        assert.match(await rows.innerText(),new RegExp("ECMP × 4.*"+path,"s"));
+        await tab("关闭");
+        await page.click("#full");
+        await open("core-"+prefix+(paired ? "a05" : "a01"));
+        await tab("BGP 会话 · 512");
+        if (paired) {
+          await search("10.165.0.0");
+          assert.match(await rows.innerText(),/10\.165\.0\.1.*65001.*10\.165\.0\.0.*65000/);
+        } else {
+          await search("spine-"+prefix+"a201 A-R0");
+          assert.match(await rows.innerText(),/65000.*65021/);
+        }
+        await tab("业务路由 · 2048");
+        await search("node-"+prefix+"001 A-R0");
+        assert.match(await rows.innerText(),/ECMP × 32.*65011 65101/s);
+        await tab("关闭");
+        await page.click("#full");
+        if (host) {
+          await page.click("#reset");
+          assert.match(await loc("#cardDrill").innerText(),/整卡故障时两口同时失效/);
+          await page.click("#vlanCrossPod");
+          const routes = loc("#hostRoutes");
+          const heading = loc("#railNetworks > summary #hostRouteTitle");
+          await heading.filter({hasText:"Per-Node BGP · 业务路由与撤路 · 8/8"}).waitFor();
+          assert.match(await heading.getAttribute("title"),/Per-Node BGP.*8\/8/);
+          assert.doesNotMatch(await routes.innerText(),/ARP/);
+          await page.selectOption("#vlanOutage",'neighbor:["node-'+prefix+'129","enp17s0f0"]');
+          await routes.getByText("B 接管").first().waitFor();
+          assert.match(await routes.innerText(),/会话中断 · 撤销 \/32/);
+          const drill = loc("#cardDrill"), status = drill.getByRole("status");
+          const fail = key => drill.locator('[data-fault="'+key+'"]').click();
+          const endpointTable = async (label,term,count) => {
+            await page.getByRole("button",{name:label,exact:true}).click();
+            assert.equal(await panel.getByRole("searchbox").inputValue(),term);
+            assert.ok(await panel.getByRole("button",{name:"业务路由 · "+count,exact:true}).isVisible());
+          };
+          const src = "node-"+prefix+"001";
+          const dst = "node-"+prefix+"129";
+          const ip = showcase ? "10.194.4.1/32" : "10.192.4.1/32";
+          await status.filter({hasText:"B 口 enp17s0f1 接管"}).waitFor();
+          assert.equal(await drill.locator("select").inputValue(),JSON.stringify([dst,"hca-0"]));
+          for (const [side,other,port] of [["B","A",0],["A","B",1]]) {
+            await fail(side);
+            await status.filter({hasText:other+" 口 enp17s0f"+port+" 接管"}).waitFor();
+            assert.ok((await status.innerText()).includes(ip+" 不变"));
+            assert.match(await status.innerText(),/RDMA QP 不保证自动迁移/);
+            assert.match(await loc("#pathPreview").innerText(),/8\/8.*15/s);
+            assert.equal(await routes.locator("tbody tr").first().locator("td").last().innerText(),other+" 接管");
+            assert.ok((await routes.locator("tbody tr").first().innerText()).includes("源端下一跳 10."+pool+"."+(port ? 32 : 0)+".1"));
+            const change = loc("#vlanFailover tbody tr");
+            assert.equal(await change.count(),2);
+            assert.ok((await change.first().innerText()).includes(ip));
+            assert.ok((await change.first().innerText()).includes(other+" · 10."+pool+"."+(port ? 32 : 0)+".1 · enp17s0f"+port));
+            await endpointTable("源端路由表",dst,4095);
+            await search(ip);
+            assert.equal(await rows.count(),1);
+            assert.ok((await rows.innerText()).includes(other+"-R0"));
+            await tab("已撤销 · 1");
+            assert.ok((await rows.innerText()).includes(side+"-R0"));
+            await tab("关闭");
+          }
+          await endpointTable("目标路由表",src,3841);
+          await search(src+" R0");
+          assert.equal(await rows.count(),1);
+          assert.match(await rows.innerText(),/B-R0.*\.96\.1 · enp17s0f1/);
+          await tab("BGP 会话 · 16");
+          await search("中断");
+          assert.equal(await rows.count(),1);
+          await tab("关闭");
+          await fail("card");
+          await status.filter({hasText:"不能自动跨卡切换"}).waitFor();
+          assert.match(await heading.innerText(),/7\/8/);
+          assert.equal(await loc("#vlanOutage").inputValue(),'card:["'+dst+'","hca-0"]');
+          assert.match(await loc("#pathPreview").innerText(),/7\/8.*14/s);
+          assert.match(await routes.locator("tbody tr").first().innerText(),/无可用路径/);
+          assert.match(await loc("#vlanFailover").innerText(),/业务 \/32 不可达/);
+          await endpointTable("源端路由表",dst,4094);
+          await search(ip);
+          assert.equal(await rows.count(),0);
+          await tab("已撤销 · 2");
+          assert.equal(await rows.count(),2);
+          await tab("关闭");
+          await fail("clear");
+          await status.filter({hasText:"双侧可达"}).waitFor();
+          assert.match(await loc("#pathPreview").innerText(),/8\/8.*16/s);
+          const fabric = loc("#fabricDrill"), result = fabric.getByRole("status");
+          const cut = side => fabric.locator('[data-egress="'+side+'"]').click();
+          const uplinks = "uplinks:leaf-"+prefix+"a201";
+          await fabric.locator("select").selectOption(uplinks);
+          await result.filter({hasText:"R0 撤销"}).waitFor();
+          await endpointTable("源端路由表",dst,4064);
+          await tab("已撤销 · 32");
+          assert.equal(await rows.count(),1);
+          await tab("关闭");
+          assert.equal(await loc("#vlanOutage").inputValue(),uplinks);
+          assert.match(await routes.locator("tbody tr").first().innerText(),/接入会话保留.*B 接管/s);
+          await loc("#fabricWithdrawals summary").click();
+          assert.ok((await loc("#fabricWithdrawals").innerText()).includes(ip));
+          assert.match(await loc("#fabricWithdrawals").innerText(),/Spine → Core → .*Spine → leaf-.*a101 → node-.*001 删除下一跳/);
+          assert.match(await loc("#pathPreview").innerText(),/8\/8.*15/s);
+          assert.ok(await loc("#detail .fabricCut").count());
+          await page.selectOption("#vlanTo","node-"+prefix+"161");
+          await result.filter({hasText:"未受影响"}).waitFor();
+          assert.equal(await loc("#fabricWithdrawals").count(),0);
+          assert.equal(await fabric.locator("select").inputValue(),uplinks);
+          assert.match(await loc("#pathPreview").innerText(),/8\/8.*16/s);
+          await page.click("#vlanCrossPod");
+          await page.click("#coreView");
+          assert.ok(await loc("#detail .fabricCut").count());
+          for (const side of ["A","B"]) {
+            await cut(side);
+            await result.filter({hasText:"全部轨道 撤销"}).waitFor();
+            assert.equal(await routes.locator("tbody tr").filter({hasText:side==="A"?"B 接管":"A 接管"}).count(),8);
+            assert.equal(await loc("#detail .routeLink.route"+side).count(),0);
+            assert.match(await loc("#podBudget").innerText(),/20\.48 Tb/);
+            assert.match(await loc("#pathPreview").innerText(),/8\/8.*8 条示例路径/s);
+          }
+          await cut("AB");
+          await result.filter({hasText:"8/8 条轨道不可达"}).waitFor();
+          assert.match(await heading.innerText(),/0\/8/);
+          await endpointTable("源端路由表",dst,2048);
+          assert.equal(await rows.count(),0);
+          assert.match(await panel.innerText(),/匹配的路由已全部撤销/);
+          await tab("关闭");
+          assert.equal(await loc("#fabricWithdrawals p").count(),2);
+          assert.match(await loc("#pathPreview").innerText(),/0\/8.*0 条示例路径/s);
+          assert.equal(await loc("#detail .routeLink").count(),0);
+          assert.equal(await loc("#podBudget tbody tr").filter({hasText:"缺口"}).count(),2);
+          await page.selectOption("#vlanTo","node-"+prefix+"033");
+          await result.filter({hasText:"未受影响"}).waitFor();
+          await cut("");
+          assert.equal(await loc("#detail .fabricCut").count(),0);
+          await page.click("#vlanCrossPod");
+          await page.selectOption("#vlanOutage","spine-"+prefix+"a101");
+          await open("leaf-"+prefix+"a101");
+          await tab("业务路由 · 256");
+          await search(dst+" A-R0");
+          assert.match(await rows.innerText(),/ECMP × 31/);
+          await tab("关闭");
+          await page.selectOption("#vlanOutage","");
+          const sameLeaf = "node-"+prefix+"024";
+          await page.selectOption("#vlanTo",sameLeaf);
+          await page.selectOption("#vlanOutage",'port:["'+sameLeaf+'","enp17s0f0"]');
+          await routes.getByText("B 接管").first().waitFor();
+          const prefix24 = showcase ? "10.194.0.185/32" : "10.192.0.185/32";
+          const r0 = loc("#vlanFailover tbody tr").first();
+          assert.ok((await r0.innerText()).includes(prefix24));
+          assert.ok((await r0.innerText()).includes("B · 10."+pool+".32.1 · enp17s0f1"));
+          const findRoute = loc("#hostRouteSearch");
+          const mainRows = routes.locator(".tableScroll").first().locator("tbody tr:visible");
+          await findRoute.fill("R0 B 接管");
+          assert.equal(await mainRows.count(),1);
+          assert.match(await heading.innerText(),/8\/8/);
+          await findRoute.fill(prefix24);
+          assert.equal(await mainRows.count(),1);
+          assert.equal(await loc("#vlanFailover tbody tr:visible").count(),1);
+          await findRoute.fill("R7 ENP241S0F1");
+          assert.equal(await mainRows.count(),1);
+          assert.equal(await loc("#vlanPaths tbody tr:visible").count(),1);
+          await findRoute.fill("no-such-rail");
+          assert.match(await routes.innerText(),/没有匹配的记录/);
+          await findRoute.fill("10."+pool+".32.63");
+          assert.equal(await mainRows.count(),1);
+          await findRoute.fill("R0");
+          await endpointTable("源端路由表",sameLeaf,4095);
+          await search(prefix24);
+          assert.equal(await rows.count(),1);
+          assert.match(await rows.innerText(),/B-R0.*\.32\.1 · enp17s0f1/);
+          await tab("关闭");
+          await fail("clear");
+          await status.filter({hasText:"双侧可达"}).waitFor();
+          assert.equal(await findRoute.inputValue(),"R0");
+          await findRoute.fill("");
+          assert.equal(await mainRows.count(),8);
+          assert.equal(await loc("#vlanPaths tbody tr:visible").count(),10);
+          await endpointTable("源端路由表",sameLeaf,4096);
+          await search(prefix24);
+          assert.equal(await rows.count(),2);
+          await tab("关闭");
+          await page.click("#vlanCrossPod");
+          await drill.locator("select").selectOption(JSON.stringify(["node-"+prefix+"001","hca-1"]));
+          await fail("A");
+          await status.filter({hasText:"B 口 enp49s0f1 接管"}).waitFor();
+          assert.match(await routes.locator("tbody tr").nth(1).innerText(),/B 接管/);
+          await page.selectOption("#plane",{label:"Z1-PA"});
+          assert.equal(await drill.locator("select").isVisible(),false);
+          assert.doesNotMatch(await status.innerText(),/接管/);
+        }
+
+        // Compare both ends of every session against the exported plan.
+        const actual = await page.evaluate(name => {
+          const fabric = goRoCEFabric(goRoCEPods(name), () => true);
+          return [...fabric.devices.values(),...fabric.nodes.values()].flatMap(d => d.links.map(s =>
+            [(s.plane || d.sw.Plane)+"-R"+s.rail,d.sw?.Name || d.name,d.asn,s.ip,s.peer.sw?.Name || s.peer.name,
+              s.peer.asn,s.next,s.mask || 31,s.tag,s.port,s.remote,s.bfd ? "enabled" : "",s.prefix || ""].join(",")));
+        }, "core-"+prefix+"a01");
+        const csv = require("node:path").join(p,"goroce"+version+"-bgp.csv");
+        const expected = require("node:fs").readFileSync(csv,"utf8").trim().split(/\r?\n/).slice(1)
+          .flatMap(line => {
+            const [vrf,a,as,ip,b,bs,next,mask,tag,x,y,,bfd,allowed] = line.split(",");
+            return [[vrf,a,as,ip,b,bs,next,mask,tag,x,y,bfd,allowed],
+              [vrf,b,bs,next,a,as,ip,mask,tag,y,x,bfd,allowed]].map(r=>r.join(","));
+          });
+        assert.equal(actual.length,2*[0,10240,8192,12288][version]);
+        actual.sort();
+        expected.sort();
+        assert.equal(actual.length,expected.length);
+        actual.forEach((row,i) => assert.equal(row,expected[i]));
+      }
+      if (showcase) {
+        await go("/topology?view=3d&device=core-ha-a01&environment=plan%3Ahca-examples%2Fcore-ha-a01");
+        await loc("#openDeviceRouting").waitFor();
+        assert.equal(await loc("#device").inputValue(),"core-g2-a01");
+        await go("/servers?environment=plan%3Ahca-examples%2Fcore-g3-a01");
+        await page.fill("#deviceSearch","node-g3-001 10.168.0.40/25");
+        const server = loc(".planned tbody tr:visible").filter({hasText:/NODE-G3-001/i});
+        const cables = server.locator("td:nth-last-child(-n+2) details");
+        await cables.first().locator("summary").waitFor();
+        assert.deepEqual(await cables.locator("summary").allInnerTexts(),["8 条接线","8 条接线"]);
+        assert.equal(await server.locator("td details[open]").count(),0);
+        await cables.first().locator("summary").click();
+        assert.match(await cables.first().innerText(),/VLAN 3201 · 10\.168\.0\.40\/25 · 10\.194\.0\.1\/32/);
+        assert.equal(await cables.last().getAttribute("open"),null);
+        await cables.first().locator("summary").click();
+        assert.equal(await cables.first().getAttribute("open"),null);
+      }
+      assert.deepEqual(errors, []);
+      return;
     }
     if (["rail-only", "roft", "hpn", "dual-pod-ha"].includes(scenario)) {
       page.setDefaultTimeout(20000);
