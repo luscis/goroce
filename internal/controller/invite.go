@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luscis/goroce/internal/tokenfile"
+	"github.com/luscis/goroce/internal/cli"
 )
 
 type nodeSpec struct {
@@ -21,8 +20,7 @@ type nodeSpec struct {
 }
 
 func Invite(fs *flag.FlagSet, args []string) error {
-	tokenFile := fs.String("token-file", "", "Controller API token file")
-	port := fs.Int("port", 8080, "Local controller API port")
+	local := cli.LocalFlags(fs)
 	name := fs.String("name", "", "Device label such as NODE-001 (default node hostname)")
 	target := fs.String("target", "", "Management hostname or IP with optional SSH port")
 	file := fs.String("file", "", "JSON file containing an array of Name and Target entries")
@@ -66,7 +64,7 @@ func Invite(fs *flag.FlagSet, args []string) error {
 	if filepath.Ext(*out) != suffix {
 		return fmt.Errorf("output must end in %s", suffix)
 	}
-	token, err := tokenfile.Load(*tokenFile, *port, false)
+	client, err := local.Client(45 * time.Second)
 	if err != nil {
 		return err
 	}
@@ -74,46 +72,32 @@ func Invite(fs *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/api/v1/join-scripts", *port), bytes.NewReader(data))
+	req, err := client.Request(http.MethodPost, "/join-scripts", data)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("X-GoRoCE-Client", "cli")
-	req.Header.Set("Content-Type", "application/json")
-	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	complete := false
-	defer func() {
-		if !complete {
-			f.Close()
-			os.Remove(*out)
-		}
-	}()
-	client := http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/octet-stream" {
-		return cliResponseError(res)
-	}
-	if _, err = io.Copy(f, res.Body); err != nil {
-		return err
-	}
-	if len(nodes) == 1 {
-		if err = f.Chmod(0700); err != nil {
+	var addr string
+	err = cli.WritePrivate(*out, func(f *os.File) error {
+		res, err := client.Do(req)
+		if err != nil {
 			return err
 		}
-	}
-	if err = f.Close(); err != nil {
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/octet-stream" {
+			return cliResponseError(res)
+		}
+		addr = res.Header.Get("X-GoRoCE-Join")
+		if _, err = io.Copy(f, res.Body); err != nil {
+			return err
+		}
+		if len(nodes) == 1 {
+			return f.Chmod(0700)
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	complete = true
-	addr := res.Header.Get("X-GoRoCE-Join")
 	fmt.Printf("%s - nodes: %d - %s - single use, expires in 1 hour\n", *out, len(nodes), addr)
 	if strings.HasPrefix(addr, "127.") || strings.HasPrefix(addr, "[::1]") {
 		fmt.Println("Loopback only. Set -https-addr or -join-addr on the controller and reissue for remote nodes.")

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -72,17 +73,25 @@ func openSession(ctx context.Context, address string, config *ssh.ClientConfig) 
 	return conn, session, nil
 }
 
-func aliasStream(ctx context.Context, target, command string, publicKeyOnly bool) (io.Writer, io.Reader, func(), error) {
+// OpenSSH options are scoped to a single driver. Only the local inspect
+// command collects ssh diagnostics, never the controller or its API.
+type OpenSSH struct {
+	KnownHosts string
+	Stderr     io.Writer
+}
+
+func (o OpenSSH) aliasStream(ctx context.Context, target, command string, publicKeyOnly bool) (io.Writer, io.Reader, func(), error) {
 	tty := "-T"
 	if command == "" {
 		tty = "-tt"
 	}
-	args := sshArgs(tty, publicKeyOnly)
+	args := o.sshArgs(tty, publicKeyOnly)
 	args = append(args, "-oServerAliveInterval=30", "-oServerAliveCountMax=1", target)
 	if command != "" {
 		args = append(args, command)
 	}
 	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd.Stderr = o.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, nil, err
@@ -119,10 +128,14 @@ func keepSSHAlive(client *ssh.Client) {
 	}
 }
 
-func sshArgs(tty string, publicKeyOnly bool) []string {
+func (o OpenSSH) sshArgs(tty string, publicKeyOnly bool) []string {
 	args := []string{tty}
 	if publicKeyOnly {
 		args = append(args, "-oPreferredAuthentications=publickey")
+	}
+	if o.KnownHosts != "" {
+		args = append(args, "-oUserKnownHostsFile="+strconv.Quote(o.KnownHosts),
+			"-oGlobalKnownHostsFile=none", "-oUpdateHostKeys=no")
 	}
 	if config := os.Getenv("GOROCE_SSH_CONFIG"); config != "" {
 		args = append(args, "-F", config)

@@ -76,6 +76,17 @@ python3 examples/servers-2048.py --rails 8 > /tmp/goroce-2048.yaml
 
 `inspect` 必须指定 `-driver` 和 `-target`。以上示例使用本机 OpenSSH 配置中的主机别名。预先验证主机密钥，使用只读账号和非交互认证。`linux-ssh` 通过 Python 3 采集，无需在节点安装 GoRoCE。SONiC 适配器使用 `show interfaces counters` 并按列解析物理端口。
 
+使用 SSH 密码时，指定实际主机名或 IP，端口默认为 22。以下命令在终端提示输入密码，输入时不回显。Onyx 也支持键盘交互式密码认证。
+
+```sh
+./goroce inspect -driver nvidia-msn2010-cb2f -protocol ssh \
+  -target 192.0.2.10 -ssh-user admin -ssh-password -known-hosts ./known
+```
+
+也可以用 `-target admin@192.0.2.10` 指定用户名，省略 `-ssh-user`。密码直连不读取 OpenSSH 别名或控制器保存的凭据。自动化任务可从密钥管理工具注入 `GOROCE_SSH_USER` 和 `GOROCE_SSH_PASSWORD`，此时省略 `-ssh-password`。不要把密码写在命令行上。
+
+`-known-hosts` 对密钥和密码登录均生效，优先于 `GOROCE_SSH_KNOWN_HOSTS`。两者均未指定时，密码直连读取 `~/.ssh/known_hosts`，密钥登录沿用 OpenSSH 配置。非默认端口使用 `-target 192.0.2.10:2222` 和主机公钥文件中的 `[192.0.2.10]:2222` 条目。主机公钥未知或不匹配时连接会中止。请通过可信渠道核验指纹。
+
 所有交换机驱动都可通过 `inspect -protocol ssh` 或 `inspect -protocol telnet` 检查。省略参数时，华为 S5720S 沿用 Telnet，其他驱动沿用 SSH。Telnet 明文传输凭据，仅限隔离管理网。在环境变量 `GOROCE_TELNET_USER` 和 `GOROCE_TELNET_PASSWORD` 中设置账号和密码，再执行 `./goroce inspect -driver h3c-comware7 -protocol telnet -target 192.0.2.10:23`。
 
 CLI 输出统一的能力声明与端口快照。Web 页面将接入设备及其快照与规划清单分开展示。
@@ -190,10 +201,9 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 在控制器安装目录可用 `./goroce token path -port 8080` 查询默认路径。手工查询或重置自定义路径时，须传入与服务一致的 `-token-file` 或设置相同的环境变量。
 
-在控制器后台用运行服务的账号执行以下命令之一。自定义路径时用 `-token-file 路径` 替换 `-port 8080`。
+主动轮转令牌，或在令牌到期、丢失、泄露后恢复访问时，用控制器服务账号执行 `./goroce token rotate -port 8080`。自定义路径时用 `-token-file 路径` 替换 `-port 8080`。`token recover` 和 `token reset` 是同一命令的兼容别名。
 
-- 到期、丢失或泄露时，执行 `./goroce token recover -port 8080`。原命令 `token reset` 仍可用。
-- 主动轮转时，执行 `./goroce token rotate -port 8080`。也可在「设置 → Token 与权限」列表首行查看默认管理员令牌的状态和到期时间，点击「轮转」并输入当前令牌。复制新令牌后重新登录。默认令牌的管理员权限固定，不可撤销。
+持有当前令牌时，也可在「设置 → Token 与权限」列表首行查看默认管理员令牌的状态和到期时间，点击「轮转」并输入当前令牌。复制新令牌后重新登录。默认令牌的管理员权限固定，不可撤销。
 
 命令原子替换权限为 0600 的文件，只输出路径。无需重启，旧管理员令牌及对应会话从下一次请求起失效。重新读取令牌登录，并更新使用旧令牌的客户端。控制器 SSH 密钥、设备清单和独立授权令牌不受影响。
 

@@ -104,6 +104,13 @@ Onyx、Cisco、迈普、Huawei 和上述三款 H3C 交换机可在[交换机端�
 ./goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0
 ```
 
+使用 SSH 密码时，请指定实际主机名或 IP 和已核验的主机公钥文件。`-ssh-password` 会提示输入密码，输入时不回显。
+
+```sh
+./goroce inspect -driver nvidia-msn2010-cb2f -target 192.0.2.10 \
+  -ssh-user admin -ssh-password -known-hosts ./known
+```
+
 ## 制作 Linux 发布包
 
 在仓库根目录使用 GNU Make。需要 Go 1.23 或更新版本、tar 以及 sha256sum 或 shasum。`make test` 还需要 Python 3。

@@ -87,6 +87,10 @@ var alias = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*@)?[a-zA-Z0-9][a-zA-
 
 // Open uses an OpenSSH alias except for the FakeNOS lab endpoint.
 func Open(mode, target string) (Driver, error) {
+	return openAlias(mode, target, transport.OpenSSH{})
+}
+
+func openAlias(mode, target string, opts transport.OpenSSH) (Driver, error) {
 	if mode == "linux-inventory" {
 		mode = LinuxSSH
 	}
@@ -96,7 +100,7 @@ func Open(mode, target string) (Driver, error) {
 	if !alias.MatchString(target) {
 		return nil, fmt.Errorf("expected SSH config alias or hostname")
 	}
-	return newDriver(mode, target, transport.SwitchConfig{})
+	return newDriver(mode, target, transport.SwitchConfig{OpenSSH: opts})
 }
 
 func newDriver(mode, target string, config transport.SwitchConfig) (Driver, error) {
@@ -110,7 +114,7 @@ func newDriver(mode, target string, config transport.SwitchConfig) (Driver, erro
 	case MaipuNSS5820:
 		return maipu.New(target, config), nil
 	case LinuxSSH:
-		return linux.New(transport.NewShell(target, target, config.SSH)), nil
+		return linux.New(config.OpenSSH.NewShell(target, target, config.SSH, false)), nil
 	case "sonic-ssh":
 		return sonic.New(transport.NewSwitchShell(target, target, config)), nil
 	case Cisco93180:

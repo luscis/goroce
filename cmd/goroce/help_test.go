@@ -67,6 +67,14 @@ func TestCLIHelp(t *testing.T) {
 			t.Fatalf("inconsistent help for %q: %s", topic, got)
 		}
 	}
+	rotate := output("help", "token", "rotate")
+	for _, alias := range []string{"recover", "reset"} {
+		for _, args := range [][]string{{"help", "token", alias}, {"token", "help", alias}, {"token", alias, "--help"}, {"token", alias, "help"}} {
+			if got := output(args...); got != rotate {
+				t.Fatalf("%v: inconsistent alias help: %s", args, got)
+			}
+		}
+	}
 	if _, err := os.Stat(os.Getenv("GOROCE_TOKEN_FILE")); !os.IsNotExist(err) {
 		t.Fatal("help wrote a token")
 	}

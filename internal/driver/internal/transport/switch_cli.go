@@ -179,7 +179,7 @@ func OpenSwitchTerminal(ctx context.Context, address string, config SwitchConfig
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
 		return in, out, func() { stop(); conn.Close() }, nil
 	}
-	in, out, closeStream, err := aliasStream(ctx, address, "", true)
+	in, out, closeStream, err := config.OpenSSH.aliasStream(ctx, address, "", true)
 	if err != nil {
 		return nil, nil, nil, err
 	}

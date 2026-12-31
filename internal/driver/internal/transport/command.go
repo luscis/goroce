@@ -12,6 +12,7 @@ import (
 
 // Shell executes fixed collector commands over an SSH alias or a bound host.
 type Shell struct {
+	openSSH       OpenSSH
 	publicKeyOnly bool
 	telnet        *telnetLogin
 	Target        string
@@ -21,12 +22,12 @@ type Shell struct {
 }
 
 func NewShell(target, address string, config *ssh.ClientConfig) Shell {
-	return newShell(target, address, config, false)
+	return OpenSSH{}.NewShell(target, address, config, false)
 }
 
 func NewSwitchShell(target, address string, config SwitchConfig) Shell {
 	if config.telnet == nil {
-		return newShell(target, address, config.SSH, true)
+		return config.OpenSSH.NewShell(target, address, config.SSH, true)
 	}
 	s := Shell{Target: target, Address: address, telnet: config.telnet}
 	s.Run = func(ctx context.Context, _ string, command string) ([]byte, error) {
@@ -48,14 +49,16 @@ func (s Shell) Protocol() string {
 	return "ssh"
 }
 
-func newShell(target, address string, config *ssh.ClientConfig, publicKeyOnly bool) Shell {
-	s := Shell{Target: target, Address: address, Config: config, publicKeyOnly: publicKeyOnly}
+func (o OpenSSH) NewShell(target, address string, config *ssh.ClientConfig, publicKeyOnly bool) Shell {
+	s := Shell{openSSH: o, Target: target, Address: address, Config: config, publicKeyOnly: publicKeyOnly}
 	s.Run = func(ctx context.Context, host, command string) ([]byte, error) {
 		if config != nil {
 			return runCommand(ctx, address, config, command, nil)
 		}
-		args := append(sshArgs("-T", publicKeyOnly), host, command)
-		return exec.CommandContext(ctx, "ssh", args...).Output()
+		args := append(o.sshArgs("-T", publicKeyOnly), host, command)
+		cmd := exec.CommandContext(ctx, "ssh", args...)
+		cmd.Stderr = o.Stderr
+		return cmd.Output()
 	}
 	return s
 }

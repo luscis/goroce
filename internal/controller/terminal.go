@@ -112,13 +112,9 @@ func (i inventory) dialTerminal(ctx context.Context, d terminalTarget, req termi
 			return nil, err
 		}
 	}
-	auth, err := i.auth(c)
+	methods, err := i.auth(d.Driver, c)
 	if err != nil {
 		return nil, err
-	}
-	methods := []ssh.AuthMethod{auth}
-	if driver.ModelDriver(d.Driver) == driver.NvidiaSN2010 && c.Kind == "password" {
-		methods = append([]ssh.AuthMethod{driver.OnyxPassword(c.Secret)}, methods...)
 	}
 	return driver.SSHConsole(ctx, d.Driver, d.address, c.User, d.pin, req.Cols, req.Rows, methods...)
 }

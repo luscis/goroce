@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	_ "embed"
@@ -19,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luscis/goroce/internal/cli"
 	"github.com/luscis/goroce/internal/tokenfile"
 )
 
@@ -70,7 +69,7 @@ func (op apiOperation) route(args []string) (string, error) {
 	} else if len(args) > 0 {
 		return "", fmt.Errorf("unexpected path argument for %s", path)
 	}
-	return "/api/v1" + path, nil
+	return path, nil
 }
 
 func apiCommand(fs *flag.FlagSet, args []string) error {
@@ -211,44 +210,25 @@ func apiCommand(fs *flag.FlagSet, args []string) error {
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 	}
 	defer transport.CloseIdleConnections()
-	client := http.Client{Transport: transport, Timeout: *timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	endpoint := strings.TrimSuffix(u.String(), "/") + path
+	client := cli.NewClient(strings.TrimSuffix(u.String(), "/"), scheme+token, *timeout)
+	client.Transport = transport
 	if len(query) > 0 {
-		endpoint += "?" + query.Encode()
+		path += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(context.Background(), op.method, endpoint, bytes.NewReader(payload))
+	req, err := client.Request(op.method, path, payload)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Authorization", scheme+token)
-	req.Header.Set("X-GoRoCE-Client", "cli")
-	if op.jsonBody {
-		req.Header.Set("Content-Type", "application/json")
 	}
 	if op.stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
-	dst := os.Stdout
-	if *out != "" && *out != "-" {
-		f, err := os.OpenFile(*out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return err
-		}
-		dst = f
+	if *out == "" || *out == "-" {
+		return sendAPI(client, req, os.Stdout)
 	}
-	err = sendAPI(&client, req, dst)
-	if dst != os.Stdout {
-		if closeErr := dst.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			os.Remove(*out)
-		}
-	}
-	return err
+	return cli.WritePrivate(*out, func(f *os.File) error { return sendAPI(client, req, f) })
 }
 
-func sendAPI(client *http.Client, req *http.Request, dst io.Writer) error {
+func sendAPI(client *cli.Client, req *http.Request, dst io.Writer) error {
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

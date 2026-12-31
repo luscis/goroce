@@ -12,8 +12,9 @@ import (
 // SwitchConfig selects one transport for every operation on a switch.
 // The zero value uses the controller's OpenSSH configuration.
 type SwitchConfig struct {
-	SSH    *ssh.ClientConfig
-	telnet *telnetLogin
+	OpenSSH OpenSSH
+	SSH     *ssh.ClientConfig
+	telnet  *telnetLogin
 }
 
 type telnetLogin struct{ user, password string }

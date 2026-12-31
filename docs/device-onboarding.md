@@ -308,7 +308,7 @@ H3C 下发命令通过模拟 SSH 会话验证，实机验证仅执行读取。�
 
 **NVIDIA Onyx 接入**
 
-1. 在控制器服务账户的 `known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 文件中固定已核验的交换机主机公钥。选择「交换机 → 新增交换机 → NVIDIA MSN2010-CB2F · Onyx」。使用管理 IP、SSH 端口和凭据管理中的账号。密码凭据支持键盘交互式登录。使用 `inspect` 时需配置可免交互登录的 OpenSSH 别名。
+1. 在控制器服务账户的 `known_hosts` 或 `GOROCE_SSH_KNOWN_HOSTS` 文件中固定已核验的交换机主机公钥。选择「交换机 → 新增交换机 → NVIDIA MSN2010-CB2F · Onyx」。使用管理 IP、SSH 端口和凭据管理中的账号。密码凭据支持键盘交互式登录。使用 `inspect` 时，可通过 OpenSSH 别名免交互登录，或指定管理地址并使用 [SSH 密码登录](usage.md#只读-driver)。
 2. 账号需要有权进入 `enable`，不支持单独的二次提权口令。驱动在当前会话关闭分页，执行 `show version`、`show interfaces ethernet status`、`show interfaces ethernet counters` 和 `show lldp remote`。无需获取运行配置。
 3. 如果 LLDP 端口 ID 为 MAC 地址，驱动通过 `show lldp interfaces ethernet 1/17 remote` 等逐端口查询补充物理网卡名。仅在远端系统名和端口 ID 匹配，且端口描述为唯一接口名时采用，否则保留原端口 ID。接线发现支持按唯一主机名匹配设备编号。发现单台交换机和服务器的接线不会凭空生成 Spine 或平面。
 4. 扫描和「无损参数」回读还需允许 `show dcb priority-flow-control`、`show qos` 和按端口范围执行的 [`show interfaces ethernet 1/1-1/22 congestion-control`](https://docs.nvidia.com/onyx-eth-v3-10-4504-um.pdf#page=495)。控制器根据各端口优先级 3 的实际 TC 映射读取 ECN，按全局 PFC、优先级列表和每个端口的运行状态判断 PFC。保留端口管理模式、运行状态及原始阈值。未读到的概率留空。

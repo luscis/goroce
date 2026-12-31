@@ -104,14 +104,14 @@ func readInput(w http.ResponseWriter, r *http.Request, v any) bool {
 
 var errCredential = errors.New("凭据不可用，请检查凭据和控制器密钥")
 
-func (i inventory) auth(c credentialInput) (ssh.AuthMethod, error) {
+func (i inventory) auth(mode string, c credentialInput) ([]ssh.AuthMethod, error) {
 	if !sshUser.MatchString(c.User) {
 		return nil, errors.New("无效的 SSH 用户名")
 	}
 	if c.Kind == "controller" && c.Secret == "" && i.signer != nil {
-		return ssh.PublicKeys(i.signer), nil
+		return []ssh.AuthMethod{ssh.PublicKeys(i.signer)}, nil
 	}
-	return driver.SSHAuth(c.Kind, c.Secret)
+	return driver.SSHAuth(mode, c.Kind, c.Secret)
 }
 
 // Authenticate the row identity and public metadata as well as the encrypted secret.
@@ -184,7 +184,7 @@ func (i inventory) writeCredential(tx *sql.Tx, id int64, c credentialInput) (int
 		if err := driver.ValidateTelnetLogin(c.User, c.Secret); err != nil {
 			return 0, err
 		}
-	} else if _, err := i.auth(c); err != nil {
+	} else if _, err := i.auth("", c); err != nil {
 		return 0, err
 	}
 	conflict := errors.New("凭据名称已存在或无法保存")
@@ -387,14 +387,11 @@ func (i inventory) direct(mode, method, target string, c credentialInput) (drive
 	if method == accessTelnet {
 		return driver.WithTelnet(mode, target, c.User, c.Secret)
 	}
-	auth, err := i.auth(c)
+	auth, err := i.auth(mode, c)
 	if err != nil {
 		return nil, err
 	}
-	if driver.ModelDriver(mode) == driver.NvidiaSN2010 && c.Kind == "password" {
-		return driver.WithSSH(mode, target, c.User, driver.OnyxPassword(c.Secret), auth)
-	}
-	return driver.WithSSH(mode, target, c.User, auth)
+	return driver.WithSSH(mode, target, c.User, auth...)
 }
 
 func (i inventory) openDevice(mode, method, target string, id int64) (driver.Driver, error) {

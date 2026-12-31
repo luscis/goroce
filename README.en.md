@@ -104,6 +104,13 @@ Use `inspect` to print a single snapshot without enrolling the device. Replace t
 ./goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0
 ```
 
+For SSH password authentication, use a hostname or IP address and a verified host key file. The `-ssh-password` flag prompts for a password without echoing it.
+
+```sh
+./goroce inspect -driver nvidia-msn2010-cb2f -target 192.0.2.10 \
+  -ssh-user admin -ssh-password -known-hosts ./known
+```
+
 ## Build Linux releases
 
 Use GNU Make, Go 1.23 or later, tar and either sha256sum or shasum.

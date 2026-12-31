@@ -18,12 +18,12 @@ func runCLI(args []string) error {
 	if len(args) == 0 {
 		return showHelp(nil)
 	}
-	name, args := args[0], args[1:]
+	name, args := canonicalCommand(args[0]), args[1:]
 	if helpArg(name) {
 		return showHelp(args)
 	}
-	if name == "--version" {
-		name = "version"
+	if name == "token" {
+		return tokenCommand(args)
 	}
 	if len(args) == 1 && args[0] == "help" {
 		args = []string{"--help"}
@@ -49,8 +49,6 @@ func runCLI(args []string) error {
 		return nil
 	case "api":
 		return apiCommand(fs, args)
-	case "token":
-		return tokenCommand(args)
 	case "invite":
 		return controller.Invite(fs, args)
 	case "join":

@@ -37,7 +37,7 @@ func (d Shell) OpenFramedSampler(ctx context.Context, command string) (func() ([
 		context.AfterFunc(ctx, func() { conn.Close() })
 		in, out = w, r
 	} else {
-		w, r, closeStream, err := aliasStream(ctx, d.Target, command, d.publicKeyOnly)
+		w, r, closeStream, err := d.openSSH.aliasStream(ctx, d.Target, command, d.publicKeyOnly)
 		if err != nil {
 			return nil, err
 		}

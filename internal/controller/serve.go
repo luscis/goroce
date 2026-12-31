@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/luscis/goroce/internal/cli"
 	"github.com/luscis/goroce/internal/driver"
 	"github.com/luscis/goroce/internal/fabric"
 	"github.com/luscis/goroce/internal/tokenfile"
@@ -18,7 +19,7 @@ import (
 func Serve(fs *flag.FlagSet, args []string) error {
 	src := fs.String("inventory", "", "Path to the planned topology YAML file")
 	db := fs.String("db", "goroce.db", "SQLite database file")
-	tokenFile := fs.String("token-file", "", "Controller API token file")
+	local := cli.LocalFlags(fs)
 	adminDays := fs.Int("admin-token-days", tokenfile.DefaultDays, "Administrator token lifetime in days (1-365)")
 	loginSSH := fs.String("login-ssh", "", "Publish an SSH retrieval command on the login page for [user@]host")
 	joinAddr := fs.String("join-addr", "", "Node registration address (defaults to -https-addr or 127.0.0.1:0)")
@@ -31,7 +32,6 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	syncParallel := fs.Int("sync-parallel", 6, "Maximum concurrent reads in the shared background queue (1–32)")
 	switchCollection := fs.Bool("switch-collection", true, "Use a separate staggered collector for up to 128 Onyx switches during background sync")
 	lab := fs.String("lab-dir", "", "Enable telemetry and changes in an isolated lab directory")
-	port := fs.Int("port", 8080, "Local console and API port")
 	httpAll := fs.Bool("http-all", false, "Listen for plain HTTP on all interfaces for container port forwarding. Publish only to host loopback")
 	httpsAddr := fs.String("https-addr", "", "HTTPS console, API and node registration on a management IP:port")
 	cert := fs.String("tls-cert", "", "HTTPS console certificate chain (PEM)")
@@ -58,25 +58,25 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	if *syncInterval < 0 || (*syncInterval > 0 && *syncInterval < time.Second) || *syncParallel < 1 || *syncParallel > 32 {
 		return fmt.Errorf("sync interval must be 0 or at least 1s and sync parallelism must be 1–32")
 	}
-	if *port < 1 || *port > 65535 {
+	if local.Port < 1 || local.Port > 65535 {
 		return fmt.Errorf("invalid port")
 	}
 	https, err := managementServer(*httpsAddr, *cert, *key)
 	if err != nil {
 		return err
 	}
-	login, err := loginInstructions(*tokenFile, *port, runtime.GOOS, *httpsAddr, *loginSSH)
+	login, err := loginInstructions(local.TokenFile, local.Port, runtime.GOOS, *httpsAddr, *loginSSH)
 	if err != nil {
 		return err
 	}
 	if *adminDays < 1 || *adminDays > 365 {
 		return fmt.Errorf("admin-token-days must be between 1 and 365")
 	}
-	tokenPath, err := tokenfile.Path(*tokenFile, *port)
+	tokenPath, err := tokenfile.Path(local.TokenFile, local.Port)
 	if err != nil {
 		return err
 	}
-	_, err = tokenfile.Load(tokenPath, *port, true)
+	_, err = tokenfile.Load(tokenPath, local.Port, true)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func Serve(fs *flag.FlagSet, args []string) error {
 	if *httpAll {
 		host = "0.0.0.0"
 	}
-	srv := http.Server{Addr: fmt.Sprintf("%s:%d", host, *port), Handler: api, ReadHeaderTimeout: 5 * time.Second}
+	srv := http.Server{Addr: fmt.Sprintf("%s:%d", host, local.Port), Handler: api, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("GoRoCE at http://%s", srv.Addr)
 	if https == nil {
 		return srv.ListenAndServe()

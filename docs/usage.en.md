@@ -77,6 +77,17 @@ This example models 256 servers with two independent HCAs each. Each plane has 8
 
 `inspect` requires both `-driver` and `-target`. The examples use host aliases from the local OpenSSH configuration. Verify host keys in advance and configure non-interactive authentication for a read-only account. The `linux-ssh` driver uses Python 3 without installing GoRoCE on the node. The SONiC driver runs `show interfaces counters` and parses physical port data by column.
 
+For SSH password login, supply a hostname or IP address. The port defaults to 22. The following command prompts for the password without echoing it. Onyx also supports keyboard-interactive password authentication.
+
+```sh
+./goroce inspect -driver nvidia-msn2010-cb2f -protocol ssh \
+  -target 192.0.2.10 -ssh-user admin -ssh-password -known-hosts ./known
+```
+
+You can use `-target admin@192.0.2.10` instead of a separate `-ssh-user admin`. Password login connects directly without consulting OpenSSH aliases or saved controller credentials. For automation, inject `GOROCE_SSH_USER` and `GOROCE_SSH_PASSWORD` from a secret manager and omit `-ssh-password`. Keep passwords off the command line.
+
+`-known-hosts` overrides `GOROCE_SSH_KNOWN_HOSTS` for both key and password login. If neither is set, password login uses `~/.ssh/known_hosts` and key login follows the OpenSSH configuration. For a custom port, pair `-target 192.0.2.10:2222` with a `[192.0.2.10]:2222` entry. An unknown or changed key stops the connection. Verify the fingerprint through a trusted channel.
+
 All switch drivers accept `inspect -protocol ssh` and `inspect -protocol telnet`. Omitting the flag preserves the previous default of Telnet for Huawei S5720S and SSH for other switches. Telnet sends credentials in plaintext. On an isolated management network, set `GOROCE_TELNET_USER` and `GOROCE_TELNET_PASSWORD` in the environment and run `./goroce inspect -driver h3c-comware7 -protocol telnet -target 192.0.2.10:23`.
 
 The CLI reports driver capabilities and port snapshots in a common format. The console displays enrolled devices and their snapshots separately from the planned inventory.
@@ -196,7 +207,7 @@ ssh ops@controller 'cat /opt/goroce-lab/device.token' | pbcopy
 
 Run `./goroce token path -port 8080` from the controller installation directory to locate a default file. For manual lookup or reset of a custom path, supply the same `-token-file` or environment variable as the service.
 
-As the service user on the controller, run `./goroce token recover -port 8080` after expiry, loss or exposure. The previous `token reset` command remains an alias. For planned rotation, run `./goroce token rotate -port 8080`. You can also check the default token’s status and expiry in the first row of **Settings → Tokens & permissions**. Select **Rotate**, enter the current token, copy the replacement and sign in again. The default token has fixed administrator access and cannot be revoked. For custom paths, replace `-port 8080` with `-token-file PATH`. Both commands atomically replace the private file (mode `0600`) and print only its path. The old token and its sessions stop working on the next request without a restart. Read the new token, sign in again and update clients using the old value.
+As the controller service user, run `./goroce token rotate -port 8080` for planned rotation or after expiry, loss or exposure. Both `token recover` and `token reset` are aliases for `token rotate`. You can also check the default token’s status and expiry in the first row of **Settings → Tokens & permissions**. Select **Rotate**, enter the current token, copy the replacement and sign in again. The default token has fixed administrator access and cannot be revoked. For custom paths, replace `-port 8080` with `-token-file PATH`. The command atomically replaces the private file (mode `0600`) and prints only its path. The old token and its sessions stop working on the next request without a restart. Read the new token, sign in again and update clients using the old value.
 
 Administrator token replacement leaves the controller's SSH keys, inventory and separately issued access tokens unchanged.
 

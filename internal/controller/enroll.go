@@ -7,22 +7,19 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/luscis/goroce/internal/tokenfile"
-
+	"github.com/luscis/goroce/internal/cli"
 	"github.com/luscis/goroce/internal/driver"
 )
 
 // Enroll uses the same HTTP endpoints as the browser. Existing devices must match exactly.
 func Enroll(fs *flag.FlagSet, args []string) error {
-	tokenFile := fs.String("token-file", "", "Controller API token file")
+	local := cli.LocalFlags(fs)
 	file := fs.String("file", "", "JSON device inventory file")
-	port := fs.Int("port", 8080, "Local controller API port")
 	parallel := fs.Int("parallel", 6, "Concurrent scans, from 1 to 6")
 	scan := fs.Bool("scan", false, "Scan connected devices, skipping servers awaiting join")
 	if err := fs.Parse(args); err != nil {
@@ -31,7 +28,7 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 	if *parallel < 1 || *parallel > 6 {
 		return fmt.Errorf("parallel must be 1-6")
 	}
-	token, err := tokenfile.Load(*tokenFile, *port, false)
+	client, err := local.Client(20 * time.Second)
 	if err != nil {
 		return err
 	}
@@ -58,12 +55,10 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 			}
 		}
 	}
-	api := localAPI(*port, token)
-	request := func(method, path string, in, out any) error { return api(method, "/devices"+path, in, out) }
-	if err = request("GET", "", nil, &existing); err != nil {
+	if err = deviceRequest(client, "GET", "", nil, &existing); err != nil {
 		return err
 	}
-	if err = request("POST", "/auth", nil, nil); err != nil {
+	if err = deviceRequest(client, "POST", "/auth", nil, nil); err != nil {
 		return err
 	}
 	names := map[string]asset{}
@@ -107,7 +102,7 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 				if old.Plan != nil {
 					return fmt.Errorf("%s: plan conflict. Review and confirm each change in Servers > Plan review", a.Name)
 				}
-				if err = request("PUT", fmt.Sprintf("/%d/plan", a.ID), planEdit{Revision: &old.Revision, Plan: a.Plan}, nil); err != nil {
+				if err = deviceRequest(client, "PUT", fmt.Sprintf("/%d/plan", a.ID), planEdit{Revision: &old.Revision, Plan: a.Plan}, nil); err != nil {
 					return fmt.Errorf("%s: %w", a.Name, err)
 				}
 				old.Plan = a.Plan
@@ -116,7 +111,7 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 			}
 		} else {
 			var result struct{ ID int64 }
-			if err = request("POST", "", deviceInput{Plan: a.Plan, Name: a.Name, Driver: a.Driver, AccessMethod: a.AccessMethod, Target: a.Target, CredentialID: a.CredentialID}, &result); err != nil {
+			if err = deviceRequest(client, "POST", "", deviceInput{Plan: a.Plan, Name: a.Name, Driver: a.Driver, AccessMethod: a.AccessMethod, Target: a.Target, CredentialID: a.CredentialID}, &result); err != nil {
 				return fmt.Errorf("%s: %w", a.Name, err)
 			}
 			a.ID = result.ID
@@ -150,7 +145,7 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 			defer wg.Done()
 			defer func() { <-sem }()
 			var snap json.RawMessage
-			if e := request("POST", fmt.Sprintf("/%d/scan", a.ID), nil, &snap); e != nil {
+			if e := deviceRequest(client, "POST", fmt.Sprintf("/%d/scan", a.ID), nil, &snap); e != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", a.Name, e)
 				failures.Add(1)
 			}
@@ -163,33 +158,25 @@ func Enroll(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-func localAPI(port int, token string) func(string, string, any, any) error {
-	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
-	client := http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return func(method, path string, in, out any) error {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		r, err := http.NewRequest(method, base+path, bytes.NewReader(b))
-		if err != nil {
-			return err
-		}
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set("X-GoRoCE-Client", "cli")
-		resp, err := client.Do(r)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
-			return cliResponseError(resp)
-		}
-		if resp.StatusCode == 204 {
-			return nil
-		}
-		return json.NewDecoder(resp.Body).Decode(out)
+func deviceRequest(client *cli.Client, method, path string, in, out any) error {
+	b, err := json.Marshal(in)
+	if err != nil {
+		return err
 	}
-
+	r, err := client.Request(method, "/devices"+path, b)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return cliResponseError(resp)
+	}
+	if resp.StatusCode == 204 {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }

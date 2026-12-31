@@ -19,7 +19,7 @@ Controller
   api       List and call controller API operations
   serve     Start the console and API for discovery or a planned fabric
   check     Validate a topology YAML file and count devices and uplinks
-  token     Locate, recover or rotate the administrator token
+  token     Locate or rotate the administrator token
   invite    Issue one-time scripts to register or upgrade Linux nodes
   enroll    Prepare Linux nodes for join or add devices from JSON
   inspect   Read a remote device snapshot as JSON
@@ -70,29 +70,19 @@ var topics = map[string]commandHelp{
 		"goroce check -inventory examples/pilot.yaml",
 	},
 	"token": {
-		"token <path|recover|rotate|reset> [options]",
-		"path     Print the administrator token file path.\nrecover  Replace an expired or lost administrator token locally.\nrotate   Replace the administrator token before expiry.\nreset    Alias for recover.",
-		"goroce token path -port 8080\n  goroce help token recover",
+		"token <path|rotate> [options]",
+		"path    Print the administrator token file path.\nrotate  Replace the token, including after loss or expiry.\n        The aliases recover and reset do the same thing.",
+		"goroce token path -port 8080\n  goroce help token rotate",
 	},
 	"token path": {
 		"token path [options]",
 		"Print the administrator token file path. GoRoCE checks -token-file, then\nGOROCE_TOKEN_FILE, then the current user’s configuration directory.",
 		"goroce token path -port 8080",
 	},
-	"token recover": {
-		"token recover [options]",
-		"Run locally as the controller service user. Write a new administrator token\nto the configured private file. The old token and its sessions stop working\non the next request. The default lifetime is 30 days.",
-		"goroce token recover -port 8080",
-	},
 	"token rotate": {
 		"token rotate [options]",
-		"Rotate the administrator token locally. Use the same port or token file as serve.\nOnly the path is printed. Reload clients that use the previous token.",
+		"Run as the controller service user to replace the administrator token.\nUse the same port or token file as serve. Only the path is printed.\nThe old token and its sessions stop working on the next request.\nAliases: token recover, token reset.",
 		"goroce token rotate -port 8080",
-	},
-	"token reset": {
-		"token reset [options]",
-		"Write a new administrator token. Use the same port or token file as serve.\nThe old token and its sessions stop working without a restart.",
-		"goroce token reset -port 8080",
 	},
 	"invite": {
 		"invite (-target HOST[:PORT] [-name NAME] | -file FILE) [options]",
@@ -105,9 +95,9 @@ var topics = map[string]commandHelp{
 		"goroce enroll -file examples/enroll-nodes.json\n  goroce invite -file examples/enroll-nodes.json\n  goroce enroll -file switches.json -scan -parallel 4",
 	},
 	"inspect": {
-		"inspect -driver DRIVER -target TARGET [-protocol ssh|telnet]",
-		"Print device capabilities and a JSON snapshot without changing the inventory.\nSwitches default to SSH except for legacy Huawei Telnet.\nFor Telnet, set GOROCE_TELNET_USER and\nGOROCE_TELNET_PASSWORD. Telnet sends credentials in plaintext.",
-		"goroce inspect -driver linux-ssh -target collector@node-001\n  goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0",
+		"inspect -driver DRIVER -target TARGET [-protocol ssh|telnet] [options]",
+		"Print device capabilities and a JSON snapshot without changing the inventory.\nSwitches default to SSH except for legacy Huawei Telnet.\nUse OpenSSH aliases for key login. For password login use a host or IP,\noptionally with a port. Verify host keys before connecting.\nFor Telnet, set GOROCE_TELNET_USER and\nGOROCE_TELNET_PASSWORD. Telnet sends credentials in plaintext.",
+		"goroce inspect -driver linux-ssh -target collector@node-001\n  goroce inspect -driver nvidia-msn2010-cb2f -target leaf-a0\n  goroce inspect -driver nvidia-msn2010-cb2f -target 192.0.2.10 -ssh-user admin -ssh-password -known-hosts ./known",
 	},
 	"join": {
 		"join [--install-lldpd] [--local-only] [--install-service]",
@@ -130,6 +120,16 @@ var topics = map[string]commandHelp{
 		"goroce collect",
 	},
 	"version": {"version", "Print the GoRoCE version. Also available as goroce --version.", "goroce version"},
+}
+
+func canonicalCommand(name string) string {
+	switch name {
+	case "--version":
+		return "version"
+	case "token recover", "token reset":
+		return "token rotate"
+	}
+	return name
 }
 
 func helpArg(s string) bool {
@@ -173,7 +173,7 @@ func showHelp(args []string) error {
 		fmt.Printf(overview, buildinfo.Version)
 		return nil
 	}
-	name := strings.Join(args, " ")
+	name := canonicalCommand(strings.Join(args, " "))
 	if _, ok := topics[name]; !ok {
 		return fmt.Errorf("unknown help topic %q. Run goroce help", name)
 	}

@@ -3,34 +3,34 @@ package main
 import (
 	"fmt"
 
+	"github.com/luscis/goroce/internal/cli"
 	"github.com/luscis/goroce/internal/tokenfile"
 )
 
 func tokenCommand(args []string) error {
+	if len(args) > 1 && args[0] == "help" {
+		return showHelp(append([]string{"token"}, args[1:]...))
+	}
 	name := "token"
-	if len(args) > 0 && (args[0] == "path" || args[0] == "reset" || args[0] == "recover" || args[0] == "rotate") {
-		name += " " + args[0]
+	if len(args) > 0 && !helpArg(args[0]) {
+		name = canonicalCommand("token " + args[0])
+		if name != "token path" && name != "token rotate" {
+			return fmt.Errorf("Usage  goroce %s", topics["token"].usage)
+		}
 		args = args[1:]
 	}
-	if len(args) > 0 && args[0] == "help" {
-		if name == "token" && len(args) > 1 {
-			return showHelp(append([]string{"token"}, args[1:]...))
-		}
-		args = []string{"--help"}
-	}
-	if name == "token" && len(args) == 0 {
+	if (name == "token" && len(args) == 0) || (len(args) > 0 && args[0] == "help") {
 		args = []string{"--help"}
 	}
 	fs := commandFlags(name, args)
-	port := fs.Int("port", 8080, "Local controller port")
-	file := fs.String("token-file", "", "Use the same token file as serve")
+	local := cli.LocalFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if name == "token" || fs.NArg() != 0 {
-		return fmt.Errorf("Usage  goroce token <path|recover|rotate|reset> [options]. Run goroce help token for details")
+		return fmt.Errorf("Usage  goroce %s", topics[name].usage)
 	}
-	path, err := tokenfile.Path(*file, *port)
+	path, err := tokenfile.Path(local.TokenFile, local.Port)
 	if err != nil {
 		return err
 	}
