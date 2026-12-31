@@ -60,7 +60,13 @@ func (rib *hostRIB) resolve(a, b endpoint, idx *pathIndex) hostRoutePath {
 	return path
 }
 
-type hostFault struct{ Device, Plane, Host, Port, Card, Neighbor string }
+type hostFault struct{ Device, Pod, Plane, Host, Port, Card, Neighbor string }
+
+// A and B are side names reused in each Pod. Omitting Pod retains the
+// existing scenario where that side fails across the whole fabric.
+func (f hostFault) offline(s fabric.Switch) bool {
+	return s.Name == f.Device || (f.Plane != "" && s.Plane == f.Plane && (f.Pod == "" || s.Pod == f.Pod))
+}
 
 func hostRoutes(p fabric.Plan, from, to string, fault hostFault) []hostRoutePath {
 	if from == "" || to == "" || from == to {
@@ -73,7 +79,7 @@ func hostRoutes(p fabric.Plan, from, to string, fault hostFault) []hostRoutePath
 	// Removing an upper-tier device changes reachability, never the local ARP.
 	up := []fabric.Uplink{}
 	for _, u := range p.Uplinks {
-		if u.Leaf != fault.Device && u.Spine != fault.Device {
+		if !fault.offline(sw[u.Leaf]) && !fault.offline(sw[u.Spine]) {
 			up = append(up, u)
 		}
 	}
@@ -95,7 +101,7 @@ func hostRoutes(p fabric.Plan, from, to string, fault hostFault) []hostRoutePath
 			rib.allowed[port] = hostBinding{Host: h.Name, Leaf: c.Leaf, Netdev: c.Netdev, Rail: c.Rail,
 				Plane: leaf.Plane, Prefix: c.ServiceIP + "/32", VRF: vrf, Port: c.LeafPort}
 			rib.learn(port, c.ServiceIP)
-			if c.Leaf == fault.Device || leaf.Plane == fault.Plane ||
+			if fault.offline(leaf) ||
 				(h.Name == fault.Host && (c.Netdev == fault.Port || c.Card == fault.Card || c.Netdev == fault.Neighbor)) {
 				rib.withdraw(port)
 			}
@@ -132,8 +138,21 @@ func hostRouteView(current func(*http.Request) (fabric.Plan, error)) http.Handle
 			return
 		}
 		q := r.URL.Query()
-		fault := hostFault{Device: q.Get("device"), Plane: q.Get("plane"), Host: q.Get("host"),
+		fault := hostFault{Device: q.Get("device"), Pod: q.Get("pod"), Plane: q.Get("plane"), Host: q.Get("host"),
 			Port: q.Get("port"), Card: q.Get("card"), Neighbor: q.Get("neighbor")}
+		if fault.Pod != "" {
+			found := false
+			for _, sw := range p.Switches {
+				if sw.Role == "leaf" && sw.Pod == fault.Pod && sw.Plane == fault.Plane {
+					found = true
+					break
+				}
+			}
+			if !found {
+				http.Error(w, "unknown Pod/plane pair", http.StatusBadRequest)
+				return
+			}
+		}
 		paths := hostRoutes(p, q.Get("from"), q.Get("to"), fault)
 		if len(paths) == 0 {
 			http.Error(w, "no matching dual-ToR host bindings", 400)

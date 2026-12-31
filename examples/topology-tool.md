@@ -18,13 +18,15 @@ python3 examples/ai-topologies.py --model goroce --hcas 2048 \
   --out build/goroce-2048
 ```
 
+JSON 的 `planes` 表示全部 Pod 的物理平面数，`planes_per_pod` 和 `layout.planes` 表示每个 Pod 的平面数。`pod_planes` 列出 POD1-A、POD1-B、POD2-A、POD2-B。
+
 两条命令的规模一致。预期为 每 Pod 1,024 张物理卡，全网 2,048 张卡、4,096 个接入口、128 台 Leaf、128 台 Spine、8 台 Core、8,704 条物理链路和 8,192 条 eBGP 邻接。跨 Pod 单向出口正常时为 102.4 Tb/s，单台 Core 故障后 89.6 Tb/s，整平面故障后 51.2 Tb/s。以上是双平面合计的理论值。
 
 ## 模型和输入
 
 | 模型 | 接线规则 | 省略规格时的 Leaf | 省略规格时的 Spine |
 |---|---|---|---|
-| `goroce`（兼容 `dual-pod-ha`） | 两个等规模 Pod，每卡双口分接 A/B，每平面独立 Core | 64×100G | 64×100G + 4×400G |
+| `goroce`（兼容 `dual-pod-ha`） | 四个 Pod 平面，每卡双口分接本地 A/B，跨 Pod 经同侧 Core | 64×100G | 64×100G + 4×400G |
 | `hpn` | 单 Pod，每卡双口分接 A/B，端口独立寻址 | 64×100G | 32×100G |
 | `roft` | 单 Pod 单平面，每卡单口，同轨分组 | 64×100G | 32×100G |
 | `rail-only` | 单层，每轨一台专用 Leaf，全部端口接服务器 | 64×100G | 无 |

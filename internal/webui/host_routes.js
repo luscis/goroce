@@ -14,6 +14,7 @@ function mountHostRoutes(output) {
     const query = new URLSearchParams({from:src.Name, to:dst.Name});
     if (device) query.set("device",device);
     if (fault.plane) query.set("plane",fault.plane);
+    if (fault.pod) query.set("pod",fault.pod);
     for (const key of ["card","port","neighbor"]) {
       if (!fault[key]) continue;
       const [name,value] = JSON.parse(fault[key]);

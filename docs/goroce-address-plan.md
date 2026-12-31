@@ -1,6 +1,6 @@
 # GoRoCE 地址规划与主机配置
 
-[部署顺序](goroce-deployment.md) · [工作簿](goroce-deployment.xlsx) · [VLAN](goroce-vlan.md) · [BGP](goroce-bgp.md)
+[四平面路由核查](goroce-route-audit.md) · [部署顺序](goroce-deployment.md) · [工作簿](goroce-deployment.xlsx) · [VLAN](goroce-vlan.md) · [BGP](goroce-bgp.md)
 
 **一张卡有两个接入地址和一个业务身份。** 以 node-ha-001 的 hca-0 为例，A 口用 10.160.0.40/25，B 口用 10.160.32.40/25。同轨通信使用 10.192.0.1/32。故障切换只改变可用端口与路径，业务身份保持不变。
 
@@ -8,7 +8,7 @@
 
 每 Pod 1,024 张物理卡对应 1,024 个不同业务 /32 和 2,048 个接口地址，全网 2,048 张卡。两 Pod 的接入子网互不重叠。主机不可把远端接入 /25 加入本地广播域，跨 Pod 的业务 /32 只能沿 Core 路径到达。
 
-| Pod | 平面 | 主机编号 | 接入池 | Leaf–Spine 已分配 | Spine–Core 已分配 |
+| Pod | 本地侧别 | 主机编号 | 接入池 | Leaf–Spine 已分配 | Spine–Core 已分配 |
 |---|---|---|---|---|---|
 | 01 | A | 001–128 | 10.160.0.0/19 | 10.170.0.0/21 | 10.161.0.0/21 |
 | 01 | B | 001–128 | 10.160.32.0/19 | 10.170.8.0/21 | 10.161.8.0/21 |

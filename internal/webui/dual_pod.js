@@ -24,7 +24,7 @@ function dualPodBudget(source, target, links, endpoints, switchesByName, availab
   return planes;
 }
 
-function mountPodBudget(container) {
+function mountPodBudget(container, controls, changed) {
   const box = document.createElement("div");
   box.hidden = true;
   box.innerHTML = `<div class="actions"><strong>${tr("跨 Pod 单向出口","One-way inter-Pod egress")}</strong>
@@ -36,6 +36,8 @@ function mountPodBudget(container) {
   container.before(box);
   const share = box.querySelector("#podShare"), skew = box.querySelector("#podSkew");
   const report = box.querySelector("#podBudget");
+  const inputs = box.querySelector(".actions");
+  if (controls) controls.append(inputs);
   let budget, failed, direction;
   const fmt = n => Number((n/1000).toFixed(4)) + " Tb/s";
   function render() {
@@ -43,7 +45,7 @@ function mountPodBudget(container) {
       report.textContent = tr("占比应在 0–100% 之间，负载倍数至少为 1。","Enter 0–100% and a peak ratio of at least 1.");
       return;
     }
-    const rows = [];
+    const rows = [], loads = [];
     const advice = [];
     for (const [plane,p] of budget) {
       const moved = failed ? budget.get(failed).access : 0;
@@ -58,25 +60,90 @@ function mountPodBudget(container) {
       }
       const status = failed === plane ? tr("离线","Offline") :
         (margin < 0 ? tr("缺口 ","Shortfall ") : tr("余量 ","Headroom ")) + fmt(Math.abs(margin));
-      rows.push([esc(plane), [...p.rate].join(" / ")+"G", fmt(p.capacity), fmt(demand), status]);
+      loads.push({plane, demand:fmt(demand), capacity:fmt(p.capacity),
+        ratio:p.capacity ? demand*skew.valueAsNumber/p.capacity : 0, offline:!p.capacity});
+      rows.push(["P"+esc(plane), [...p.rate].join(" / ")+"G", fmt(p.capacity), fmt(demand), status]);
     }
     report.innerHTML = scrollTable([tr("平面","Plane"), "Spine–Core", tr("出口上限","Egress limit"),
       tr("预计需求","Demand"), tr("计入偏斜","After skew")], rows) +
       advice.map(msg => `<p>${esc(msg)}</p>`).join("") +
       `<small>${esc(direction)} · ${tr("按全 Pod 所有轨道计算。整平面失效时假设需求全部转移。仅估算 Core 出口，端口切换和 RDMA 恢复须另测。",
         "All rails in this Pod. Full plane loss shifts all demand. Core egress estimate only. Verify endpoint failover and RDMA recovery separately.")}</small>`;
+    return loads;
   }
-  share.oninput = skew.oninput = render;
+  share.oninput = skew.oninput = changed;
   return (source, target, available, downPlane) => {
-    box.hidden = true;
+    box.hidden = inputs.hidden = true;
     if (!source || !target || !acrossPods(source,target) || !source.LinkGbps || !target.LinkGbps) return;
     const a = podOf(source), b = podOf(target);
     if (!plan.DualPlaneRails && ![a,b].every(id => plan.DualPlanePods?.includes(id))) return;
     budget = dualPodBudget(a, b, uplinks, access, byName, available);
     if (!budget) return;
     failed = downPlane;
-    direction = a + " → " + b;
-    box.hidden = false;
-    render();
+    direction = podName(a) + " → " + podName(b);
+    box.hidden = inputs.hidden = false;
+    return render();
   };
+}
+
+// One illustrative route per available rail and side. The selected Core
+// must be reachable from both Pods. These are not observed ECMP decisions.
+function plannedPathPreview(source, target, fault, available) {
+  const links = new Set(), devices = new Set(), routes = [], rails = new Set();
+  const up = (lower,upper) => lower + "/" + upper;
+  const through = (a,b,hops) => {
+    if (fault.neighbor === JSON.stringify([a.Name,a.Netdev]) ||
+        fault.neighbor === JSON.stringify([b.Name,b.Netdev])) return;
+    if (a.Rail !== b.Rail || a.Plane !== b.Plane) return;
+    links.add(cableKey(a));
+    links.add(cableKey(b));
+    for (const name of hops) devices.add(name);
+    for (let i=1;i<hops.length;i++) {
+      links.add(up(hops[i-1],hops[i]));
+      links.add(up(hops[i],hops[i-1]));
+    }
+    rails.add(a.Rail);
+    routes.push({rail:a.Rail,side:a.Plane,hops});
+  };
+  const matches = c => links.has(c.Spine ? up(c.Leaf,c.Spine) : cableKey(c));
+  const role = names => {
+    const src = names.includes(source), dst = names.includes(target);
+    if (src || dst) return src && dst ? "both" : src ? "source" : "target";
+    if (names.every(n => !available(n))) return "offline";
+    return names.some(n => devices.has(n)) ? "via" : "";
+  };
+  return {source,target,through,matches,role,routes,rails};
+}
+
+// Keep the two endpoints visible even when they share a folded Leaf group.
+function previewGroups(items, preview, name) {
+  if (!preview?.scope || items.length < 2) return [items];
+  const endpoints = [], peers = [];
+  for (const item of items) {
+    const id = name(item);
+    if (id === preview.source || id === preview.target) endpoints.push([item]);
+    else peers.push(item);
+  }
+  if (peers.length) endpoints.push(peers);
+  return endpoints;
+}
+
+function renderPathPreview(box, route) {
+  box.hidden = !route;
+  if (!route) {
+    box.replaceChildren();
+    return;
+  }
+  const {source,target,routes,rails,loads} = route;
+  const sample = routes.map(r => "R"+r.rail+" / P"+r.side+" · "+r.hops.join(" → ")).join("\n");
+  const load = (loads || []).map(p => {
+    const status = p.offline ? tr("离线","Offline") : p.demand+" / "+p.capacity;
+    return `<span class="pathLoad" data-side="${p.plane}" data-over="${p.ratio>1}"><b>P${p.plane}</b>
+      <meter min="0" max="1" value="${Math.min(1,p.ratio)}"></meter>${esc(status)}
+      ${p.ratio>1 ? tr("超限","Overload") : ""}</span>`;
+  }).join("");
+  box.innerHTML = `<strong>${route.scope ? esc(route.scope)+" · " : ""}${esc(source)} → ${esc(target)}</strong>
+    <span title="${esc(sample)}">${tr("可达轨道","Reachable rails")} ${rails.size}/${route.total} ·
+    ${routes.length} ${tr("条示例路径","sample paths")}</span>${load}
+    <button type="button" id="clearPreview">${tr("取消高亮","Clear highlight")}</button>`;
 }

@@ -1646,7 +1646,7 @@ function mountDevices(initial, signal, groups) {
       const scanned = visible.filter((d) => d.Snapshot);
       const servers = scanned.filter((d) => d.Driver.startsWith("linux"));
       const steps = discovered
-        ? `<div class="row panel strip"><h2>${icon("lldp")}${tr("接线发现", "Cable discovery")}${panelNote(tr("改线后先扫描两端，再重新计算。", "Rescan both ends before recalculating."))}</h2><a href="/servers">${icon(2)} ① ${tr("服务器扫描", "Servers scanned")} <b>${servers.length}</b></a><a href="/switches">${icon(1)} ② ${tr("交换机扫描", "Switches scanned")} <b>${scanned.length - servers.length}</b></a><small>③ ${tr("物理链路", "Physical links")} ${access.length + uplinks.length}</small><small>④ ${planes.length} ${tr("个平面", "planes")} · ${rails.length} ${tr("条轨道", "rails")}</small><button id="recompute" title="${tr("根据最新扫描快照重新计算", "Recompute from current scans")}">${glyph("reload")}${tr("重新计算", "Recompute")}</button></div>`
+        ? `<div class="row panel strip"><h2>${icon("lldp")}${tr("接线发现", "Cable discovery")}${panelNote(tr("改线后先扫描两端，再重新计算。", "Rescan both ends before recalculating."))}</h2><a href="/servers">${icon(2)} ① ${tr("服务器扫描", "Servers scanned")} <b>${servers.length}</b></a><a href="/switches">${icon(1)} ② ${tr("交换机扫描", "Switches scanned")} <b>${scanned.length - servers.length}</b></a><small>③ ${tr("物理链路", "Physical links")} ${access.length + uplinks.length}</small><small>④ ${physicalPlaneCount()} ${tr("个平面", "planes")} · ${rails.length} ${tr("条轨道", "rails")}</small><button id="recompute" title="${tr("根据最新扫描快照重新计算", "Recompute from current scans")}">${glyph("reload")}${tr("重新计算", "Recompute")}</button></div>`
         : "";
       assets.innerHTML = steps;
       const known = fabricEdges();

@@ -1,6 +1,6 @@
 # GoRoCE 接线、VLAN 与 VRF 部署
 
-[部署顺序](goroce-deployment.md) · [工作簿](goroce-deployment.xlsx) · [地址规划](goroce-address-plan.md) · [BGP](goroce-bgp.md)
+[四平面路由核查](goroce-route-audit.md) · [部署顺序](goroce-deployment.md) · [工作簿](goroce-deployment.xlsx) · [地址规划](goroce-address-plan.md) · [BGP](goroce-bgp.md)
 
 **保留 Leaf 本地接入 VLAN。** 同一台 Leaf 的 32 个 HCA 端口共用一个 VLAN 和一个 SVI。每个 Leaf 的 VLAN 独立，A/B 不桥接。上联通过三层路由承载业务 /32，高可用依赖双侧绑定、撤路和端侧换路。
 
@@ -15,16 +15,16 @@
 | Spine 预留 | 33–64 | 保持未启用，扩容时重算地址与收敛比 | 无 |
 | Spine → Core | Spine 65–68 对应 Core 01–04，Core 1–32 接 Pod 01，33–64 接 Pod 02 | 每根 400G 上建 8 个 dot1q 路由子接口，各用独立 /31 | 3000 对应 R0，依次到 3007 对应 R7，平面由设备确定 |
 
-Spine 与 Core 各承载所在平面的 8 个 VRF。相同标签可在不同物理线复用。子接口应在本端终止标签，每根线独立路由，禁止将同一标签的不同端口放入公共桥域。不要在父口再配无标签业务 IP。核实平台支持按端口复用标签、VRF 绑定、带标签 MTU 及子接口转发。若平台将标签全局桥接，暂停该设计的上线。
+Spine 与 Core 各承载同侧的 8 个 VRF。相同标签可在不同物理线复用。子接口应在本端终止标签，每根线独立路由，禁止将同一标签的不同端口放入公共桥域。不要在父口再配无标签业务 IP。核实平台支持按端口复用标签、VRF 绑定、带标签 MTU 及子接口转发。若平台将标签全局桥接，暂停该设计的上线。
 
 ## 每台 Leaf 的分配
 
 | Pod / 平面 | Leaf 范围 | 接入 VLAN | 每轨的 VRF | R0 首台 SVI |
 |---|---|---|---|---|
-| 01 A | leaf-ha-a101…a132 | 1101–1132 | A-R0…A-R7 | 10.160.0.1/25 |
-| 01 B | leaf-ha-b101…b132 | 1201–1232 | B-R0…B-R7 | 10.160.32.1/25 |
-| 02 A | leaf-ha-a201…a232 | 2101–2132 | A-R0…A-R7 | 10.160.64.1/25 |
-| 02 B | leaf-ha-b201…b232 | 2201–2232 | B-R0…B-R7 | 10.160.96.1/25 |
+| POD1-A | leaf-ha-a101…a132 | 1101–1132 | A-R0…A-R7 | 10.160.0.1/25 |
+| POD1-B | leaf-ha-b101…b132 | 1201–1232 | B-R0…B-R7 | 10.160.32.1/25 |
+| POD2-A | leaf-ha-a201…a232 | 2101–2132 | A-R0…A-R7 | 10.160.64.1/25 |
+| POD2-B | leaf-ha-b201…b232 | 2201–2232 | B-R0…B-R7 | 10.160.96.1/25 |
 
 每行按轨道顺序分成 8 组，每组 4 台 Leaf。沿用[地址下标](goroce-address-plan.md#按编号复算)，接入 VLAN 为 `1101 + 1000*p + 100*s + i`。例如 Pod 01 A 的 R1 使用 1105–1108。该轨道在 Spine–Core 上的标签为 3001。接入 VLAN 与互联标签分别配置。
 

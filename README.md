@@ -45,6 +45,33 @@ go build -o ./goroce ./cmd/goroce
 ./goroce serve -inventory examples/lab-32x16.yaml -db goroce-lab.db
 ```
 
+## 对比 AI 训练与推理网络
+
+可直接打开 [167 规划控制台](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)，也可用上面构建的程序和 Python 3.9 以上版本在本地生成[四套对照环境](examples/ai-topologies.md)。每个 Pod 有 128 台八卡服务器，共 1,024 张物理 HCA。双口卡只计一次。
+
+| 模型 | Pod 数 | 物理 HCA | 接入方式 |
+| --- | ---: | ---: | --- |
+| GoRoCE | 2 | 2,048 | 每个 Pod 有独立的 A、B 平面，跨 Pod 必经同侧 Core |
+| HPN | 1 | 1,024 | 双口接入两台独立 Leaf，模拟业务 /32 路由与邻居接管 |
+| ROFT | 1 | 1,024 | 单平面，每台 Leaf 使用独立 VLAN，跨 Leaf 经 Spine 路由 |
+| Rail-only | 1 | 1,024 | 每轨一台专用交换机，同轨二层直达 |
+
+```sh
+mkdir -p build/ai-topologies
+python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
+./goroce check -inventory build/ai-topologies/showcase.yaml
+./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \
+  -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
+```
+
+登录[本地规划控制台](http://127.0.0.1:18086/login)，选择 GoRoCE 环境并打开「拓扑」。**Z 表示 Pod，P 表示平面，R 表示轨道**。总览按 Pod 分组，Z1 下是 Z1-PA、Z1-PB，Z2 下是 Z2-PA、Z2-PB。
+
+1. 选择 `Z2-R0`，查看 129–256 号服务器的 R0 接线。平面图和立体图都会高亮所选服务器对的路径。再选 `Z2-PA` 可单独查看 A 侧。
+2. 点击「全网」，将源服务器设为 `NODE-HA-001`，点击「选择对端 Pod」。目标切换为 `NODE-HA-129`，可查看经过 Core 的同轨路径和跨 Pod 单向出口估算。
+3. 在「模拟离线」选择 `Z1-PA`，观察跨 Pod 路径切换到 B 侧。Z2 的 A 侧仍可用于本地通信。跨轨流量由端节点内部中转。
+
+以上操作仅按规划推演，不修改设备。参见[按交换机规格生成拓扑](examples/topology-tool.md) · [四平面路由核查](docs/goroce-route-audit.md) · [部署手册](docs/goroce-deployment.md) · [地址规划](docs/goroce-address-plan.md) · [VLAN](docs/goroce-vlan.md) · [BGP](docs/goroce-bgp.md) · [逐端口工作簿](docs/goroce-deployment.xlsx)。
+
 ## 接入设备并发现拓扑
 
 停止示例服务后，用独立数据库启动发现模式。`-discover` 根据设备快照推导拓扑，与加载规划文件的 `-inventory` 互斥。
@@ -125,8 +152,6 @@ make verify
 
 ## 仿真验证
 
-- [167 规划控制台](https://192.168.236.167:8083/topology)可切换 [GoRoCE、HPN、ROFT 和 Rail-only](examples/ai-topologies.md)。每 Pod 1,024 张 HCA。
-- [GoRoCE 双 Pod 部署](docs/goroce-deployment.md) · [地址规划](docs/goroce-address-plan.md) · [VLAN](docs/goroce-vlan.md) · [BGP](docs/goroce-bgp.md) · [逐端口工作簿](docs/goroce-deployment.xlsx)
 - [八轨双平面仿真](tests/lab/128x8.md) · 128 台服务器，每台 8 张 HCA，32 台 Leaf、4 台 Spine（每平面 2 台），单 Pod 内无需 Core。包含参数录入、分组启停与接线验收。
 - **拓扑计算** · 从双卡双平面到 512 张网卡，验证多轨道、链路聚合、接线冲突和恢复。
 - **拥塞告警** · 按实际采样时刻展示触发前 3 个周期、后 2 个周期的流量，通常覆盖前 6 秒和后 4 秒。按出口峰值对齐各入口速率，核对提前降速和其他出口活动。最多回溯 5 台交换机，可经 Core 追溯至源端物理网卡。

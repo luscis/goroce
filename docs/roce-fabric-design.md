@@ -1,6 +1,6 @@
 # GoRoCE 独立部署与 RoCE 自动化架构设计
 
-评审稿 v0.26 · 2026-12-31 · 项目名称 **GoRoCE**
+评审稿 v0.27 · 2026-12-31 · 项目名称 **GoRoCE**
 
 **8083 当前实施基线**为 [GoRoCE 双 Pod](#双-pod-的-vlan-与-ebgp-设计)，每 Pod 1,024 张双口 HCA，双 Pod 共 2,048 张。跨 Pod 必须经过 Core。现场核对请使用[地址规划](goroce-address-plan.md)、[VLAN 与 VRF](goroce-vlan.md)、[eBGP](goroce-bgp.md)和[部署工作簿](goroce-deployment.xlsx)。
 
@@ -179,7 +179,11 @@
 
 #### 双 Pod 的 VLAN 与 eBGP 设计
 
-**GoRoCE 将同一张卡的两个端口分接独立的 A、B 平面。** 每个平面均承载 R0–R7，形成 16 个独立路由域。每台 Leaf 只接一个平面的一条轨道。跨 Pod 流量始终在同平面、同轨道内转发。两端都能选用 B 时，才可用 B 接替 A。
+拓扑图用 **Z 表示 Pod，P 表示平面，R 表示轨道**。Z1 下并列 Z1-PA、Z1-PB，Z2 下并列 Z2-PA、Z2-PB。选择 `Z2-R0` 会同时显示 Z2 两个平面的 R0，继续选择 `Z2-PA` 可只看 A 侧。选择跨 Pod 的服务器对时，先返回全网视图。
+
+**GoRoCE 由 POD1-A、POD1-B、POD2-A、POD2-B 四个独立平面组成。** 每个平面承载 R0–R7，合计 32 个本地平面与轨道组合。每个 Pod 内同一张卡双口分接本地 A、B。跨 Pod 按侧别配对，POD1-A 经 Core A 到 POD2-A，POD1-B 经 Core B 到 POD2-B。每个方向有 8 轨 × 2 侧共 16 个端到端组合。每台 Leaf 只接一条轨道。
+
+**跨轨只允许节点内中转。** 由通信库在源或目的节点完成数据搬运，每段网络传输保持同轨。禁止交换机跨轨导入路由、代理 ARP 或由第三台服务器转发。参见[四平面路由核查与中转示例](goroce-route-audit.md)。
 
 **Pod 间禁止直连。** 主机所有接口仅接本 Pod 的 Leaf，Leaf 仅接本 Pod 的 Spine。禁止跨 Pod 主机直连、双归到两个 Pod、跨 Pod 的 Leaf–Spine 或 Spine–Spine 旁路以及业务 VLAN 拉通。跨 Pod 的唯一业务路径为 HCA → 本地 Leaf → 本地 Spine → Core → 对端 Spine → 对端 Leaf → HCA。全部 Core 失联时，跨 Pod 业务必须中断，不经主机转发、带外管理网或其他轨道绕行。
 
@@ -189,23 +193,23 @@
 | Pod 02 | node-ha-129 至 256 | 1,024 | 1,024 | 1,024 | 64 / 64 |
 | 双 Pod 合计 | 256 台 | **2,048** | 2,048 | 2,048 | 128 / 128 |
 
-下图取 node-ha-001 到 node-ha-129 的 R0。每侧只画一条候选路径。两个平面共享业务端点，交换机与互联链路各自独立。
+下图取 node-ha-001 到 node-ha-129 的 R0。每侧只画一条候选路径。两组跨 Pod 路径共享业务端点，交换机与互联链路各自独立。
 
 ```mermaid
 flowchart LR
   S["001 · hca-0<br/>10.192.0.1/32"]
   D["129 · hca-0<br/>10.192.4.1/32"]
-  S -->|口 1 · VLAN 1101| LA["Leaf A101"]
+  S -->|口 1 · VLAN 1101| LA["POD1-A<br/>Leaf A101"]
   LA -->|无标签 /31| SA["Spine A101"]
   SA -->|3000| CA["Core A01"]
   CA -->|3000| TA["Spine A201"]
-  TA -->|无标签 /31| RA["Leaf A201"]
+  TA -->|无标签 /31| RA["POD2-A<br/>Leaf A201"]
   RA -->|VLAN 2101 · 口 1| D
-  S -->|口 2 · VLAN 1201| LB["Leaf B101"]
+  S -->|口 2 · VLAN 1201| LB["POD1-B<br/>Leaf B101"]
   LB -->|无标签 /31| SB["Spine B101"]
   SB -->|3000| CB["Core B01"]
   CB -->|3000| TB["Spine B201"]
-  TB -->|无标签 /31| RB["Leaf B201"]
+  TB -->|无标签 /31| RB["POD2-B<br/>Leaf B201"]
   RB -->|VLAN 2201 · 口 2| D
 ```
 
@@ -220,19 +224,19 @@ flowchart LR
 
 #### 双端口高可用版本
 
-[GoRoCE](../examples/goroce.yaml) 由两个 128 台八卡服务器的 Pod 组成，合计 256 台服务器、2,048 张卡、4,096 个接入口。每卡固定一条轨道，1 口接 A，2 口接 B。每 32 台服务器的同轨网卡接入一对独立 Leaf。每 Pod 每平面有 32 台 Leaf、32 台 Spine，每平面有 4 台专用 Core。每台 Spine 预留 32 个 100G 下联，可扩至 64 台 Leaf。每台 Core 使用 64 个 400G 端口。
+[GoRoCE](../examples/goroce.yaml) 由两个 128 台八卡服务器的 Pod 组成，合计 256 台服务器、2,048 张卡、4,096 个接入口。每卡固定一条轨道，1 口接 A，2 口接 B。每 32 台服务器的同轨网卡接入一对独立 Leaf。每 Pod 每平面有 32 台 Leaf、32 台 Spine，A/B 两侧各有 4 台专用 Core，每组连接两端对应的 Pod 平面。每台 Spine 预留 32 个 100G 下联，可扩至 64 台 Leaf。每台 Core 使用 64 个 400G 端口。
 
 **保留接入隔离，缩小广播域。** [HPN 论文第 4 节](https://cs.stanford.edu/~keithw/sigcomm2024/sigcomm24-final878-acmpaginated.pdf)通过双侧邻居学习、代理 ARP 和 /32 发布及撤销处理接入失效。GoRoCE 和 HPN 示例中，VLAN 仅连接 HCA 与所在 Leaf，不要求延伸到 Spine。保留原 /25 接口地址便于迁移。Leaf–Spine 用独立 /31 建立 eBGP，GoRoCE 和 HPN 的地址分别从 10.170.0.0/16 与 10.171.0.0/16 分配。Spine–Core 的 3000–3007 标签只在各物理口区分 VRF。保留这些链路本地标签不需要打通任意两个接入广播域。
 
 **业务 IP 跟随物理卡。** 每侧 Leaf 为绑定端口上有效的邻居发布同一业务 /32。控制器按规划模拟邻居学习、失效撤路和代理应答。设备侧仍需实现并验证邻居事件、双侧 ARP、主机选路和故障恢复。参见[同 IP 主机路由与邻居接管](../examples/ai-topologies.md#同-ip-主机路由与邻居接管)。
 
-**8083 的容量口径。** 每 Pod 每平面接入 102.4 Tb/s，跨 Pod 出口 51.2 Tb/s，收敛比 2:1。两平面正常合计 102.4 Tb/s，失去一台 Core 后 89.6 Tb/s，失去整平面后 51.2 Tb/s。1,024 张 HCA 的 HPN、ROFT、Rail-only 单 Pod 用于同规模对照。Rail-only 每轨需要一台 128 口交换机，端点流量只在同轨内转发。详见[四套对照环境](../examples/ai-topologies.md#四套对照环境)。
+**8083 的容量口径。** 每 Pod 每平面接入 102.4 Tb/s，跨 Pod 出口 51.2 Tb/s，收敛比 2:1。两组跨 Pod 路径正常合计 102.4 Tb/s，失去一台 Core 后 89.6 Tb/s，失去一个 Pod 平面后 51.2 Tb/s。1,024 张 HCA 的 HPN、ROFT、Rail-only 单 Pod 用于同规模对照。Rail-only 每轨需要一台 128 口交换机，端点流量只在同轨内转发。详见[四套对照环境](../examples/ai-topologies.md#四套对照环境)。
 
 #### 双 Pod 的优势、缺陷与改进顺序
 
 **优先让训练作业和频繁交换 KV 的实例落在同一 Pod。** 原版适合业务能按 Pod 分组、希望复用单端口 HCA 的场景。长时间同步训练若要求单台 Leaf 故障后仍保留同轨接入，优先验证高可用版的端侧切换。大规模跨 Pod 专家并行应先算出口，再定接入方案。
 
-下表统一采用 **GoRoCE 每 Pod 1,024 张物理 HCA** 的规模。容量为单向理论上限，假定两平面均能分担流量。历史满配成本对照另见[选型比较](ai-fabric-comparison.md)。
+下表统一采用 **GoRoCE 每 Pod 1,024 张物理 HCA** 的规模。容量为单向理论上限，假定 A/B 两侧均能分担跨 Pod 流量。历史满配成本对照另见[选型比较](ai-fabric-comparison.md)。
 
 | 场景 | A 跨 Pod 出口 | B 跨 Pod 出口 | 合计 | 影响 |
 |---|---:|---:|---:|---|
@@ -670,7 +674,7 @@ $$
 
 同 Leaf 直接转发。同 Pod 跨 Leaf 仅经过共同 Spine。跨 Pod 必须显式设置两侧的 Pod，经过源 Spine、共同 Core 与目的 Spine。沿途每段可独立选择物理线，因此各段相乘，不同分支相加。没有 Core 时跨 Pod 项为零。这里枚举允许的层间组合，未读取 FIB、ECMP 哈希或实际流量。告警回溯的深度和分支限制不影响物理路径计数。
 
-[8083 GoRoCE](#双-pod-的-vlan-与-ebgp-设计)按单平面、单轨道计算。同 Leaf 为 1 条，同 Pod 跨 Leaf 为 32 条，跨 Pod 为 32 × 4 × 32 = 4,096 条。该平面下线一台 Core 后为 32 × 3 × 32 = 3,072 条。每跳的 ECMP 组分别计算，源 Leaf 最多有 32 个 Spine 下一跳。两侧访问同一业务 /32 时，还须分别核对两端绑定和代理状态。
+[8083 GoRoCE](#双-pod-的-vlan-与-ebgp-设计)按单侧、单轨道计算。同 Leaf 为 1 条，同 Pod 跨 Leaf 为 32 条，跨 Pod 为 32 × 4 × 32 = 4,096 条。该平面下线一台 Core 后为 32 × 3 × 32 = 3,072 条。每跳的 ECMP 组分别计算，源 Leaf 最多有 32 个 Spine 下一跳。两侧访问同一业务 /32 时，还须分别核对两端绑定和代理状态。
 
 在[原单端口双 Pod 八轨方案](dual-pod-leaf-bgp.md)中，一对 Leaf 和 Spine 之间的两根线组成一个聚合。对一对同轨 HCA，先按交换机序列计算逻辑组合，再把两端聚合的可用成员计入物理组合。
 

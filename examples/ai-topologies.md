@@ -17,8 +17,8 @@
 
 ## 接线与 VLAN 边界
 
-- **GoRoCE、HPN**。每张 HCA 的 1 口接 A、2 口接 B。每 32 台服务器同一轨道共用一对独立 Leaf。每台 Leaf 的 1–32 口接 HCA，33–64 口各接一台 Spine。两个平面各自有 32 台 Spine。业务 VLAN 仅在 Leaf 本地使用，不向 Spine 延伸。Leaf–Spine 每条链路独立一个无标签三层 /31，用直连地址建立 eBGP。
-- **GoRoCE 跨 Pod**。主机和平面内的 Leaf–Spine 链路不能跨 Pod。所有跨 Pod 业务都必须经过 Core。每 Pod 每平面使用 32 台 Leaf。每台 Spine 的 1–32 口接 Leaf，33–64 口预留，65–68 口接本平面 4 台 Core。每台 Core 的 1–32 口接 Pod 01，33–64 口接 Pod 02。Spine–Core 每根 400G 线分成 8 个独立的路由子接口，链路本地标签 3000–3007 只用来区分轨道 VRF，不桥接接入 VLAN。
+- **GoRoCE、HPN**。每张 HCA 的 1 口接 A、2 口接 B。每 32 台服务器同一轨道共用一对独立 Leaf。每台 Leaf 的 1–32 口接 HCA，33–64 口各接一台 Spine。每个 Pod 的两个平面各有 32 台 Spine。业务 VLAN 仅在 Leaf 本地使用，不向 Spine 延伸。Leaf–Spine 每条链路独立一个无标签三层 /31，用直连地址建立 eBGP。
+- **GoRoCE 跨 Pod**。按 [POD1-A、POD1-B、POD2-A、POD2-B](../docs/goroce-route-audit.md) 四个物理平面验收，跨轨只允许端节点内部中转。主机和平面内的 Leaf–Spine 链路不能跨 Pod。所有跨 Pod 业务都必须经过 Core。每 Pod 每平面使用 32 台 Leaf。每台 Spine 的 1–32 口接 Leaf，33–64 口预留，65–68 口接同侧 4 台 Core。每台 Core 的 1–32 口接 Pod 01，33–64 口接 Pod 02。Spine–Core 每根 400G 线分成 8 个独立的路由子接口，链路本地标签 3000–3007 只用来区分轨道 VRF，不桥接接入 VLAN。
 - **ROFT**。保留单端口、单平面基线。32 台 Spine 的 SVI 和 HCA 共用对应 Leaf 的 VLAN，跨 Leaf 路由。需单独核实同一 SVI 入出时的硬件转发和重定向抑制。
 - **Rail-only**。每轨一台 128 口交换机，没有跨轨上联或 BGP。R0–R7 使用 VLAN 1601–1608，8083 每轨一个 `10.164.r.0/24`，主机尾号为 1–128。跨轨中转依赖通信库和机内互连。参考 [Rail-only 论文第 IV 节](https://arxiv.org/abs/2307.12169)。
 
@@ -56,11 +56,12 @@ GoRoCE 每 Pod 每平面 Spine 共用 ASN，分别为 65011、65012、65021、65
 | 源端 R0/A 单口或 leaf-ha-a101 | R0 仅 B 可用，业务 IP 保持不变 |
 | 源端 hca-0 整卡 | R0 双侧均不可用，剩 7/8 轨 |
 | core-ha-a01 | A 有 3 个 Core、B 有 4 个，每台有 32 × 32 种 Spine 组合。A 出口降至 38.4 Tb/s，两侧邻居仍在 |
-| 整个 A 平面 | B 保留 8 条轨道。跨 Pod 占比 10%、峰均比 1 时，需求转移后为 20.48 Tb/s，余量 30.72 Tb/s |
+| 仅 POD1-A | POD2-A 内 129 ↔ 161 仍可达。001 ↔ 129 仅走 B 侧 Core |
+| 两个 Pod 的 A 侧 | B 保留 8 条轨道。跨 Pod 占比 10%、峰均比 1 时，需求转移后为 20.48 Tb/s，余量 30.72 Tb/s |
 
 每 Pod 每平面接入 1,024 × 100G = 102.4 Tb/s。每平面跨 Pod 出口为 32 × 4 × 400G = 51.2 Tb/s，收敛比 2:1。正常两平面合计 102.4 Tb/s，单台 Core 下线后合计 89.6 Tb/s。按每台 Core 两侧存活物理线速的较小值求和，每条物理链路只计一次。每平面需求按整个源 Pod 的接入线速乘以输入占比计算。峰均比由用户输入，出口上限除以该比值可估算偏斜下的余量。以上不含协议开销和重传。反向需交换两端重新计算。
 
-控制器提供只读接口 `GET /api/v1/topology/hpn`。传入 `from`、`to` 以及可选的 `device`、`plane` 或 `host` 配合 `port`、`card`、`neighbor`，可复核每轨每侧的学习、路由和代理 MAC 状态。它与拓扑页使用相同的登录授权边界，仅用于规划演练。
+控制器提供只读接口 `GET /api/v1/topology/hpn`。传入 `from`、`to` 以及可选的 `device`、`plane` 或 `host` 配合 `port`、`card`、`neighbor`，可复核每轨每侧的学习、路由和代理 MAC 状态。用新版控制器的 `pod=pod-ha-01&plane=A` 只模拟 POD1-A 故障。独立清单改用 `pod=pod-01`。仅传 `plane=A` 会影响所有 Pod 的 A 侧。接口与拓扑页使用相同的登录授权边界，仅用于规划演练。
 
 ## 复现和导出
 

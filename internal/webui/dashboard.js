@@ -169,10 +169,12 @@ const railNames = (rs) =>
     .sort()
     .map((r) => "R" + esc(r))
     .join(" / ");
-const domain = (s) =>
-  (s.Rail ? "R" + esc(s.Rail) : railNames(served.get(s.Name))) +
-  " · " +
-  badge(s.Plane);
+const domain = s => {
+  const pod = s.Pod || (s.Leaf && podOf(s));
+  const name = pod && (plan.DualPlaneRails || plan.DualPlanePods?.includes(pod))
+    ? esc(podPlaneName(pod,s.Plane)) : badge(s.Plane);
+  return (s.Rail ? "R" + esc(s.Rail) : railNames(served.get(s.Name))) + " · " + name;
+};
 let switches,
   hosts,
   uplinks,
@@ -190,6 +192,20 @@ let switches,
 // is a physical path only, never implicit permission to bridge rail tags.
 let railNetworks;
 const podOf = c => byName.get(c.Leaf)?.Pod || "";
+// A/B identify matching Core paths. A local failure domain needs both
+// the Pod and side, since the opposite Pod may still be fully healthy.
+const podName = pod => {
+  const match = /^pod-(?:ha-)?0*([1-9][0-9]*)$/.exec(pod);
+  return match ? "Z"+match[1] : pod;
+};
+const podPlaneName = (pod, side) => podName(pod)+"-P"+side;
+const podRailName = (pod, rail) => podName(pod)+"-R"+rail;
+const dualPlanePod = pod => !!pod && (plan.DualPlaneRails || plan.DualPlanePods?.includes(pod));
+function physicalPlaneCount(devices = switches) {
+  if (!plan.DualPlaneRails && !plan.DualPlanePods?.length)
+    return new Set(devices.filter(s => !sharedCore(s)).map(s => s.Plane)).size;
+  return new Set(devices.filter(s => s.Role === "leaf").map(s => JSON.stringify([s.Pod,s.Plane]))).size;
+}
 const acrossPods = (a, b) => podOf(a) && podOf(b) && podOf(a) !== podOf(b);
 const networkKey = (pod, rail, leaf) => JSON.stringify([pod || "", rail, leaf || ""]);
 const networkOf = c => railNetworks.get(networkKey(podOf(c), c.Rail, c.Leaf)) ||
@@ -200,7 +216,10 @@ function plannedAddress(c) {
   return `VLAN ${net.VLAN} · ${net.Addresses[c.Name]}/${net.Subnet.split("/")[1]}` + (c.ServiceIP ? " · " + c.ServiceIP + "/32" : "");
 }
 
-function mountRailNetworks(container, inScope) {
+function mountRailNetworks(container, inScope, previewChanged) {
+  const tools = $("#routeTools");
+  tools.replaceChildren();
+  tools.hidden = true;
   if (!railNetworks.size) return () => {};
   const section = document.createElement("details");
   section.className = "panel";
@@ -212,8 +231,8 @@ function mountRailNetworks(container, inScope) {
     "Rail-only 每轨独占一台交换机。同轨二层直达，跨轨需主机或通信库中转。模拟离线仅影响此表。",
     "Rail-only uses one dedicated switch per rail. Cross-rail transfers require a host or library relay. Outage simulation affects this table only."
   ) : perLeaf ? tr(
-    "按同轨、同平面核对网关和物理候选路径。模拟故障只影响此表，不操作设备或验证实际路由。",
-    "Compare gateways and candidate paths within a rail and plane. Failure simulation affects this table only, without touching devices or checking live routes."
+    "按同轨核对规划路径。跨 Pod 经同侧 Core，跨轨由节点内部中转。模拟不操作设备或验证实际路由。",
+    "Check planned paths on one rail. Cross Pods via same-side Cores and change rails inside a node. Simulation does not modify devices or check live routes."
   ) : tr(
     "同 Pod 核对同轨道 VLAN 与二层接线，跨 Pod 核对 Core 候选路径。未检查路由表或发包。",
     "Check same-rail VLANs within a Pod and candidate Core paths between Pods. No routing tables or packets are checked."
@@ -227,12 +246,20 @@ function mountRailNetworks(container, inScope) {
   const from = $("#vlanFrom"), to = $("#vlanTo"), output = $("#vlanPaths");
   const outage = section.querySelector("#vlanOutage");
   const cross = section.querySelector("#vlanCrossPod");
-  const showBudget = mountPodBudget(output);
+
   const showRoutes = mountHostRoutes(output);
   const corePods = new Set(uplinks.filter(u => inScope(u.Leaf) && byName.get(u.Spine)?.Role === "core")
     .map(u => byName.get(u.Leaf).Pod));
+  const podPlanes = switches.filter(s => s.Role === "leaf" && corePods.has(s.Pod) &&
+    (plan.DualPlaneRails || plan.DualPlanePods?.includes(s.Pod)) && inScope(s.Name));
+  const localPlanes = new Map(podPlanes.map(s => [podPlaneName(s.Pod,s.Plane),s]));
+  // Keep the selectors on the canvas, including in fullscreen. The detailed
+  // address and BGP results stay below the map.
+  const linked = podPlanes.length > 0;
+  if (linked) tools.append(section.querySelector(".actions"));
+  const showBudget = mountPodBudget(output, linked ? tools : null, () => compare(true));
   let endpointFaults;
-  function updateEndpoints() {
+  function updateEndpoints(interactive = true) {
     const source = eligible.find(c => c.Name === from.value);
     const remote = source?.LinkGbps && corePods.has(podOf(source)) &&
       eligible.find(c => c.LinkGbps && corePods.has(podOf(c)) && acrossPods(source,c));
@@ -254,11 +281,12 @@ function mountRailNetworks(container, inScope) {
           cards.add(id);
         }
         const port = JSON.stringify([c.Name, c.Netdev]);
-        const option = new Option(c.Name+" · "+c.Netdev+" · R"+c.Rail+"/"+c.Plane, "port:"+port);
+        const lane = "R"+c.Rail+"/"+(linked ? podPlaneName(podOf(c),c.Plane) : c.Plane);
+        const option = new Option(c.Name+" · "+c.Netdev+" · "+lane, "port:"+port);
         option.dataset.port = port;
         endpointFaults.append(option);
         if (c.ServiceIP) {
-          const miss = new Option(c.Name+" · R"+c.Rail+"/"+c.Plane+tr(" 邻居失效"," neighbor loss"), "neighbor:"+port);
+          const miss = new Option(c.Name+" · "+lane+tr(" 邻居失效"," neighbor loss"), "neighbor:"+port);
           miss.dataset.neighbor = port;
           endpointFaults.append(miss);
         }
@@ -267,7 +295,7 @@ function mountRailNetworks(container, inScope) {
       outage.value = previous;
       if (outage.selectedIndex < 0) outage.selectedIndex = 0;
     }
-    compare();
+    compare(interactive);
   }
   const neighbors = new Map();
   for (const u of uplinks) {
@@ -275,17 +303,20 @@ function mountRailNetworks(container, inScope) {
     neighbors.get(u.Leaf).add(u.Spine);
   }
   let eligible;
-  function compare() {
+  function compare(interactive) {
     const fault = outage?.selectedOptions[0]?.dataset || {};
     const downPlane = fault.plane;
     const downDevice = downPlane || fault.card || fault.port || fault.neighbor ? null : outage?.value;
     const attached = c => available(c.Leaf) && fault.card !== JSON.stringify([c.Name,c.Card]) &&
       fault.port !== JSON.stringify([c.Name,c.Netdev]);
     const available = name => inScope(name) && name !== downDevice &&
-      (!downPlane || byName.get(name)?.Plane !== downPlane);
+      (!downPlane || byName.get(name)?.Plane !== downPlane ||
+        (fault.pod && byName.get(name)?.Pod !== fault.pod));
     const source = eligible.find(c => c.Name === from.value), target = eligible.find(c => c.Name === to.value);
-    showBudget(source, target, available, downPlane);
+    const affectedSide = !fault.pod || [source,target].some(c => c && podOf(c) === fault.pod);
+    const loads = showBudget(source, target, available, affectedSide ? downPlane : null);
     if (from.value === to.value) {
+      previewChanged(null,interactive);
       showRoutes(null);
       output.textContent = tr("请选择不同的服务器", "Select two different servers");
       return;
@@ -297,6 +328,8 @@ function mountRailNetworks(container, inScope) {
     };
     const rows = [];
     const pairs = new Map();
+    const route = linked && source?.ServiceIP && target?.ServiceIP ?
+      plannedPathPreview(from.value,to.value,fault,available) : null;
     for (const c of eligible) {
       if (c.Name !== from.value && c.Name !== to.value) continue;
       if (c.Bond && c.MemberState !== "active") continue;
@@ -322,28 +355,39 @@ function mountRailNetworks(container, inScope) {
             for (const spine of networkOf(c).Spines || []) {
               if (!available(spine) || !neighbors.get(c.Leaf)?.has(spine)) continue;
               for (const core of neighbors.get(spine) || []) {
-                if (available(core) && byName.get(core)?.Role === "core")
-                  result.set(core, (result.get(core) || 0) + 1);
+                if (!available(core) || byName.get(core)?.Role !== "core") continue;
+                if (!result.has(core)) result.set(core, []);
+                result.get(core).push(spine);
               }
             }
             return result;
           };
           const ends = gateways(b);
-          for (const [core, count] of gateways(a)) {
+          const choices = [];
+          for (const [core, left] of gateways(a)) {
             if (!ends.has(core)) continue;
-            const n = count * ends.get(core);
+            const right = ends.get(core);
+            const n = left.length * right.length;
+            choices.push([core,left,right]);
             via.add(deviceLabel(core) + tr(` · ${n} 种 Spine 组合，需核实跨 Pod 路由`,
               ` · ${n} Spine pairs, verify inter-Pod routing`));
+          }
+          if (route && choices.length) {
+            const index = Number(a.Rail) || 0;
+            const [core,left,right] = choices[index % choices.length];
+            route.through(a,b,[a.Leaf,left[index % left.length],core,right[index % right.length],b.Leaf]);
           }
           continue;
         }
         if (a.Leaf === b.Leaf) {
+          route?.through(a,b,[a.Leaf]);
           via.add(tr("同 Leaf", "Same Leaf") + " · " + deviceLabel(a.Leaf));
           continue;
         }
         const common = (net.Spines || []).filter(spine => available(spine) &&
           neighbors.get(a.Leaf)?.has(spine) && neighbors.get(b.Leaf)?.has(spine) &&
           networkOf(b).Spines?.includes(spine));
+        if (common.length) route?.through(a,b,[a.Leaf,common[(Number(a.Rail)||0)%common.length],b.Leaf]);
         if (net.Leaf && common.length) {
           via.add(tr(`${common.length} 台共同 Spine · 跨 VLAN 路由`,
             `${common.length} common Spines · inter-VLAN routing`) +
@@ -359,10 +403,17 @@ function mountRailNetworks(container, inScope) {
       } else if (src.length && dst.length && src[0].LinkGbps) {
         affected.add(src[0].Rail);
       }
-      rows.push([domain(src[0] || dst[0]), nets.map(n => esc([n.Pod, "VLAN " + n.VLAN, n.Subnet].filter(Boolean).join(" · "))).join("<br>"),
+      const sides = [...new Set([src[0],dst[0]].filter(Boolean).map(c => podPlaneName(podOf(c),c.Plane)))];
+      const label = localPlanes.has(sides[0]) ? "R"+esc((src[0] || dst[0]).Rail)+" · "+esc(sides.join(" ↔ ")) : domain(src[0] || dst[0]);
+      rows.push([label, nets.map(n => esc([n.Pod, "VLAN " + n.VLAN, n.Subnet].filter(Boolean).join(" · "))).join("<br>"),
         src.length ? endpoint(src[0]) : "—", dst.length ? endpoint(dst[0]) : "—",
         via.size ? [...via].map(esc).join("<br>") : tr("无可用规划路径", "No planned path")]);
     }
+    if (route) {
+      route.total = new Set([...pairs.values()].map(p => (p.src[0] || p.dst[0]).Rail)).size;
+      route.loads = loads;
+    }
+    previewChanged(route,interactive);
     output.innerHTML = rows.length ? table([tr("轨道 / 平面","Rail / plane"), tr("VLAN / 子网","VLAN / subnet"),
       deviceHTML(from.value), deviceHTML(to.value), tr("双向规划路径","Planned paths in both directions")], rows)
       : tr("当前范围内没有同轨道地址", "No rail addresses in this scope");
@@ -397,31 +448,40 @@ function mountRailNetworks(container, inScope) {
   }
   from.onchange = to.onchange = updateEndpoints;
   if (outage) outage.onchange = compare;
-  return (ports, focus) => {
+  return (ports, focus, visible) => {
     eligible = ports;
     if (outage) {
       const previous = outage.value;
       outage.replaceChildren(new Option(tr("无故障", "No outage"), ""));
+      for (const [name,sw] of [...localPlanes].sort(([a],[b]) => a.localeCompare(b))) {
+        if (!ports.some(c => podOf(c) === sw.Pod && c.Plane === sw.Plane)) continue;
+        const option = new Option(name, "plane:"+sw.Pod+":"+sw.Plane);
+        option.dataset.pod = sw.Pod;
+        option.dataset.plane = sw.Plane;
+        outage.add(option);
+      }
       if (plan.DualPlaneRails || ports.some(c => plan.DualPlanePods?.includes(podOf(c)))) for (const plane of planes) {
-        const option = new Option(tr("整个平面 ", "Entire plane ") + plane, "plane:" + plane);
+        const label = localPlanes.size ? tr("全部 Pod 的 P", "All Pods · P") : tr("整个平面 ", "Entire plane ");
+        const option = new Option(label + plane, "plane:" + plane);
         option.dataset.plane = plane;
         outage.add(option);
       }
       for (const sw of switches) {
-        if (inScope(sw.Name)) outage.add(new Option(sw.Name, sw.Name));
+        if (inScope(sw.Name) && (!linked || visible(sw))) outage.add(new Option(sw.Name, sw.Name));
       }
       outage.value = previous;
       if (outage.selectedIndex < 0) outage.selectedIndex = 0;
     }
     const names = [...new Set(ports.map(c => c.Name))];
     section.hidden = !names.length;
+    tools.hidden = !linked || !names.length;
     const source = names.includes(focus) ? focus : from.value;
     const target = to.value;
     const options = names.map(n => `<option value="${esc(n)}">${esc(deviceLabel(n))}</option>`).join("");
     from.innerHTML = to.innerHTML = options;
     if (names.includes(source)) from.value = source;
     to.value = names.includes(target) && target !== from.value ? target : names.find(n => n !== from.value) || "";
-    updateEndpoints();
+    updateEndpoints(false);
   };
 }
 
@@ -634,7 +694,7 @@ function renderHeading(deviceCount, scope) {
       serverCount,
       rails.length +
         tr(" 条轨道 · ", " rails \u00b7 ") +
-        planes.length +
+        (scope?.planeCount ?? physicalPlaneCount()) +
         tr(" 个平面", " planes"),
       "/servers",
     ],
@@ -814,7 +874,7 @@ function planeColor(plane) {
 function planeLegend(entries) {
   return [...entries].map(([plane, detail]) => {
     const label = plane === null ? defaultPlaneLabel : tr("平面 ", "Plane ") + plane;
-    return `<span style="--plane-color:${planeColor(plane)}">${esc(label)}${detail ? `<small>· ${esc(detail)}</small>` : ""}</span>`;
+    return `<span style="--plane-color:${planeColor(plane?.match(/-P([AB])$/)?.[1] || plane)}">${esc(label)}${detail ? `<small>· ${esc(detail)}</small>` : ""}</span>`;
   }).join("");
 }
 const oneWayColor = "#facc15", verifiedColor = "#49daba";
@@ -1379,7 +1439,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     const extra = observed.filter(([a,b]) => inScope(a.name) && inScope(b.name)).length;
     const links = access.filter(c => inScope(c.Name) && inScope(c.Leaf)).length +
       uplinks.filter(u => inScope(u.Leaf) && inScope(u.Spine)).length + extra;
-    scope = {switches: switchCount, servers: shown.length - switchCount, links, extra};
+    scope = {switches: switchCount, servers: shown.length - switchCount, links, extra,
+      planeCount:physicalPlaneCount(switches.filter(s => inScope(s.Name)))};
   }
   renderHeading(shown.length, scope);
   const content = $("#content");
@@ -1417,7 +1478,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       const cables = observed.filter(([a,b]) => set.has(a.name) && set.has(b.name));
       return { ...e, set, cables };
     }).sort((a,b) => b.cables.length-a.cables.length);
-    const deviceOptions = () => names.filter(inScope).map((name) => {
+    const deviceOptions = (allowed = inScope) => names.filter(allowed).map((name) => {
       if (isolated.has(name))
         return `<option value="${esc(name)}">${tr("游离", "Isolated")} · ${isolated.get(name).type} · ${esc(deviceLabel(name))}</option>`;
       if (extra.has(name) && !linked.has(name))
@@ -1428,13 +1489,15 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     const roleKey = Object.values(topologyRoles).filter((r) => cores || r !== topologyRoles.core)
       .map(({ code, name }) => `<span><b>${code}</b> = ${name}</span>`)
       .join("");
-    content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option>${rails.map((r) => `<option value="${esc(r)}">Rail ${esc(r)}</option>`).join("")}</select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option>${planes.map((p) => `<option value="${p}">${tr("平面 ", "Plane ")}${p}</option>`).join("")}</select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option></select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
+    content.innerHTML = `<div id="canvas"><div class="row tools"><div class="actions"><select id="rail" aria-label="${tr("轨道", "Rail")}"><option value="">${tr("全部轨道", "All rails")}</option></select><select id="plane" aria-label="${tr("平面", "Plane")}"><option value="">${tr("全部平面", "All planes")}</option></select><label for="device">${tr("设备", "Device")}</label><select id="device"><option value="">${tr("全部设备", "All devices")}</option></select><button id="reset">${glyph("topology")}${tr("全网", "Reset")}</button></div>
  <div class="buttons" role="group" aria-label="${tr("拓扑视图", "Topology view")}"><button id="flatView">${tr("平面","2D")}</button><button id="coreView">${tr("立体","3D")}</button><button id="orientation">横向</button><button id="grouping" hidden>展开设备</button><button id="minus" aria-label="${tr("缩小", "Zoom out")}">${glyph("minus")}</button><output id="zoom"></output><button id="plus" aria-label="${tr("放大", "Zoom in")}">${glyph("add")}</button><button id="fit">${glyph("fit")}${tr("适应窗口", "Fit")}</button><button id="full">${glyph("full")}${tr("全屏", "Full screen")}</button></div></div>
  <div id="portFocus" hidden></div>
  <div class="roleKey"><strong>${tr("命名规范", "Device codes")}</strong>${roleKey}</div>
  <div id="topologyControls">
  <div id="coreAngle" hidden><label for="yaw">${tr("水平视角","Rotation")}</label><input type="range" id="yaw" min="-28" max="28" value="17"><output for="yaw"></output><button id="toSwitches">${tr("交换机","Switches")} ↑</button><button id="toNodes"></button><small>${tr("左右拖动旋转 · 点击设备查看关联链路","Drag to rotate · Select a device to show its links")}</small></div>
  </div>
+ <div id="routeTools" hidden></div>
+ <div id="pathPreview" hidden></div>
  <div id="planeLegend" role="group" aria-label="${tr("平面图例","Plane legend")}"></div>
  <div id="viewport"><div id="detail"></div></div>
  <div id="topologyLegend"></div><div id="pendingNodes"></div><div id="wires"></div></div>`;
@@ -1446,25 +1509,69 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     // Keep the diagram above them and the long port table below them.
     $("#stats").after(canvas);
     content.append($("#wires"));
-    let showNetworks = mountRailNetworks($("#wires"), inScope);
+    const previewBox = $("#pathPreview");
+    let preview, previewEnabled = false;
+    function previewChanged(route, interactive) {
+      if (interactive || !route) previewEnabled = !!route;
+      preview = previewEnabled ? route : null;
+      if (preview) preview.scope = [rail,plane].filter(c => c.value).map(c => c.selectedOptions[0].text).join(" · ");
+      renderPathPreview(previewBox,preview);
+      detail.classList.toggle("routeActive",!!preview);
+      for (const side of ["A","B"]) detail.classList.toggle("over"+side,
+        !!preview?.loads?.some(p => p.plane === side && p.ratio>1));
+      if (interactive) {
+        if (select.value) choose("");
+        else {
+          drawMaps();
+          revealPath();
+        }
+      }
+    }
+    previewBox.onclick = e => {
+      if (e.target.closest("#clearPreview")) previewChanged(null,true);
+    };
+    let showNetworks = mountRailNetworks($("#wires"), inScope, previewChanged);
     const query = new URLSearchParams(location.search);
     const envSelector = $("#environment");
     const isFullscreen = () => document.fullscreenElement === canvas || canvas.classList.contains("expanded");
     const rail = $("#rail"), plane = $("#plane");
-    const railOptions = rail.innerHTML, planeOptions = plane.innerHTML;
+    // Store the native id separately: cabling and route calculations still
+    // use R0..R7 and A/B, while each option belongs to a particular Pod.
+    function addScopeOption(control, pod, id, label, multiple) {
+      const option = new Option(label, multiple ? JSON.stringify([pod,id]) : id);
+      option.dataset.pod = pod;
+      option.dataset.id = id;
+      control.add(option);
+    }
+    const selection = control => control.selectedOptions[0]?.dataset || {};
+    function filterScope() {
+      const r = selection(rail), p = selection(plane);
+      const pod = r.pod || p.pod;
+      const dualPod = dualPlanePod(pod) ? pod : "";
+      return {pod, dualPod, railID:r.id || "", side:p.id || ""};
+    }
+    let deviceScope, hasPods;
     let observedHere, activeSwitches, compactNodes, changedInFullscreen = false;
     function scopeControls() {
       observedHere = observed.filter(([a,b]) => inScope(a.name) && inScope(b.name));
       activeSwitches = switches.filter(d => inScope(d.Name));
       // Keep small 3D scenes fully visible, fold large server grids.
       compactNodes = hosts.filter(h => inScope(h.Name)).length > 128;
+      deviceScope = JSON.stringify(["",""]);
       select.innerHTML = `<option value="">${tr("全部设备", "All devices")}</option>` + deviceOptions();
-      plane.innerHTML = planeOptions;
-      rail.innerHTML = railOptions;
-      for (const opt of [...plane.options])
-        if (opt.value && !activeSwitches.some(d=>d.Plane===opt.value)) opt.remove();
-      for (const opt of [...rail.options])
-        if (opt.value && !activeSwitches.some(d=>served.get(d.Name).has(opt.value))) opt.remove();
+      rail.length = plane.length = 1;
+      const local = activeSwitches.filter(s => s.Role !== "core");
+      const pods = [...new Set(local.map(s => s.Pod || ""))].sort();
+      hasPods = pods.some(Boolean);
+      for (const pod of pods) {
+        const here = local.filter(s => (s.Pod || "") === pod);
+        const prefix = pod && pods.length === 1 && /^pod-(hpn|rail|roft)-01$/.test(pod) ? "pod-01" : pod;
+        const ids = new Set(here.flatMap(s => [...served.get(s.Name)]));
+        for (const r of rails) if (ids.has(r))
+          addScopeOption(rail,pod,r,pod ? podRailName(prefix,r) : "Rail "+r,pods.length > 1);
+        for (const side of planes) if (here.some(s => s.Plane === side))
+          addScopeOption(plane,pod,side,pod ? podPlaneName(prefix,side) : tr("平面 ","Plane ")+side,pods.length > 1);
+      }
       rail.hidden = plane.hidden = $(".roleKey").hidden = !activeSwitches.length;
     }
     scopeControls();
@@ -1476,7 +1583,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       selectedEnv = event.detail;
       members = selectedEnv && new Set(selectedEnv.Members);
       $("#railNetworks")?.remove();
-      showNetworks = mountRailNetworks($("#wires"), inScope);
+      previewChanged(null,false);
+      showNetworks = mountRailNetworks($("#wires"), inScope, previewChanged);
       changedInFullscreen = true;
       expanded = preferences.expanded === true;
       traceEvent = null;
@@ -1609,6 +1717,15 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         width = Math.max(width, w);
       }
       detail.style.width = width + "px";
+    }
+    function revealPath() {
+      if (!preview?.scope) return;
+      const source = detail.querySelector('[data-route-role="source"],[data-route-role="both"]');
+      if (!source) return;
+      const box = source.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+      const shift = (start,end,size) => start < 0 ? start-12 : end > size ? end-size+12 : 0;
+      viewport.scrollBy(shift(box.left-frame.left,box.right-frame.left,viewport.clientWidth),
+        shift(box.top-frame.top,box.bottom-frame.top,viewport.clientHeight));
     }
     function fitDevices() {
       if (spatial) {
@@ -1756,13 +1873,28 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       const n = select.value;
       const node = isolated.get(n);
       const rows = [];
-      const showObserved = !$("#rail").value && !$("#plane").value && !(focusPort && traceEvent);
-      const visible = (s) => inScope(s.Name) &&
-        (!$("#rail").value ||
-          (s.Rail
-            ? s.Rail === $("#rail").value
-            : served.get(s.Name).has($("#rail").value))) &&
-        (!$("#plane").value || $("#plane").value === s.Plane || sharedCore(s));
+      const {pod, dualPod, railID, side} = filterScope();
+      const showObserved = !railID && !side && !(focusPort && traceEvent);
+      // Core switches have no Pod. Include only those reached by a
+      // matching local Spine, never the other Pod's side of the Core.
+      const localSwitch = s => inScope(s.Name) && (!pod || s.Pod === pod) &&
+        (!railID || served.get(s.Name).has(railID)) && (!side || s.Plane === side);
+      const visible = s => {
+        if (s.Leaf) return inScope(s.Name) && (!railID || s.Rail === railID) && localSwitch(byName.get(s.Leaf));
+        if (s.Role !== "core" || !pod) return localSwitch(s) || (sharedCore(s) && inScope(s.Name) &&
+          (!railID || served.get(s.Name).has(railID)));
+        return inScope(s.Name) && connections.get(s.Name).some(([,peer]) => localSwitch(byName.get(peer)));
+      };
+      const visibleAccess = access.filter(visible);
+      const visibleHosts = new Set(visibleAccess.map(c => c.Name));
+      const scopeKey = JSON.stringify([rail.value,plane.value]);
+      if (deviceScope !== scopeKey) {
+        deviceScope = scopeKey;
+        const allowed = name => inScope(name) && (!pod || visibleHosts.has(name) ||
+          (byName.has(name) && visible(byName.get(name))));
+        select.innerHTML = `<option value="">${tr("全部设备", "All devices")}</option>` + deviceOptions(allowed);
+        select.value = n;
+      }
       const endpoints = n ? devicePorts(n, visible).filter(e=>inScope(e.target)) : [];
       if (n && showObserved) for (const [a,b,oneWay] of observedHere) {
         const [self,peer] = a.name === n ? [a,b] : [b,a];
@@ -1839,7 +1971,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         if (n && ![a,b].some(e=>e.name===n && (!focusPort || e.port===focusPort))) continue;
         rows.push([defaultPlaneLabel,lldpType(oneWay),deviceCell(a.name),portCell(a.name,a.port),deviceCell(b.name),portCell(b.name,b.port)]);
       }
-      for (const u of uplinks.filter((u) => visible(byName.get(u.Leaf)) && inScope(u.Spine)))
+      for (const u of uplinks.filter((u) => visible(byName.get(u.Leaf)) && visible(byName.get(u.Spine))))
         if (trace ? trace.links.has(cableKey(u)) : matchesUplink(u, n, focusPort))
           rows.push([
             domain(byName.get(u.Leaf)),
@@ -1854,8 +1986,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
             deviceCell(u.Spine),
             portHTML(switchPort(u.Spine, u.SpinePort)),
           ]);
-      const visibleAccess = access.filter(c => visible(c) && inScope(c.Leaf));
-      showNetworks(visibleAccess, n);
+      showNetworks(visibleAccess, n, visible);
       for (const c of visibleAccess)
         if (trace ? trace.links.has(cableKey(c)) : matchesAccess(c, n, focusPort))
           rows.push([
@@ -1896,8 +2027,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         if (selectedEnv && group.ID !== selectedEnv.ID) continue;
         const contains = name => !group.set || group.set.has(name);
         if (n && !node && !contains(n)) continue;
-        const envSwitches = switches.filter(d=>contains(d.Name));
-        const envPlanes = list.filter(p=>envSwitches.some(d=>d.Plane===p && visible(d)));
+        const envSwitches = activeSwitches.filter(d=>contains(d.Name) && visible(d));
+        const envPlanes = list.filter(p=>envSwitches.some(d=>d.Plane===p));
         const cables = showObserved ? group.cables : [];
         if (!cables.length && !envPlanes.length && !(showObserved && group.Label)) continue;
         if (group.Label && showObserved) {
@@ -1906,13 +2037,13 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         }
         if (spatial) continue;
         for (const p of envPlanes) {
-          const ids = planeRails(p, rail.value);
+          const ids = planeRails(p, railID);
           planeEntries.set(p, ids.map(id => "R"+id).join(" "));
         }
         if (cables.length) diagrams.push(stretch => observedMap(cables,assets,n,focusPort,vertical,stretch,nodeGroups.membership));
-        const subset = {Switches:envSwitches,Hosts:hosts.filter(h=>contains(h.Name)),Uplinks:uplinks.filter(u=>contains(u.Leaf))};
+        const subset = {dualPod,Switches:envSwitches,Hosts:hosts.filter(h=>contains(h.Name)),Uplinks:uplinks.filter(u=>contains(u.Leaf))};
         for (let i=0;i<envPlanes.length;i+=2)
-          diagrams.push(stretch => cableMap(n,rail.value,envPlanes.slice(i,i+2),expandAll(),vertical,focusPort,trace,subset,assets,stretch,nodeGroups.membership));
+          diagrams.push(stretch => cableMap(n,railID,envPlanes.slice(i,i+2),expandAll(),vertical,focusPort,trace,subset,assets,stretch,nodeGroups.membership,preview));
       }
       if (!spatial && showObserved && !selectedEnv && ungrouped.length &&
           (!n || node || ungrouped.some(([a,b]) => a.name === n || b.name === n)))
@@ -1930,12 +2061,12 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         // neighbor has just one position across all visible environments.
         const scope = {
           Switches: activeSwitches.filter(visible),
-          Hosts: hosts.filter(h => inScope(h.Name)),
-          compactNodes,
+          Hosts: hosts.filter(h => inScope(h.Name) && (!pod || visibleHosts.has(h.Name))),
+          compactNodes, dualPod,
           Uplinks: uplinks,
-          Devices: devices.filter(d => inScope(d.Name) && (showObserved || d.Driver.startsWith("linux"))),
+          Devices: devices.filter(d => inScope(d.Name) && (showObserved || (d.Driver.startsWith("linux") && (!pod || visibleHosts.has(d.Name))))),
         };
-        const layout = spatialLayout(scope, rail.value, spatialExpanded,
+        const layout = spatialLayout(scope, railID, spatialExpanded,
           showObserved ? observedHere : [], assets, groupByName, nodeGroups.membership, vertical);
         for (const [p, count] of layout.planeCounts)
           planeEntries.set(p, count + (p === null ? tr(" 台交换机", " switches") : " Leaf"));
@@ -1945,7 +2076,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         $("#toSwitches").textContent = tr("交换机", "Switches") + (vertical ? " ↑" : " ←");
         $("#toNodes").textContent = "Node · " + layout.servers.length + (vertical ? " ↓" : " →");
         if (layout.nodes.length || layout.servers.length)
-          diagrams.push(() => spatialMap(layout, Number(yaw.value), n, focusPort, trace));
+          diagrams.push(() => spatialMap(layout, Number(yaw.value), n, focusPort, trace, preview));
       }
       viewport.hidden = !diagrams.length && !!cards;
       const url = new URL(location.href);
@@ -1956,6 +2087,19 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       if (!keepZoom) scale = layerScale;
       drawMaps();
       if (!planeEntries.has(null) && detail.querySelector(".cable.observed")) planeEntries.set(null, "");
+      const local = new Map();
+      for (const sw of activeSwitches) {
+        if (sw.Role !== "leaf" || !visible(sw) || !sw.Pod ||
+            !(plan.DualPlaneRails || plan.DualPlanePods?.includes(sw.Pod))) continue;
+        const id = podPlaneName(sw.Pod,sw.Plane);
+        local.set(id,(local.get(id) || 0)+1);
+      }
+      if (local.size && activeSwitches.some(s => s.Role === "core") &&
+          activeSwitches.every(s => s.Role === "core" || plan.DualPlaneRails || plan.DualPlanePods?.includes(s.Pod))) {
+        for (const side of planes) planeEntries.delete(side);
+        for (const [name,count] of [...local].sort(([a],[b]) => a.localeCompare(b)))
+          planeEntries.set(name, count + " Leaf");
+      }
       $("#planeLegend").innerHTML = planeLegend(planeEntries);
       $("#topologyLegend").innerHTML = topologyLegend(detail, waiting.length > 0);
       $("#orientation").textContent = vertical
@@ -2012,17 +2156,21 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         if (zoom === "fit") fitDevices();
         else if (Number.isFinite(zoom) && zoom > 0 && zoom <= 3) resize(zoom);
       }
+      revealPath();
     }
     function choose(n, port = "", keepZoom = false) {
       focusPort = port;
+      if (n) previewChanged(null,false);
       if (isolated.has(n) || extra.has(n)) {
         $("#rail").value = "";
         $("#plane").value = "";
       }
       const sw = byName.get(n);
-      if (sw && !served.get(sw.Name).has($("#rail").value))
-        $("#rail").value = "";
-      if (sw && $("#plane").value && !(spatial && sharedCore(sw))) $("#plane").value = sw.Plane;
+      const {pod, railID} = filterScope();
+      if (sw && !pod) {
+        if (!served.get(sw.Name).has(railID)) rail.value = "";
+        if (plane.value && !sharedCore(sw)) plane.value = sw.Plane;
+      }
       select.value = n;
       const url = new URL("/topology",location.href);
       if (n) url.searchParams.set("device",n);
@@ -2032,20 +2180,29 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       render(keepZoom);
     }
     select.onchange = () => choose(select.value);
-    $("#rail").onchange = () => {
-      groupedRail = false;
-      if ($("#rail").value) {
-        const ps = new Set(access.filter(c => c.Rail === rail.value && inScope(c.Leaf)).map(c => c.Plane));
-        $("#plane").value = ps.size === 1 ? [...ps][0] : "";
-      } else $("#plane").value = "";
+    function changeFilter(changed, other) {
+      const next = selection(changed), previous = selection(other);
+      if (next.id && previous.id) {
+        const {railID,side} = filterScope();
+        if (next.pod !== previous.pod || !access.some(c => inScope(c.Leaf) &&
+            podOf(c) === next.pod && c.Rail === railID && c.Plane === side)) other.value = "";
+      }
+      // Inventories without Pod boundaries retain the legacy auto-selection.
+      if (changed === rail && !hasPods) {
+        const ps = new Set(access.filter(c => c.Rail === next.id && inScope(c.Leaf)).map(c => c.Plane));
+        plane.value = ps.size === 1 ? [...ps][0] : "";
+      }
+      // The next render computes the path from the newly filtered endpoints.
+      previewEnabled = !!filterScope().dualPod;
       choose("");
+    }
+    rail.onchange = () => {
+      groupedRail = !!filterScope().dualPod && !expanded;
+      changeFilter(rail,plane);
     };
-    $("#plane").onchange = () => {
-      if (!railPlane.get($("#rail").value)?.has($("#plane").value))
-        $("#rail").value = "";
-      choose("");
-    };
+    plane.onchange = () => changeFilter(plane,rail);
     $("#reset").onclick = () => {
+      previewChanged(null,false);
       $("#rail").value = "";
       $("#plane").value = "";
       if ($("#vlanOutage")) $("#vlanOutage").value = "";
@@ -2329,7 +2486,7 @@ function planeRails(plane, rail) {
   return rails.filter(r => railPlane.get(r).has(plane) && (!rail || rail === r));
 }
 
-function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, plan, assets, stretch, nodeGroups) {
+function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, plan, assets, stretch, nodeGroups, preview) {
   const expanded = expandAll || !!focus;
   // A single server can expose all its rails in one view, even on a large fabric.
   const selectedHost = trace || expandAll ? undefined : plan.Hosts.find((h) => h.Name === focus);
@@ -2386,14 +2543,15 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       ["core", "spine", "leaf"].map((role) => layer(role, p).length),
     ),
   );
-  const hostRows = groups.flatMap(items => {
+  const foldedRows = groups.flatMap(items => {
     const group = nodeGroups.get(items[0].Name);
     return (group?.open ?? expanded) ? items.map(h => [h]) : [items];
   });
+  const hostRows = foldedRows.flatMap(items => previewGroups(items,preview,h => h.Name));
   const count = Math.max(switchCount, hostRows.length);
   const railPorts = rail && (expanded || hostRows.length > groups.length) ? hosts.reduce((n, h) => Math.max(n, h.Connections.length), 0) : 0;
   const groupable = groups.length < hosts.length || count > columns;
-  const overview = !expanded && hostRows.length === groups.length && count > columns;
+  const overview = !expanded && foldedRows.length === groups.length && count > columns;
   const singlePlane = planes.length === 1;
   const coreGap = (vertical ? 234 : 106) * stretch;
   const before = layer("core", left).length ? coreGap : 0;
@@ -2403,7 +2561,12 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
   const bridges = switches.filter(sharedCore);
   const bridgeSpace = bridges.length * (vertical ? 100 : 170);
   // Keep each folded Node group independently clickable in large overviews.
-  const slots = overview ? Math.max(columns, hostRows.length) : count;
+  const paired = !plan.dualPod && switches.some(s => s.Role === "core") &&
+    switches.filter(s => s.Role === "leaf").every(s => dualPlanePod(s.Pod));
+  // Reserve a separate row for each Pod's copy of the same rail.
+  const railRows = paired ? Math.max(...planes.map(p => new Set(layer("leaf",p)
+    .flatMap(s => [...served.get(s.Name)].map(id => podRailName(s.Pod,id)))).size)) : 0;
+  const slots = overview ? Math.max(columns, hostRows.length, railRows) : count;
   const width = vertical ? 1200 * stretch : bridgeSpace + (overview && slots === columns ? 1200 : Math.max(1200, 120 + slots * 155));
   const height = vertical
     ? bridgeSpace + Math.max(
@@ -2506,10 +2669,10 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
     const pos = { x, y, h: vertical ? w : h, span: vertical ? h : w, name: deviceLabel(caption(items)) };
     for (const item of items) location.set(item.Name, pos);
     const group = y === hostLayer && nodeGroups.get(chosen.Name);
-    const summary = group && !group.open && items.length === group.names.length;
+    const summary = group && !group.open && items.length > 1;
     [x, y] = point(x, y);
     boxes +=
-      `<g opacity="${muted ? 0.52 : 1}"><a${group ? ' data-node-start="'+group.id+'"' : ""}${summary ? ' data-node-group="'+group.id+'"' : ""} href="/topology?device=${encodeURIComponent(chosen.Name)}"${active ? ' data-focus="true"' : ""}><title>${esc(title)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="7" fill="${active ? "#244663" : "#171e26"}" stroke="${color}" stroke-width="${active ? 2 : 1}"/></a>` +
+      `<g data-route-role="${preview?.role(items.map(i=>i.Name)) || ""}" opacity="${muted ? 0.52 : 1}"><a${group ? ' data-node-start="'+group.id+'"' : ""}${summary ? ' data-node-group="'+group.id+'"' : ""} href="/topology?device=${encodeURIComponent(chosen.Name)}"${active ? ' data-focus="true"' : ""}><title>${esc(title)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="7" fill="${active ? "#244663" : "#171e26"}" stroke="${color}" stroke-width="${active ? 2 : 1}"/></a>` +
       lines
         .map((t, i) => nicLink(nicDevice, nicNames[i-1], label(
             x,
@@ -2541,7 +2704,8 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
         sp = role !== "leaf",
         y = role === "core" ? sy + (upper ? -coreGap : coreGap) : sp ? sy : ly;
       const { code, name } = topologyRoles[role];
-      const text = `${code} · ${name} · ${list.length}`;
+      const scope = plan.dualPod && role !== "core" ? podPlaneName(plan.dualPod,p) : "";
+      const text = `${scope || code} · ${name} · ${list.length}`;
       backdrop += vertical
         ? label(y, 60, text, "#afbbc9", 13)
         : label(56, y + 4, text, "#afbbc9");
@@ -2565,19 +2729,21 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
         }
         return [...groups.values()];
       });
+      if (paired && role !== "core") byPod.sort((a,b) => a[0].Pod.localeCompare(b[0].Pod));
       const row = sp ? byPod : splitLeafBatches(byPod, spineCount);
       row.forEach((items, i) => {
         const name = items[0].Name;
         const lanes = [...served.get(name)].filter((r) => ids.includes(r));
-        const railID =
-          !sp && rails.length > 2 && lanes.length === 1 ? "R" + lanes[0] : "";
+        const railID = !sp && rails.length > 2 && lanes.length === 1 ? "R"+lanes[0] : "";
+        const local = paired && role !== "core" ? podPlaneName(items[0].Pod,p) : "";
         const lines = [
           railID && items.length > 1
             ? railID + " · " + items.length + " Leaf"
             : (railID ? railID + " · " : "") + deviceLabel(shorten(caption(items), railID ? 10 : 15)),
         ];
-        if (items.length > 1 && railID) lines.push(deviceLabel(caption(items)));
-        else if (items.length > 1)
+        if (local) lines.unshift(local);
+        if (items.length > 1 && railID && !local) lines.push(deviceLabel(caption(items)));
+        else if (items.length > 1 && !railID)
           lines.push(
             items.length +
               tr(" 台 · ", " × ") +
@@ -2587,7 +2753,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
               ) +
               tr(" 口", " ports"),
           );
-        else if (!sp) {
+        else if (!sp && items.length === 1) {
           const up = ranges(
             name,
             uplinks.filter((u) => u.Leaf === name).map((u) => u.LeafPort),
@@ -2615,7 +2781,8 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
     }
   }
   const focusLabel = focusHost && deviceLabel(focus) + " · " + hcaPorts(hcas.summary([selectedHost]));
-  const hostLabel = topologyRoles.node.code + " · " + tr("服务器", "Servers");
+  const hostLabel = (plan.dualPod && rail ? podRailName(plan.dualPod,rail) : topologyRoles.node.code)
+    + " · " + tr("服务器", "Servers");
   backdrop += vertical
     ? label(
         hostLayer,
@@ -2714,21 +2881,21 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
   // Give each cable a separate slot on both device edges. Ordering slots by
   // peer position keeps parallel links in the same order at both ends.
   const bundles = new Map(), wires = [];
-  function wire(a, b, plane, kind, tip, hot) {
+  function wire(a, b, plane, kind, tip, hot, path) {
     if (overview) {
       const key = [a.x, a.y, b.x, b.y].join("/");
       const bundle = bundles.get(key);
-      if (bundle) bundle.count++;
-      else bundles.set(key, { a, b, plane, kind, count: 1 });
+      if (bundle) { bundle.count++; bundle.path ||= path; }
+      else bundles.set(key, { a, b, plane, kind, count: 1, path });
       return;
     }
-    const line = { a, b, plane, kind, tip, hot, x: a.x, end: b.x };
+    const line = { a, b, plane, kind, tip, hot, path, x: a.x, end: b.x };
     wires.push(line);
     const sides = a.y < b.y ? ["right", "left"] : ["left", "right"];
     (a[sides[0]] ??= []).push(line);
     (b[sides[1]] ??= []).push(line);
   }
-  function draw({a, b, plane, kind, tip, hot, x, end}) {
+  function draw({a, b, plane, kind, tip, hot, x, end, path:previewLink}) {
     const dir = Math.sign(b.y - a.y),
       y = a.y + (dir * a.h) / 2,
       to = b.y - (dir * b.h) / 2,
@@ -2762,8 +2929,8 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
     const curve = a.shared
       ? `Q${point(x, b.y)} ${point(b.x - b.span / 2, b.y)}`
       : `C${point(x, mid)} ${point(end, mid)} ${point(end, to)}`;
-    const path = `<path class="cable ${kind}${mark}" d="M${point(x, y)} ${curve}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
-    if (hot) bright += path;
+    const path = `<path class="cable ${kind}${mark}${previewLink ? " routeLink route"+plane : ""}" d="M${point(x, y)} ${curve}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
+    if (hot || previewLink) bright += path;
     else normal += path;
   }
   for (const u of uplinks) {
@@ -2774,7 +2941,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       "uplink",
       endpointLabel(u.Spine, switchPort(u.Spine, u.SpinePort)) +
         " ↔ " + endpointLabel(u.Leaf, switchPort(u.Leaf, u.LeafPort)),
-      highlighted(u),
+      highlighted(u), preview?.matches(u),
     );
   }
   for (const c of access) {
@@ -2786,7 +2953,7 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
       c.Plane,
       "access",
       [tip, bondLabel(c), "R" + c.Rail, plannedAddress(c)].filter(Boolean).join(" · "),
-      hotAccess(c),
+      hotAccess(c), preview?.matches(c),
     );
   }
   for (const box of new Set(location.values())) {
@@ -2801,9 +2968,9 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
     }
   }
   for (const line of wires) draw(line);
-  for (const { a, b, plane, kind, count } of bundles.values()) {
+  for (const { a, b, plane, kind, count, path } of bundles.values()) {
     const tip = a.name + " ↔ " + b.name + " · " + count + tr(" 条物理链路", " physical links");
-    draw({ a, b, plane, kind, tip, x: a.x, end: b.x });
+    draw({ a, b, plane, kind, tip, path, x: a.x, end: b.x });
   }
   const hint = focusHost
     ? tr(

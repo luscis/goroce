@@ -93,7 +93,8 @@ def generate(directory):
     for name, sw in sorted(switches.items()):
         role = sw["role"]
         require(sessions[name] == {"core": 512, "spine": 64, "leaf": 32}[role], name)
-        devices.append([name, short(name), role, sw.get("pod", "跨 Pod"), sw["plane"],
+        devices.append([name, short(name), role, sw.get("pod", "跨 Pod"),
+                        ("Core " if role == "core" else f'POD{int(sw["pod"][-2:])}-') + sw["plane"],
                         sw["ports"], asns[name], sessions[name]])
         if name in nets:
             n = nets[name]
@@ -150,7 +151,9 @@ def generate(directory):
 def write(path, hashes, sheets, csv_dir):
     info = [
         ["规划版本", "8083 · GoRoCE · 每 Pod 128 台八卡服务器，1,024 张 HCA，双 Pod 共 2,048 张"],
-        ["跨 Pod 边界", "主机只接本 Pod 的 Leaf。跨 Pod 必经同平面 Core，所有 Core 隔离后两 Pod 之间不可达。"],
+        ["四个平面", "POD1-A、POD1-B、POD2-A、POD2-B。每平面 32 台 Leaf 和 32 台 Spine。"],
+        ["跨轨边界", "仅在端节点内部完成数据搬运。每段网络传输都使用同一轨道，禁止 VRF 互通。"],
+        ["跨 Pod 边界", "主机只接本 Pod 的 Leaf。跨 Pod 必经同侧 Core，所有 Core 隔离后两 Pod 之间不可达。"],
         ["来源", "examples/ai-topologies.py --showcase，以下为各输入文件 SHA-256"],
         *hashes.items(),
         ["设备", "按 8083 名称查独立清单短名、ASN 和本机预期会话数。Core 跨 Pod。"],

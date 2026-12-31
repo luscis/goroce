@@ -45,6 +45,33 @@ To reproduce the screenshot, stop the demo and load the [32-server plan](example
 ./goroce serve -inventory examples/lab-32x16.yaml -db goroce-lab.db
 ```
 
+## Compare AI training and inference networks
+
+Use the binary built above and Python 3.9 or later to generate [four example fabrics](examples/ai-topologies.md). Each Pod has 128 servers with eight physical HCAs each, for a total of 1,024 HCAs per Pod. A dual-port card counts once.
+
+| Model | Pods | Physical HCAs | Connectivity |
+| --- | ---: | ---: | --- |
+| GoRoCE | 2 | 2,048 | Each Pod has its own A and B planes. Inter-Pod paths traverse a Core on the same side. |
+| HPN | 1 | 1,024 | Dual ports connect to separate Leaves. Simulate service /32 route withdrawal and neighbor takeover. |
+| ROFT | 1 | 1,024 | One plane with a VLAN per Leaf. Spines route between Leaves. |
+| Rail-only | 1 | 1,024 | One dedicated switch per rail provides direct Layer 2 connectivity. |
+
+```sh
+mkdir -p build/ai-topologies
+python3 examples/ai-topologies.py --showcase > build/ai-topologies/showcase.yaml
+./goroce check -inventory build/ai-topologies/showcase.yaml
+./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \
+  -port 18086 -db build/ai-topologies/showcase.db -token-file build/ai-topologies/showcase.token
+```
+
+Sign in to the [local console](http://127.0.0.1:18086/login), select the GoRoCE environment and open **Topology**. **Z identifies a Pod, P a plane and R a rail.** The overview groups Z1-PA and Z1-PB under Z1, and Z2-PA and Z2-PB under Z2.
+
+1. Select `Z2-R0` to see rail 0 on servers 129–256. Both the 2D and 3D views highlight the path between the selected servers. Select `Z2-PA` to isolate side A.
+2. Click **Reset**, set the source to `NODE-HA-001` and click **Select remote Pod**. The destination changes to `NODE-HA-129`. Inspect the same-rail paths through the Core tier and the estimated one-way inter-Pod capacity.
+3. Under **Simulate outage**, choose `Z1-PA`. Inter-Pod traffic shifts to side B while Z2 can still use side A locally. Traffic changes rails only inside an endpoint.
+
+The simulation uses the plan and leaves devices unchanged. See the [topology generator](examples/topology-tool.md), [route audit](docs/goroce-route-audit.md), [deployment guide](docs/goroce-deployment.md), [IP plan](docs/goroce-address-plan.md), [VLAN guide](docs/goroce-vlan.md), [BGP guide](docs/goroce-bgp.md) and [port workbook](docs/goroce-deployment.xlsx) in Chinese.
+
 ## Connect devices and discover the topology
 
 Stop the demo and start discovery with a separate database. Use `-discover` to infer the topology from device snapshots. It cannot be combined with `-inventory`, which loads a plan.

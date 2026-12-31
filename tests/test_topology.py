@@ -53,6 +53,8 @@ class TopologyTest(unittest.TestCase):
     def test_goroce(self):
         dest, report = self.plan("GoRoCE", "--nodes", "256")
         self.assertEqual(report["model"], "GoRoCE")
+        self.assertEqual((report["planes"], report["planes_per_pod"]), (4, 2))
+        self.assertEqual(report["pod_planes"], ["POD1-A", "POD1-B", "POD2-A", "POD2-B"])
         self.assertEqual(report["host_prefixes"], 2048)
         self.assertEqual(report["host_route_origins"], 4096)
         self.assertEqual((dest/"plan.yaml").read_bytes(), (ROOT/"examples/goroce.yaml").read_bytes())

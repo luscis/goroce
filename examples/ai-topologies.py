@@ -380,7 +380,9 @@ def audit(cfg, peers, cables, pairs, physical):
 
     access = cfg.nodes//cfg.pods*cfg.rails*cfg.access_rate
     report = dict(model="GoRoCE" if cfg.cores else cfg.model, nodes=cfg.nodes, hcas=cfg.nodes*cfg.rails,
-                  hcas_per_node=cfg.rails, pods=cfg.pods, planes=cfg.planes,
+                  hcas_per_node=cfg.rails, pods=cfg.pods, planes=scale,
+                  planes_per_pod=cfg.planes,
+                  pod_planes=[f"POD{p+1}-{side}" for p in range(cfg.pods) for side in "AB"[:cfg.planes]],
                   switches=dict(leaf=scale*cfg.leaves, spine=scale*cfg.spines,
                                 core=cfg.planes*cfg.cores),
                   links={k: counts[k] for k in ("access", "leaf-spine", "spine-core")},
@@ -470,10 +472,11 @@ def custom(args):
         print(f"Leaf {sw['leaf']} · Spine {sw['spine']} · Core {sw['core']} · "
               f"VLAN {report['vlan_count']} · eBGP {report['bgp_sessions']} · 物理链路 {len(cables)-1}")
         if cfg.cores:
+            print("Pod 平面 · " + " / ".join(report["pod_planes"]))
             bw = report["core_egress_gbps"]
             print(f"跨 Pod 单向出口 {bw['both_planes']/1000:g} Tb/s · "
                   f"单 Core 故障 {bw['total_after_core_loss']/1000:g} Tb/s · "
-                  f"整平面故障 {bw['total_after_plane_loss']/1000:g} Tb/s")
+                  f"单个 Pod 平面故障 {bw['total_after_plane_loss']/1000:g} Tb/s")
         for warning in report["warnings"]:
             print("提示 · "+warning)
         if not args.check_only:

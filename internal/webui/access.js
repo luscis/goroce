@@ -80,8 +80,8 @@ const account = (() => {
       [
         tr("轨道与平面", "Rails and planes"),
         tr(
-          `${rails.length} 条轨道 · ${planes.length} 个平面`,
-          `${rails.length} rails · ${planes.length} planes`,
+          `${rails.length} 条轨道 · ${physicalPlaneCount()} 个平面`,
+          `${rails.length} rails · ${physicalPlaneCount()} planes`,
         ),
       ],
       [tr("构建环境", "Build"), buildInfo],

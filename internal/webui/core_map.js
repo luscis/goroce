@@ -23,7 +23,7 @@ function splitLeafBatches(batches, spineCount) {
 // Build one scene for the selected scope. A shared Core or server appears
 // once even when it has links to multiple planes or LLDP-only devices.
 function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, nodeGroups, vertical) {
-  const {Switches, Hosts, Uplinks, Devices, compactNodes} = scope;
+  const {Switches, Hosts, Uplinks, Devices, compactNodes, dualPod} = scope;
   const nodes = [], byDevice = new Map(), planeCounts = new Map();
   const servers = Hosts.map(host => ({host, ports:[]}));
   const known = new Set([...Switches, ...Hosts].map(d => d.Name));
@@ -34,11 +34,19 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
     else other.push({Name:device.Name, Role:displaySwitchRole(device.Name)});
   }
   const shared = Switches.filter(sharedCore);
-  const pods = [...new Set(Switches.map(s => s.Pod).filter(Boolean))].sort();
-  const podPrefix = item => pods.length > 1 && item.Pod ? "P"+(pods.indexOf(item.Pod)+1)+" · " : "";
-  const domains = [...new Set(Switches.filter(s => !sharedCore(s)).map(s => s.Plane))].sort();
-  // Name-based tiers affect placement only. Keep these devices unassigned.
-  if (other.length) domains.push(null);
+  const local = Switches.filter(s => s.Role !== "core");
+  const pods = [...new Set(local.map(s => s.Pod).filter(Boolean))].sort();
+  const paired = pods.length > 1 && local.every(s => dualPlanePod(s.Pod)) && !other.length;
+  const scoped = paired || dualPod;
+  const podPrefix = item => scoped ? podPlaneName(item.Pod,item.Plane)+" · " :
+    pods.length > 1 && item.Pod ? podName(item.Pod)+" · " : "";
+  const sides = [...new Set(Switches.filter(s => !sharedCore(s)).map(s => s.Plane))].sort();
+  // Place the two local planes together. Each side's Core remains a
+  // single physical tier with links to both Pods.
+  const domains = paired ? pods.flatMap(pod => sides.filter(plane =>
+    local.some(s => s.Pod === pod && s.Plane === plane)).map(plane => ({pod,plane})))
+    : sides.map(plane => ({plane}));
+  if (other.length) domains.push({plane:null});
   const width = Math.max(1200, 600*domains.length);
   const center = (i, count, span) => ((i + .5) / count - .5) * span;
   const columns = domains.length === 1 ? 8 : 4;
@@ -59,11 +67,15 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
   }
   switchesAt(shared, 0, 0, shared.length <= 2 ? 660 : 1100, 4, "#f6b94c");
   const sharedRows = rows[0];
-  for (const [index, plane] of domains.entries()) {
+  if (paired) sides.forEach((side,i) => {
+    const cores = Switches.filter(s => s.Role === "core" && !sharedCore(s) && s.Plane === side);
+    switchesAt(cores,0,center(i,sides.length,width-40),(width-40)/sides.length,4,planeColor(side),sharedRows);
+  });
+  for (const [index, {plane,pod}] of domains.entries()) {
     const x = center(index, domains.length, width-40);
     const span = domains.length === 1 ? 1100 : 544;
     const color = planeColor(plane);
-    const here = plane === null ? other : Switches.filter(s => s.Plane === plane);
+    const here = plane === null ? other : Switches.filter(s => s.Plane === plane && (!pod || s.Pod === pod));
     const perRow = columns/2;
     switchesAt(here.filter(s => s.Role === "core"), 0, x, span, perRow, plane === null ? "#f6b94c" : color, sharedRows);
     const spines = here.filter(s => s.Role === "spine");
@@ -109,8 +121,8 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
         const lane = laneOf(items[0]);
         const split = lane && env.rails.get(lane).length > items.length;
         ordinal.set(lane, (ordinal.get(lane) || 0) + 1);
-        const label = podPrefix(items[0]) + "R" + lane + (split ? "·" + ordinal.get(lane) : "");
-        if (expanded && env.rails.size === 1)
+        const label = (scoped ? "" : podPrefix(items[0])) + "R" + lane + (split ? "·" + ordinal.get(lane) : "");
+        if ((expanded || (dualPod && rail)) && env.rails.size === 1)
           for (const item of items) display.push({lane, items:[item]});
         else display.push({lane, items, label});
       }
@@ -135,7 +147,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
       });
       first += expanded ? Math.max(...row.map(g=>g.items.length)) : 1;
     }
-    planeCounts.set(plane, plane === null ? here.length : leaves.length);
+    planeCounts.set(plane, (planeCounts.get(plane) || 0) + (plane === null ? here.length : leaves.length));
   }
   for (const u of Uplinks) {
     const from = byDevice.get(u.Spine), to = byDevice.get(u.Leaf);
@@ -149,7 +161,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
       .map(c => ({...c, Name:host.Name}));
   }
   // Reserve only the tiers present, including in Leaf-only fabrics.
-  const step = vertical ? [156, 156, 116] : [245, 230, 174];
+  const step = vertical ? [156, 156, scoped ? 146 : 116] : [245, 230, 174];
   let top = vertical ? (rows[0] > sharedRows || shared.length > 2 ? 146 : 126) : 184;
   const levels = rows.map((count, level) => {
     const y = top;
@@ -171,19 +183,36 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
     } else tiles.push({group, members:[server]});
   }
   for (const tile of tiles) tile.hca = hcas.summary(tile.members.map(m => m.host));
-  return {nodes, planeCounts, servers, tiles, byDevice, expanded, groupable, compactNodes, width, levels,
-    inventory, vertical, step, bandY:nodes.length ? top : 0, observed};
+  // Align each Pod's servers under its own pair of planes, even when a
+  // second row is needed. Unassigned devices retain the shared grid.
+  const partitions = new Map(paired ? pods.map(pod => [pod,[]]) : []);
+  if (paired) for (const tile of tiles) {
+    const pod = byName.get(tile.members[0].ports[0]?.Leaf)?.Pod;
+    if (!partitions.has(pod)) {
+      partitions.clear();
+      break;
+    }
+    partitions.get(pod).push(tile);
+  }
+  return {nodes, planeCounts, servers, tiles, byDevice, expanded, groupable, compactNodes, scoped, width, levels,
+    partitions, inventory, vertical, step, bandY:nodes.length ? top : 0, observed};
 }
 
-function spatialMap(layout, degrees, focus, focusPort, trace) {
-  const {nodes, servers, tiles, byDevice, expanded, levels, bandY, observed, inventory, vertical, step} = layout;
+function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
+  const {nodes, servers, byDevice, expanded, levels, bandY, observed, inventory, vertical, step} = layout;
+  const tiles = preview?.scope ? layout.tiles.flatMap(tile =>
+    previewGroups(tile.members,preview,m => m.host.Name).map(members => ({
+      group:tile.group, members, hca:hcas.summary(members.map(m => m.host))
+    }))) : layout.tiles;
   const span = vertical ? layout.width : layout.width*.8;
   const middle = span/2;
   const tilt = .38*1200/layout.width;
   const hostStart = bandY + (vertical ? 92 : 82);
   const perLine = vertical ? 8 : 12;
   const pitch = vertical ? 64 : 152;
-  const length = servers.length ? hostStart + Math.ceil(tiles.length/perLine)*pitch : bandY;
+  const grids = layout.partitions.size ? [...layout.partitions] : [["",tiles]];
+  const hostRows = Math.max(...grids.map(([,items]) => Math.ceil(items.length/perLine)));
+  const length = servers.length ? hostStart + hostRows*pitch : bandY;
   const width = vertical ? layout.width : length;
   const height = vertical ? length : span;
   const yaw = degrees * Math.PI / 180, cos = Math.cos(yaw), sin = Math.sin(yaw);
@@ -222,7 +251,8 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     targets.forEach((to,i) => {
       const cables = n.edges.get(to);
       const selected = focus && cables.find(c => trace ? traced(c) : matchesUplink(c, focus, focusPort));
-      const hot = !!selected;
+      const sample = preview && cables.find(preview.matches);
+      const hot = !!selected || !!sample;
       if (hot) {
         active.add(n);
         active.add(to);
@@ -248,24 +278,28 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
         const turn = b-to.row*step[2]-38;
         d = `M${x},${y} C${x},${y+48} ${a},${turn-48} ${a},${turn} V${b-24} Q${a},${b} ${u},${v}`;
       }
-      const c = selected || cables[0];
+      const c = selected || sample || cables[0];
       const title = cables.length === 1 || (hot && (focusPort || trace))
         ? `${c.Spine} ${switchPort(c.Spine,c.SpinePort)} ↔ ${c.Leaf} ${switchPort(c.Leaf,c.LeafPort)}`
         : n.label + " ↔ " + to.label + " · " + cables.length + tr(" 条链路"," links");
-      const path = `<path d="${d}" stroke="#060709" stroke-width="7"/><path class="cable uplink${mark(selected)}" data-count="${cables.length}" d="${d}" stroke="${to.color}" stroke-width="${hot ? 4 : n.level ? 2 : 3}" stroke-opacity="${hot ? 1 : focus ? .17 : n.level ? .65 : .94}"><title>${esc(title)}</title></path>`;
+      const path = `<path d="${d}" stroke="#060709" stroke-width="7"/><path class="cable uplink${mark(selected)}${sample ? " routeLink route"+byName.get(c.Leaf).Plane : ""}" data-count="${cables.length}" d="${d}" stroke="${to.color}" stroke-width="${hot ? 4 : n.level ? 2 : 3}" stroke-opacity="${hot ? 1 : focus ? .17 : n.level ? .65 : .94}"><title>${esc(title)}</title></path>`;
       if (hot) bright += path;
       else ordinary += path;
     });
   }
-  if (servers.length) {
-    boxes += label(vertical ? middle : hostStart, vertical ? bandY+48 : 30, tr("服务器","Servers")+" · "+servers.length, "#c8daee", 17);
-  }
-  tiles.forEach(({group, members, hca}, i) => {
+  grids.forEach(([pod,items],index) => {
+    const axis = span*(index+.5)/grids.length;
+    const count = items.reduce((sum,t) => sum+t.members.length,0);
+    if (count) boxes += label(vertical ? axis : hostStart, vertical ? bandY+48 : index*span/grids.length+30,
+      (pod ? podName(pod)+" · " : "")+tr("服务器","Servers")+" · "+count, "#c8daee", 18);
+    items.forEach((tile,i) => drawTile(tile,i,items.length,axis));
+  });
+  function drawTile({group, members, hca}, i, size, axis) {
     const {host} = members[0];
     const ports = members.flatMap(s => s.ports);
-    const row = Math.floor(i/perLine), columns = Math.min(perLine, tiles.length-row*perLine);
+    const row = Math.floor(i/perLine), columns = Math.min(perLine, size-row*perLine);
     const along = hostStart + row*pitch;
-    const across = middle + (i%perLine-(columns-1)/2)*(vertical ? 146 : 70);
+    const across = axis + (i%perLine-(columns-1)/2)*(vertical ? 146 : 70);
     const x = vertical ? across : along, y = vertical ? along : across-10;
     const selected = host.Name === focus;
     for (const member of members) positions.set(member.host.Name, [x,y]);
@@ -278,7 +312,10 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
       for (const c of shown) {
         const leaf = byDevice.get(c.Leaf);
         const bundle = bundles.get(leaf);
-        if (bundle) bundle.count++;
+        if (bundle) {
+          bundle.count++;
+          if (preview?.matches(c)) bundle.port = c;
+        }
         else bundles.set(leaf, {port:c, count:1});
       }
     }
@@ -319,14 +356,16 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
         const endY = y+20+(j-(paths.length-1)/2)*Math.min(6,32/paths.length);
         d = `M${u},${v} Q${u+18},${v} ${u+18},${v-42} H${bandY-82} C${bandY-40},${v-42} ${bandY-40},${lane} ${bandY},${lane} H${x-76} Q${x-69},${lane} ${x-69},${endY} H${x-60}`;
       }
-      accessLines += `<path class="cable access${mark(c)}" d="${d}" data-count="${count}" stroke="${leaf.color}"><title>${esc(title)}</title></path>`;
+      accessLines += `<path class="cable access${mark(c)}${preview?.matches(c) ? " routeLink route"+byName.get(c.Leaf).Plane : ""}" d="${d}" data-count="${count}" stroke="${leaf.color}"><title>${esc(title)}</title></path>`;
     }
+    const routeRole = preview?.role(members.map(m => m.host.Name)) || "";
     const highlighted = related.length || members.some(m => peers.has(m.host.Name));
     if (members.length > 1) {
-      const range = group.label.replace(/^node-(?=\d)/i,"");
+      const range = members.length === group.names.length ? group.label.replace(/^node-(?=\d)/i,"")
+        : members[0].host.Name + tr(" 等"," et al.");
       const caption = trim(range,15);
       const summary = members.length+" Node"+(hca ? " · "+hca.total+" HCA" : "");
-      boxes += `<a href="#detail" data-role="node-group" data-node-group="${group.id}" data-node-start="${group.id}">
+      boxes += `<a href="#detail" data-role="node-group" data-route-role="${routeRole}" data-node-group="${group.id}" data-node-start="${group.id}">
         <title>${esc(tr("展开 ", "Expand ")+group.label+" · "+summary+(hca ? " · "+hcaEach(hca) : ""))}</title>
         <rect x="${x-64}" y="${y-8}" width="128" height="44" rx="6" stroke="${highlighted ? "#ffce73" : "#76baff"}" fill="#17324a"/>` +
         label(x,y+9,caption,"#e1edfc",14) + label(x,y+27,"+ "+summary,"#98ccff",12) + "</a>";
@@ -337,14 +376,14 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     const ip = managementIP(inventory.get(host.Name));
     const detail = hca ? hcaPorts(hca) : ip || (ports.length ? ports.length + tr(" 个接入口", " ports") : spatialDescription(inventory.get(host.Name)));
     const dx = -sin*16;
-    boxes += `<a data-role="node"${group ? ' data-node-start="'+group.id+'"' : ""} href="/topology?device=${encodeURIComponent(host.Name)}&amp;view=3d${expanded ? "&amp;expanded=1" : ""}"${selected ? ' data-focus="true"' : ""}>
+    boxes += `<a data-role="node" data-route-role="${routeRole}"${group ? ' data-node-start="'+group.id+'"' : ""} href="/topology?device=${encodeURIComponent(host.Name)}&amp;view=3d${expanded ? "&amp;expanded=1" : ""}"${selected ? ' data-focus="true"' : ""}>
       <title>${esc([describe(host.Name),...ports.map(c=>"R"+c.Rail+" "+netdev(c)+" ↔ "+c.Leaf)].join(" · "))}</title>
       <path d="M${x-61} ${y}l${dx} -7h122l${-dx} 7z" fill="#293748" stroke="${color}"/>
       <rect x="${x-61}" y="${y}" width="122" height="${detail ? 44 : 30}" rx="3" fill="${selected ? "#49371c" : highlighted ? "#173955" : "#15202c"}" stroke="${color}" stroke-width="${selected ? 2 : 1}"/>
       <circle cx="${x-51}" cy="${y+15}" r="3" fill="${color}"/>` +
       label(x+4,y+(detail ? 19 : 21),name,selected ? color : "#e1edfc",16) +
       (detail ? label(x,y+36,trim(detail,15),"#acc6de",13,400) : "") + "</a>";
-  });
+  }
   for (const n of nodes) {
     const leaf = n.level === 2, core = n.level === 0;
     const chosen = n.items.find(s => s.Name === focus);
@@ -359,7 +398,9 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     for (const device of n.items) positions.set(device.Name, [x,y]);
     const offset = tilt*Math.abs(sin)*half + .38*cos*depth;
     const grouped = n.items.length > 1;
-    const lane = leaf && !grouped && n.lane && !n.row ? "R"+n.lane : "";
+    const scopeLabel = layout.scoped && !core && (!grouped || leaf) ?
+      (leaf && !grouped && n.lane ? podRailName(item.Pod,n.lane)+" · P"+item.Plane : podPlaneName(item.Pod,item.Plane)) : "";
+    const lane = !scopeLabel && leaf && !grouped && n.lane && !n.row ? "R"+n.lane : "";
     const name = leaf && !grouped && n.label.length > 11 ? n.label.replace(/^leaf-/i,"") : n.label;
     const caption = lane && !vertical ? trim(lane+" · "+name,14) : trim(name,leaf ? 11 : 18);
     const cy = y+offset+count*(h+2)+20;
@@ -367,6 +408,7 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     const model = spatialModel(device);
     const commonModel = model && n.items.every(s => spatialModel(inventory.get(s.Name)) === model);
     const details = [
+      scopeLabel,
       n.hca ? (grouped ? hcaEach(n.hca) : n.hca.total+" HCA") : "",
       grouped && n.hca && n.hca.each !== String(n.hca.total) ? tr("合计 ", "Total ")+n.hca.total+" HCA" : "",
       commonModel ? model : (grouped && leaf && !n.hca ? "Leaf" : ""),
@@ -374,7 +416,7 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     ].filter(Boolean);
     const href = "/topology?device=" + encodeURIComponent(item.Name) + "&amp;view=3d" +
       (expanded || grouped ? "&amp;expanded=1" : "");
-    boxes += `<a data-role="${esc(item.Role)}"${grouped ? ' data-group="true"' : ""} href="${href}"${chosen ? ' data-focus="true"' : ""} opacity="${!focus || chosen || active.has(n) ? 1 : .46}"><title>${esc(n.items.map(s=>describe(s.Name)).join("\n"))}</title>`;
+    boxes += `<a data-role="${esc(item.Role)}" data-route-role="${preview?.role(n.items.map(s => s.Name)) || ""}"${grouped ? ' data-group="true"' : ""} href="${href}"${chosen ? ' data-focus="true"' : ""} opacity="${!focus || chosen || active.has(n) ? 1 : .46}"><title>${esc(n.items.map(s=>describe(s.Name)).join("\n"))}</title>`;
     for (let row=count-1;row>=0;row--) {
       const p = (dx,z,dy=0) => point(n,dx,z,row*(h+2)+dy);
       const side = sin > 0 ? half : -half;
@@ -423,5 +465,5 @@ function spatialMap(layout, degrees, focus, focusPort, trace) {
     if (hot) bright += path;
     else ordinary += path;
   }
-  return `<svg data-layout="3d" data-orientation="${vertical ? "vertical" : "horizontal"}" data-groupable="${layout.groupable}" data-width="${width}" viewBox="0 0 ${width} ${height}" aria-label="${tr("立体网络拓扑","3D network topology")}"><g fill="none">${ordinary}${bright}<g stroke-width="${dense ? 1.7 : 2}" opacity="${focus ? .85 : .55}" stroke-linejoin="round">${accessLines}</g></g>${boxes}</svg>`;
+  return `<svg data-layout="3d" data-orientation="${vertical ? "vertical" : "horizontal"}" data-groupable="${layout.groupable}" data-width="${width}" viewBox="0 0 ${width} ${height}" aria-label="${tr("立体网络拓扑","3D network topology")}"><g fill="none">${ordinary}${bright}<g stroke-width="${dense ? 1.7 : 2}" opacity="${preview ? 1 : focus ? .85 : .55}" stroke-linejoin="round">${accessLines}</g></g>${boxes}</svg>`;
 }
