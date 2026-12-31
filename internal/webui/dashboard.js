@@ -960,21 +960,27 @@ function topologyNodeGroups(hosts, observed, assets, environment) {
   return {groups, membership};
 }
 
+function pendingBadge(x, y) {
+  return `<g data-wiring="pending" transform="translate(${x} ${y})" aria-hidden="true">
+    <circle r="9" fill="#ffce73"/><path d="M0 -5V0L4 2" fill="none" stroke="#30220c" stroke-width="2" stroke-linecap="round"/>
+  </g>`;
+}
+
 // Give each device one box with ports facing its neighbors.
-function observedMap(cables, assets, focus, port, vertical, stretch, nodeGroups) {
+function observedMap(cables, pending, assets, focus, port, vertical, stretch, nodeGroups) {
   const boxes = new Map();
   const tiers = [[], [], [], []];
-  function box(name) {
+  function box(name, status) {
     const group = nodeGroups.get(name);
     const folded = group && !group.open;
     const key = folded ? group : name;
     if (boxes.has(key)) return boxes.get(key);
     const asset = assets.get(name);
-    const server = asset.Driver.startsWith("linux");
+    const server = status ? status.kind === "server" : asset.Driver.startsWith("linux");
     const role = displaySwitchRole(name);
     const rank = server ? 3 : role === "core" ? 0 : role === "spine" ? 1 : 2;
     const details = folded ? [group.names.length + " Node"] : [switchCaption(asset), managementIP(asset)].filter(Boolean);
-    const item = { name, server, rank, details, ports: [[], []], summary:folded ? group : null };
+    const item = { name, server, rank, details, status, ports: [[], []], summary:folded ? group : null };
     boxes.set(key, item);
     tiers[rank].push(item);
     return item;
@@ -985,6 +991,7 @@ function observedMap(cables, assets, focus, port, vertical, stretch, nodeGroups)
     return pin;
   }
   const links = cables.map(([a,b,oneWay]) => [attach(a,b), attach(b,a), oneWay]);
+  for (const [name, status] of pending) box(name, status);
   const layers = tiers.filter(layer => layer.length);
   const twoLines = layers.some(layer => layer.some(item => item.details.length > 1));
   const gap = 16, depth = vertical ? 320 : twoLines ? 114 : 96;
@@ -1015,7 +1022,7 @@ function observedMap(cables, assets, focus, port, vertical, stretch, nodeGroups)
     const cross = center * stretch - depth/2;
     const spare = (span - lengths[i]) / layer.length;
     let start = 24 + spare/2;
-    for (const {name, server, details, header, ports, size, summary} of layer) {
+    for (const {name, server, details, header, ports, size, summary, status} of layer) {
       const [x,y] = point(start,cross);
       const [w,h] = point(size,depth);
       const color = planeColor(null);
@@ -1025,11 +1032,12 @@ function observedMap(cables, assets, focus, port, vertical, stretch, nodeGroups)
       const tx = vertical ? x+10 : x+w/2, ty = y+(vertical ? 21 : h/2+5-details.length*9);
       const align = vertical ? "start" : "middle";
       const group = nodeGroups.get(name);
-      nodes += `<a data-kind="${server ? "server" : "switch"}"${group ? ' data-node-start="'+group.id+'"' : ""}${summary ? ' data-node-group="'+summary.id+'"' : ""} href="${url(name)}"${name === focus && !port ? ' data-focus="true"' : ""}><title>${esc([label,...details].join(" · "))}</title>
+      nodes += `<a data-kind="${server ? "server" : "switch"}"${group ? ' data-node-start="'+group.id+'"' : ""}${summary ? ' data-node-group="'+summary.id+'"' : ""} href="${url(name)}"${name === focus && !port ? ' data-focus="true"' : ""}><title>${esc([label,...details,status?.hint].filter(Boolean).join(" · "))}</title>
         <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${name === focus ? "#173a50" : "#12202e"}" stroke="${color}"/>
         ${text(tx,ty,label.length > max ? label.slice(0,max-2)+"…]" : label,14,color,align)}
         ${details.map((s,i) => text(tx,ty+18*(i+1),s.length > limit ? "…"+s.slice(1-limit) : s,12,"#b8cde2",align)).join("")}
-        ${vertical ? text(x+w-10,y+21,tr(count+" 个接口",count+" ports"),13,"#a3b9d1","end") : ""}</a>`;
+        ${vertical && count ? text(x+w-10,y+21,tr(count+" 个接口",count+" ports"),13,"#a3b9d1","end") : ""}
+        ${status ? pendingBadge(x+w-6,y) : ""}</a>`;
       ports.forEach((side,k) => side.forEach((end,j) => {
         end.along = start + header + (j+.5)*(size-header)/side.length;
         end.cross = cross + k*depth;
@@ -1067,15 +1075,13 @@ function observedMap(cables, assets, focus, port, vertical, stretch, nodeGroups)
 }
 
 // Show a single key for the visible maps, independent of pan and zoom.
-function topologyLegend(detail, hasIsolated) {
+function topologyLegend(detail) {
   const sample = (color, label) =>
     `<span class="linkLegend"><svg width="32" height="12" aria-hidden="true"><line x1="2" x2="30" y1="6" y2="6" stroke="${color}" stroke-width="4" stroke-linecap="round"/></svg>${label}</span>`;
   const oneWay = detail.querySelector(".cable.observed.oneWay");
   const verified = detail.querySelector(".cable.observed:not(.oneWay)");
   return (oneWay ? sample(oneWayColor, lldpType(true)) : "") +
-    (verified ? sample(verifiedColor, tr("双向确认","Verified both ways")) : "") +
-    (hasIsolated ? `<span class="isolatedKey">${tr("游离节点","Isolated nodes")}</span>` : "") +
-    (oneWay || verified ? `<small>${tr("LLDP 接线未分配轨道","LLDP links without a rail")}</small>` : "");
+    (verified ? sample(verifiedColor, tr("双向确认","Verified both ways")) : "");
 }
 
 function topologyNodes(devices) {
@@ -1099,9 +1105,11 @@ function topologyNodes(devices) {
           ? tr("未发现邻居", "No neighbors reported")
           : tr("接线待确认", "Unverified links");
     const url = sw ? "/switches" : "/servers";
+    const type = sw ? tr("交换机", "Switch") : tr("服务器", "Server");
     isolated.set(name, {
+      hint: [d?.Environment, tr("待接线","Awaiting wiring"), type, reason].filter(Boolean).join(" · "),
       kind: sw ? "switch" : "server",
-      type: sw ? tr("交换机", "Switch") : tr("服务器", "Server"),
+      type,
       reason,
       href: url + (d ? "?id=" + d.ID : "?plan=" + encodeURIComponent(name)),
     });
@@ -1540,7 +1548,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
  <div id="pathPreview" hidden></div>
  <div id="planeLegend" role="group" aria-label="${tr("平面图例","Plane legend")}"></div>
  <div id="viewport"><div id="detail"></div></div>
- <div id="topologyLegend"></div><div id="pendingNodes"></div><div id="wires"></div></div>`;
+ <div id="topologyLegend"></div><div id="wires"></div></div>`;
     const select = $("#device"),
       canvas = $("#canvas"),
       viewport = $("#viewport"),
@@ -1748,7 +1756,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     // drawing boxes and wire endpoints. Leave the surrounding UI at layerScale.
     function drawMaps() {
       const stretch = layerScale / scale;
-      detail.innerHTML = viewport.hidden ? "" : diagrams.map(draw => draw(stretch)).join("") ||
+      detail.innerHTML = diagrams.map(draw => draw(stretch)).join("") ||
         tr(
           "<p>等待接线发现。请先录入并扫描服务器和交换机，再核对邻居。</p>",
           "<p>Waiting for LLDP discovery. Enroll and scan the servers and switches, then check their neighbors.</p>",
@@ -1777,7 +1785,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         return;
       }
       const maps = [...detail.querySelectorAll("svg[data-width]")];
-      if (!maps.length || viewport.hidden) return;
+      if (!maps.length) return;
       // Keep the layer axis and the unscaled captions in place. Only fit the
       // axis along which devices are stacked, across all visible diagrams.
       const sizes = maps.map(svg => svg.getBoundingClientRect());
@@ -1795,10 +1803,6 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
     function resize(next) {
       fitAll = false;
       auto = next === undefined;
-      if (viewport.hidden) {
-        $("#zoom").textContent = "100%";
-        return;
-      }
       const oldStretch = layerScale / scale;
       if (auto) {
         if (oldStretch !== 1) {
@@ -2048,19 +2052,6 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       const list = planes.filter((p) =>
         switches.some((s) => s.Plane === p && connections.get(s.Name).length && visible(s)),
       );
-      function isolatedCards(names, title) {
-        if (!names.length) return "";
-        const rows = {switch: [], server: []};
-        for (const name of names) {
-          const item = isolated.get(name);
-          rows[item.kind].push(`<a href="/topology?device=${encodeURIComponent(name)}" ${name === n ? 'aria-current="true"' : ""}>
-            <strong>${esc(withIP(name))}</strong>${switchCaption(assets.get(name)) ? `<small>${esc(switchCaption(assets.get(name)))}</small>` : ""}<small>${item.type} · ${item.reason}</small>
-          </a>`);
-        }
-        return `<div class="isolatedNodes"><h2>${title} · ${names.length}</h2>${
-          Object.values(rows).filter(row => row.length).map(row => `<div>${row.join("")}</div>`).join("")
-        }</div>`;
-      }
       if (spatial && trace) spatialExpanded = true;
       const focusGroup = nodeGroups.membership.get(n);
       for (const group of nodeGroups.groups) {
@@ -2069,37 +2060,33 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
           (group.override ?? (spatial ? !compactNodes || spatialExpanded : !planned || devicesExpanded()));
       }
       const planeEntries = new Map();
-      let pendingCards = "";
       diagrams = [];
-      for (const group of groups.length ? groups : [{set:null,cables:observedHere}]) {
+      function addObserved(cables, members) {
+        const pending = members.filter(name => isolated.has(name)).map(name => [name, isolated.get(name)]);
+        if (cables.length || pending.length)
+          diagrams.push(stretch => observedMap(cables,pending,assets,n,focusPort,vertical,stretch,nodeGroups.membership));
+      }
+      const flatGroups = groups.length ? groups : [{set:null, cables:observedHere, Members:names}];
+      if (!spatial) for (const group of flatGroups) {
         if (selectedEnv && group.ID !== selectedEnv.ID) continue;
         const contains = name => !group.set || group.set.has(name);
         if (n && !node && !contains(n)) continue;
         const envSwitches = activeSwitches.filter(d=>contains(d.Name) && visible(d));
         const envPlanes = list.filter(p=>envSwitches.some(d=>d.Plane===p));
-        const cables = showObserved ? group.cables : [];
-        if (!cables.length && !envPlanes.length && !(showObserved && group.Label)) continue;
-        if (group.Label && showObserved) {
-          const pending = group.Members.filter(name=>isolated.has(name));
-          pendingCards += isolatedCards(pending, esc(group.Label) + " · " + tr("待接线","Awaiting wiring"));
-        }
-        if (spatial) continue;
+        if (showObserved) addObserved(group.cables, group.Members);
+        if (!envPlanes.length) continue;
         for (const p of envPlanes) {
           const ids = planeRails(p, railID);
           planeEntries.set(p, ids.map(id => "R"+id).join(" "));
         }
-        if (cables.length) diagrams.push(stretch => observedMap(cables,assets,n,focusPort,vertical,stretch,nodeGroups.membership));
         const subset = {dualPod,openSwitchGroups,Switches:envSwitches,Hosts:hosts.filter(h=>contains(h.Name)),Uplinks:uplinks.filter(u=>contains(u.Leaf))};
         for (let i=0;i<envPlanes.length;i+=2)
           diagrams.push(stretch => cableMap(n,railID,envPlanes.slice(i,i+2),expandAll(),vertical,focusPort,trace,subset,assets,stretch,nodeGroups.membership,preview));
       }
-      if (!spatial && showObserved && !selectedEnv && ungrouped.length &&
-          (!n || node || ungrouped.some(([a,b]) => a.name === n || b.name === n)))
-        diagrams.push(stretch => observedMap(ungrouped,assets,n,focusPort,vertical,stretch,nodeGroups.membership));
-      const waiting = !rail.value && !plane.value
-        ? [...isolated.keys()].filter(key => inScope(key) && !assets.get(key)?.Environment) : [];
-      const cards = pendingCards + isolatedCards(waiting, tr("游离节点", "Isolated nodes"));
-      $("#pendingNodes").innerHTML = cards;
+      if (!spatial && showObserved && !selectedEnv && groups.length) {
+        const showLinks = !n || node || ungrouped.some(([a,b]) => a.name === n || b.name === n);
+        addObserved(showLinks ? ungrouped : [], [...isolated.keys()].filter(name => !groupByName.has(name)));
+      }
       $("#flatView").setAttribute("aria-pressed", String(!spatial));
       coreView.setAttribute("aria-pressed", String(spatial));
       $("#coreAngle").hidden = !spatial;
@@ -2107,12 +2094,14 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       if (spatial) {
         // Use the whole active scope so a switch, shared host or LLDP
         // neighbor has just one position across all visible environments.
+        const included = name => inScope(name) && (showObserved || !isolated.has(name));
         const scope = {
-          Switches: activeSwitches.filter(visible),
-          Hosts: hosts.filter(h => inScope(h.Name) && (!pod || visibleHosts.has(h.Name))),
+          isolated,
+          Switches: activeSwitches.filter(s => visible(s) && included(s.Name)),
+          Hosts: hosts.filter(h => included(h.Name) && (!pod || visibleHosts.has(h.Name))),
           compactNodes, dualPod, openSwitchGroups, focus:n,
           Uplinks: uplinks,
-          Devices: devices.filter(d => inScope(d.Name) && (showObserved || (d.Driver.startsWith("linux") && (!pod || visibleHosts.has(d.Name))))),
+          Devices: devices.filter(d => included(d.Name) && (showObserved || (d.Driver.startsWith("linux") && (!pod || visibleHosts.has(d.Name))))),
         };
         const layout = spatialLayout(scope, railID, spatialExpanded,
           showObserved ? observedHere : [], assets, groupByName, nodeGroups.membership, vertical);
@@ -2126,7 +2115,6 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         if (layout.nodes.length || layout.servers.length)
           diagrams.push(() => spatialMap(layout, Number(yaw.value), n, focusPort, trace, preview));
       }
-      viewport.hidden = !diagrams.length && !!cards;
       const url = new URL(location.href);
       url.searchParams.set("view", spatial ? "3d" : "2d");
       if (spatial && spatialExpanded) url.searchParams.set("expanded","1");
@@ -2149,7 +2137,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
           planeEntries.set(name, count + " Leaf");
       }
       $("#planeLegend").innerHTML = planeLegend(planeEntries);
-      $("#topologyLegend").innerHTML = topologyLegend(detail, waiting.length > 0);
+      $("#topologyLegend").innerHTML = topologyLegend(detail);
       $("#orientation").textContent = vertical
         ? tr("横向", "Horizontal")
         : tr("纵向", "Vertical");
@@ -2196,10 +2184,8 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       };
       search.oninput();
       viewport.scrollTo(0, 0);
-      const current = canvas.querySelector(".isolatedNodes [aria-current]");
-      if (current && !spatial) current.scrollIntoView({block:"nearest"});
       resize(keepZoom ? scale : undefined);
-      if (!keepZoom && !focusPort && !viewport.hidden) {
+      if (!keepZoom && !focusPort) {
         const zoom = preferences[zoomKey()];
         if (zoom === "fit") fitDevices();
         else if (Number.isFinite(zoom) && zoom > 0 && zoom <= 3) resize(zoom);

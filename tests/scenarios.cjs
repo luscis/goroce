@@ -1322,15 +1322,24 @@ const cards = Number(n),
       await mockView(view => {
         view.Devices = [
           { ID: 901, Name: "extra-host", Driver: "linux-ssh", AccessMethod: "join", ConnectionStatus: "pending", Snapshot: null },
-          { ID: 902, Name: "extra-switch", Driver: "fakenos", Snapshot: null },
+          { ID: 902, Name: "leaf-15-7", Driver: "maipu-nss5820-54xqfp", Target:"10.10.100.7:22", Hostname:"switch", Snapshot: null },
         ];
       }, {times: 1});
       await go("/topology?device=extra-host");
-      await loc(".isolatedNodes a[aria-current]").waitFor();
-      assert.match(await loc(".isolatedNodes").innerText(), /\[EXTRA-HOST\]\s+服务器 · 无规划接线/);
-      const hostBox = await loc('.isolatedNodes a[href$="extra-host"]').boundingBox();
-      const switchBox = await loc('.isolatedNodes a[href$="extra-switch"]').boundingBox();
+      const focused = loc('#detail a[data-focus]:has([data-wiring="pending"])');
+      await focused.waitFor();
+      assert.match(await focused.locator("title").textContent(), /EXTRA-HOST.*待接线 · 服务器 · 无规划接线/i);
+      const pendingSwitch = loc('#detail a[href*="device=leaf-15-7"]');
+      const hostBox = await focused.boundingBox(), switchBox = await pendingSwitch.boundingBox();
       assert.ok(switchBox.y + switchBox.height < hostBox.y);
+      for (const view of ["#flatView", "#coreView"]) {
+        await page.click(view);
+        assert.equal(await loc('#detail [data-wiring="pending"]').count(), 2);
+        assert.equal(await pendingSwitch.locator('[data-wiring="pending"]').count(), 1);
+        assert.match(await pendingSwitch.locator("title").textContent(), /switch · maipu-nss5820-54xqfp · 10\.10\.100\.7.*待接线 · 交换机/);
+      }
+      await pendingSwitch.click();
+      assert.equal(await loc("#portFocus a").getAttribute("href"), "/switches?id=902");
       assert.equal(await loc("#wires tbody tr").count(), 0);
       assert.deepEqual(errors, []);
       console.log("Core, Spine, Leaf and terminal NIC passed");
@@ -2370,13 +2379,18 @@ const cards = Number(n),
       await loc('#deviceNav a[href="/switches"][aria-current]').waitFor();
       assert.equal(await loc("#assets [data-select]").count(), 0);
       await page.click('nav a[href="/topology"]');
-      await page.click("#flatView");
-      await loc("#pendingNodes .isolatedNodes").waitFor();
+      const isolated = loc('#detail a:has([data-wiring="pending"])');
+      await isolated.first().waitFor();
+      assert.equal(await loc("#pendingNodes").count(), 0);
       assert.equal(await loc(".brand #environment").getAttribute("value"), "label:Stage");
       assert.equal(await loc("#canvas [data-env-edit],#canvas #environment").count(),0);
-      assert.equal(await loc("#pendingNodes .isolatedNodes a").count(),2);
-      assert(await loc("#viewport").isHidden());
-      assert.match(await loc("#pendingNodes h2").innerText(), /Stage.*待接线/);
+      for (const view of ["#flatView", "#coreView", "#flatView"]) {
+        await page.click(view);
+        assert(await loc("#viewport").isVisible());
+        assert.equal(await isolated.count(), 2);
+        assert.match(await isolated.first().locator("title").textContent(), /Stage · 待接线 · 服务器 · 未扫描/);
+        assert.equal(await loc("#topologyLegend").innerText(), "");
+      }
       assert.equal(await loc("#detail .cable").count(),0);
       await page.click("#full");
       await loc("#canvas #environment").waitFor();
@@ -2384,7 +2398,7 @@ const cards = Number(n),
       await selectEnvironment("");
       assert.equal(await loc("#detail .cable").count(), 5);
       assert(await loc("#viewport").isVisible());
-      assert((await loc("#pendingNodes").boundingBox()).y >= (await loc("#viewport").boundingBox()).y + (await loc("#viewport").boundingBox()).height - 1);
+      assert.equal(await isolated.count(), 2);
       await selectEnvironment("label:Stage");
       assert(await owner.evaluate(el => el.isConnected &&
         (document.fullscreenElement === el || el.classList.contains("expanded"))));
@@ -2424,9 +2438,8 @@ const cards = Number(n),
       }, {times: 1});
       await page.click('nav a[href="/topology"]');
       await page.click("#flatView");
-      const isolated = loc("#pendingNodes .isolatedNodes");
-      await isolated.waitFor();
-      assert.equal(await isolated.locator("a").count(), 2);
+      await isolated.first().waitFor();
+      assert.equal(await isolated.count(), 2);
       assert.equal(await loc("#detail .cable.observed").count(), 6);
       const yellow = loc("#detail .cable.observed.oneWay");
       assert.equal(await yellow.count(), 1);
@@ -2451,10 +2464,12 @@ const cards = Number(n),
         }
         const drawing = await loc("#viewport").boundingBox();
         const key = await loc("#topologyLegend").boundingBox();
-        const cards = await isolated.boundingBox();
-        assert(key.y >= drawing.y + drawing.height - 1 && cards.y >= key.y + key.height - 1);
-        assert.equal(await loc("#topologyLegend .isolatedKey").innerText(), "游离节点");
-        const boxes = await loc(".observedMap a[data-kind]").evaluateAll((links, axis) =>
+        assert(key.y >= drawing.y + drawing.height - 1);
+        assert.doesNotMatch(await loc("#topologyLegend").innerText(), /未分配轨道|游离节点/);
+        assert.equal(await isolated.count(), 2);
+        assert.equal(await loc('#detail [data-wiring="unassigned"]').count(), 0);
+        assert.doesNotMatch(await loc("#detail").textContent(), /未分配轨道|R–/);
+        const boxes = await loc('.observedMap a[data-kind]:not(:has([data-wiring]))').evaluateAll((links, axis) =>
           links.map(link => {
             const rect = link.querySelector("rect").getBBox();
             return {
@@ -2464,7 +2479,7 @@ const cards = Number(n),
               end: rect[axis] + (axis === "x" ? rect.width : rect.height),
             };
           }), axis);
-        assert.equal(new Set(boxes.map(box => box.name)).size, boxes.length);
+        assert.deepEqual(boxes.map(box => box.name).sort(), ["leaf-a0","leaf-b0","node-1","node-2","spine-a0"]);
         const spine = boxes.find(box => box.name === "spine-a0");
         const leaf = boxes.find(box => box.name === "leaf-a0");
         const servers = boxes.filter(box => box.kind === "server");
@@ -2480,6 +2495,9 @@ const cards = Number(n),
       assert(await tier("spine") < await tier("leaf"));
       const spine = loc('#detail a[data-role="spine"][href*="device=spine-a0"]');
       assert.match(await spine.locator("title").textContent(), /HUAWEI.*huawei-s5720s-28p-si-ac.*10\.10\.100\.103/);
+      assert.equal(await isolated.count(), 2);
+      assert.equal(await loc('#detail [data-wiring="unassigned"]').count(), 0);
+      assert.doesNotMatch(await loc("#detail").textContent(), /未分配轨道|R–/);
       assert((await spine.locator("text").allTextContents()).includes("10.10.100.103"));
       assert.match(await loc("#planeLegend").textContent(), /default pannel/);
       assert.equal(await loc("#detail .cable.observed").count(), 6);
@@ -2500,8 +2518,8 @@ const cards = Number(n),
       await page.click("#reset");
       await page.click("#recompute");
       await loc("#detail .cable.access").first().waitFor({ state: "attached" });
-      assert.equal(await isolated.locator("a").count(), 2);
-      assert.match(await isolated.innerText(), /\[NODE-15-3\]\s+服务器 · 未扫描/);
+      assert.equal(await isolated.count(), 2);
+      assert.match(await isolated.filter({hasText:"NODE-15-3"}).locator("title").textContent(), /待接线 · 服务器 · 未扫描/);
       assert(await loc("#stats").isHidden());
       assert(await loc("#openTasks").isVisible());
       assert(await loc("#reload").isVisible());
@@ -2509,6 +2527,9 @@ const cards = Number(n),
       assert.equal(await loc("#detail .cable").count(), 5);
       await page.selectOption("#plane", "A");
       assert.equal(await isolated.count(), 0);
+      await page.click("#coreView");
+      assert.equal(await loc("#detail [data-wiring]").count(), 0);
+      await page.click("#flatView");
       assert.equal(await loc("#detail .cable.observed").count(),0);
       assert.equal(await loc("#topologyLegend").innerText(),"");
       await page.selectOption("#device", "leaf-b0");
@@ -2526,7 +2547,7 @@ const cards = Number(n),
       assert.equal(await loc(".detailCard tr[aria-current=true] .portName").first().innerText(), "enp2s0f0");
       assert.equal(new URL(page.url()).searchParams.get("id"), String(serverID));
       await page.goBack();
-      await isolated.locator('a[href$="device=node-15-3"]').click();
+      await isolated.filter({hasText:"NODE-15-3"}).locator('[data-wiring="pending"]').click();
       assert.equal(await page.inputValue("#device"), "node-15-3");
       assert.equal(await loc("#portFocus a").getAttribute("href"), "/servers?id=" + prepared[0]);
       await page.click("#portFocus > a");
@@ -2972,7 +2993,7 @@ const cards = Number(n),
     await go("/topology?view=3d");
     await loc('#detail svg[data-layout="3d"]').waitFor();
     await page.click("#flatView");
-    assert.equal(await loc("#pendingNodes .isolatedNodes").count(), 0);
+    assert.equal(await loc('#detail [data-wiring="pending"]').count(), 0);
     assert.equal(
       await loc("#neighborReports").evaluate((el) => el.open),
       false,

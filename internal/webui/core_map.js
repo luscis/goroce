@@ -209,7 +209,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
     partitions.get(pod).push(tile);
   }
   return {nodes, planeCounts, servers, tiles, byDevice, expanded, groupable, compactNodes, scoped, width, levels,
-    partitions, inventory, vertical, step, bandY:nodes.length ? top : 0, observed};
+    partitions, inventory, isolated:scope.isolated, vertical, step, bandY:nodes.length ? top : 0, observed};
 }
 
 function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
@@ -391,18 +391,19 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
         label(x,y+9,caption,"#e1edfc",14) + label(x,y+27,"+ "+summary,"#98ccff",12) + "</a>";
       return;
     }
+    const status = layout.isolated.get(host.Name);
     const color = selected ? "#ffce73" : highlighted ? "#80c7ff" : "#849eb9";
     const name = trim(host.Name.length > 12 ? host.Name.replace(/^node-(?=\d)/i,"") : host.Name,12);
     const ip = managementIP(inventory.get(host.Name));
     const detail = hca ? hcaPorts(hca) : ip || (ports.length ? ports.length + tr(" 个接入口", " ports") : spatialDescription(inventory.get(host.Name)));
     const dx = -sin*16;
     boxes += `<a data-role="node" data-route-role="${routeRole}"${group ? ' data-node-start="'+group.id+'"' : ""} href="/topology?device=${encodeURIComponent(host.Name)}&amp;view=3d${expanded ? "&amp;expanded=1" : ""}"${selected ? ' data-focus="true"' : ""}>
-      <title>${esc([describe(host.Name),...ports.map(c=>"R"+c.Rail+" "+netdev(c)+" ↔ "+c.Leaf)].join(" · "))}</title>
+      <title>${esc([describe(host.Name),status?.hint,...ports.map(c=>"R"+c.Rail+" "+netdev(c)+" ↔ "+c.Leaf)].filter(Boolean).join(" · "))}</title>
       <path d="M${x-61} ${y}l${dx} -7h122l${-dx} 7z" fill="#293748" stroke="${color}"/>
       <rect x="${x-61}" y="${y}" width="122" height="${detail ? 44 : 30}" rx="3" fill="${selected ? "#49371c" : highlighted ? "#173955" : "#15202c"}" stroke="${color}" stroke-width="${selected ? 2 : 1}"/>
       <circle cx="${x-51}" cy="${y+15}" r="3" fill="${color}"/>` +
       label(x+4,y+(detail ? 19 : 21),name,selected ? color : "#e1edfc",16) +
-      (detail ? label(x,y+36,trim(detail,15),"#acc6de",13,400) : "") + "</a>";
+      (detail ? label(x,y+36,trim(detail,15),"#acc6de",13,400) : "") + (status ? pendingBadge(x+55,y-4) : "") + "</a>";
   }
   for (const n of nodes) {
     const leaf = n.level === 2, core = n.level === 0;
@@ -436,7 +437,10 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
     ].filter(Boolean);
     const href = "/topology?device=" + encodeURIComponent(item.Name) + "&amp;view=3d" +
       (expanded ? "&amp;expanded=1" : "");
-    boxes += `<a data-role="${esc(item.Role)}" data-route-role="${preview?.role(n.items.map(s => s.Name)) || ""}"${switchGroupAttribute(n.items)} href="${href}"${chosen ? ' data-focus="true"' : ""} opacity="${!focus || chosen || active.has(n) ? 1 : .46}"><title>${esc(n.items.map(s=>describe(s.Name)).join("\n"))}</title>`;
+    const names = n.items.map(s => s.Name);
+    const status = layout.isolated.get(item.Name);
+    const title = [names.map(describe).join("\n"), status?.hint].filter(Boolean).join(" · ");
+    boxes += `<a data-role="${esc(item.Role)}" data-route-role="${preview?.role(names) || ""}"${switchGroupAttribute(n.items)} href="${href}"${chosen ? ' data-focus="true"' : ""} opacity="${!focus || chosen || active.has(n) ? 1 : .46}"><title>${esc(title)}</title>`;
     for (let row=count-1;row>=0;row--) {
       const p = (dx,z,dy=0) => point(n,dx,z,row*(h+2)+dy);
       const side = sin > 0 ? half : -half;
@@ -457,6 +461,7 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
       boxes += label(x,cy+16*(index+1),trim(line,leaf ? 15 : 25),"#adc2d7",13,400);
     });
     if (lane && vertical) boxes += label(x,y-offset-9,lane,edge,15);
+    if (status) boxes += pendingBadge(...point(n,half,-depth));
     boxes += "</a>";
   }
   // Preserve reporter direction and port navigation for LLDP-only

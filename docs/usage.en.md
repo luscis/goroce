@@ -348,7 +348,9 @@ Choose an environment next to the GoRoCE logo. The dashboard, server list, switc
 
 With device management permission, select **Add environment** in the dropdown, enter a unique name of up to 48 characters and save. The new environment becomes active and is prefilled on new device forms. It persists even when empty. Use the pencil in the dropdown to edit the entire group. Save a blank name to remove the environment and restore automatic grouping for its members.
 
-Assign the same environment label to servers and switches before cabling, either in the device form or by selecting multiple devices and choosing **Environment label**. Unwired members appear under **Awaiting wiring**. A blank label enables automatic grouping. Unlabelled devices inherit a single neighboring environment. Multiple neighboring labels require review.
+Assign the same environment label to servers and switches before cabling, either in the device form or by selecting multiple devices and choosing **Environment label**. A blank label enables automatic grouping. Unlabelled devices inherit a single neighboring environment. Multiple neighboring labels require review.
+
+In both 2D and 3D, an amber clock marks a device with no links. Hover to see the reason or select the device to open **Device details**. Rail and plane filters hide unwired devices. Choose **Reset** to show them again.
 
 The diagram for verified LLDP links outside the plan places servers (NODE) in a separate layer to the right of the switches in vertical view and below them in horizontal view. Each switch shows its uplinks and downlinks on one card. Select a port to see its neighbor or a device to see all its links.
 
