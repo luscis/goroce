@@ -91,7 +91,7 @@ const account = (() => {
       "info",
       about,
       `<div class="aboutTitle"><img src="/logo.svg" alt="">GoRoCE</div>
-      <p>${tr("GoRoCE 是面向数据中心的 RoCE 网络自动化监控平台。", "GoRoCE is a platform for automated monitoring of data center RoCE networks.")}</p>
+      <p>${tr("GoRoCE 是面向数据中心的 RoCE 网络规划与运维平台。", "GoRoCE is a platform for planning and operating data center RoCE networks.")}</p>
       <dl>${entries.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       <a class="aboutDocs" href="${docsURL}" target="_blank" rel="noopener noreferrer">
         ${svg("M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14")}

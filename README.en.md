@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-GoRoCE is a platform for automated monitoring of data center RoCE networks.
+GoRoCE is a platform for planning and operating data center RoCE networks.
 
 ![GoRoCE1 in 3D with paired Core switches linking the A and B planes of two Pods](docs/images/topology.en.png)
 

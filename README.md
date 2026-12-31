@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-GoRoCE 是面向数据中心的 RoCE 网络自动化监控平台。
+GoRoCE 是面向数据中心的 RoCE 网络规划与运维平台。
 
 ![GoRoCE1 双 Pod 立体拓扑，Z1 和 Z2 的 Core 交换机按 A、B 平面分别配对互联](docs/images/topology.png)
 
