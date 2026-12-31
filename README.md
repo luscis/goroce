@@ -47,6 +47,10 @@ go build -o ./goroce ./cmd/goroce
 
 ## 对比 AI 训练与推理网络
 
+[五种 2,048 卡方案的性能、扩容与施工对比](docs/goroce-comparison.md) · [采购测算表](docs/goroce-2048.xlsx)
+
+GoRoCE1 默认两侧 Core 对接。要使用 GoRoCE2 的 Z1 Core 直连 Z2 Spine，请在生成命令中加 `--inter-pod core-spine`。
+
 可直接打开 [167 规划控制台](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)，也可用上面构建的程序和 Python 3.9 以上版本在本地生成[四套对照环境](examples/ai-topologies.md)。每个 Pod 有 128 台八卡服务器，共 1,024 张物理 HCA。双口卡只计一次。
 
 | 模型 | Pod 数 | 物理 HCA | 接入方式 |
@@ -154,7 +158,7 @@ make verify
 
 - [八轨双平面仿真](tests/lab/128x8.md) · 128 台服务器，每台 8 张 HCA，32 台 Leaf、4 台 Spine（每平面 2 台），单 Pod 内无需 Core。包含参数录入、分组启停与接线验收。
 - **拓扑计算** · 从双卡双平面到 512 张网卡，验证多轨道、链路聚合、接线冲突和恢复。
-- **拥塞告警** · 按实际采样时刻展示触发前 3 个周期、后 2 个周期的流量，通常覆盖前 6 秒和后 4 秒。按出口峰值对齐各入口速率，核对提前降速和其他出口活动。最多回溯 5 台交换机，可经 Core 追溯至源端物理网卡。
+- **拥塞告警** · 按实际采样时刻展示触发前 3 个周期、后 2 个周期的流量，通常覆盖前 6 秒和后 4 秒。按出口峰值对齐各入口速率，核对提前降速和其他出口活动。最多回溯 6 台交换机，可经 Core 追溯至源端物理网卡。
 
 [拓扑计算与拥塞推断](docs/topology-and-congestion.md) · [测试场景与验证结果](tests/README.md#拓扑计算与拥塞告警)
 

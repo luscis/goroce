@@ -1,5 +1,7 @@
 # GoRoCE 接线、VLAN 与 VRF 部署
 
+下文的跨区接线和编号按 **GoRoCE2 · Core2Spine**。GoRoCE1 的 Z1、Z2 各有本地 Core，参见[两种接法与扩容边界](goroce-comparison.md)和[Core2Core 逐口表](goroce-core-core.xlsx)。
+
 [四平面路由核查](goroce-route-audit.md) · [部署顺序](goroce-deployment.md) · [工作簿](goroce-deployment.xlsx) · [地址规划](goroce-address-plan.md) · [BGP](goroce-bgp.md)
 
 **保留 Leaf 本地接入 VLAN。** 同一台 Leaf 的 32 个 HCA 端口共用一个 VLAN 和一个 SVI。每个 Leaf 的 VLAN 独立，A/B 不桥接。上联通过三层路由承载业务 /32，高可用依赖双侧绑定、撤路和端侧换路。

@@ -70,6 +70,7 @@ class Layout:
     groups: int
     subnet_size: int
     host_offset: int
+    inter_pod: str = ""
 
     @property
     def leaves(self):
@@ -86,8 +87,9 @@ class Layout:
         return IPv4Network((start, 33-self.block_size.bit_length()))
 
 
-def size(model, nodes, rails, leaf, spine, core=None, leaf_up=None, spine_up=None):
+def size(model, nodes, rails, leaf, spine, core=None, leaf_up=None, spine_up=None, inter_pod=None):
     pods = 2 if model == "dual-pod-ha" else 1
+    require(pods == 2 or inter_pod is None, "--inter-pod 仅适用于双 Pod")
     planes = 2 if model in ("hpn", "dual-pod-ha") else 1
     require(nodes > 0 and rails > 0, "服务器数和每台 HCA 数必须为正数")
     if planes == 2:
@@ -135,7 +137,7 @@ def size(model, nodes, rails, leaf, spine, core=None, leaf_up=None, spine_up=Non
             core_ports = cb[0][0]
         else:
             core_ports = pods*spines
-        capacity("每台 Core 下联", core_ports, pods*spines)
+        capacity("每台 Core 本地及跨 Pod 端口", core_ports, pods*spines)
         require(rails <= 1095, "Spine–Core 子接口标签超过 4094")
         require(2*pods*planes*spines*cores*rails <= 65536, "10.161.0.0/16 的 /31 互联地址不足")
     else:
@@ -149,7 +151,8 @@ def size(model, nodes, rails, leaf, spine, core=None, leaf_up=None, spine_up=Non
     offset = 40 if down == spines == 32 else (2 if planes == 2 else spines+2)
     subnet = power_two(offset+min(local, down)+1)
     layout = Layout(model, nodes, rails, pods, planes, down, rate, spines, fabric_rate,
-                    spine_down, cores, core_rate, core_ports, groups, subnet, offset)
+                    spine_down, cores, core_rate, core_ports, groups, subnet, offset,
+                    (inter_pod or "core-core") if pods == 2 else "")
     require(4*max(8, rails)*layout.block_size <= 2**23, "业务地址池不足，请减少规模")
     return layout
 
@@ -171,12 +174,15 @@ def generate(cfg, combined=False, custom=False):
     failover = [["host", "rail", "card"] + [side+"_"+k for side in "ab" for k in fields]]
     if cfg.planes == 2:
         failover[0].extend(["service_prefix", "a_proxy_mac", "b_proxy_mac"])
+    direct = cfg.inter_pod == "core-spine"
     proxy = {}
     physical = {}
     bindings = {}
 
     def switch(device, role, plane, count, pod=None):
         field = f", pod: {pod}" if pod else ""
+        if role == "core" and direct:
+            field += f", remotepod: pod-{prefix}02"
         if role == "leaf" and cfg.planes == 2:
             index = len(proxy)+1
             proxy[device] = f"02:47:{cfg.pods:02x}:00:{index//256:02x}:{index%256:02x}"
@@ -188,12 +194,30 @@ def generate(cfg, combined=False, custom=False):
     def wire(lower, port, upper, remote, speed, plane, rail="", vlan=""):
         field = f", linkgbps: {speed}" if rated else ""
         uplinks.append(f"  - {{leaf: {lower}, leafport: {port}, spine: {upper}, spineport: {remote}{field}}}")
-        kind = "spine-core" if rail == "" else "leaf-spine"
+        kind = {"leaf": "leaf-spine", "spine": "spine-core", "core": "core-core"}[physical[lower][0]]
         cables.append([kind, lower, port, upper, remote, speed, rail, plane, vlan, "", ""])
 
+    def core_name(p, side, k):
+        # Keep the first Pod's names stable for existing environment links.
+        return f"core-{prefix}{'ab'[side]}{p*cfg.cores+k+1:02}"
+
     for side in range(cfg.planes):
+        plane = "AB"[side]
         for k in range(cfg.cores):
-            switch(f"core-{prefix}{'ab'[side]}{k+1:02}", "core", "AB"[side], cfg.core_ports)
+            for p in range(1 if direct else cfg.pods):
+                switch(core_name(p, side, k), "core", plane, cfg.core_ports, f"pod-{prefix}{p+1:02}")
+            if direct:
+                continue
+            a, b = core_name(0, side, k), core_name(1, side, k)
+            # Match the local Spine fan-in with equally many peer links.
+            for j in range(cfg.spines):
+                port = cfg.spines+j+1
+                wire(a, port, b, port, cfg.core_rate, plane)
+                for rail in range(cfg.rails):
+                    index = ((side*cfg.cores+k)*cfg.spines+j)*cfg.rails+rail
+                    ip = IPv4Address("10.165.0.0") + 2*index
+                    peers.append([f"{plane}-R{rail}", a, 65000, ip, b, 65001, ip+1,
+                                  31, 3000+rail, port, port, cfg.core_rate])
 
     local_nodes = cfg.nodes//cfg.pods
     for p in range(cfg.pods):
@@ -207,14 +231,14 @@ def generate(cfg, combined=False, custom=False):
             for j, spine in enumerate(spines):
                 switch(spine, "spine", plane, cfg.spine_down+cfg.cores, pod)
                 for k in range(cfg.cores):
-                    core = f"core-{prefix}{'ab'[side]}{k+1:02}"
-                    local, remote = cfg.spine_down+k+1, p*cfg.spines+j+1
+                    core = core_name(0 if direct else p, side, k)
+                    local, remote = cfg.spine_down+k+1, j+1+(p*cfg.spines if direct else 0)
                     wire(spine, local, core, remote, cfg.core_rate, plane)
                     for rail in range(cfg.rails):
                         link = ((bank*cfg.spines+j)*cfg.cores+k)*cfg.rails+rail
                         ip = IPv4Address("10.161.0.0") + 2*link
                         peers.append([f"{plane}-R{rail}", spine, spine_as, ip, core,
-                                      65000, ip+1, 31, 3000+rail, local, remote, cfg.core_rate])
+                                      65000 if direct else 65000+p, ip+1, 31, 3000+rail, local, remote, cfg.core_rate])
             for rail in range(cfg.rails):
                 block = cfg.block(p, side, rail, pool) if spines else None
                 other = cfg.block(1-p, side, rail, pool) if cfg.cores else ""
@@ -295,7 +319,8 @@ def generate(cfg, combined=False, custom=False):
 
 
 def inventory(cfg, sections):
-    lines = ["name: " + ("GoRoCE" if cfg.cores else cfg.model), f"serverdefaults: {{hcas: {cfg.rails}}}"]
+    names = {"core-core": "GoRoCE1 Core2Core", "core-spine": "GoRoCE2 Core2Spine"}
+    lines = ["name: " + names.get(cfg.inter_pod, cfg.model), f"serverdefaults: {{hcas: {cfg.rails}}}"]
     if not cfg.spines:
         lines.append("railonlypods: [pod-rail-01]")
     elif cfg.planes == 2:
@@ -321,7 +346,7 @@ def examples(args):
         name = "dual-pod-ha" if profile == "goroce" else profile
         nodes, leaf, spine = (SHOWCASE if args.showcase or profile == "goroce" else PROFILES)[name]
         label = "goroce" if (args.showcase and name == "dual-pod-ha") else profile
-        cfg = size(name, nodes, 8, leaf, spine)
+        cfg = size(name, nodes, 8, leaf, spine, inter_pod=args.inter_pod if name == "dual-pod-ha" else None)
         sections, peers, _, pairs, _ = generate(cfg, combined)
         if combined:
             parts.append(sections)
@@ -346,6 +371,7 @@ def examples(args):
 
 def audit(cfg, peers, cables, pairs, physical):
     # Check the export itself against the sizing model before publishing files.
+    direct = cfg.inter_pod == "core-spine"
     occupied, links, sessions = set(), {}, set()
     counts = Counter()
     for kind, lower, port, upper, remote, rate, rail, *_ in cables[1:]:
@@ -357,6 +383,10 @@ def audit(cfg, peers, cables, pairs, physical):
         require(upper in physical, f"交换机未定义 {upper}")
         if kind != "access":
             require(lower in physical, f"交换机未定义 {lower}")
+            left, right = physical[lower], physical[upper]
+            cross = (kind == "spine-core" and left[2].endswith("02")) if direct else kind == "core-core"
+            require(kind == left[0]+"-"+right[0] and left[1] == right[1] and
+                    (left[2] != right[2]) == cross, f"跨 Pod 接线错误 {lower} → {upper}")
             links[lower, port, upper, remote] = (rate, rail)
         counts[kind] += 1
     for vrf, a, as_a, ip_a, b, as_b, ip_b, prefix, vlan, p, q, speed in peers[1:]:
@@ -373,8 +403,9 @@ def audit(cfg, peers, cables, pairs, physical):
     scale = cfg.pods * cfg.planes
     require(counts["access"] == cfg.nodes*cfg.rails*cfg.planes and
             counts["leaf-spine"] == scale*cfg.leaves*cfg.spines and
-            counts["spine-core"] == scale*cfg.spines*cfg.cores, "物理链路数量不匹配")
-    require(len(sessions) == counts["leaf-spine"] + counts["spine-core"]*cfg.rails,
+            counts["spine-core"] == scale*cfg.spines*cfg.cores and
+            counts["core-core"] == (0 if direct else cfg.planes*cfg.spines*cfg.cores), "物理链路数量不匹配")
+    require(len(sessions) == counts["leaf-spine"] + (counts["spine-core"]+counts["core-core"])*cfg.rails,
             "BGP 邻居数量不匹配")
     require(len(pairs)-1 == cfg.nodes*cfg.rails*(cfg.planes-1), "双端口地址对缺失")
 
@@ -384,7 +415,7 @@ def audit(cfg, peers, cables, pairs, physical):
                   planes_per_pod=cfg.planes,
                   pod_planes=[f"POD{p+1}-{side}" for p in range(cfg.pods) for side in "AB"[:cfg.planes]],
                   switches=dict(leaf=scale*cfg.leaves, spine=scale*cfg.spines,
-                                core=cfg.planes*cfg.cores),
+                                core=(cfg.planes if direct else scale)*cfg.cores),
                   links={k: counts[k] for k in ("access", "leaf-spine", "spine-core")},
                   vlan_count=scale*cfg.leaves, bgp_sessions=len(sessions),
                   host_prefixes=len(pairs)-1, host_route_origins=2*(len(pairs)-1),
@@ -399,6 +430,9 @@ def audit(cfg, peers, cables, pairs, physical):
         if fan_in > fan_out:
             warnings.append(f"单 Leaf 接入峰值 {fan_in}G 超过上联 {fan_out}G")
     if cfg.cores:
+        report["links"]["core-core"] = counts["core-core"]
+        report["inter_pod"] = dict(model=cfg.inter_pod, switch_hops=5 if direct else 6,
+                                    links=cfg.planes*cfg.spines*cfg.cores)
         normal = cfg.spines*cfg.cores*cfg.core_rate
         remaining = cfg.spines*(cfg.cores-1)*cfg.core_rate
         report["core_egress_gbps"] = dict(per_plane=normal, both_planes=normal*2,
@@ -441,7 +475,7 @@ def custom(args):
         nodes = args.hcas//rails
     require(nodes is not None, "请指定 --nodes 服务器数或 --hcas 物理卡总数")
     cfg = size(model, nodes, rails, args.leaf or leaf, args.spine or spine,
-               args.core, args.leaf_uplinks, args.spine_uplinks)
+               args.core, args.leaf_uplinks, args.spine_uplinks, args.inter_pod)
     dest = args.out or ROOT/"build"/"topologies"/("goroce" if cfg.cores else model)
     if not args.check_only:
         require(not dest.exists(), f"输出目录已存在 {dest}，请用 --out 选择新目录")
@@ -472,6 +506,7 @@ def custom(args):
         print(f"Leaf {sw['leaf']} · Spine {sw['spine']} · Core {sw['core']} · "
               f"VLAN {report['vlan_count']} · eBGP {report['bgp_sessions']} · 物理链路 {len(cables)-1}")
         if cfg.cores:
+            print("跨 Pod · " + cfg.inter_pod)
             print("Pod 平面 · " + " / ".join(report["pod_planes"]))
             bw = report["core_egress_gbps"]
             print(f"跨 Pod 单向出口 {bw['both_planes']/1000:g} Tb/s · "
@@ -490,6 +525,8 @@ def main():
     mode.add_argument("--showcase", action="store_true", help="print the four AI environments")
     mode.add_argument("--profile", choices=(*NAMES, "goroce"), type=str.lower, help="print one fixed example")
     mode.add_argument("--model", choices=(*NAMES, "goroce"), type=str.lower, help="按输入规格生成并检查拓扑")
+    parser.add_argument("--inter-pod", choices=("core-core", "core-spine"),
+                        help="双 Pod 互联，默认两侧 Core 对接，可选 Z1 Core 直连 Z2 Spine")
     parser.add_argument("--csv-dir", type=Path, help="export fixed example CSV files")
     group = parser.add_argument_group("自定义拓扑，配合 --model")
     group.add_argument("--nodes", type=int, help="服务器总数")
@@ -507,6 +544,9 @@ def main():
     if args.model == "goroce":
         args.model = "dual-pod-ha"
     try:
+        if args.inter_pod:
+            require(args.model == "dual-pod-ha" or args.profile in ("dual-pod-ha", "goroce") or
+                    args.showcase or args.combined, "--inter-pod 仅适用于双 Pod")
         if args.model:
             require(args.csv_dir is None, "--model 使用 --out 指定输出目录")
             custom(args)

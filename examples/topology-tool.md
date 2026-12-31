@@ -6,7 +6,7 @@
 
 ## 先检查，再导出
 
-8083 的 GoRoCE 规模可用 `--model goroce --nodes 256` 复现，结果与 `--profile goroce` 的独立规划一致。复现 8083 的四套合并环境用 `--showcase`。以下采用每 Pod 128 台八卡服务器的 GoRoCE 规划，跨 Pod 通信只经 Core。每台 Leaf 有 64 个 100G 端口，Spine 有 64 个 100G 下联和 4 个 400G 上联，Core 有 64 个 400G 端口。
+GoRoCE1 的双 Pod 规模可用 `--model goroce --nodes 256` 复现，结果与 `--profile goroce` 的独立规划一致。`--showcase` 默认使用 GoRoCE1。要复现原来的集中 Core 接线，在 `--model goroce`、`--profile goroce` 或 `--showcase` 后增加 `--inter-pod core-spine`。以下采用每 Pod 128 台八卡服务器的 GoRoCE 规划，跨 Pod 通信只经 Core。每台 Leaf 有 64 个 100G 端口，Spine 有 64 个 100G 下联和 4 个 400G 上联，Core 有 64 个 400G 端口。
 
 ```sh
 python3 examples/ai-topologies.py --model goroce --nodes 256 \
@@ -20,7 +20,7 @@ python3 examples/ai-topologies.py --model goroce --hcas 2048 \
 
 JSON 的 `planes` 表示全部 Pod 的物理平面数，`planes_per_pod` 和 `layout.planes` 表示每个 Pod 的平面数。`pod_planes` 列出 POD1-A、POD1-B、POD2-A、POD2-B。
 
-两条命令的规模一致。预期为 每 Pod 1,024 张物理卡，全网 2,048 张卡、4,096 个接入口、128 台 Leaf、128 台 Spine、8 台 Core、8,704 条物理链路和 8,192 条 eBGP 邻接。跨 Pod 单向出口正常时为 102.4 Tb/s，单台 Core 故障后 89.6 Tb/s，整平面故障后 51.2 Tb/s。以上是双平面合计的理论值。
+两条命令的规模一致。预期为 每 Pod 1,024 张物理卡，全网 2,048 张卡、4,096 个接入口、128 台 Leaf、128 台 Spine、16 台 Core、8,960 条物理链路和 10,240 条 eBGP 邻接。GoRoCE2 为 8 台 Core、8,704 条物理链路和 8,192 条 eBGP 邻接。详见[扩容与施工比较](../docs/goroce-comparison.md)。跨 Pod 单向出口正常时为 102.4 Tb/s，单台 Core 故障后 89.6 Tb/s，整平面故障后 51.2 Tb/s。以上是双平面合计的理论值。
 
 ## 模型和输入
 

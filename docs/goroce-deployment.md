@@ -1,5 +1,7 @@
 # GoRoCE 双 Pod 部署与验收
 
+下文的跨区接线和编号按 **GoRoCE2 · Core2Spine**。GoRoCE1 的 Z1、Z2 各有本地 Core，参见[两种接法与扩容边界](goroce-comparison.md)和[Core2Core 逐口表](goroce-core-core.xlsx)。
+
 [四平面路由核查](goroce-route-audit.md) · [设计依据](roce-fabric-design.md#双-pod-的-vlan-与-ebgp-设计) · [逐端口工作簿](goroce-deployment.xlsx) · [8083 规划控制台](https://192.168.236.167:8083/topology?view=3d&environment=plan%3Ahca-examples%2Fcore-ha-a01)
 
 适用于 8083 的 **GoRoCE** 模型。每 Pod 128 台服务器 × 8 张双口卡 = **1,024 张物理 HCA**，两个 Pod 合计 **2,048 张**，共 4,096 个物理端口。上线前按下表从左到右核对。8083 展示规划和故障推演，现场需按设备型号转换配置并采集实测结果。
@@ -13,7 +15,7 @@
 | 3 | [eBGP 建邻、过滤与撤路](goroce-bgp.md) | Leaf-Spine、Spine-Core、业务前缀 | 4,096 + 4,096 条单跳 eBGP 会话 |
 | 4 | [联调与回退](#联调与回退) | 按主机、VRF、端口筛选 | 逐轨验证双向通信、隔离和失效恢复 |
 
-**版本核对。** 合并清单用 `node-ha-001`、`leaf-ha-a101` 等名称。[独立清单](../examples/goroce.yaml)对应 `node-001`、`leaf-a101`。工作簿提供名称映射。旧版 4,096 张单口卡的 [/26 表](dual-pod-leaf-bgp.md)以及 4,096 张双口卡的满配示例均不适用。HPN、ROFT、Rail-only 的边界见[四套对照](../examples/ai-topologies.md#接线与-vlan-边界)。
+**版本核对。** 合并清单用 `node-ha-001`、`leaf-ha-a101` 等名称。[独立清单](../examples/goroce-core-spine.yaml)对应 `node-001`、`leaf-a101`。工作簿提供名称映射。旧版 4,096 张单口卡的 [/26 表](dual-pod-leaf-bgp.md)以及 4,096 张双口卡的满配示例均不适用。HPN、ROFT、Rail-only 的边界见[四套对照](../examples/ai-topologies.md#接线与-vlan-边界)。
 
 ## Pod 隔离要求
 
@@ -61,11 +63,11 @@ POD1-A、POD1-B、POD2-A、POD2-B 分别建模和验收。主机双口都接本 
 python3 -m venv build/deployment-venv
 build/deployment-venv/bin/python -m pip install PyYAML XlsxWriter
 build/deployment-venv/bin/python examples/goroce-deployment.py \
-  --out build/goroce-deployment.xlsx --csv-dir build/goroce-deployment/csv
-python3 examples/ai-topologies.py --profile goroce | cmp - examples/goroce.yaml
-python3 examples/ai-topologies.py --showcase --csv-dir build/showcase > build/showcase.yaml
+  --inter-pod core-spine --out build/goroce-deployment.xlsx --csv-dir build/goroce-deployment/csv
+python3 examples/ai-topologies.py --profile goroce --inter-pod core-spine | cmp - examples/goroce-core-spine.yaml
+python3 examples/ai-topologies.py --showcase --inter-pod core-spine --csv-dir build/showcase > build/showcase.yaml
 make build
-./goroce check -inventory examples/goroce.yaml
+./goroce check -inventory examples/goroce-core-spine.yaml
 ./goroce check -inventory build/showcase.yaml
 ```
 

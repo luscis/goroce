@@ -1,5 +1,7 @@
 # GoRoCE eBGP 部署与撤路验收
 
+下文的跨区接线和编号按 **GoRoCE2 · Core2Spine**。GoRoCE1 的 Z1、Z2 各有本地 Core，参见[两种接法与扩容边界](goroce-comparison.md)和[Core2Core 逐口表](goroce-core-core.xlsx)。
+
 [四平面路由核查](goroce-route-audit.md) · [部署顺序](goroce-deployment.md) · [工作簿](goroce-deployment.xlsx) · [地址规划](goroce-address-plan.md) · [VLAN 与 VRF](goroce-vlan.md)
 
 全网按平面、轨道隔离 IPv4 单播路由。每个 VRF 仅传递本轨已验证的业务 /32，直连 /31 用于建邻。下文为厂商无关的配置要求。工作簿每行描述一对邻居，两端须分别配置，反向交换本地与对端字段。

@@ -14,12 +14,14 @@ import (
 
 type Switch struct {
 	Name, Role, Plane, Naming string
-	ProxyMAC                  string   `yaml:"proxymac,omitempty" json:",omitempty"`
-	Pod                       string   `yaml:"pod,omitempty" json:",omitempty"`
-	Rail                      string   `yaml:"rail,omitempty" json:",omitempty"` // Legacy switch-based inventory only.
-	PortNames                 []string `yaml:"-" json:",omitempty"`              // Discovered modular chassis retain the full slot and port name.
-	PortPrefix                string   `yaml:"-"`
-	Ports                     int
+	ProxyMAC                  string `yaml:"proxymac,omitempty" json:",omitempty"`
+	Pod                       string `yaml:"pod,omitempty" json:",omitempty"`
+	// RemotePod explicitly permits a centralized Core to serve remote Spines.
+	RemotePod  string   `yaml:"remotepod,omitempty" json:",omitempty"`
+	Rail       string   `yaml:"rail,omitempty" json:",omitempty"` // Legacy switch-based inventory only.
+	PortNames  []string `yaml:"-" json:",omitempty"`              // Discovered modular chassis retain the full slot and port name.
+	PortPrefix string   `yaml:"-"`
+	Ports      int
 }
 
 // PortName expands a numbered, unsplit port into its native CLI name.
@@ -40,6 +42,7 @@ func (s Switch) PortName(n int) string {
 
 // Leaf and Spine denote the lower and upper endpoints respectively.
 // On a Spine-to-Core uplink they contain the Spine and Core names.
+// Between two Pod-local Cores either endpoint may be listed first.
 // LinkGbps is the planned physical line rate. Zero leaves it unspecified.
 type Uplink struct {
 	Leaf, Spine         string
@@ -113,9 +116,16 @@ func (p Plan) Validate() error {
 	switches := map[string]Switch{}
 	names := map[string]bool{}
 	legacy := map[string]string{}
+	localCores := map[string]bool{}
 	for i, s := range p.Switches {
-		if s.Pod != "" && (s.Role == "core" || !railID.MatchString(s.Pod)) {
+		if s.Pod != "" && (!railID.MatchString(s.Pod) || s.Plane == SharedPlane) {
 			return fmt.Errorf("invalid pod for %s", s.Name)
+		}
+		if s.Role == "core" && s.Pod != "" {
+			localCores[s.Pod] = true
+		}
+		if s.RemotePod != "" && (s.Role != "core" || s.Pod == "" || s.Pod == s.RemotePod || !railID.MatchString(s.RemotePod)) {
+			return fmt.Errorf("invalid remote Pod for %s", s.Name)
 		}
 		shared := s.Role == "core" && s.Plane == SharedPlane
 		if (s.Rail != "" && !railID.MatchString(s.Rail)) || (!shared && !planeID.MatchString(s.Plane)) {
@@ -180,8 +190,18 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("invalid uplink rate for %s/%d", u.Leaf, u.LeafPort)
 		}
 		lower, upper := "leaf", "spine"
-		if switches[u.Spine].Role == "core" {
+		a, b := switches[u.Leaf], switches[u.Spine]
+		if a.Role == "core" && b.Role == "core" {
+			if !a.AcrossPods(b) || a.RemotePod != "" || b.RemotePod != "" {
+				return fmt.Errorf("Core peers must belong to distinct Pods on the same plane: %s to %s", a.Name, b.Name)
+			}
+			lower, upper = "core", "core"
+		} else if b.Role == "core" {
 			lower, upper = "spine", "core"
+			// Legacy fabrics without Pod-local Cores use a common Core.
+			if a.Pod != b.Pod && (localCores[a.Pod] || (b.Pod != "" && (a.Pod == "" || a.Pod != b.RemotePod))) {
+				return fmt.Errorf("cross-pod Spine-Core link %s to %s", a.Name, b.Name)
+			}
 		}
 		if err := claim(u.Leaf, u.LeafPort, lower); err != nil {
 			return err

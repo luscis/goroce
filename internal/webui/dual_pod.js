@@ -1,7 +1,7 @@
 // One physical link can carry many VRFs. Count it once, and match both
 // sides of each Core before adding capacities. Rates are in Gbit/s.
 function dualPodBudget(source, target, links, endpoints, switchesByName, available) {
-  const planes = new Map(["A", "B"].map(p => [p, {access:0, cores:new Map(), rate:new Set()}]));
+  const planes = new Map(["A", "B"].map(p => [p, {access:0, cores:new Map(), peers:new Map(), rate:new Set()}]));
   for (const c of endpoints) {
     if (switchesByName.get(c.Leaf)?.Pod !== source) continue;
     if (!c.LinkGbps || !planes.has(c.Plane)) return;
@@ -9,17 +9,34 @@ function dualPodBudget(source, target, links, endpoints, switchesByName, availab
   }
   for (const u of links) {
     const spine = switchesByName.get(u.Leaf);
-    if (spine?.Role !== "spine" || ![source, target].includes(spine.Pod)) continue;
+    if (!["spine","core"].includes(spine?.Role) || ![source, target].includes(spine.Pod)) continue;
     if (!u.LinkGbps || !planes.has(spine.Plane)) return;
     const p = planes.get(spine.Plane);
     p.rate.add(u.LinkGbps);
     if (!available(u.Leaf) || !available(u.Spine)) continue;
+    if (spine.Role === "core") {
+      const [a,b] = spine.Pod === source ? [u.Leaf,u.Spine] : [u.Spine,u.Leaf];
+      if (switchesByName.get(b)?.Pod !== target || switchesByName.get(a)?.Pod !== source) continue;
+      const key = JSON.stringify([a,b]);
+      p.peers.set(key,(p.peers.get(key) || 0)+u.LinkGbps);
+      continue;
+    }
     if (!p.cores.has(u.Spine)) p.cores.set(u.Spine, [0, 0]);
     p.cores.get(u.Spine)[spine.Pod === source ? 0 : 1] += u.LinkGbps;
   }
   for (const p of planes.values()) {
     if (!p.access || !p.rate.size) return;
     p.capacity = [...p.cores.values()].reduce((total,[a,b]) => total + Math.min(a,b), 0);
+    // Each paired Core has exactly one remote peer. A failure can make
+    // any of the three segments the bottleneck in either direction.
+    const used = new Set();
+    for (const [key,rate] of p.peers) {
+      const [a,b] = JSON.parse(key);
+      if (used.has(a) || used.has(b)) return;
+      used.add(a);
+      used.add(b);
+      p.capacity += Math.min(p.cores.get(a)?.[0] || 0,rate,p.cores.get(b)?.[1] || 0);
+    }
   }
   return planes;
 }
@@ -64,7 +81,7 @@ function mountPodBudget(container, controls, changed) {
         ratio:p.capacity ? demand*skew.valueAsNumber/p.capacity : 0, offline:!p.capacity});
       rows.push(["P"+esc(plane), [...p.rate].join(" / ")+"G", fmt(p.capacity), fmt(demand), status]);
     }
-    report.innerHTML = scrollTable([tr("平面","Plane"), "Spine–Core", tr("出口上限","Egress limit"),
+    report.innerHTML = scrollTable([tr("平面","Plane"), tr("链路速率","Link rates"), tr("出口上限","Egress limit"),
       tr("预计需求","Demand"), tr("计入偏斜","After skew")], rows) +
       advice.map(msg => `<p>${esc(msg)}</p>`).join("") +
       `<small>${esc(direction)} · ${tr("按全 Pod 所有轨道计算。整平面失效时假设需求全部转移。仅估算 Core 出口，端口切换和 RDMA 恢复须另测。",
@@ -86,8 +103,8 @@ function mountPodBudget(container, controls, changed) {
   };
 }
 
-// One illustrative route per available rail and side. The selected Core
-// must be reachable from both Pods. These are not observed ECMP decisions.
+// One illustrative route per available rail and side, including each
+// traversed Core. These are not observed ECMP decisions.
 function plannedPathPreview(source, target, fault, available) {
   const links = new Set(), devices = new Set(), routes = [], rails = new Set();
   const up = (lower,upper) => lower + "/" + upper;

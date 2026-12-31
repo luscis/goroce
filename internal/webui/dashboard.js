@@ -297,10 +297,17 @@ function mountRailNetworks(container, inScope, previewChanged) {
     }
     compare(interactive);
   }
-  const neighbors = new Map();
+  const neighbors = new Map(), corePeers = new Map();
   for (const u of uplinks) {
     if (!neighbors.has(u.Leaf)) neighbors.set(u.Leaf, new Set());
     neighbors.get(u.Leaf).add(u.Spine);
+    if (byName.get(u.Leaf)?.Role === "core") {
+      for (const [local,remote] of [[u.Leaf,u.Spine],[u.Spine,u.Leaf]]) {
+        if (!corePeers.has(local)) corePeers.set(local,new Map());
+        const links = corePeers.get(local);
+        links.set(remote,(links.get(remote) || 0)+1);
+      }
+    }
   }
   let eligible;
   function compare(interactive) {
@@ -365,17 +372,21 @@ function mountRailNetworks(container, inScope, previewChanged) {
           const ends = gateways(b);
           const choices = [];
           for (const [core, left] of gateways(a)) {
-            if (!ends.has(core)) continue;
-            const right = ends.get(core);
-            const n = left.length * right.length;
-            choices.push([core,left,right]);
-            via.add(deviceLabel(core) + tr(` · ${n} 种 Spine 组合，需核实跨 Pod 路由`,
-              ` · ${n} Spine pairs, verify inter-Pod routing`));
+            for (const [peer,links] of corePeers.get(core) || [[core,1]]) {
+              if (!ends.has(peer)) continue;
+              const right = ends.get(peer);
+              const n = left.length * right.length;
+              const hops = peer === core ? [core] : [core,peer];
+              choices.push([hops,left,right]);
+              const label = hops.map(deviceLabel).join(" ↔ ") + (peer === core ? "" : " × "+links);
+              via.add(label + tr(` · ${n} 种 Spine 组合，需核实跨 Pod 路由`,
+                ` · ${n} Spine pairs, verify inter-Pod routing`));
+            }
           }
           if (route && choices.length) {
             const index = Number(a.Rail) || 0;
-            const [core,left,right] = choices[index % choices.length];
-            route.through(a,b,[a.Leaf,left[index % left.length],core,right[index % right.length],b.Leaf]);
+            const [hops,left,right] = choices[index % choices.length];
+            route.through(a,b,[a.Leaf,left[index % left.length],...hops,right[index % right.length],b.Leaf]);
           }
           continue;
         }
@@ -1875,15 +1886,15 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
       const rows = [];
       const {pod, dualPod, railID, side} = filterScope();
       const showObserved = !railID && !side && !(focusPort && traceEvent);
-      // Core switches have no Pod. Include only those reached by a
-      // matching local Spine, never the other Pod's side of the Core.
+      // A centralized Core can also be reached from the remote Pod.
+      // A Core peer alone never brings the other Pod into a local view.
       const localSwitch = s => inScope(s.Name) && (!pod || s.Pod === pod) &&
         (!railID || served.get(s.Name).has(railID)) && (!side || s.Plane === side);
       const visible = s => {
         if (s.Leaf) return inScope(s.Name) && (!railID || s.Rail === railID) && localSwitch(byName.get(s.Leaf));
         if (s.Role !== "core" || !pod) return localSwitch(s) || (sharedCore(s) && inScope(s.Name) &&
           (!railID || served.get(s.Name).has(railID)));
-        return inScope(s.Name) && connections.get(s.Name).some(([,peer]) => localSwitch(byName.get(peer)));
+        return inScope(s.Name) && connections.get(s.Name).some(([,peer]) => byName.get(peer).Role === "spine" && localSwitch(byName.get(peer)));
       };
       const visibleAccess = access.filter(visible);
       const visibleHosts = new Set(visibleAccess.map(c => c.Name));
@@ -1975,7 +1986,7 @@ function renderDashboard(signal, traceEvent, devices, environments = [], selecte
         if (trace ? trace.links.has(cableKey(u)) : matchesUplink(u, n, focusPort))
           rows.push([
             domain(byName.get(u.Leaf)),
-            tr("上联", "Uplinks") + [...served.get(u.Leaf)]
+            (byName.get(u.Leaf).Role === "core" ? "Core ↔ Core" : tr("上联", "Uplinks")) + [...served.get(u.Leaf)]
               .map(Rail => networkOf({Leaf:u.Leaf, Rail}))
               .filter(net => net?.Spines?.includes(u.Spine))
               .map(net => net.LeafIPs ? "<br>L3 · " + esc(net.LeafIPs[u.Spine]) + " ↔ " + esc(net.SpineIPs[u.Spine]) + " /31" :
@@ -2554,8 +2565,9 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
   const overview = !expanded && foldedRows.length === groups.length && count > columns;
   const singlePlane = planes.length === 1;
   const coreGap = (vertical ? 234 : 106) * stretch;
-  const before = layer("core", left).length ? coreGap : 0;
-  const after = !singlePlane && layer("core", visible[1]).length ? coreGap : 0;
+  const coreSpace = coreGap + (uplinks.some(u => byName.get(u.Leaf).Role === "core") ? 52 : 0);
+  const before = layer("core", left).length ? coreSpace : 0;
+  const after = !singlePlane && layer("core", visible[1]).length ? coreSpace : 0;
   // Place each shared Core between the two Spine columns, ahead of
   // the first host row. Draw each Core once in the two-plane view.
   const bridges = switches.filter(sharedCore);
@@ -2729,13 +2741,13 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
         }
         return [...groups.values()];
       });
-      if (paired && role !== "core") byPod.sort((a,b) => a[0].Pod.localeCompare(b[0].Pod));
+      if (paired) byPod.sort((a,b) => a[0].Pod.localeCompare(b[0].Pod));
       const row = sp ? byPod : splitLeafBatches(byPod, spineCount);
       row.forEach((items, i) => {
         const name = items[0].Name;
         const lanes = [...served.get(name)].filter((r) => ids.includes(r));
         const railID = !sp && rails.length > 2 && lanes.length === 1 ? "R"+lanes[0] : "";
-        const local = paired && role !== "core" ? podPlaneName(items[0].Pod,p) : "";
+        const local = paired && items[0].Pod ? podPlaneName(items[0].Pod,p) : "";
         const lines = [
           railID && items.length > 1
             ? railID + " · " + items.length + " Leaf"
@@ -2926,10 +2938,15 @@ function cableMap(focus, rail, visible, expandAll, vertical, focusPort, trace, p
     const mark = hot === "congestion" ? " congestedLink" : trace && hot ? (trace.branch ? " inferredLink" : " contributorLink") : "";
     // Approach the Spine from the free edge so the Core cable does not
     // disappear behind the first Leaf group or its parallel uplinks.
-    const curve = a.shared
+    // Core peers occupy the same column. Route their bundle outside it.
+    const edge = a.y < hostLayer ? -1 : 1;
+    const startY = a.y === b.y ? a.y + edge*a.h/2 : y;
+    const curve = a.y === b.y
+      ? `C${point(x,startY+edge*46)} ${point(end,startY+edge*46)} ${point(end,startY)}`
+      : a.shared
       ? `Q${point(x, b.y)} ${point(b.x - b.span / 2, b.y)}`
       : `C${point(x, mid)} ${point(end, mid)} ${point(end, to)}`;
-    const path = `<path class="cable ${kind}${mark}${previewLink ? " routeLink route"+plane : ""}" d="M${point(x, y)} ${curve}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
+    const path = `<path class="cable ${kind}${mark}${previewLink ? " routeLink route"+plane : ""}" d="M${point(x, startY)} ${curve}" stroke="${shade[plane]}" stroke-opacity="${opacity}" stroke-width="${stroke}" fill="none"><title>${esc(tip)}</title></path>`;
     if (hot || previewLink) bright += path;
     else normal += path;
   }

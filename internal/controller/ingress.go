@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	maxTraceDepth   = 5    // Leaf → Spine → Core → Spine → Leaf, then a host NIC.
+	maxTraceDepth   = 6    // Leaf → Spine → Core → Core → Spine → Leaf, then a host NIC.
 	maxTraceOptions = 4096 // Bound the frozen tree across parallel paths.
 )
 
@@ -127,7 +127,13 @@ func (idx *pathIndex) trace(s *congestionSnapshot, batch map[string][]metric, na
 	}
 	if dst, ok := idx.access[out]; ok {
 		a.targets = []pathAccess{dst}
-	} else if u, ok := idx.uplinks[out]; ok && u.Spine == name {
+	} else if u, ok := idx.uplinks[out]; ok && idx.switches[u.Leaf].Role == "core" {
+		peer := u.Leaf
+		if name == peer {
+			peer = u.Spine
+		}
+		a.targets = idx.behindCore(peer)
+	} else if ok && u.Spine == name {
 		// A downlink constrains the possible destination rails even though
 		// it cannot prove which downstream host received the traffic.
 		if idx.switches[name].Role == "core" {
@@ -499,6 +505,10 @@ func (idx *pathIndex) mayForward(name, in, out string) bool {
 	case upIn && accessOut:
 		return u.Leaf == name
 	case upIn && upOut:
+		if idx.switches[name].Role == "core" && idx.switches[name].Pod != "" && idx.switches[name].RemotePod == "" {
+			// A Pod-local Core only forwards between a Spine and a peer Core.
+			return (idx.switches[u.Leaf].Role == "core") != (idx.switches[v.Leaf].Role == "core")
+		}
 		if u.Leaf == name || v.Leaf == name {
 			if u.Leaf == v.Leaf || idx.switches[name].Role != "spine" {
 				return false
@@ -506,6 +516,9 @@ func (idx *pathIndex) mayForward(name, in, out string) bool {
 			core := u.Spine
 			if v.Leaf == name {
 				core = v.Spine
+			}
+			if len(idx.peers[core]) > 0 {
+				return true
 			}
 			for other, up := range idx.parallel {
 				if up[core] > 0 && idx.switches[name].AcrossPods(idx.switches[other]) {

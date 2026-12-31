@@ -2,18 +2,20 @@
 
 ## 四套对照环境
 
+本页按 GoRoCE2 的集中 Core 接线复现。默认 GoRoCE1 改为两端 Core 对接，合计 640 台服务器、472 台交换机、7,936 条上联。参见[同规模五方案和建设成本](../docs/goroce-comparison.md)。
+
 [GoRoCE 双 Pod 部署手册](../docs/goroce-deployment.md) · [逐端口地址、VLAN 与 BGP 工作簿](../docs/goroce-deployment.xlsx) · [工作簿生成器](goroce-deployment.py)
 
 8083 按**每 Pod 128 台服务器、每台 8 张物理 HCA** 比较。R0–R7 每轨一张卡。双口卡只计一次。GoRoCE 有两个 Pod，另三种模型各一个。设备命名保留 `ha-`、`hpn-`、`roft-` 和 `rail-` 前缀，原有环境链接仍然可用。
 
 | 方案 | Pod | 服务器 | HCA / 接入端口 | Leaf / Spine / Core | Leaf–Spine 线 | Spine–Core 线 |
 |---|---:|---:|---:|---:|---:|---:|
-| [GoRoCE](goroce.yaml) | 2 | 256 | 2,048 / 4,096 | 128 / 128 / 8 | 4,096 | 512 |
+| [GoRoCE2](goroce-core-spine.yaml) | 2 | 256 | 2,048 / 4,096 | 128 / 128 / 8 | 4,096 | 512 |
 | [HPN](hpn.yaml) | 1 | 128 | 1,024 / 2,048 | 64 / 64 / 0 | 2,048 | 0 |
 | [ROFT](roft.yaml) | 1 | 128 | 1,024 / 1,024 | 32 / 32 / 0 | 1,024 | 0 |
 | Rail-only | 1 | 128 | 1,024 / 1,024 | 8 / 0 / 0 | 0 | 0 |
 
-合计 640 台服务器、464 台交换机、7,680 条上联。表中的数量来自 `--showcase`。固定的 [64 台 Rail-only](rail-only.yaml) 和 [512 台双 Pod](dual-pod-ha.yaml) 仍可用于离线对照。比较成本时还需计入双口卡的第二个端口和 400G 互联，等卡数并不保证总带宽相同。
+合计 640 台服务器、464 台交换机、7,680 条上联。表中的数量来自 `--showcase --inter-pod core-spine`。固定的 [64 台 Rail-only](rail-only.yaml) 和 [512 台双 Pod](dual-pod-ha.yaml) 仍可用于离线对照。比较成本时还需计入双口卡的第二个端口和 400G 互联，等卡数并不保证总带宽相同。
 
 ## 接线与 VLAN 边界
 
@@ -67,8 +69,8 @@ GoRoCE 每 Pod 每平面 Spine 共用 ASN，分别为 65011、65012、65021、65
 
 ```sh
 mkdir -p build/ai-topologies
-python3 examples/ai-topologies.py --showcase --csv-dir build/ai-topologies/showcase > build/ai-topologies/showcase.yaml
-python3 examples/ai-topologies.py --profile goroce > build/ai-topologies/goroce.yaml
+python3 examples/ai-topologies.py --showcase --inter-pod core-spine --csv-dir build/ai-topologies/showcase > build/ai-topologies/showcase.yaml
+python3 examples/ai-topologies.py --profile goroce --inter-pod core-spine > build/ai-topologies/goroce.yaml
 make build
 ./goroce check -inventory build/ai-topologies/showcase.yaml
 ./goroce serve -inventory build/ai-topologies/showcase.yaml -sync-interval 0 \

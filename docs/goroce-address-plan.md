@@ -1,5 +1,7 @@
 # GoRoCE 地址规划与主机配置
 
+下文的跨区接线和编号按 **GoRoCE2 · Core2Spine**。GoRoCE1 的 Z1、Z2 各有本地 Core，参见[两种接法与扩容边界](goroce-comparison.md)和[Core2Core 逐口表](goroce-core-core.xlsx)。
+
 [四平面路由核查](goroce-route-audit.md) · [部署顺序](goroce-deployment.md) · [工作簿](goroce-deployment.xlsx) · [VLAN](goroce-vlan.md) · [BGP](goroce-bgp.md)
 
 **一张卡有两个接入地址和一个业务身份。** 以 node-ha-001 的 hca-0 为例，A 口用 10.160.0.40/25，B 口用 10.160.32.40/25。同轨通信使用 10.192.0.1/32。故障切换只改变可用端口与路径，业务身份保持不变。

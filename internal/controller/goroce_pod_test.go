@@ -117,3 +117,79 @@ func TestGoRoCENoFabricRailChange(t *testing.T) {
 		}
 	}
 }
+
+func TestGoRoCECoreModels(t *testing.T) {
+	for _, model := range []string{"goroce", "goroce-core-spine"} {
+		t.Run(model, func(t *testing.T) {
+			plan := topologyExample(t, model)
+			sw := map[string]fabric.Switch{}
+			for _, s := range plan.Switches {
+				sw[s.Name] = s
+			}
+			cut := plan
+			cut.Uplinks = nil
+			var cross []fabric.Uplink
+			for _, u := range plan.Uplinks {
+				a, b := sw[u.Leaf], sw[u.Spine]
+				if a.Pod == b.Pod {
+					cut.Uplinks = append(cut.Uplinks, u)
+					continue
+				}
+				if !a.AcrossPods(b) || b.Role != "core" || u.LinkGbps != 400 ||
+					(model == "goroce" && a.Role != "core") ||
+					(model != "goroce" && (a.Role != "spine" || b.Pod != "pod-01" || a.Pod != b.RemotePod)) {
+					t.Fatal("unexpected inter-Pod link", u)
+				}
+				cross = append(cross, u)
+			}
+			if len(cross) != 256 {
+				t.Fatal(len(cross))
+			}
+			for _, pair := range [][2]string{{"node-001", "node-129"}, {"node-129", "node-001"}} {
+				for _, tc := range []struct {
+					p     fabric.Plan
+					fault hostFault
+					want  int
+				}{
+					{plan, hostFault{}, 16}, {cut, hostFault{}, 0},
+					{plan, hostFault{Device: "core-a01"}, 16},
+					{plan, hostFault{Pod: "pod-02", Plane: "A"}, 8},
+				} {
+					got := 0
+					for _, path := range hostRoutes(tc.p, pair[0], pair[1], tc.fault) {
+						if path.Reachable {
+							got++
+						}
+					}
+					if got != tc.want {
+						t.Fatal(pair, tc.fault, got, tc.want)
+					}
+				}
+			}
+			if model != "goroce" {
+				return
+			}
+			idx := newPathIndex(plan, sw)
+			for _, pair := range [][2]string{{"leaf-a101", "leaf-a201"}, {"leaf-a201", "leaf-a101"}} {
+				if got := idx.branches(pair[0], pair[1], cross[0]); got != 32*32 {
+					t.Fatal("one fixed peer link", got)
+				}
+			}
+			bad := plan
+			bad.Uplinks = append([]fabric.Uplink(nil), plan.Uplinks...)
+			// Exchange destinations, keeping valid port numbers and rates.
+			for i, u := range bad.Uplinks {
+				if u.Leaf == "spine-a101" && u.Spine == "core-a01" {
+					for j, v := range bad.Uplinks {
+						if v.Leaf == "spine-a201" && v.Spine == "core-a05" {
+							bad.Uplinks[i].Spine, bad.Uplinks[j].Spine = v.Spine, u.Spine
+						}
+					}
+				}
+			}
+			if bad.Validate() == nil {
+				t.Fatal("accepted a remote Spine bypass")
+			}
+		})
+	}
+}

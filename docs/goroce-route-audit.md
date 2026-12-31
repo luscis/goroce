@@ -1,5 +1,7 @@
 # GoRoCE 四平面路由核查
 
+下文的跨区接线和编号按 **GoRoCE2 · Core2Spine**。GoRoCE1 的 Z1、Z2 各有本地 Core，参见[两种接法与扩容边界](goroce-comparison.md)和[Core2Core 逐口表](goroce-core-core.xlsx)。
+
 ## 01　四个平面与转发边界
 
 **核查结论**　GoRoCE 有四个独立的 Pod 内平面。每台主机的双口只接本 Pod。跨 Leaf 走本平面内的共同 Spine，跨 Pod 必经同侧 Core。跨轨只能由端节点内部搬运数据，交换机不得在轨道之间转发。

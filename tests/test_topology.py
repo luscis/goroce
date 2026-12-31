@@ -23,7 +23,7 @@ class TopologyTest(unittest.TestCase):
         cls.work.cleanup()
 
     def plan(self, model, *options, error=None):
-        dest = Path(self.work.name) / self._testMethodName
+        dest = Path(tempfile.mkdtemp(dir=self.work.name)) / self._testMethodName
         proc = subprocess.run([sys.executable, TOOL, "--model", model, "--json",
                                "--goroce", self.binary, "--out", dest, *options],
                               text=True, capture_output=True)
@@ -45,8 +45,8 @@ class TopologyTest(unittest.TestCase):
                                  "--spine", "64x100G+4x400G", "--core", "64x400G")
         self.assertEqual((dest/"plan.yaml").read_bytes(), (ROOT/"examples/dual-pod-ha.yaml").read_bytes())
         self.assertEqual(report["core_egress_gbps"]["total_after_core_loss"], 89600)
-        self.assertEqual(report["bgp_sessions"], 12288)
-        for name, count in [("cabling", 16896), ("bgp", 12288), ("failover", 4096), ("switches", 392)]:
+        self.assertEqual(report["bgp_sessions"], 14336)
+        for name, count in [("cabling", 17152), ("bgp", 14336), ("failover", 4096), ("switches", 400)]:
             with (dest/(name+".csv")).open() as f:
                 self.assertEqual(len(list(csv.DictReader(f))), count)
 
@@ -68,6 +68,23 @@ class TopologyTest(unittest.TestCase):
             bindings = list(csv.DictReader(f))
         self.assertEqual(len({row["service_prefix"] for row in bindings}), 2048)
         self.assertTrue(all(row["a_proxy_mac"] != row["b_proxy_mac"] for row in bindings))
+
+    def test_inter_pod(self):
+        for model, cores, peers, sessions in [("core-core",16,256,10240),("core-spine",8,0,8192)]:
+            dest, report = self.plan("goroce", "--nodes", "256", "--inter-pod", model)
+            name = "goroce" if peers else "goroce-core-spine"
+            self.assertEqual((dest/"plan.yaml").read_bytes(), (ROOT/f"examples/{name}.yaml").read_bytes())
+            self.assertEqual(report["switches"]["core"], cores)
+            self.assertEqual(report["bgp_sessions"], sessions)
+            self.assertEqual(report["links"]["core-core"], peers)
+            self.assertEqual(report["core_egress_gbps"]["both_planes"], 102400)
+            with (dest/"switches.csv").open() as f:
+                switches = {r["name"]:r for r in csv.DictReader(f)}
+            with (dest/"cabling.csv").open() as f:
+                cross = [r for r in csv.DictReader(f) if r["kind"] != "access" and
+                         switches[r["local"]]["pod"] != switches[r["remote"]]["pod"]]
+            self.assertEqual(len(cross), 256)
+            self.assertEqual({r["kind"] for r in cross}, {"core-core" if peers else "spine-core"})
 
     def test_partial_group(self):
         dest, report = self.plan("HPN", "--nodes", "33", "--hcas", "132", "--hcas-per-node", "4",

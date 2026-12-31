@@ -573,7 +573,7 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
       el.insertAdjacentHTML("beforeend", device(peer.Peer, peer.Remote, rows, options, el.dataset.branch + "."));
     };
     dialog.addEventListener("toggle", dialog.branchToggle, true);
-    const note = tr("→ 表示流量方向，⇢ 表示推测转发。最多回溯 5 台交换机，到物理网卡停止。条件范围假设单播、无丢包且缓存总量不变，各分支不可相加。", "→ shows traffic direction and ⇢ indicates inferred forwarding. Trace up to five switches, stopping at a NIC. Bounds assume unicast, no loss and unchanged buffering. Do not add branch ranges.");
+    const note = tr("→ 表示流量方向，⇢ 表示推测转发。最多回溯 6 台交换机，到物理网卡停止。条件范围假设单播、无丢包且缓存总量不变，各分支不可相加。", "→ shows traffic direction and ⇢ indicates inferred forwarding. Trace up to six switches, stopping at a NIC. Bounds assume unicast, no loss and unchanged buffering. Do not add branch ranges.");
     const flow = device(x.Name, x.Port, s.Ports, s.Options || [], "");
     return flow + (x.IsSwitch && s.Options?.length && !s.Ports.some(p => p.Reconstructed)
       ? `<details class="modelNotes"><summary>${tr("推断方法与限制", "Inference assumptions")}</summary><p>${intro}</p><p>${note}</p></details>` : "");
@@ -1060,6 +1060,12 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
     // cable once, even if many parallel combinations use the same hop.
     const up = new Map();
     for (const u of uplinks) {
+      if (byName.get(u.Leaf)?.Role === "core") {
+        if (!up.has(u.Spine)) up.set(u.Spine,new Map());
+        const peers = up.get(u.Spine);
+        if (!peers.has(u.Leaf)) peers.set(u.Leaf,[]);
+        peers.get(u.Leaf).push(u);
+      }
       if (!up.has(u.Leaf)) up.set(u.Leaf, new Map());
       const neighbors = up.get(u.Leaf);
       if (!neighbors.has(u.Spine)) neighbors.set(u.Spine, []);
@@ -1100,10 +1106,14 @@ ${paths ? `<details open><summary>${icon("reverse")}${tr("双向路径核对", "
             for (const [core, ascent] of up.get(left) || []) {
               if (byName.get(core)?.Role !== "core") continue;
               for (const [right, end] of ends) {
-                const descent = up.get(right)?.get(core);
-                if (left === right || !descent) continue;
-                middle.push([left, core, right].map(deviceLabel).join(" → "));
-                include(start, ascent, descent, end);
+                if (left === right) continue;
+                for (const [peer,descent] of up.get(right) || []) {
+                  const transit = peer === core ? [] : up.get(core)?.get(peer);
+                  if (!transit) continue;
+                  const hops = peer === core ? [core] : [core,peer];
+                  middle.push([left,...hops,right].map(deviceLabel).join(" → "));
+                  include(start,ascent,transit,descent,end);
+                }
               }
             }
           }

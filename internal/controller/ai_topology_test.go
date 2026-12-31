@@ -22,7 +22,7 @@ func TestAIExamples(t *testing.T) {
 		{"rail-only", 64, 1, 8, 0, 0},
 		{"roft", 128, 1, 32, 32, 0},
 		{"hpn", 128, 2, 64, 64, 0},
-		{"dual-pod-ha", 512, 2, 256, 128, 8},
+		{"dual-pod-ha", 512, 2, 256, 128, 16},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -37,7 +37,7 @@ func TestAIExamples(t *testing.T) {
 			p := topologyExample(t, tc.name)
 			fanout := min(tc.spines, 32)
 			if len(p.Hosts) != tc.hosts || len(p.RailNetworks) != tc.leaves ||
-				len(p.Switches) != tc.leaves+tc.spines+tc.cores || len(p.Uplinks) != fanout*tc.leaves+64*tc.cores {
+				len(p.Switches) != tc.leaves+tc.spines+tc.cores || len(p.Uplinks) != fanout*tc.leaves+48*tc.cores {
 				t.Fatal("unexpected topology size")
 			}
 			sw := map[string]fabric.Switch{}
@@ -80,7 +80,7 @@ func TestAIExamples(t *testing.T) {
 						t.Fatal("unexpected rail or plane crossing", a, b)
 					}
 				}
-				for target, want := range map[string]int{"node-002": 1, "node-033": 32, "node-257": 4096} {
+				for target, want := range map[string]int{"node-002": 1, "node-033": 32, "node-257": 4 * 32 * 32 * 32} {
 					if target == "node-257" && tc.cores == 0 {
 						continue
 					}
@@ -138,14 +138,14 @@ func checkAIEnvironments(t *testing.T, flag string) {
 		t.Fatal(err)
 	}
 	want := map[string]int{
-		"core-ha-a01": 904, "leaf-roft-a101": 192,
+		"core-ha-a01": 912, "leaf-roft-a101": 192,
 		"leaf-hpn-a101": 256, "leaf-rail-01": 72,
 	}
 	if flag == "--combined" {
 		want["leaf-a51201"], want["leaf-a204801"], want["core-01"] = 304, 352, 706
 	} else {
-		want["core-ha-a01"], want["leaf-rail-01"] = 520, 136
-		if len(p.Hosts) != 640 || len(p.Switches) != 464 || len(p.Uplinks) != 7680 {
+		want["core-ha-a01"], want["leaf-rail-01"] = 528, 136
+		if len(p.Hosts) != 640 || len(p.Switches) != 472 || len(p.Uplinks) != 7936 {
 			t.Fatal("unexpected showcase size")
 		}
 		perPod := map[string]int{}

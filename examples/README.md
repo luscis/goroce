@@ -13,7 +13,7 @@ python3 examples/ai-topologies.py --model goroce --hcas 2048 \
 
 [GoRoCE 双 Pod 部署手册](../docs/goroce-deployment.md) · [逐端口地址、VLAN 与 BGP 工作簿](../docs/goroce-deployment.xlsx) · [工作簿生成器](goroce-deployment.py)
 
-[Rail-only 八轨](rail-only.yaml) · [GoRoCE 双 Pod](goroce.yaml) · [4,096 HCA 满配对照](dual-pod-ha.yaml) · [HPN 双端口](hpn.yaml) · [ROFT 单端口](roft.yaml) · [导入、故障演练和 BGP 邻居导出](ai-topologies.md)
+[Rail-only 八轨](rail-only.yaml) · [GoRoCE1 Core2Core](goroce.yaml) · [GoRoCE2 Core2Spine](goroce-core-spine.yaml) · [五方案对比](../docs/goroce-comparison.md) · [4,096 HCA 满配对照](dual-pod-ha.yaml) · [HPN 双端口](hpn.yaml) · [ROFT 单端口](roft.yaml) · [导入、故障演练和 BGP 邻居导出](ai-topologies.md)
 
 Rail-only 每轨独占一台交换机，8083 使用 128 口，离线小规模清单使用 64 口。其余三种方案按 Leaf 划分接入 VLAN 并规划 eBGP。双 Pod 高可用和 HPN 允许同一张 HCA 的两个端口分接 A、B 两个平面，按轨道和平面分别核对路径。
 

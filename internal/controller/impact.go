@@ -33,6 +33,7 @@ type pathIndex struct {
 	// Leaf → rail → sole active host, or "" when several hosts share it.
 	railHosts map[string]map[string]string
 	parallel  map[string]map[string]int // lower -> upper -> physical link count
+	peers     map[string]map[string]int // bidirectional inter-Pod Core links
 }
 
 func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathIndex {
@@ -45,6 +46,7 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 		byRail:    make(map[string][]pathAccess),
 		railHosts: make(map[string]map[string]string),
 		parallel:  make(map[string]map[string]int),
+		peers:     make(map[string]map[string]int),
 	}
 	port := func(sw string, n int) endpoint {
 		return endpoint{sw, switches[sw].PortName(n)}
@@ -78,6 +80,15 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 	for _, u := range plan.Uplinks {
 		idx.uplinks[port(u.Leaf, u.LeafPort)] = u
 		idx.uplinks[port(u.Spine, u.SpinePort)] = u
+		if switches[u.Leaf].Role == "core" && switches[u.Spine].Role == "core" {
+			for _, pair := range [][2]string{{u.Leaf, u.Spine}, {u.Spine, u.Leaf}} {
+				if idx.peers[pair[0]] == nil {
+					idx.peers[pair[0]] = map[string]int{}
+				}
+				idx.peers[pair[0]][pair[1]]++
+			}
+			continue
+		}
 		if idx.parallel[u.Leaf] == nil {
 			idx.parallel[u.Leaf] = make(map[string]int)
 		}
@@ -87,7 +98,8 @@ func newPathIndex(plan fabric.Plan, switches map[string]fabric.Switch) *pathInde
 }
 
 // A fixed uplink selects one physical branch. Count combinations on the
-// remaining links, including Spine-Core-Spine only across distinct Spines.
+// remaining links. A centralized Core can serve both Spines, while two
+// Pod-local Cores require an explicit physical link between them.
 func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 	if a == b {
 		if fixed.Spine != "" {
@@ -95,7 +107,11 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 		}
 		return 1
 	}
-	coreLink := idx.switches[fixed.Spine].Role == "core"
+	peerLink := idx.switches[fixed.Leaf].Role == "core"
+	coreLink := !peerLink && idx.switches[fixed.Spine].Role == "core"
+	if peerLink && !idx.switches[a].AcrossPods(idx.switches[b]) {
+		return 0
+	}
 	if idx.switches[a].Plane != idx.switches[b].Plane {
 		return 0
 	}
@@ -106,7 +122,7 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 			if spine != fixed.Leaf {
 				continue
 			}
-		} else {
+		} else if !peerLink {
 			if fixed.Spine != "" {
 				if spine != fixed.Spine {
 					continue
@@ -127,9 +143,24 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 				}
 				up = 1
 			}
+			if peerLink && core != fixed.Leaf && core != fixed.Spine {
+				continue
+			}
 			for remote, down := range idx.parallel[b] {
-				if remote != spine {
-					n += count * up * idx.parallel[remote][core] * down
+				if remote == spine {
+					continue
+				}
+				if peerLink {
+					other := fixed.Leaf
+					if core == other {
+						other = fixed.Spine
+					}
+					n += count * up * idx.parallel[remote][other] * down
+					continue
+				}
+				n += count * up * idx.parallel[remote][core] * down
+				for other, links := range idx.peers[core] {
+					n += count * up * links * idx.parallel[remote][other] * down
 				}
 			}
 		}
@@ -137,11 +168,27 @@ func (idx *pathIndex) branches(a, b string, fixed fabric.Uplink) int {
 	return n
 }
 
+func (idx *pathIndex) behindCore(core string) []pathAccess {
+	var ports []pathAccess
+	for _, leaf := range keys(idx.byLeaf) {
+		for spine := range idx.parallel[leaf] {
+			if idx.parallel[spine][core] > 0 {
+				ports = append(ports, idx.byLeaf[leaf]...)
+				break
+			}
+		}
+	}
+	return ports
+}
+
 func (idx *pathIndex) impact(point endpoint) *pathImpact {
 	out := &pathImpact{}
 	u, uplink := idx.uplinks[point]
 	local := idx.byLeaf[u.Leaf]
-	if idx.switches[u.Spine].Role == "core" {
+	if idx.switches[u.Leaf].Role == "core" {
+		// Start on just one side to avoid counting each host pair twice.
+		local = idx.behindCore(u.Leaf)
+	} else if idx.switches[u.Spine].Role == "core" {
 		for _, leaf := range keys(idx.byLeaf) {
 			if idx.parallel[leaf][u.Leaf] > 0 {
 				local = append(local, idx.byLeaf[leaf]...)

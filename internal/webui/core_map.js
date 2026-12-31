@@ -68,7 +68,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
   switchesAt(shared, 0, 0, shared.length <= 2 ? 660 : 1100, 4, "#f6b94c");
   const sharedRows = rows[0];
   if (paired) sides.forEach((side,i) => {
-    const cores = Switches.filter(s => s.Role === "core" && !sharedCore(s) && s.Plane === side);
+    const cores = Switches.filter(s => s.Role === "core" && !s.Pod && !sharedCore(s) && s.Plane === side);
     switchesAt(cores,0,center(i,sides.length,width-40),(width-40)/sides.length,4,planeColor(side),sharedRows);
   });
   for (const [index, {plane,pod}] of domains.entries()) {
@@ -163,6 +163,7 @@ function spatialLayout(scope, rail, expanded, observed, inventory, groupByName, 
   // Reserve only the tiers present, including in Leaf-only fabrics.
   const step = vertical ? [156, 156, scoped ? 146 : 116] : [245, 230, 174];
   let top = vertical ? (rows[0] > sharedRows || shared.length > 2 ? 146 : 126) : 184;
+  if (paired) top += 85;
   const levels = rows.map((count, level) => {
     const y = top;
     if (count) top += (count-1)*step[level] + (vertical ? (level === 2 ? 164 : 188) : 268);
@@ -277,6 +278,12 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
         const [a,b] = point(to, side*60);
         const turn = b-to.row*step[2]-38;
         d = `M${x},${y} C${x},${y+48} ${a},${turn-48} ${a},${turn} V${b-24} Q${a},${b} ${u},${v}`;
+      }
+      if (n.level === 0 && to.level === 0) {
+        const [a,b] = point(n,0,-22), [c,e] = point(to,0,-22);
+        const turn = 82 + (n.row+to.row)*step[0]/2;
+        d = vertical ? `M${a},${b} C${a},${b-turn} ${c},${e-turn} ${c},${e}`
+          : `M${a},${b} C${a-turn},${b} ${c-turn},${e} ${c},${e}`;
       }
       const c = selected || sample || cables[0];
       const title = cables.length === 1 || (hot && (focusPort || trace))
@@ -398,7 +405,7 @@ function spatialMap(layout, degrees, focus, focusPort, trace, preview) {
     for (const device of n.items) positions.set(device.Name, [x,y]);
     const offset = tilt*Math.abs(sin)*half + .38*cos*depth;
     const grouped = n.items.length > 1;
-    const scopeLabel = layout.scoped && !core && (!grouped || leaf) ?
+    const scopeLabel = layout.scoped && item.Pod && (!grouped || leaf) ?
       (leaf && !grouped && n.lane ? podRailName(item.Pod,n.lane)+" · P"+item.Plane : podPlaneName(item.Pod,item.Plane)) : "";
     const lane = !scopeLabel && leaf && !grouped && n.lane && !n.row ? "R"+n.lane : "";
     const name = leaf && !grouped && n.label.length > 11 ? n.label.replace(/^leaf-/i,"") : n.label;

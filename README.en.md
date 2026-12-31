@@ -47,6 +47,8 @@ To reproduce the screenshot, stop the demo and load the [32-server plan](example
 
 ## Compare AI training and inference networks
 
+Compare [five 2,048-HCA designs](docs/goroce-comparison.md) and [estimate equipment costs](docs/goroce-2048.xlsx) (Chinese). GoRoCE1 connects the two Pods through paired Cores by default. Add `--inter-pod core-spine` to the generator command for GoRoCE2, where Z1 Cores connect directly to Z2 Spines.
+
 Use the binary built above and Python 3.9 or later to generate [four example fabrics](examples/ai-topologies.md). Each Pod has 128 servers with eight physical HCAs each, for a total of 1,024 HCAs per Pod. A dual-port card counts once.
 
 | Model | Pods | Physical HCAs | Connectivity |
@@ -159,7 +161,7 @@ just the two node programs. See the [release guide](docs/release.md).
 - [512, 2048 and 4096 HCA examples](examples/README.md) cover single-Pod and two-Pod deployments.
 - [Eight-rail, dual-plane lab (Chinese)](tests/lab/128x8.md) covers configuration, startup and verification for 128 servers with eight HCAs each, 32 Leaf switches and four Spine switches (two per plane).
 - **Topology discovery.** Test multiple rails, link aggregation, conflicting reports, and recovery in fabrics ranging from dual-NIC hosts to 512 adapters.
-- **Congestion alerts.** Review three sampling intervals before the alert and two after it, typically six and four seconds respectively. Compare inputs at the exit peak, check for early throttling and competing exits, and trace through up to five switches to a source NIC, including paths through a Core.
+- **Congestion alerts.** Review three sampling intervals before the alert and two after it, typically six and four seconds respectively. Compare inputs at the exit peak, check for early throttling and competing exits, and trace through up to six switches to a source NIC, including paths through a Core.
 
 [Test scenarios and results (Chinese)](tests/README.md#拓扑计算与拥塞告警)
 

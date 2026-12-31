@@ -258,7 +258,9 @@ const cards = Number(n),
         assert.equal(await loc("#pathPreview .pathLoad[data-over=true]").count(),0);
         assert.equal((a.match(/1024 种 Spine 组合/g)||[]).length, 3);
         assert.equal((b.match(/1024 种 Spine 组合/g)||[]).length, 4);
-        assert.doesNotMatch(a, /core-b|core-a01/);
+        assert.doesNotMatch(a, /core-b|core-a01|core-a05/);
+        assert.match(a, /core-a02.*core-a06.*× 32/i);
+        assert.equal(await loc("#detail [data-role=core][data-route-role=via]").count(),14);
         assert.doesNotMatch(b, /core-a/);
         const budget = loc("#podBudget tbody tr");
         assert.match(await budget.first().innerText(), /400G.*38\.4 Tb.*20\.48 Tb.*17\.92 Tb/);

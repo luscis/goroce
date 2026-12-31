@@ -25,9 +25,10 @@ def short(name):
     return name.replace("-ha-", "-")
 
 
-def generate(directory):
+def generate(directory, mode):
+    paired = mode == "core-core"
     generator = ROOT / "examples/ai-topologies.py"
-    plan = subprocess.check_output([sys.executable, generator, "--showcase", "--csv-dir", directory])
+    plan = subprocess.check_output([sys.executable, generator, "--showcase", "--inter-pod", mode, "--csv-dir", directory])
     data = yaml.load(plan, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     switches = {s["name"]: s for s in data["switches"] if "-ha-" in s["name"]}
     nets = {n["leaf"]: n for n in data["railnetworks"] if n.get("leaf") in switches}
@@ -35,7 +36,7 @@ def generate(directory):
              for u in data["uplinks"] if u["leaf"] in switches}
     hosts = {(h["name"], c["netdev"]): c for h in data["hosts"] if h["name"].startswith("node-ha-")
              for c in h["connections"]}
-    require((len(switches), len(nets), len(wires), len(hosts)) == (264, 128, 4608, 4096), "设备规模")
+    require((len(switches), len(nets), len(wires), len(hosts)) == (272 if paired else 264, 128, 4864 if paired else 4608, 4096), "设备规模")
 
     # A server and both ports of every card must belong to exactly one Pod.
     cards = {}
@@ -49,8 +50,11 @@ def generate(directory):
             "各 Pod 必须分别有 1,024 张双口 HCA")
     for a, _, b, _ in wires:
         lower, upper = switches[a], switches[b]
-        if upper["role"] == "core":
-            require(lower["role"] == "spine", (a, b))
+        if lower["role"] == "core":
+            require(paired and upper["role"] == "core" and lower["pod"] != upper["pod"], (a,b))
+        elif upper["role"] == "core":
+            require(lower["role"] == "spine" and (lower["pod"] == upper["pod"] or
+                    (not paired and lower["pod"] == upper.get("remotepod"))), (a,b))
         else:
             require(lower["role"] == "leaf" and upper["role"] == "spine"
                     and lower["pod"] == upper["pod"], f"跨 Pod 必须经过 Core，检查 {a} → {b}")
@@ -60,6 +64,7 @@ def generate(directory):
             return list(csv.DictReader(stream))
 
     devices, vlans, access, prefixes, ls, sc = [], [], [], [], [], []
+    cc = []
     sessions, tags, asns, ips = Counter(), set(), {}, set()
     for row in read("bgp"):
         a, b = row["local"], row["remote"]
@@ -85,16 +90,16 @@ def generate(directory):
         else:
             require(vrf in [f"{plane}-R{i}" for i in range(8)]
                     and tag == str(3000 + int(vrf[-1])), row)
-        (ls if a in nets else sc).append([
+        (ls if a in nets else cc if switches[a]["role"] == "core" else sc).append([
             switches[a]["pod"], vrf, a, x, src, asns[a], b, y, dst, asns[b],
             src + "/31", int(tag) if tag else "", speed])
-    require(len(ls) == len(sc) == 4096 and len({w for w, _ in tags}) == len(wires), "上联")
+    require(len(ls) == len(sc) == 4096 and len(cc) == (2048 if paired else 0) and len({w for w, _ in tags}) == len(wires), "上联")
 
     for name, sw in sorted(switches.items()):
         role = sw["role"]
         require(sessions[name] == {"core": 512, "spine": 64, "leaf": 32}[role], name)
         devices.append([name, short(name), role, sw.get("pod", "跨 Pod"),
-                        ("Core " if role == "core" else f'POD{int(sw["pod"][-2:])}-') + sw["plane"],
+                        f'Z{int(sw["pod"][-2:])}-P' + sw["plane"],
                         sw["ports"], asns[name], sessions[name]])
         if name in nets:
             n = nets[name]
@@ -142,27 +147,32 @@ def generate(directory):
         ("Leaf-Spine", peers("Leaf", "Spine"), ls),
         ("Spine-Core", peers("Spine", "Core"), sc),
     ]
+    if paired:
+        sheets.append(("Core-Core", peers("Z1Core", "Z2Core"), cc))
     hashes = {"plan.yaml": hashlib.sha256(plan).hexdigest()}
     for name in ("goroce-bgp.csv", "goroce-failover.csv"):
         hashes[name] = hashlib.sha256((directory / name).read_bytes()).hexdigest()
     return hashes, sheets
 
 
-def write(path, hashes, sheets, csv_dir):
+def write(path, hashes, sheets, csv_dir, mode):
+    paired = mode == "core-core"
     info = [
-        ["规划版本", "8083 · GoRoCE · 每 Pod 128 台八卡服务器，1,024 张 HCA，双 Pod 共 2,048 张"],
+        ["规划版本", ("GoRoCE1 · Core2Core" if paired else "GoRoCE2 · Core2Spine") + " · 每 Pod 128 台八卡服务器，1,024 张 HCA，双 Pod 共 2,048 张"],
         ["四个平面", "POD1-A、POD1-B、POD2-A、POD2-B。每平面 32 台 Leaf 和 32 台 Spine。"],
         ["跨轨边界", "仅在端节点内部完成数据搬运。每段网络传输都使用同一轨道，禁止 VRF 互通。"],
         ["跨 Pod 边界", "主机只接本 Pod 的 Leaf。跨 Pod 必经同侧 Core，所有 Core 隔离后两 Pod 之间不可达。"],
-        ["来源", "examples/ai-topologies.py --showcase，以下为各输入文件 SHA-256"],
+        ["来源", "examples/ai-topologies.py --showcase --inter-pod " + mode + "，以下为各输入文件 SHA-256"],
         *hashes.items(),
-        ["设备", "按 8083 名称查独立清单短名、ASN 和本机预期会话数。Core 跨 Pod。"],
+        ["设备", "按 8083 名称查独立清单短名、ASN 和本机预期会话数。按 Pod 和同侧配对核线。"],
         ["接入VLAN", "仅在 Leaf 本地建 SVI。1–32 口接 HCA，33–64 口用三层 /31。"],
         ["HCA端口", "一行一个物理口。网口名和代理 MAC 为规划值，开通前核实。"],
         ["业务前缀", "一行一张卡。按 Pod 和 Rail 筛选许可集合，实际发布还须验证邻居。"],
         ["Leaf-Spine", "一行一条无标签 /31 会话。标签列留空。"],
         ["Spine-Core", "八个子接口共用一条 400G 线。统计带宽须按物理端口去重。"],
-        ["验收", "8,704 条物理线，8,192 条会话。服务切换和 RDMA 恢复需另做真机试验。"],
+        ["跨区互联", "Core 33–64 口接对端同侧 Core。AS 65000 ↔ 65001。" if paired else "Z1 Core 33–64 口直连 Z2 同侧 Spine。"],
+        ["验收", ("8,960 条物理线，10,240 条会话。" if paired else "8,704 条物理线，8,192 条会话。") +
+         "服务切换和 RDMA 恢复需另做真机试验。"],
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
     with xlsxwriter.Workbook(path, {"constant_memory": True}) as book:
@@ -192,10 +202,12 @@ def write(path, hashes, sheets, csv_dir):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=ROOT / "docs/goroce-deployment.xlsx")
+    parser.add_argument("--inter-pod", choices=("core-core","core-spine"), default="core-core")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--csv-dir", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
-        hashes, sheets = generate(Path(temp))
+        hashes, sheets = generate(Path(temp), args.inter_pod)
     print("showcase SHA-256", hashes)
-    write(args.out, hashes, sheets, args.csv_dir)
+    default = "goroce-core-core.xlsx" if args.inter_pod == "core-core" else "goroce-deployment.xlsx"
+    write(args.out or ROOT/"docs"/default, hashes, sheets, args.csv_dir, args.inter_pod)
